@@ -41,7 +41,7 @@
       "payment-signature": 4096,
       "x-payment": 4096,
       "payment-authorization": 4096,
-      "d3pay-session": 64
+      "d3pay-session": 512
     },
     "NEVER_FORWARDED_HEADERS": [
       "connection",
@@ -3776,7 +3776,98 @@
         "payment-required": "eyJ4fQ==",
         "x-d3-edge": "payment-required"
       },
+      "setCookies": [],
       "body": "{\"error\":\"payment_required\"}"
+    },
+    {
+      "name": "a redirect carries its cookie and each extra one, unsafe and past the cap dropped",
+      "payment": {
+        "status": 302,
+        "headers": {
+          "location": "https://dna.d3.com/check",
+          "set-cookie": "__Host-d3person=p; Path=/"
+        },
+        "setCookies": [
+          "a\r\nx-d3-edge: pass",
+          "__Host-d3visitor=v; Path=/",
+          "",
+          "second=1; Path=/",
+          "third=1; Path=/"
+        ]
+      },
+      "status": 302,
+      "headers": {
+        "cache-control": "no-store",
+        "location": "https://dna.d3.com/check",
+        "x-d3-edge": "payment-redirect"
+      },
+      "setCookies": [
+        "__Host-d3person=p; Path=/",
+        "__Host-d3visitor=v; Path=/",
+        "second=1; Path=/"
+      ],
+      "body": null
+    },
+    {
+      "name": "extra cookies that are not strings are dropped",
+      "payment": {
+        "status": 402,
+        "setCookies": [
+          7,
+          null,
+          true,
+          "ok=1; Path=/"
+        ]
+      },
+      "status": 402,
+      "headers": {
+        "cache-control": "no-store",
+        "content-type": "application/json; charset=utf-8",
+        "x-d3-edge": "payment-required"
+      },
+      "setCookies": [
+        "ok=1; Path=/"
+      ],
+      "body": null
+    },
+    {
+      "name": "extra cookies that are not a list are dropped whole",
+      "payment": {
+        "status": 402,
+        "setCookies": {
+          "0": "ok=1; Path=/"
+        }
+      },
+      "status": 402,
+      "headers": {
+        "cache-control": "no-store",
+        "content-type": "application/json; charset=utf-8",
+        "x-d3-edge": "payment-required"
+      },
+      "setCookies": [],
+      "body": null
+    },
+    {
+      "name": "a json-rpc answer carries its extra cookies",
+      "payment": {
+        "status": 402,
+        "bodyKind": "json-rpc",
+        "body": "{}",
+        "setCookies": [
+          "__Host-d3visitor=v; Path=/"
+        ]
+      },
+      "rpcId": 2,
+      "status": 200,
+      "headers": {
+        "cache-control": "no-store",
+        "content-type": "application/json; charset=utf-8",
+        "x-d3-edge": "payment-required"
+      },
+      "setCookies": [
+        "__Host-d3visitor=v; Path=/"
+      ],
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{}}"
     },
     {
       "name": "a redirect has no content type",
@@ -3792,6 +3883,7 @@
         "location": "https://pay.example/a",
         "x-d3-edge": "payment-redirect"
       },
+      "setCookies": [],
       "body": null
     },
     {
@@ -3806,6 +3898,7 @@
         "content-type": "application/json; charset=utf-8",
         "x-d3-edge": "payment-stub"
       },
+      "setCookies": [],
       "body": "<p>copy</p>"
     },
     {
@@ -3822,6 +3915,7 @@
         "content-type": "application/json; charset=utf-8",
         "x-d3-edge": "payment-required"
       },
+      "setCookies": [],
       "body": "{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"pay\"}],\"isError\":true}}"
     },
     {
@@ -3842,6 +3936,7 @@
         "payment-required": "x",
         "x-d3-edge": "payment-required"
       },
+      "setCookies": [],
       "body": "{\"jsonrpc\":\"2.0\",\"id\":\"abc\",\"result\":{\"a\":[]}}"
     },
     {
@@ -3858,6 +3953,7 @@
         "content-type": "application/json; charset=utf-8",
         "x-d3-edge": "payment-required"
       },
+      "setCookies": [],
       "body": "{\"jsonrpc\":\"2.0\",\"id\":null,\"result\":{}}"
     },
     {
@@ -3874,6 +3970,7 @@
         "content-type": "application/json; charset=utf-8",
         "x-d3-edge": "fail-closed"
       },
+      "setCookies": [],
       "body": "{\"error\":\"payment_unavailable\"}"
     },
     {
@@ -3889,6 +3986,7 @@
         "content-type": "application/json; charset=utf-8",
         "x-d3-edge": "payment-required"
       },
+      "setCookies": [],
       "body": "{\"x\":1}"
     }
   ],

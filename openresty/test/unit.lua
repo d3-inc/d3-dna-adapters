@@ -152,6 +152,7 @@ for _, case in ipairs(parity.answers) do
   local label = "buildPaymentResponse: " .. case.name
   same(label .. " (status)", built.status, case.status)
   same(label .. " (headers)", headers_object(built.headers), case.headers)
+  same(label .. " (cookies)", built.set_cookies, case.setCookies)
   local want = case.body ~= NULL and case.body or nil
   same(label .. " (body)", decoded(built.body) or built.body, decoded(want) or want)
 end
@@ -236,7 +237,8 @@ check("only the first handoff counts", dna.handoff_from_args("d3pay_handoff=bad&
 check("a payment header under its cap pays", dna.presents_payment({ ["x-payment"] = "p" }, nil, {}))
 check("a payment header past its cap does not", not dna.presents_payment({ ["x-payment"] = string.rep("p", 4097) }, nil, {}))
 check("our session cookie pays", dna.presents_payment({ cookie = "__Host-d3pay=" .. string.rep("s", 43) }, nil, {}))
-check("an oversized session cookie does not", not dna.presents_payment({ cookie = "__Host-d3pay=" .. string.rep("s", 65) }, nil, {}))
+check("a session cookie up to 512 does", dna.presents_payment({ cookie = "__Host-d3pay=" .. string.rep("s", 512) }, nil, {}))
+check("an oversized session cookie does not", not dna.presents_payment({ cookie = "__Host-d3pay=" .. string.rep("s", 513) }, nil, {}))
 check("the person pass is not a payment", not dna.presents_payment({ cookie = "__Host-d3person=p" }, nil, {}))
 check("a handoff on the URL pays", dna.presents_payment({}, "d3pay_handoff=" .. handoff, {}))
 check("a payment lifted onto the payload pays", dna.presents_payment({}, nil, { ["payment-authorization"] = "Payment k" }))

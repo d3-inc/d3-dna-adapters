@@ -19,7 +19,11 @@ export const PAY_SESSION_HEADER = 'd3pay-session';
 
 export const PAY_SESSION_TOKEN_LENGTH = 43;
 
+/** What a build before `long-credentials` forwards, and what the worker keeps reading from one. */
 export const PAY_SESSION_MAX_LENGTH = 64;
+
+/** What a `long-credentials` build forwards: room for a session token that carries more than an id. */
+export const PAY_SESSION_LONG_MAX_LENGTH = 512;
 
 /** The browser-check pass (ADR 0057): a person's browser reads a check route free while it holds. */
 export const PERSON_PASS_COOKIE = '__Host-d3person';
@@ -28,6 +32,9 @@ export const PERSON_PASS_HEADER = 'd3pay-person';
 
 /** `<13-digit expiry>.<43-char signature>` is 57; the cap leaves no room for anything else. */
 export const PERSON_PASS_MAX_LENGTH = 64;
+
+/** What a `long-credentials` build forwards: room for a pass that carries more than its kind and cluster. */
+export const PERSON_PASS_LONG_MAX_LENGTH = 512;
 
 /**
  * The visitor id (ADR 0087), two names because the scope decides: a delegated
@@ -128,10 +135,17 @@ export function handoffFetchUrl(host: string, url: string, token: string): strin
   return `https://${host}${clean}${clean.includes('?') ? '&' : '?'}${PAY_HANDOFF_PARAM}=${token}`;
 }
 
-/** Presence under the caps, never a decode: the adapters and the worker pick a budget with this. */
-export function presentsPayCredential(headers: Record<string, string>, url: string): boolean {
+/**
+ * Presence under the caps, never a decode: the adapters and the worker pick a budget with this.
+ * `sessionCap` is what the calling build forwards, so a value no build would send never counts.
+ */
+export function presentsPayCredential(
+  headers: Record<string, string>,
+  url: string,
+  sessionCap: number = PAY_SESSION_MAX_LENGTH
+): boolean {
   const session = headers[PAY_SESSION_HEADER];
-  if (typeof session === 'string' && session.length > 0 && session.length <= PAY_SESSION_MAX_LENGTH) {
+  if (typeof session === 'string' && session.length > 0 && session.length <= sessionCap) {
     return true;
   }
 

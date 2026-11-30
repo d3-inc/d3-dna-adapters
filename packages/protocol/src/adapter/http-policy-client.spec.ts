@@ -151,6 +151,14 @@ describe('builtAnswerOf', () => {
     expect(copied.body).toBe('{"error":"payment_required"}');
   });
 
+  it('keeps every Set-Cookie the answer carried', async () => {
+    const headers = new Headers({ location: '/check' });
+    headers.append('set-cookie', '__Host-d3person=p; Path=/');
+    headers.append('set-cookie', '__Host-d3visitor=v; Path=/');
+    const answer = await builtAnswerOf(new Response(null, { status: 302, headers }));
+    expect(answer.headers['set-cookie']).toBe('__Host-d3person=p; Path=/, __Host-d3visitor=v; Path=/');
+  });
+
   it('has no body for a redirect', async () => {
     const answer = await builtAnswerOf(
       new Response(null, { status: 302, headers: { location: 'https://pay.example/' } })

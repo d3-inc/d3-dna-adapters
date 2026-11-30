@@ -101,7 +101,7 @@ describe('enforcement', () => {
 
     const call = log.policyCalls[0];
     expect(call.headers.get('authorization')).toBe(`Bearer ${KEY}`);
-    expect(call.headers.get('dna-adapter')).toBe('snippet:2.1.0');
+    expect(call.headers.get('dna-adapter')).toBe('snippet:2.2.0');
     expect(call.payload).toMatchObject({
       method: 'GET',
       url: '/page?x=1',
@@ -282,6 +282,35 @@ describe('D3 Pay', () => {
     expect(res.headers.get('cache-control')).toBe('no-store');
     expect(res.headers.get('x-d3-edge')).toBe('payment-required');
     expect(log.originCalls).toHaveLength(0);
+  });
+
+  it('should answer the check with its pass and a visitor id, each a Set-Cookie of its own', async () => {
+    const log = stubOutbound({
+      action: 'pass',
+      payment: {
+        status: 302,
+        headers: { location: 'https://dna.d3.com/check', 'set-cookie': '__Host-d3person=p; Path=/' },
+        setCookies: [`__Host-d3visitor=${VISITOR_ID}; Path=/`],
+      },
+    });
+    const res = await run(siteRequest({ headers: { 'sec-fetch-mode': 'navigate' } }));
+
+    expect(res.status).toBe(302);
+    expect(res.headers.getSetCookie()).toEqual([
+      '__Host-d3person=p; Path=/',
+      `__Host-d3visitor=${VISITOR_ID}; Path=/`,
+    ]);
+    expect(log.originCalls).toHaveLength(0);
+  });
+
+  it('should forward a pass and a session up to 512 characters', async () => {
+    const log = stubOutbound({ action: 'pass' });
+    const pass = 'p'.repeat(512);
+    const session = 's'.repeat(512);
+    await run(siteRequest({ headers: { cookie: `__Host-d3person=${pass}; __Host-d3pay=${session}` } }));
+
+    expect(log.policyCalls[0].payload.headers['d3pay-person']).toBe(pass);
+    expect(log.policyCalls[0].payload.headers['d3pay-session']).toBe(session);
   });
 
   it('should send a navigating browser to the pay app without a JSON type on the redirect', async () => {
@@ -700,6 +729,26 @@ describe('revision 2 forwarding', () => {
 
     // Not quietly: a name we never send must not read as one the site withheld.
     expect(payload.droppedHeaders ?? []).not.toContain('authorization');
+  });
+
+  it('should hand a visitor id beside our cookie, after the origin cookie', async () => {
+    stubOutbound(
+      {
+        action: 'pass',
+        payment: {
+          headers: { 'set-cookie': `__Host-d3pay=${SESSION}; Path=/` },
+          setCookies: [`__Host-d3visitor=${VISITOR_ID}; Path=/`],
+        },
+      },
+      { headers: { 'set-cookie': 'sid=abc; Path=/' } }
+    );
+    const res = await run(siteRequest());
+
+    expect(res.headers.getSetCookie()).toEqual([
+      'sid=abc; Path=/',
+      `__Host-d3pay=${SESSION}; Path=/`,
+      `__Host-d3visitor=${VISITOR_ID}; Path=/`,
+    ]);
   });
 
   it('should carry a visitor id back in the cookie map (ADR 0087)', async () => {

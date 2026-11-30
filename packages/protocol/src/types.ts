@@ -307,6 +307,11 @@ export interface PaymentInstruction {
   /** Answer with this instead of reaching the origin. */
   status?: number;
   headers?: Record<string, string>;
+  /**
+   * More `Set-Cookie` lines than `headers` can hold, each its own header after
+   * the one there. Sent only to a build that lists `set-cookies`.
+   */
+  setCookies?: string[];
   /** Already serialized. Ignored when `status` is absent. */
   body?: string;
   /** `json-rpc`: `body` is a result a revision 3 adapter answers as 200 with the call's `id`. */

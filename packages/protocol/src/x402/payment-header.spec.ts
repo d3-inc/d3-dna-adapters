@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PAYMENT_AUTHORIZATION_MAX_LENGTH, PAY_SESSION_MAX_LENGTH } from '../pay-session';
+import { PAYMENT_AUTHORIZATION_MAX_LENGTH, PAY_SESSION_LONG_MAX_LENGTH } from '../pay-session';
 import {
   X402_MAX_PAYMENT_HEADER_LENGTH,
   base64Utf8,
@@ -55,6 +55,12 @@ describe('hasPaymentHeader', () => {
     expect(hasPaymentHeader({ 'd3pay-session': SESSION })).toBe(true);
   });
 
+  it('counts a session up to the long cap a long-credentials build forwards', () => {
+    const longest = 'x'.repeat(PAY_SESSION_LONG_MAX_LENGTH);
+    expect(hasPaymentHeader(new Headers({ cookie: `__Host-d3pay=${longest}` }))).toBe(true);
+    expect(hasPaymentHeader({ 'd3pay-session': longest })).toBe(true);
+  });
+
   it('is false for nothing, an empty value, a stranger cookie, the browser-check pass, and a value past its own cap', () => {
     expect(hasPaymentHeader({})).toBe(false);
     expect(hasPaymentHeader(new Headers({ cookie: '__Host-d3person=1.sig' }))).toBe(false);
@@ -62,8 +68,9 @@ describe('hasPaymentHeader', () => {
     expect(hasPaymentHeader({ 'payment-authorization': '' })).toBe(false);
     expect(hasPaymentHeader(new Headers({ cookie: 'session=abc; d3pay=x' }))).toBe(false);
     expect(
-      hasPaymentHeader(new Headers({ cookie: `__Host-d3pay=${'x'.repeat(PAY_SESSION_MAX_LENGTH + 1)}` }))
+      hasPaymentHeader(new Headers({ cookie: `__Host-d3pay=${'x'.repeat(PAY_SESSION_LONG_MAX_LENGTH + 1)}` }))
     ).toBe(false);
+    expect(hasPaymentHeader({ 'd3pay-session': 'x'.repeat(PAY_SESSION_LONG_MAX_LENGTH + 1) })).toBe(false);
     expect(
       hasPaymentHeader({ 'payment-authorization': 'x'.repeat(PAYMENT_AUTHORIZATION_MAX_LENGTH + 1) })
     ).toBe(false);

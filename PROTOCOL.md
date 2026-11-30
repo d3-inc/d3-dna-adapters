@@ -290,13 +290,15 @@ gets the hot-path budget, overruns it, and comes back a block:
 | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `Payment-Authorization: Payment <token>` | ≤4096 chars. For an agent with no cookie jar.                                                                                                       |
 | `Payment-Signature` / `X-Payment`        | ≤4096 chars. x402.                                                                                                                                  |
-| `Cookie: __Host-d3pay=<token>`           | ≤64 chars. The site's own first-party cookie.                                                                                                       |
+| `Cookie: __Host-d3pay=<token>`           | ≤512 chars. The site's own first-party cookie.                                                                                                      |
 | `?d3pay_handoff=<id>.<sig>` on the URL   | 22 base64url chars, `.`, 43 more. A redemption.                                                                                                     |
 | An MCP call's `_meta`, from revision 3   | `x402/payment` (forwarded base64 as `payment-signature`) or `dna.d3.com/key` (as `payment-authorization`). Removed from the body before the origin. |
 
 The cookie is forwarded **by name, as a header of our own**:
 `d3pay-session: <value>`. The raw `Cookie` header is the site's and
-never travels.
+never travels. The browser-check pass `__Host-d3person` travels the same
+way, as `d3pay-person`, also up to 512 characters. From a build
+published before these caps, the endpoint reads both at 64.
 
 An MCP call too large to read (over 1 MiB) whose body names one of these
 `_meta` keys or the `dna_account_key` argument cannot be stripped, so it is
@@ -348,13 +350,18 @@ someone who just paid.
 
 `decision.payment` is an instruction, not a decision to make:
 
-| Field      | Meaning                                                                                        |
-| ---------- | ---------------------------------------------------------------------------------------------- |
-| `status`   | Answer with this instead of reaching the origin. Absent ⇒ pass on.                             |
-| `headers`  | Headers to put on the answer, or on the origin's response.                                     |
-| `body`     | Already serialized. Ignored when `status` is absent.                                           |
-| `bodyKind` | `json-rpc`: answer `200` with `{ jsonrpc, id, result: body }`, `id` from the call. Revision 3. |
-| `meta`     | On a pass, merged into a JSON-RPC result's `_meta`: the receipt. Revision 3.                   |
+| Field        | Meaning                                                                                        |
+| ------------ | ---------------------------------------------------------------------------------------------- |
+| `status`     | Answer with this instead of reaching the origin. Absent ⇒ pass on.                             |
+| `headers`    | Headers to put on the answer, or on the origin's response.                                     |
+| `body`       | Already serialized. Ignored when `status` is absent.                                           |
+| `bodyKind`   | `json-rpc`: answer `200` with `{ jsonrpc, id, result: body }`, `id` from the call. Revision 3. |
+| `meta`       | On a pass, merged into a JSON-RPC result's `_meta`: the receipt. Revision 3.                   |
+| `setCookies` | Up to 2 more `Set-Cookie` values, each its own header after the one in `headers`.              |
+
+The endpoint sends `setCookies` only to a build it knows emits them (one
+of [our types](#naming-your-adapter), at a version that does). Any other
+adapter gets at most the one `Set-Cookie` in `headers`.
 
 Send it verbatim, plus `cache-control: no-store` and your `x-d3-edge`
 tag. Two rules the adapter owns:
@@ -394,7 +401,8 @@ still must not reach the origin.
 
 Then put `payment.headers` on the origin's own response. `Set-Cookie`
 and `Access-Control-Expose-Headers` are **appended**; everything else is
-set. Replacing the origin's `Set-Cookie` would log the visitor out of
+set. Each `setCookies` value is appended too, as a `Set-Cookie` of its
+own. Replacing the origin's `Set-Cookie` would log the visitor out of
 the site to hand them ours, and replacing its CORS list would revoke a
 browser's access to headers the site deliberately exposed.
 
@@ -555,6 +563,13 @@ returns it whole, status, body and headers:
 | `502`, `x-d3-edge: fail-closed`        | Returns it: a payment could not be taken                                                                                                                                                                                                                                                       |
 | `403`, `x-d3-edge: block`, HTML        | Returns it: a block rule's browser check, which lets the visitor through once it passes                                                                                                                                                                                                        |
 | `200`, `x-d3-edge: pass`, with headers | Calls the origin, then puts the answer's headers on the origin's response, as in [Passing clean, returning rich](#passing-clean-returning-rich). An answer's `Cache-Control: no-store` replaces the origin's, and no other value from it does; a paid page without it is narrowed to `private` |
+
+A gate answer carries each of its cookies as a `Set-Cookie` of its own.
+A `200` pass carries its first cookie in `Set-Cookie` and each further one
+in `x-d3-set-cookie-1` and `x-d3-set-cookie-2`, because a proxy that copies
+one header by name joins repeated values into one line. The proxy appends
+each to the origin's response as a `Set-Cookie`, and sends none of them to
+the origin.
 
 [Failing closed](#failing-closed-exactly-here) and the
 [budget](#the-budget) apply as written: a request presenting a payment

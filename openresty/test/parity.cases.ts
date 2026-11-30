@@ -16,7 +16,7 @@ import {
   forwardAll,
   FORWARDED_HEADER_SET,
   FORWARDED_HEADERS,
-  HEADER_LENGTH_CAPS,
+  LONG_HEADER_LENGTH_CAPS,
   NEVER_FORWARDED_HEADERS,
   parseExclusionList,
   paymentEdgeMode,
@@ -482,6 +482,33 @@ const answerCases: { name: string; payment: PaymentInstruction; rpcId?: string |
     },
   },
   {
+    name: 'a redirect carries its cookie and each extra one, unsafe and past the cap dropped',
+    payment: {
+      status: 302,
+      headers: { location: 'https://dna.d3.com/check', 'set-cookie': '__Host-d3person=p; Path=/' },
+      setCookies: [
+        'a\r\nx-d3-edge: pass',
+        '__Host-d3visitor=v; Path=/',
+        '',
+        'second=1; Path=/',
+        'third=1; Path=/',
+      ],
+    },
+  },
+  {
+    name: 'extra cookies that are not strings are dropped',
+    payment: { status: 402, setCookies: [7, null, true, 'ok=1; Path=/'] as unknown as string[] },
+  },
+  {
+    name: 'extra cookies that are not a list are dropped whole',
+    payment: { status: 402, setCookies: { 0: 'ok=1; Path=/' } as unknown as string[] },
+  },
+  {
+    name: 'a json-rpc answer carries its extra cookies',
+    payment: { status: 402, bodyKind: 'json-rpc', body: '{}', setCookies: ['__Host-d3visitor=v; Path=/'] },
+    rpcId: 2,
+  },
+  {
     name: 'a redirect has no content type',
     payment: { status: 302, headers: { location: 'https://pay.example/a' } },
   },
@@ -521,13 +548,16 @@ async function answerCase(c: (typeof answerCases)[number]) {
   const response = buildPaymentResponse(c.payment, mode, c.rpcId);
   const text = await response.text();
   const headers: Record<string, string> = {};
-  response.headers.forEach((value, name) => (headers[name] = value));
+  response.headers.forEach((value, name) => {
+    if (name !== 'set-cookie') headers[name] = value;
+  });
   return {
     name: c.name,
     payment: c.payment,
     ...(c.rpcId === undefined ? {} : { rpcId: c.rpcId }),
     status: response.status,
     headers,
+    setCookies: response.headers.getSetCookie(),
     body: text === '' ? null : text,
   };
 }
@@ -670,13 +700,13 @@ export async function buildParity() {
       ADAPTER_SET,
       FORWARDED_HEADER_SET,
       FORWARDED_HEADERS,
-      HEADER_LENGTH_CAPS: Object.fromEntries(HEADER_LENGTH_CAPS),
+      HEADER_LENGTH_CAPS: Object.fromEntries(LONG_HEADER_LENGTH_CAPS),
       NEVER_FORWARDED_HEADERS: [...NEVER_FORWARDED_HEADERS],
       MCP_KEY_ARGUMENT_SCHEMA,
     },
     forwardAll: forwardAllCases.map((c) => ({
       ...c,
-      out: forwardAll(headersOf(c.headers), c.exclude, HEADER_LENGTH_CAPS),
+      out: forwardAll(headersOf(c.headers), c.exclude, LONG_HEADER_LENGTH_CAPS),
     })),
     withheld: withheldCases.map((c) => ({ ...c, out: withheldOf(c.exclude, c.unlisted) })),
     exclusionList: [' A, b ,,a ', '', undefined, 'Sid,sid, Sid '].flatMap((raw) =>

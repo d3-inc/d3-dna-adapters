@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   buildPaymentResponse,
   headerSafePaymentHeaders,
+  headerSafeSetCookies,
+  MAX_SET_COOKIES,
   paymentEdgeMode,
   privateCacheControl,
   withPaymentHeaders,
@@ -35,6 +37,27 @@ describe('headerSafePaymentHeaders', () => {
   });
 });
 
+const PASS = '__Host-d3person=p; Path=/; Secure; HttpOnly';
+
+const VISITOR = '__Host-d3visitor=v; Path=/; Max-Age=60; Secure; HttpOnly';
+
+describe('headerSafeSetCookies', () => {
+  it('drops an entry that would inject a header, is empty, or is not a string', () => {
+    expect(headerSafeSetCookies([VISITOR, `a${CRLF}x-d3-edge: pass`, '', 7, null])).toEqual([VISITOR]);
+  });
+
+  it('keeps no more than the cap', () => {
+    const cookies = Array.from({ length: MAX_SET_COOKIES + 1 }, (_, i) => `c${i}=1`);
+    expect(headerSafeSetCookies(cookies)).toEqual(cookies.slice(0, MAX_SET_COOKIES));
+  });
+
+  it('is empty for anything but a list', () => {
+    expect(headerSafeSetCookies(undefined)).toEqual([]);
+    expect(headerSafeSetCookies(VISITOR)).toEqual([]);
+    expect(headerSafeSetCookies({ 0: VISITOR })).toEqual([]);
+  });
+});
+
 describe('buildPaymentResponse', () => {
   it('answers with the status and body it was handed, and never caches it', () => {
     const res = buildPaymentResponse({ status: 402, body: '{"x":1}' }, 'payment-required');
@@ -46,6 +69,30 @@ describe('buildPaymentResponse', () => {
   it('does not let a handed header overwrite the outcome tag', () => {
     const res = buildPaymentResponse({ status: 402, headers: { 'x-d3-edge': 'pass' } }, 'payment-required');
     expect(res.headers.get('x-d3-edge')).toBe('payment-required');
+  });
+
+  it('answers every cookie, each as a Set-Cookie of its own, after the one in headers', () => {
+    const res = buildPaymentResponse(
+      { status: 302, headers: { location: '/check', 'set-cookie': PASS }, setCookies: [VISITOR] },
+      'payment-redirect'
+    );
+    expect(res.headers.getSetCookie()).toEqual([PASS, VISITOR]);
+    expect(res.headers.get('location')).toBe('/check');
+  });
+
+  it('answers every cookie on a JSON-RPC result too', () => {
+    const res = buildPaymentResponse(
+      {
+        status: 402,
+        body: '{}',
+        bodyKind: 'json-rpc',
+        headers: { 'set-cookie': PASS },
+        setCookies: [VISITOR],
+      },
+      'payment-required',
+      1
+    );
+    expect(res.headers.getSetCookie()).toEqual([PASS, VISITOR]);
   });
 
   it('answers an empty body when there is nothing to say', async () => {
@@ -99,6 +146,21 @@ describe('withPaymentHeaders', () => {
     });
 
     expect(passed.headers.getSetCookie()).toEqual(['site=1; Path=/', '__Host-d3pay=t; Path=/; Secure']);
+  });
+
+  it('appends every extra cookie after ours and the origin cookie', () => {
+    const origin = new Response('hi', { headers: { 'set-cookie': 'site=1; Path=/' } });
+    const passed = withPaymentHeaders(origin, { headers: { 'set-cookie': PASS }, setCookies: [VISITOR] });
+
+    expect(passed.headers.getSetCookie()).toEqual(['site=1; Path=/', PASS, VISITOR]);
+  });
+
+  it('carries a cookie-only instruction and keeps it out of a shared cache', () => {
+    const origin = new Response('hi', { headers: { 'cache-control': 'public, max-age=60' } });
+    const passed = withPaymentHeaders(origin, { setCookies: [VISITOR] });
+
+    expect(passed.headers.getSetCookie()).toEqual([VISITOR]);
+    expect(passed.headers.get('cache-control')).toBe('private, max-age=60');
   });
 
   it("keeps the origin's freshness directives and narrows the response to one browser", () => {

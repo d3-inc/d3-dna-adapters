@@ -107,7 +107,7 @@ async function live() {
   check('pass: the key as a bearer', s.decisions[0]?.auth === 'Bearer test-key');
   check(
     "pass: names this install, never the visitor's dna-adapter",
-    s.decisions[0]?.adapter === 'openresty:1.0.2',
+    s.decisions[0]?.adapter === 'openresty:1.1.0',
     s.decisions[0]?.adapter
   );
   check(
@@ -124,6 +124,28 @@ async function live() {
     'pass: our cookies on their own headers',
     p.headers?.['d3pay-session'] === session && p.headers?.['d3pay-person'] === 'pass1',
     p.headers
+  );
+  const longId = tag();
+  await send(SITES.include, `/page?t=${longId}`, {
+    headers: { cookie: `__Host-d3pay=${'s'.repeat(512)}; __Host-d3person=${'p'.repeat(512)}` },
+  });
+  const longPayload = (await seen(longId)).decisions[0]?.payload ?? {};
+  check(
+    'pass: our cookies up to 512 characters each',
+    longPayload.headers?.['d3pay-session']?.length === 512 &&
+      longPayload.headers?.['d3pay-person']?.length === 512,
+    longPayload.headers
+  );
+  const overId = tag();
+  await send(SITES.include, `/page?t=${overId}`, {
+    headers: { cookie: `__Host-d3pay=${'s'.repeat(513)}; __Host-d3person=${'p'.repeat(513)}` },
+  });
+  const overPayload = (await seen(overId)).decisions[0]?.payload ?? {};
+  check(
+    'pass: neither of our cookies past 512',
+    overPayload.headers?.['d3pay-session'] === undefined &&
+      overPayload.headers?.['d3pay-person'] === undefined,
+    overPayload.headers
   );
   check(
     'pass: the exclusions echoed',
@@ -278,6 +300,18 @@ async function live() {
     { h: res.headers, t: res.text }
   );
 
+  res = await send(SITES.include, `/page?t=${tag()}&scenario=redirectcookies`);
+  check(
+    '302: each cookie DNA hands, a Set-Cookie of its own',
+    res.status === 302 &&
+      JSON.stringify(headerValues(res, 'set-cookie')) ===
+        JSON.stringify([
+          '__Host-d3person=PENDING; Path=/; Secure',
+          '__Host-d3visitor=VISITOR; Path=/; Secure',
+        ]),
+    headerValues(res, 'set-cookie')
+  );
+
   res = await send(SITES.include, `/page?t=${tag()}&scenario=stub`);
   check(
     'pay copy: a 200 in place of the page',
@@ -286,6 +320,26 @@ async function live() {
   );
 
   // ── A paid page ────────────────────────────────────────────────────────────
+  res = await send(SITES.include, `/page?t=${tag()}&scenario=cookieonly`);
+  check(
+    'paid: a cookie alone still keeps the page out of shared caches',
+    res.status === 200 &&
+      headerValues(res, 'set-cookie').includes('__Host-d3visitor=VISITOR; Path=/; Secure') &&
+      /private/.test(res.headers['cache-control'] ?? ''),
+    res.headers
+  );
+
+  res = await send(SITES.include, `/page?t=${tag()}&scenario=paidcookies`);
+  const both = headerValues(res, 'set-cookie');
+  check(
+    "paid: every cookie DNA hands beside the site's",
+    res.status === 200 &&
+      both.some((c) => c.startsWith('site_session=')) &&
+      both.some((c) => c.startsWith('__Host-d3pay=')) &&
+      both.includes('__Host-d3visitor=VISITOR; Path=/; Secure'),
+    both
+  );
+
   res = await send(SITES.include, `/page?t=${tag()}&scenario=paid`);
   const cookies = headerValues(res, 'set-cookie');
   check(

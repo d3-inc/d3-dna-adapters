@@ -58,6 +58,21 @@ const SCENARIOS = {
       payment: { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' }, body: '<p>copy</p>' },
     }),
   paid: () => pass({ payment: { headers: paidHeaders } }),
+  // A cookie in headers and one more beside it (set-cookies), on a redirect and on a paid page.
+  redirectcookies: () =>
+    pass({
+      payment: {
+        status: 302,
+        headers: {
+          location: 'https://dna.d3.com/check',
+          'set-cookie': '__Host-d3person=PENDING; Path=/; Secure',
+        },
+        setCookies: ['__Host-d3visitor=VISITOR; Path=/; Secure'],
+      },
+    }),
+  cookieonly: () => pass({ payment: { setCookies: ['__Host-d3visitor=VISITOR; Path=/; Secure'] } }),
+  paidcookies: () =>
+    pass({ payment: { headers: paidHeaders, setCookies: ['__Host-d3visitor=VISITOR; Path=/; Secure'] } }),
   paidmeta: () =>
     pass({ payment: { headers: paidHeaders, meta: { 'x402/payment-response': { success: true } } } }),
   meta: () => pass({ payment: { meta: { 'x402/payment-response': { success: true } } } }),

@@ -833,6 +833,49 @@ describe('DNA at the adapter', () => {
     expect(forwarded.cookie).toBeUndefined();
   });
 
+  it('appends a visitor id beside the Set-Cookie a redemption returns', async () => {
+    stubOutbound({
+      action: 'pass',
+      payment: {
+        headers: { 'set-cookie': '__Host-d3pay=new; Path=/; Secure; HttpOnly' },
+        setCookies: ['__Host-d3visitor=v; Path=/; Secure; HttpOnly'],
+      },
+    });
+    const response = await run(siteRequest());
+    expect(response.headers.getSetCookie()).toEqual([
+      '__Host-d3pay=new; Path=/; Secure; HttpOnly',
+      '__Host-d3visitor=v; Path=/; Secure; HttpOnly',
+    ]);
+  });
+
+  it('answers a redirect with each cookie it was handed', async () => {
+    const log = stubOutbound({
+      action: 'pass',
+      payment: {
+        status: 302,
+        headers: { location: 'https://dna.d3.com/check', 'set-cookie': '__Host-d3person=p; Path=/' },
+        setCookies: ['__Host-d3visitor=v; Path=/'],
+      },
+    });
+    const response = await run(siteRequest());
+    expect(response.status).toBe(302);
+    expect(response.headers.getSetCookie()).toEqual([
+      '__Host-d3person=p; Path=/',
+      '__Host-d3visitor=v; Path=/',
+    ]);
+    expect(log.originCalls).toHaveLength(0);
+  });
+
+  it('forwards a pass and a session up to 512 characters', async () => {
+    const log = stubOutbound({ action: 'pass' });
+    const pass = 'p'.repeat(512);
+    const session = 's'.repeat(512);
+    await run(siteRequest({ headers: { cookie: `__Host-d3person=${pass}; __Host-d3pay=${session}` } }));
+    const forwarded = log.policyCalls[0]?.payload.headers ?? {};
+    expect(forwarded['d3pay-person']).toBe(pass);
+    expect(forwarded['d3pay-session']).toBe(session);
+  });
+
   it('fails closed with 502 payment_unavailable when the decision call throws and a payment header is present', async () => {
     const log = stubOutbound('hang');
     const response = await run(siteRequest({ headers: PAY_HEADERS }), {

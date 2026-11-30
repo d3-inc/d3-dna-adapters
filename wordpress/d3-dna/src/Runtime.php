@@ -9,7 +9,7 @@ namespace D3\Dna;
 final class Runtime
 {
     // Our build of this plugin. A copy you change sends a type of its own (PROTOCOL.md, Naming your adapter).
-    const DNA_ADAPTER = 'wordpress:1.0.0';
+    const DNA_ADAPTER = 'wordpress:1.1.0';
 
     const DECISION_MAX_BYTES = 4194304;
     const BODY_CHUNK = 65536;
@@ -122,6 +122,7 @@ final class Runtime
             'answer' => null,
             'no_report' => false,
             'payment_headers' => [],
+            'payment_cookies' => [],
             'mcp_edits' => null,
             'rewrite' => null,
             'decided_at' => null,
@@ -172,6 +173,7 @@ final class Runtime
 
         self::toOrigin($mcp);
         self::$state['payment_headers'] = Protocol::headerSafePaymentHeaders($payment->headers ?? null);
+        self::$state['payment_cookies'] = Protocol::headerSafeSetCookies($payment->setCookies ?? null);
         if ($mcp !== null && $mcp['rpc'] !== null) {
             $keyArgument = property_exists($decision, 'mcpKeyArgument') ? $decision->mcpKeyArgument === true : self::keyArgumentOn($host);
             self::$state['mcp_edits'] = Protocol::mcpResultEdits($mcp['rpc']['method'], $payment->meta ?? null, $keyArgument);
@@ -179,7 +181,7 @@ final class Runtime
                 self::$state['rewrite'] = ['held' => '', 'passing' => false, 'decided' => false];
             }
         }
-        if ($paying || self::$state['payment_headers'] !== [] || Protocol::isRecord($payment->meta ?? null)) self::keepOutOfPageCaches();
+        if ($paying || self::carriesPayment() || Protocol::isRecord($payment->meta ?? null)) self::keepOutOfPageCaches();
 
         // From revision 2 DNA may pass before working out who is asking: no verdict, no headers.
         $verdict = $decision->verdict ?? null;
@@ -680,6 +682,7 @@ final class Runtime
             // PHP would otherwise add a text/html type to a redirect.
             if (!$answer['content_type']) ini_set('default_mimetype', '');
             foreach ($answer['headers'] as $pair) header($pair[0] . ': ' . $pair[1]);
+            foreach ($answer['set_cookies'] as $cookie) header('Set-Cookie: ' . $cookie, false);
             if ($answer['body'] === null) header('Content-Length: 0');
             // After the headers: PHP turns the status into a 401 on WWW-Authenticate and a 302 on Location.
             http_response_code($answer['status']);
@@ -765,7 +768,7 @@ final class Runtime
     /** A receipt or our Set-Cookie: what makes a response one visitor's. */
     private static function carriesPayment()
     {
-        return self::$state['payment_headers'] !== [];
+        return self::$state['payment_headers'] !== [] || self::$state['payment_cookies'] !== [];
     }
 
     /** DNA's headers onto WordPress's, as they stand now. The status is kept: a Location or WWW-Authenticate would move it. */
@@ -779,8 +782,8 @@ final class Runtime
 
         $rewrite = $state['rewrite'];
         $rewriting = $rewrite !== null && $rewrite['decided'] && !$rewrite['passing'];
-        $narrow = $state['payment_headers'] !== [] || ($rewriting && $state['mcp_edits']['meta'] !== null);
-        $decorated = self::decoratedHeaders(headers_list(), $state['payment_headers'], $narrow);
+        $narrow = self::carriesPayment() || ($rewriting && $state['mcp_edits']['meta'] !== null);
+        $decorated = self::decoratedHeaders(headers_list(), $state['payment_headers'], $narrow, $state['payment_cookies']);
         foreach ($decorated['replace'] as $name => $value) header($name . ': ' . $value, true);
         // Checked each time, not once: WordPress may replace its CORS list after DNA first added to it.
         foreach ($decorated['append'] as $pair) {
@@ -796,8 +799,9 @@ final class Runtime
     /**
      * DNA's headers against WordPress's: Set-Cookie and the CORS list are appended,
      * the rest replace, and a paid page's caching is narrowed to one visitor.
+     * `$extraCookies` (setCookies) follow DNA's own Set-Cookie, each appended.
      */
-    public static function decoratedHeaders(array $headerList, array $paymentHeaders, $narrow)
+    public static function decoratedHeaders(array $headerList, array $paymentHeaders, $narrow, array $extraCookies = [])
     {
         $replace = [];
         $append = [];
@@ -809,6 +813,7 @@ final class Runtime
                 $replace[$lower] = $value;
             }
         }
+        foreach ($extraCookies as $cookie) $append[] = ['set-cookie', $cookie];
 
         if ($narrow) {
             $cacheControl = $replace['cache-control'] ?? self::responseHeader($headerList, 'cache-control');
@@ -823,7 +828,7 @@ final class Runtime
     {
         foreach ($headerList as $line) {
             $colon = strpos($line, ':');
-            if ($colon !== false && strcasecmp(substr($line, 0, $colon), $name) === 0 && Protocol::trim(substr($line, $colon + 1)) === $value) {
+            if ($colon !== false && strcasecmp(substr($line, 0, $colon), $name) === 0 && Protocol::trim(substr($line, $colon + 1)) === Protocol::trim($value)) {
                 return true;
             }
         }
@@ -946,6 +951,8 @@ final class Runtime
             $answer = $state['answer'];
             $headers = [];
             foreach ($answer['headers'] as $pair) $headers[strtolower($pair[0])] = $pair[1];
+            // Joined as a Headers.get joins them (builtAnswerOf).
+            if ($answer['set_cookies'] !== []) $headers['set-cookie'] = implode(', ', $answer['set_cookies']);
             $report['status'] = $answer['status'];
             if (isset($headers['content-type'])) $report['contentType'] = $headers['content-type'];
             if ($answer['body'] !== null) $report['contentLength'] = strlen($answer['body']);

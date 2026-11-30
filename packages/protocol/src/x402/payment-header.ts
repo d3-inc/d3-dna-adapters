@@ -4,6 +4,7 @@ import {
   PAYMENT_AUTHORIZATION_HEADER,
   PAYMENT_AUTHORIZATION_MAX_LENGTH,
   PAY_SESSION_HEADER,
+  PAY_SESSION_LONG_MAX_LENGTH,
   PAY_SESSION_MAX_LENGTH,
   PERSON_PASS_HEADER,
   handoffFromUrl,
@@ -49,11 +50,20 @@ export function base64Utf8(value: string): string {
  */
 export const X402_MAX_PAYMENT_HEADER_LENGTH = 4096;
 
-/** Every header that presents a payment, with the length past which it is not one (ADR 0044 decision 6). */
+/**
+ * Every header that presents a payment, with the length past which it is not one (ADR 0044 decision 6),
+ * as a build before `long-credentials` reads them. The worker keeps reading those builds by this map.
+ */
 export const PAYMENT_HEADER_CAPS: ReadonlyMap<string, number> = new Map([
   ...X402_PAYMENT_HEADERS.map((name) => [name, X402_MAX_PAYMENT_HEADER_LENGTH] as const),
   [PAYMENT_AUTHORIZATION_HEADER, PAYMENT_AUTHORIZATION_MAX_LENGTH],
   [PAY_SESSION_HEADER, PAY_SESSION_MAX_LENGTH],
+]);
+
+/** The same, as a `long-credentials` build reads them: what these adapters do. */
+export const LONG_PAYMENT_HEADER_CAPS: ReadonlyMap<string, number> = new Map([
+  ...PAYMENT_HEADER_CAPS,
+  [PAY_SESSION_HEADER, PAY_SESSION_LONG_MAX_LENGTH],
 ]);
 
 export const PAYMENT_HEADERS: readonly string[] = [...PAYMENT_HEADER_CAPS.keys()];
@@ -99,13 +109,13 @@ export function edgeRequestPresentsPayment(
 export function hasPaymentHeader(headers: Headers | Record<string, string>): boolean {
   const get = (name: string) => (headers instanceof Headers ? headers.get(name) : (headers[name] ?? null));
 
-  for (const [name, cap] of PAYMENT_HEADER_CAPS) {
+  for (const [name, cap] of LONG_PAYMENT_HEADER_CAPS) {
     const value = get(name);
     if (value !== null && value.length > 0 && value.length <= cap) return true;
   }
 
   const cookie = headers instanceof Headers ? readSessionCookie(headers.get('cookie')) : null;
-  return cookie !== null && cookie.length > 0 && cookie.length <= PAY_SESSION_MAX_LENGTH;
+  return cookie !== null && cookie.length > 0 && cookie.length <= PAY_SESSION_LONG_MAX_LENGTH;
 }
 
 /**

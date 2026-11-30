@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { ANS_ARTIFACT_MAX_BASE64_LENGTH } from '../ans';
-import { PAYMENT_AUTHORIZATION_MAX_LENGTH } from '../pay-session';
+import {
+  PAYMENT_AUTHORIZATION_MAX_LENGTH,
+  PAY_SESSION_LONG_MAX_LENGTH,
+  PERSON_PASS_LONG_MAX_LENGTH,
+} from '../pay-session';
 import { X402_MAX_PAYMENT_HEADER_LENGTH } from '../x402/payment-header';
 import {
   ACCEPT_MAX_LENGTH,
@@ -227,16 +231,41 @@ describe('extractPayload navigation headers and the pay cookie', () => {
     expect(payload.headers['d3pay-person']).toBe(pass);
     expect(payload.headers['d3pay-session']).toBeUndefined();
 
-    const long = await extractPayload(
-      new Request('https://x.example/premium', { headers: { cookie: `__Host-d3person=${'a'.repeat(65)}` } })
+    const longest = await extractPayload(
+      new Request('https://x.example/premium', {
+        headers: { cookie: `__Host-d3person=${'a'.repeat(PERSON_PASS_LONG_MAX_LENGTH)}` },
+      })
     );
-    expect(long.headers['d3pay-person']).toBeUndefined();
+    expect(longest.headers['d3pay-person']).toHaveLength(PERSON_PASS_LONG_MAX_LENGTH);
+
+    const over = await extractPayload(
+      new Request('https://x.example/premium', {
+        headers: { cookie: `__Host-d3person=${'a'.repeat(PERSON_PASS_LONG_MAX_LENGTH + 1)}` },
+      })
+    );
+    expect(over.headers['d3pay-person']).toBeUndefined();
+  });
+
+  it('forwards a pay session up to the long cap, and drops one past it', async () => {
+    const at = (length: number) =>
+      extractPayload(
+        new Request('https://x.example/premium', {
+          headers: { cookie: `__Host-d3pay=${'a'.repeat(length)}` },
+        })
+      );
+    expect((await at(PAY_SESSION_LONG_MAX_LENGTH)).headers['d3pay-session']).toHaveLength(
+      PAY_SESSION_LONG_MAX_LENGTH
+    );
+    expect((await at(PAY_SESSION_LONG_MAX_LENGTH + 1)).headers['d3pay-session']).toBeUndefined();
   });
 
   it('drops an oversized navigation header and an oversized cookie value', async () => {
     const payload = await extractPayload(
       new Request('https://x.example/premium', {
-        headers: { 'sec-fetch-mode': 'x'.repeat(33), cookie: `__Host-d3pay=${'a'.repeat(65)}` },
+        headers: {
+          'sec-fetch-mode': 'x'.repeat(33),
+          cookie: `__Host-d3pay=${'a'.repeat(PAY_SESSION_LONG_MAX_LENGTH + 1)}`,
+        },
       })
     );
     expect(payload.headers['sec-fetch-mode']).toBeUndefined();
