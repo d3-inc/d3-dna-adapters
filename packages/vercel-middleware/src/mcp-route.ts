@@ -20,8 +20,9 @@ import {
   type EdgeMode,
 } from '@d3-inc/d3-dna-protocol';
 import { MCP_ROUTE_ADAPTER_NAME } from './adapter-name';
-import { ipAddress as vercelIpAddress, waitUntil as vercelWaitUntil } from '@vercel/functions';
+import { waitUntil as vercelWaitUntil } from '@vercel/functions';
 import { blockResponse, networkFactsFromVercel, paymentUnavailableResponse } from './answers';
+import { clientIpResolver } from './client-ip';
 import { resolveConfig, type D3MiddlewareConfig } from './env';
 
 const log = edgeLogger('vercel-mcp');
@@ -48,7 +49,7 @@ export function withD3Mcp<R extends Request, A extends unknown[]>(
   deps: McpRouteDeps = {}
 ) {
   const cfg = resolveConfig(config);
-  const ipFn = deps.ipAddress ?? ((request: Request) => vercelIpAddress(request));
+  const ipFn = clientIpResolver(cfg.trustCloudflare, deps.ipAddress);
   const waitUntilFn = deps.waitUntil ?? ((promise: Promise<unknown>) => vercelWaitUntil(promise));
   const keyArgument = new McpKeyArgumentMemory();
 

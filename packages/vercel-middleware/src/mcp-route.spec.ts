@@ -61,6 +61,19 @@ describe('withD3Mcp', () => {
     });
   });
 
+  it("decides on CF-Connecting-IP's address only when the site trusts Cloudflare", async () => {
+    const h = harness({ action: 'pass' });
+    const headers = { 'cf-connecting-ip': '66.249.66.1' };
+    await withD3Mcp(h.handler, CONFIG, h.deps)(call({ name: 'a' }, { headers }));
+    await withD3Mcp(
+      h.handler,
+      { ...CONFIG, trustCloudflare: true },
+      h.deps
+    )(call({ name: 'a' }, { headers }));
+
+    expect(h.decisions.map((d) => d.ip)).toEqual(['203.0.113.7', '66.249.66.1']);
+  });
+
   it("puts the receipt in the route's result", async () => {
     const meta = { 'x402/payment-response': { success: true } };
     const h = harness({ action: 'pass', payment: { meta } });

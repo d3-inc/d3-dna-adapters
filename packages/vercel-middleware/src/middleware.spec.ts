@@ -101,6 +101,18 @@ describe('createD3Middleware', () => {
     });
   });
 
+  it("sends the visitor's IP from CF-Connecting-IP only when the site trusts Cloudflare", async () => {
+    const behindCloudflare = () =>
+      new Request('https://ai.d3.com/', {
+        headers: { 'user-agent': 'GPTBot/1.0', 'cf-connecting-ip': '66.249.66.1' },
+      });
+    const h = harness({ action: 'pass' });
+    await createD3Middleware(BASE_CONFIG, h.deps)(behindCloudflare());
+    await createD3Middleware({ ...BASE_CONFIG, trustCloudflare: true }, h.deps)(behindCloudflare());
+
+    expect(h.policyCalls.map((c) => (c.body as { ip?: string }).ip)).toEqual(['203.0.113.7', '66.249.66.1']);
+  });
+
   it('forwards every header and cookie but what the config keeps back, and echoes it', async () => {
     const h = harness({ action: 'pass' });
     await createD3Middleware(

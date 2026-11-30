@@ -29,6 +29,9 @@ export interface D3MiddlewareConfig {
   excludeCookies?: string | string[];
   /** Share of requests sent for a decision, as 1/n (default 1); payments and signed requests are always sent. */
   sampleRate?: number;
+  /** Take the visitor's IP from `CF-Connecting-IP` (default false). Only for a site that Cloudflare proxies and that
+   *  is reachable no other way: anyone reaching the deployment directly can forge the header. */
+  trustCloudflare?: boolean;
   /** @deprecated `endpoint`. Unlike `apiKey`, the old key names need this set to switch DNA on. */
   policyWorkerUrl?: string;
   /** @deprecated `apiKey` */
@@ -66,6 +69,19 @@ function listSetting(value: string | string[] | undefined): string | undefined {
   return Array.isArray(value) ? value.join(',') : value;
 }
 
-export function resolveConfig(config: D3MiddlewareConfig = {}): AdapterSettings {
-  return readAdapterSettings(configLookup(config), envVar);
+export interface MiddlewareSettings extends AdapterSettings {
+  trustCloudflare: boolean;
+}
+
+export function resolveConfig(config: D3MiddlewareConfig = {}): MiddlewareSettings {
+  return {
+    ...readAdapterSettings(configLookup(config), envVar),
+    trustCloudflare: trustsCloudflare(config),
+  };
+}
+
+function trustsCloudflare(config: D3MiddlewareConfig): boolean {
+  if (config.trustCloudflare !== undefined) return config.trustCloudflare;
+  const fromEnv = typeof process !== 'undefined' ? process.env?.DNA_TRUST_CLOUDFLARE : undefined;
+  return fromEnv?.trim().toLowerCase() === 'true';
 }

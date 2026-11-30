@@ -97,3 +97,15 @@ describe('resolveConfig sample rate', () => {
     expect(resolveConfig({ sampleRate: 0.1 }).sampleRate).toBe(0.1);
   });
 });
+
+describe('resolveConfig trustCloudflare', () => {
+  it('is off unless asked, by config or by DNA_TRUST_CLOUDFLARE=true, the config winning', () => {
+    expect(resolveConfig({}).trustCloudflare).toBe(false);
+    expect(resolveConfig({ trustCloudflare: true }).trustCloudflare).toBe(true);
+    vi.stubEnv('DNA_TRUST_CLOUDFLARE', 'yes');
+    expect(resolveConfig({}).trustCloudflare).toBe(false);
+    vi.stubEnv('DNA_TRUST_CLOUDFLARE', 'true');
+    expect(resolveConfig({}).trustCloudflare).toBe(true);
+    expect(resolveConfig({ trustCloudflare: false }).trustCloudflare).toBe(false);
+  });
+});

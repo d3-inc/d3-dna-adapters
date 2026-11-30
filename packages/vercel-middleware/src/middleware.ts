@@ -18,12 +18,12 @@ import {
 } from '@d3-inc/d3-dna-protocol';
 import { MIDDLEWARE_ADAPTER_NAME } from './adapter-name';
 import {
-  ipAddress as vercelIpAddress,
   next as vercelNext,
   rewrite as vercelRewrite,
   waitUntil as vercelWaitUntil,
 } from '@vercel/functions';
 import { blockResponse, networkFactsFromVercel, paymentUnavailableResponse } from './answers';
+import { clientIpResolver, type IpFn } from './client-ip';
 import { resolveConfig, type D3MiddlewareConfig } from './env';
 
 const log = edgeLogger('vercel-middleware');
@@ -31,7 +31,6 @@ const log = edgeLogger('vercel-middleware');
 type ContinueInit = { headers?: HeadersInit; request?: { headers?: Headers } };
 type NextFn = (init?: ContinueInit) => Response;
 type RewriteFn = (destination: string, init?: ContinueInit) => Response;
-type IpFn = (request: Request) => string | undefined;
 type WaitUntilFn = (promise: Promise<unknown>) => void;
 
 /** Injectable seams so the middleware runs in tests without the Vercel runtime or network. */
@@ -53,7 +52,7 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
   const cfg = resolveConfig(config);
   const nextFn: NextFn = deps.next ?? ((init) => vercelNext(init));
   const rewriteFn: RewriteFn = deps.rewrite ?? ((destination, init) => vercelRewrite(destination, init));
-  const ipFn: IpFn = deps.ipAddress ?? ((request) => vercelIpAddress(request));
+  const ipFn = clientIpResolver(cfg.trustCloudflare, deps.ipAddress);
   const waitUntilFn: WaitUntilFn = deps.waitUntil ?? ((promise) => vercelWaitUntil(promise));
 
   return async function d3Middleware(request: Request): Promise<Response> {

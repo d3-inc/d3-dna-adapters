@@ -66,6 +66,23 @@ The policy call carries the visitor's country, read with `geolocation()` from
 Vercel's own header, and from 0.7.0 the browser's client hints and
 `accept-language`; they are logged on the request record and decide nothing.
 
+## Behind Cloudflare
+
+Behind Cloudflare's proxy, Vercel sees a Cloudflare address as the visitor, so
+a real crawler fails its IP check and shows as an impersonator. Set
+`DNA_TRUST_CLOUDFLARE=true` (`trustCloudflare: true`) to send DNA the
+visitor's address from `CF-Connecting-IP` instead. A request without one
+address in that header keeps the address Vercel saw.
+
+The middleware does not check that the request came through Cloudflare. Anyone
+who reaches the deployment another way, by a `vercel.app` URL or by Vercel's
+own addresses, chooses the IP DNA verifies a crawler on. Turn it on only when
+Cloudflare is the one way in: Deployment Protection on every `vercel.app` URL,
+and a Vercel Firewall rule that denies requests not from
+[Cloudflare's addresses](https://www.cloudflare.com/ips/). Leave Cloudflare's
+Pseudo IPv4 off: with "Overwrite Headers" it puts a made-up address in
+`CF-Connecting-IP`, and IPv6 crawlers fail their IP check.
+
 ## Docs
 
 Full documentation, including config options and the decision model:
