@@ -51,11 +51,10 @@ var PAYMENT_AUTHORIZATION_HEADER = 'payment-authorization';
 var PAYMENT_AUTHORIZATION_MAX_LENGTH = 4096;
 var PAY_SESSION_COOKIE = '__Host-d3pay';
 var PAY_SESSION_HEADER = 'd3pay-session';
-var PAY_SESSION_MAX_LENGTH = 64;
-var PAY_SESSION_LONG_MAX_LENGTH = 512;
+var PAY_SESSION_MAX_LENGTH = 4096;
 var PERSON_PASS_COOKIE = '__Host-d3person';
 var PERSON_PASS_HEADER = 'd3pay-person';
-var PERSON_PASS_LONG_MAX_LENGTH = 512;
+var PERSON_PASS_MAX_LENGTH = 4096;
 var VISITOR_ID_ZONE_COOKIE = '__Secure-d3visitor';
 var VISITOR_ID_HOST_COOKIE = '__Host-d3visitor';
 var PAY_HANDOFF_PARAM = 'd3pay_handoff';
@@ -179,10 +178,6 @@ var PAYMENT_HEADER_CAPS = new Map([
   [PAYMENT_AUTHORIZATION_HEADER, PAYMENT_AUTHORIZATION_MAX_LENGTH],
   [PAY_SESSION_HEADER, PAY_SESSION_MAX_LENGTH],
 ]);
-var LONG_PAYMENT_HEADER_CAPS = new Map([
-  ...PAYMENT_HEADER_CAPS,
-  [PAY_SESSION_HEADER, PAY_SESSION_LONG_MAX_LENGTH],
-]);
 var PAYMENT_HEADERS = [...PAYMENT_HEADER_CAPS.keys()];
 var ORIGIN_STRIPPED_HEADERS = [...PAYMENT_HEADERS, PERSON_PASS_HEADER, MCP_DNA_KEY_HEADER];
 function requestPresentsPayment(request) {
@@ -190,12 +185,12 @@ function requestPresentsPayment(request) {
 }
 function hasPaymentHeader(headers) {
   const get = (name) => (headers instanceof Headers ? headers.get(name) : (headers[name] ?? null));
-  for (const [name, cap] of LONG_PAYMENT_HEADER_CAPS) {
+  for (const [name, cap] of PAYMENT_HEADER_CAPS) {
     const value = get(name);
     if (value !== null && value.length > 0 && value.length <= cap) return true;
   }
   const cookie = headers instanceof Headers ? readSessionCookie(headers.get('cookie')) : null;
-  return cookie !== null && cookie.length > 0 && cookie.length <= PAY_SESSION_LONG_MAX_LENGTH;
+  return cookie !== null && cookie.length > 0 && cookie.length <= PAY_SESSION_MAX_LENGTH;
 }
 function stripPaymentHeaders(request) {
   const cookie = request.headers.get('cookie');
@@ -399,7 +394,6 @@ var HEADER_LENGTH_CAPS = new Map([
   ...HINT_HEADERS.map((name) => [name, HINT_HEADER_MAX_LENGTH]),
   ...PAYMENT_HEADER_CAPS,
 ]);
-var LONG_HEADER_LENGTH_CAPS = new Map([...HEADER_LENGTH_CAPS, ...LONG_PAYMENT_HEADER_CAPS]);
 async function sha256ContentDigest(body) {
   const digest = await crypto.subtle.digest('SHA-256', body);
   let binary = '';
@@ -622,11 +616,11 @@ function isSigned(request) {
 }
 async function extractPayload(request, exclude) {
   const url = new URL(request.url);
-  const forwarded = forwardAll(request.headers, exclude, LONG_HEADER_LENGTH_CAPS);
+  const forwarded = forwardAll(request.headers, exclude, HEADER_LENGTH_CAPS);
   const { headers, droppedHeaders, cookies, droppedCookies, droppedUnlisted } = forwarded;
   const cookie = request.headers.get('cookie');
-  forwardCookie(headers, cookie, PAY_SESSION_COOKIE, PAY_SESSION_HEADER, PAY_SESSION_LONG_MAX_LENGTH);
-  forwardCookie(headers, cookie, PERSON_PASS_COOKIE, PERSON_PASS_HEADER, PERSON_PASS_LONG_MAX_LENGTH);
+  forwardCookie(headers, cookie, PAY_SESSION_COOKIE, PAY_SESSION_HEADER, PAY_SESSION_MAX_LENGTH);
+  forwardCookie(headers, cookie, PERSON_PASS_COOKIE, PERSON_PASS_HEADER, PERSON_PASS_MAX_LENGTH);
   const canHaveBody = request.method !== 'GET' && request.method !== 'HEAD';
   if (canHaveBody && request.body !== null) {
     const body = await readBodyUpTo(request, MAX_HASHED_BODY_BYTES);

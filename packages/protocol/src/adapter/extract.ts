@@ -3,15 +3,15 @@ import {
   PAYMENT_AUTHORIZATION_HEADER,
   PAY_SESSION_COOKIE,
   PAY_SESSION_HEADER,
-  PAY_SESSION_LONG_MAX_LENGTH,
+  PAY_SESSION_MAX_LENGTH,
   PERSON_PASS_COOKIE,
   PERSON_PASS_HEADER,
-  PERSON_PASS_LONG_MAX_LENGTH,
+  PERSON_PASS_MAX_LENGTH,
   readCookie,
 } from '../pay-session';
 import { PURPOSE_HEADERS } from '../purpose';
 import type { HandshakeAttestation, NetworkFacts, RequestPayload } from '../types';
-import { LONG_PAYMENT_HEADER_CAPS, PAYMENT_HEADER_CAPS, X402_PAYMENT_HEADERS } from '../x402/payment-header';
+import { PAYMENT_HEADER_CAPS, X402_PAYMENT_HEADERS } from '../x402/payment-header';
 import { debugHeadersOf } from './debug-headers';
 import { forwardAll, NO_EXCLUSIONS, withheldOf, type ForwardExclusions } from './forward-all';
 import { CARRIES_MCP_SINCE, FORWARDS_ALL_SINCE } from './forwarding.constants';
@@ -94,12 +94,6 @@ export const HEADER_LENGTH_CAPS: ReadonlyMap<string, number> = new Map([
   ...PAYMENT_HEADER_CAPS,
 ]);
 
-/** `HEADER_LENGTH_CAPS` as a `long-credentials` build applies it: what `extractEdgeRequest` forwards under. */
-export const LONG_HEADER_LENGTH_CAPS: ReadonlyMap<string, number> = new Map([
-  ...HEADER_LENGTH_CAPS,
-  ...LONG_PAYMENT_HEADER_CAPS,
-]);
-
 /** Per-adapter inputs the platform resolves differently (e.g. the client IP). */
 export interface ExtractOptions {
   /**
@@ -138,7 +132,7 @@ export async function extractEdgeRequest(request: Request, opts: ExtractOptions 
   const forwardsAll = revision >= FORWARDS_ALL_SINCE;
 
   const forwarded = forwardsAll
-    ? forwardAll(request.headers, exclude, LONG_HEADER_LENGTH_CAPS)
+    ? forwardAll(request.headers, exclude, HEADER_LENGTH_CAPS)
     : {
         ...allowlisted(request.headers),
         cookies: {},
@@ -149,8 +143,8 @@ export async function extractEdgeRequest(request: Request, opts: ExtractOptions 
 
   // Our two cookies by name, each as a header of its own; the `Cookie` header itself is the site's and stays there.
   const cookie = request.headers.get('cookie');
-  forwardCookie(headers, cookie, PAY_SESSION_COOKIE, PAY_SESSION_HEADER, PAY_SESSION_LONG_MAX_LENGTH);
-  forwardCookie(headers, cookie, PERSON_PASS_COOKIE, PERSON_PASS_HEADER, PERSON_PASS_LONG_MAX_LENGTH);
+  forwardCookie(headers, cookie, PAY_SESSION_COOKIE, PAY_SESSION_HEADER, PAY_SESSION_MAX_LENGTH);
+  forwardCookie(headers, cookie, PERSON_PASS_COOKIE, PERSON_PASS_HEADER, PERSON_PASS_MAX_LENGTH);
 
   // Overwrite content-digest with the real body's digest so a tampered body
   // fails verification downstream. Do it whenever there's a body OR a claimed
@@ -169,7 +163,7 @@ export async function extractEdgeRequest(request: Request, opts: ExtractOptions 
     // The site's exclusion binds a lifted credential as it binds the header; the origin loses it either way.
     if (exclude.headers.includes(name)) continue;
 
-    const cap = LONG_HEADER_LENGTH_CAPS.get(name);
+    const cap = HEADER_LENGTH_CAPS.get(name);
     if (cap !== undefined && value.length > cap) droppedHeaders.push(name);
     else headers[name] = value;
   }
@@ -206,7 +200,7 @@ function allowlisted(source: Headers): { headers: Record<string, string>; droppe
     const value = source.get(name);
     if (value === null) continue;
 
-    const cap = LONG_HEADER_LENGTH_CAPS.get(name);
+    const cap = HEADER_LENGTH_CAPS.get(name);
     if (cap !== undefined && value.length > cap) {
       droppedHeaders.push(name);
       continue;

@@ -125,27 +125,35 @@ async function live() {
     p.headers?.['d3pay-session'] === session && p.headers?.['d3pay-person'] === 'pass1',
     p.headers
   );
-  const longId = tag();
-  await send(SITES.include, `/page?t=${longId}`, {
-    headers: { cookie: `__Host-d3pay=${'s'.repeat(512)}; __Host-d3person=${'p'.repeat(512)}` },
-  });
-  const longPayload = (await seen(longId)).decisions[0]?.payload ?? {};
+  // One cookie a request: nginx refuses a header line past 8k, and both at the cap make one.
+  const forwardedAt = async (length) => {
+    const forwarded = {};
+    for (const [cookie, header] of [
+      ['__Host-d3pay', 'd3pay-session'],
+      ['__Host-d3person', 'd3pay-person'],
+    ]) {
+      const sent = tag();
+      await send(SITES.include, `/page?t=${sent}`, {
+        headers: { cookie: `${cookie}=${'c'.repeat(length)}` },
+      });
+      const payload = (await seen(sent)).decisions[0]?.payload;
+      forwarded[header] = payload === undefined ? 'no decision' : payload.headers[header];
+    }
+
+    return forwarded;
+  };
+
+  const atCap = await forwardedAt(4096);
   check(
-    'pass: our cookies up to 512 characters each',
-    longPayload.headers?.['d3pay-session']?.length === 512 &&
-      longPayload.headers?.['d3pay-person']?.length === 512,
-    longPayload.headers
+    'pass: our cookies up to 4096 characters each',
+    atCap['d3pay-session']?.length === 4096 && atCap['d3pay-person']?.length === 4096,
+    atCap
   );
-  const overId = tag();
-  await send(SITES.include, `/page?t=${overId}`, {
-    headers: { cookie: `__Host-d3pay=${'s'.repeat(513)}; __Host-d3person=${'p'.repeat(513)}` },
-  });
-  const overPayload = (await seen(overId)).decisions[0]?.payload ?? {};
+  const pastCap = await forwardedAt(4097);
   check(
-    'pass: neither of our cookies past 512',
-    overPayload.headers?.['d3pay-session'] === undefined &&
-      overPayload.headers?.['d3pay-person'] === undefined,
-    overPayload.headers
+    'pass: neither of our cookies past 4096',
+    pastCap['d3pay-session'] === undefined && pastCap['d3pay-person'] === undefined,
+    pastCap
   );
   check(
     'pass: the exclusions echoed',

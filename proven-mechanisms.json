@@ -90,10 +90,10 @@
           "packages/protocol/src/adapter/payment-response.spec.ts: carries a cookie-only instruction and keeps it out of a shared cache"
         ],
         "long-credentials": [
-          "packages/cloudflare-adapter/src/index.spec.ts: forwards a pass and a session up to 512 characters",
+          "packages/cloudflare-adapter/src/index.spec.ts: forwards a pass and a session up to 4096 characters",
           "packages/protocol/src/adapter/extract.spec.ts: forwards the browser-check pass under its own name, and only under its cap",
-          "packages/protocol/src/adapter/extract.spec.ts: forwards a pay session up to the long cap, and drops one past it",
-          "packages/protocol/src/x402/payment-header.spec.ts: counts a session up to the long cap a long-credentials build forwards"
+          "packages/protocol/src/adapter/extract.spec.ts: forwards a pay session up to its cap, and drops one past it",
+          "packages/protocol/src/x402/payment-header.spec.ts: counts a session at its cap, as our cookie and as the forwarded header"
         ]
       }
     }
@@ -171,8 +171,8 @@
         ],
         "long-credentials": [
           "packages/protocol/src/adapter/extract.spec.ts: forwards the browser-check pass under its own name, and only under its cap",
-          "packages/protocol/src/adapter/extract.spec.ts: forwards a pay session up to the long cap, and drops one past it",
-          "packages/protocol/src/x402/payment-header.spec.ts: counts a session up to the long cap a long-credentials build forwards"
+          "packages/protocol/src/adapter/extract.spec.ts: forwards a pay session up to its cap, and drops one past it",
+          "packages/protocol/src/x402/payment-header.spec.ts: counts a session at its cap, as our cookie and as the forwarded header"
         ]
       }
     }
@@ -254,8 +254,8 @@
         ],
         "long-credentials": [
           "packages/protocol/src/adapter/extract.spec.ts: forwards the browser-check pass under its own name, and only under its cap",
-          "packages/protocol/src/adapter/extract.spec.ts: forwards a pay session up to the long cap, and drops one past it",
-          "packages/protocol/src/x402/payment-header.spec.ts: counts a session up to the long cap a long-credentials build forwards"
+          "packages/protocol/src/adapter/extract.spec.ts: forwards a pay session up to its cap, and drops one past it",
+          "packages/protocol/src/x402/payment-header.spec.ts: counts a session at its cap, as our cookie and as the forwarded header"
         ]
       }
     }
@@ -366,10 +366,10 @@
           "packages/protocol/src/adapter/payment-response.spec.ts: carries a cookie-only instruction and keeps it out of a shared cache"
         ],
         "long-credentials": [
-          "cloudflare-snippet/snippet.spec.ts: should forward a pass and a session up to 512 characters",
+          "cloudflare-snippet/snippet.spec.ts: should forward a pass and a session up to 4096 characters",
           "packages/protocol/src/adapter/extract.spec.ts: forwards the browser-check pass under its own name, and only under its cap",
-          "packages/protocol/src/adapter/extract.spec.ts: forwards a pay session up to the long cap, and drops one past it",
-          "packages/protocol/src/x402/payment-header.spec.ts: counts a session up to the long cap a long-credentials build forwards"
+          "packages/protocol/src/adapter/extract.spec.ts: forwards a pay session up to its cap, and drops one past it",
+          "packages/protocol/src/x402/payment-header.spec.ts: counts a session at its cap, as our cookie and as the forwarded header"
         ]
       }
     }
@@ -462,9 +462,13 @@
         "set-cookies": [
           "openresty/test/run.mjs: 302: each cookie DNA hands, a Set-Cookie of its own",
           "openresty/test/run.mjs: paid: every cookie DNA hands beside the site's",
+          "openresty/test/run.mjs: paid: a cookie alone still keeps the page out of shared caches",
           "openresty/test/parity.cases.ts: a redirect carries its cookie and each extra one, unsafe and past the cap dropped"
         ],
-        "long-credentials": ["openresty/test/run.mjs: pass: our cookies up to 512 characters each"]
+        "long-credentials": [
+          "openresty/test/run.mjs: pass: our cookies up to 4096 characters each",
+          "openresty/test/run.mjs: pass: neither of our cookies past 4096"
+        ]
       }
     }
   ],
@@ -560,9 +564,11 @@
         "set-cookies": [
           "caddy/test/run.mjs: check: the 302 carries each cookie DNA hands, a Set-Cookie of its own",
           "caddy/test/run.mjs: DNA charge: each cookie DNA hands appended, the site's kept",
-          "caddy/test/run.mjs: DNA charge: the origin never saw the numbered cookie header"
+          "caddy/test/run.mjs: DNA charge: the origin never saw the numbered cookie header",
+          "caddy/test/run.mjs: a numbered cookie alone: appended, and the page kept out of shared caches",
+          "caddy/test/run.mjs: a numbered cookie header the visitor sent: no cookie planted, the origin's caching kept"
         ],
-        "long-credentials": ["caddy/test/run.mjs: to DNA: our cookies up to 512 characters each"]
+        "long-credentials": ["caddy/test/run.mjs: to DNA: our cookies up to 4096 characters each"]
       }
     }
   ],
@@ -659,11 +665,13 @@
         ],
         "set-cookies": [
           "wordpress/test/run.mjs: ${label}: 302: each cookie DNA hands, a Set-Cookie of its own",
-          "wordpress/test/run.mjs: ${label}: paid: every cookie DNA hands beside the site's"
+          "wordpress/test/run.mjs: ${label}: paid: every cookie DNA hands beside the site's",
+          "wordpress/test/run.mjs: ${label}: paid: a cookie alone still keeps the page out of shared caches"
         ],
         "long-credentials": [
-          "wordpress/test/run.mjs: ${label}: pass: our cookies up to 512 characters each",
-          "wordpress/test/unit.php: a session cookie up to 512 does"
+          "wordpress/test/run.mjs: ${label}: pass: our cookies up to 4096 characters each",
+          "wordpress/test/run.mjs: ${label}: pass: neither of our cookies past 4096",
+          "wordpress/test/unit.php: a session cookie up to 4096 does"
         ]
       }
     }

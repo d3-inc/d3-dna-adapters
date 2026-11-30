@@ -41,7 +41,7 @@
       "payment-signature": 4096,
       "x-payment": 4096,
       "payment-authorization": 4096,
-      "d3pay-session": 512
+      "d3pay-session": 4096
     },
     "NEVER_FORWARDED_HEADERS": [
       "connection",

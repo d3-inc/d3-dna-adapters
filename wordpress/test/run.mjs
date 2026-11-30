@@ -129,27 +129,33 @@ async function core(label, { port, reports }) {
     p.cookies?.theme === 'dark' && !p.cookies?.sid && !p.cookies?.['__Host-d3pay'],
     p.cookies
   );
-  const longId = tag();
-  await send(port, `/page?t=${longId}`, {
-    headers: { cookie: `__Host-d3pay=${'s'.repeat(512)}; __Host-d3person=${'p'.repeat(512)}` },
-  });
-  const longPayload = (await seen(longId)).decisions[0]?.payload ?? {};
+  // One cookie a request: nginx and Apache refuse a header line past 8k, and both at the cap make one.
+  const forwardedAt = async (length) => {
+    const forwarded = {};
+    for (const [cookie, header] of [
+      ['__Host-d3pay', 'd3pay-session'],
+      ['__Host-d3person', 'd3pay-person'],
+    ]) {
+      const sent = tag();
+      await send(port, `/page?t=${sent}`, { headers: { cookie: `${cookie}=${'c'.repeat(length)}` } });
+      const payload = (await seen(sent)).decisions[0]?.payload;
+      forwarded[header] = payload === undefined ? 'no decision' : payload.headers[header];
+    }
+
+    return forwarded;
+  };
+
+  const atCap = await forwardedAt(4096);
   check(
-    `${label}: pass: our cookies up to 512 characters each`,
-    longPayload.headers?.['d3pay-session']?.length === 512 &&
-      longPayload.headers?.['d3pay-person']?.length === 512,
-    longPayload.headers
+    `${label}: pass: our cookies up to 4096 characters each`,
+    atCap['d3pay-session']?.length === 4096 && atCap['d3pay-person']?.length === 4096,
+    atCap
   );
-  const overId = tag();
-  await send(port, `/page?t=${overId}`, {
-    headers: { cookie: `__Host-d3pay=${'s'.repeat(513)}; __Host-d3person=${'p'.repeat(513)}` },
-  });
-  const overPayload = (await seen(overId)).decisions[0]?.payload ?? {};
+  const pastCap = await forwardedAt(4097);
   check(
-    `${label}: pass: neither of our cookies past 512`,
-    overPayload.headers?.['d3pay-session'] === undefined &&
-      overPayload.headers?.['d3pay-person'] === undefined,
-    overPayload.headers
+    `${label}: pass: neither of our cookies past 4096`,
+    pastCap['d3pay-session'] === undefined && pastCap['d3pay-person'] === undefined,
+    pastCap
   );
   check(
     `${label}: pass: our cookies on their own headers`,

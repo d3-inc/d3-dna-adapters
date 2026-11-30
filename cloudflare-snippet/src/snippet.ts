@@ -14,7 +14,7 @@
  */
 import {
   FORWARDED_HEADER_SET,
-  LONG_HEADER_LENGTH_CAPS,
+  HEADER_LENGTH_CAPS,
   forwardCookie,
   sha256ContentDigest,
 } from '../../packages/protocol/src/adapter/extract';
@@ -41,10 +41,10 @@ import {
 import {
   PAY_SESSION_COOKIE,
   PAY_SESSION_HEADER,
-  PAY_SESSION_LONG_MAX_LENGTH,
+  PAY_SESSION_MAX_LENGTH,
   PERSON_PASS_COOKIE,
   PERSON_PASS_HEADER,
-  PERSON_PASS_LONG_MAX_LENGTH,
+  PERSON_PASS_MAX_LENGTH,
 } from '../../packages/protocol/src/pay-session';
 import { SAMPLE_RATE_HEADER } from '../../packages/protocol/src/adapter/sampling';
 import type { ClientDecision, RequestPayload } from '../../packages/protocol/src/types';
@@ -205,12 +205,12 @@ function isSigned(request: Request): boolean {
  */
 async function extractPayload(request: Request, exclude: ForwardExclusions): Promise<RequestPayload> {
   const url = new URL(request.url);
-  const forwarded = forwardAll(request.headers, exclude, LONG_HEADER_LENGTH_CAPS);
+  const forwarded = forwardAll(request.headers, exclude, HEADER_LENGTH_CAPS);
   const { headers, droppedHeaders, cookies, droppedCookies, droppedUnlisted } = forwarded;
 
   const cookie = request.headers.get('cookie');
-  forwardCookie(headers, cookie, PAY_SESSION_COOKIE, PAY_SESSION_HEADER, PAY_SESSION_LONG_MAX_LENGTH);
-  forwardCookie(headers, cookie, PERSON_PASS_COOKIE, PERSON_PASS_HEADER, PERSON_PASS_LONG_MAX_LENGTH);
+  forwardCookie(headers, cookie, PAY_SESSION_COOKIE, PAY_SESSION_HEADER, PAY_SESSION_MAX_LENGTH);
+  forwardCookie(headers, cookie, PERSON_PASS_COOKIE, PERSON_PASS_HEADER, PERSON_PASS_MAX_LENGTH);
 
   // Overwrite content-digest with the real body's digest so a tampered body
   // fails verification downstream — never forward the client's claim. A body too

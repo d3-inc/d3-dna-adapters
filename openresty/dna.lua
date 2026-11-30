@@ -50,9 +50,7 @@ local PAY_SESSION_COOKIE  = "__Host-d3pay"
 local PAY_SESSION_HEADER  = "d3pay-session"
 local PERSON_PASS_COOKIE  = "__Host-d3person"
 local PERSON_PASS_HEADER  = "d3pay-person"
--- What a long-credentials build forwards of each (pay-session.ts *_LONG_MAX_LENGTH).
-local PAY_SESSION_MAX     = 512
-local PERSON_PASS_MAX     = 512
+local COOKIE_TOKEN_MAX    = 4096
 local VISITOR_ID_ZONE_COOKIE = "__Secure-d3visitor"
 local VISITOR_ID_HOST_COOKIE = "__Host-d3visitor"
 local PAY_HANDOFF_PARAM   = "d3pay_handoff"
@@ -77,7 +75,7 @@ M.HEADER_LENGTH_CAPS = {
   ["sec-fetch-mode"] = 32, ["sec-fetch-dest"] = 32, ["upgrade-insecure-requests"] = 32,
   ["sec-ch-ua"] = 256, ["sec-ch-ua-platform"] = 256, ["sec-ch-ua-mobile"] = 256, ["accept-language"] = 256,
   ["payment-signature"] = 4096, ["x-payment"] = 4096, ["payment-authorization"] = 4096,
-  [PAY_SESSION_HEADER] = PAY_SESSION_MAX,
+  [PAY_SESSION_HEADER] = COOKIE_TOKEN_MAX,
 }
 
 M.NEVER_FORWARDED_HEADERS = {
@@ -89,7 +87,7 @@ M.NEVER_FORWARDED_HEADERS = {
 -- Presenting one of these under its cap is a payment, and buys the payment budget.
 local PAYMENT_HEADER_CAPS = {
   ["payment-signature"] = 4096, ["x-payment"] = 4096, ["payment-authorization"] = 4096,
-  [PAY_SESSION_HEADER] = PAY_SESSION_MAX,
+  [PAY_SESSION_HEADER] = COOKIE_TOKEN_MAX,
 }
 
 -- Never to the origin (payment-header.ts ORIGIN_STRIPPED_HEADERS).
@@ -657,7 +655,7 @@ function M.has_payment_header(by_name)
   end
 
   local session = M.read_cookie(by_name["cookie"], PAY_SESSION_COOKIE)
-  return session ~= nil and #session > 0 and #session <= PAY_SESSION_MAX
+  return session ~= nil and #session > 0 and #session <= COOKIE_TOKEN_MAX
 end
 
 -- edgeRequestPresentsPayment: on the request, or lifted from an MCP call onto the payload.
@@ -923,13 +921,9 @@ function M.extract(req, opts)
     or allowlisted(by_name)
   local headers, dropped = forwarded.headers, forwarded.droppedHeaders
 
-  local owns = {
-    { PAY_SESSION_COOKIE, PAY_SESSION_HEADER, PAY_SESSION_MAX },
-    { PERSON_PASS_COOKIE, PERSON_PASS_HEADER, PERSON_PASS_MAX },
-  }
-  for _, own in ipairs(owns) do
+  for _, own in ipairs({ { PAY_SESSION_COOKIE, PAY_SESSION_HEADER }, { PERSON_PASS_COOKIE, PERSON_PASS_HEADER } }) do
     local value = M.read_cookie(by_name["cookie"], own[1])
-    if value ~= nil and #value > 0 and #value <= own[3] then headers[own[2]] = value end
+    if value ~= nil and #value > 0 and #value <= COOKIE_TOKEN_MAX then headers[own[2]] = value end
   end
 
   -- Overwritten whenever there is a body or a claimed digest: a forged one never passes through.

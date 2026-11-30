@@ -290,15 +290,17 @@ gets the hot-path budget, overruns it, and comes back a block:
 | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `Payment-Authorization: Payment <token>` | ≤4096 chars. For an agent with no cookie jar.                                                                                                       |
 | `Payment-Signature` / `X-Payment`        | ≤4096 chars. x402.                                                                                                                                  |
-| `Cookie: __Host-d3pay=<token>`           | ≤512 chars. The site's own first-party cookie.                                                                                                      |
+| `Cookie: __Host-d3pay=<token>`           | ≤4096 chars. The site's own first-party cookie.                                                                                                     |
 | `?d3pay_handoff=<id>.<sig>` on the URL   | 22 base64url chars, `.`, 43 more. A redemption.                                                                                                     |
 | An MCP call's `_meta`, from revision 3   | `x402/payment` (forwarded base64 as `payment-signature`) or `dna.d3.com/key` (as `payment-authorization`). Removed from the body before the origin. |
 
 The cookie is forwarded **by name, as a header of our own**:
 `d3pay-session: <value>`. The raw `Cookie` header is the site's and
 never travels. The browser-check pass `__Host-d3person` travels the same
-way, as `d3pay-person`, also up to 512 characters. From a build
-published before these caps, the endpoint reads both at 64.
+way, as `d3pay-person`, also up to 4096 characters. The endpoint hands
+either one past 64 characters only to a build it knows forwards it (one of
+[our types](#naming-your-adapter), at a version that does): a build
+published before this cap drops a longer one.
 
 An MCP call too large to read (over 1 MiB) whose body names one of these
 `_meta` keys or the `dna_account_key` argument cannot be stripped, so it is

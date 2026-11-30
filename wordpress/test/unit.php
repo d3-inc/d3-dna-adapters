@@ -328,8 +328,8 @@ check('only the first handoff counts', P::handoffFromQuery("d3pay_handoff=bad&d3
 check('a payment header under its cap pays', P::presentsPayment(['x-payment' => 'p'], null, []));
 check('a payment header past its cap does not', !P::presentsPayment(['x-payment' => str_repeat('p', 4097)], null, []));
 check('our session cookie pays', P::presentsPayment(['cookie' => '__Host-d3pay=' . str_repeat('s', 43)], null, []));
-check('a session cookie up to 512 does', P::presentsPayment(['cookie' => '__Host-d3pay=' . str_repeat('s', 512)], null, []));
-check('an oversized session cookie does not', !P::presentsPayment(['cookie' => '__Host-d3pay=' . str_repeat('s', 513)], null, []));
+check('a session cookie up to 4096 does', P::presentsPayment(['cookie' => '__Host-d3pay=' . str_repeat('s', 4096)], null, []));
+check('an oversized session cookie does not', !P::presentsPayment(['cookie' => '__Host-d3pay=' . str_repeat('s', 4097)], null, []));
 check('the person pass is not a payment', !P::presentsPayment(['cookie' => '__Host-d3person=p'], null, []));
 check('a handoff on the URL pays', P::presentsPayment([], "d3pay_handoff=$handoff", []));
 check('a payment lifted onto the payload pays', P::presentsPayment([], null, ['payment-authorization' => 'Payment k']));

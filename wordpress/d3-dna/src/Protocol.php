@@ -36,9 +36,7 @@ final class Protocol
     const PAY_SESSION_HEADER = 'd3pay-session';
     const PERSON_PASS_COOKIE = '__Host-d3person';
     const PERSON_PASS_HEADER = 'd3pay-person';
-    // What a long-credentials build forwards of each (pay-session.ts *_LONG_MAX_LENGTH).
-    const PAY_SESSION_MAX = 512;
-    const PERSON_PASS_MAX = 512;
+    const COOKIE_TOKEN_MAX = 4096;
     const VISITOR_ID_ZONE_COOKIE = '__Secure-d3visitor';
     const VISITOR_ID_HOST_COOKIE = '__Host-d3visitor';
     const PAY_HANDOFF_PARAM = 'd3pay_handoff';
@@ -68,7 +66,7 @@ final class Protocol
         'sec-fetch-mode' => 32, 'sec-fetch-dest' => 32, 'upgrade-insecure-requests' => 32,
         'sec-ch-ua' => 256, 'sec-ch-ua-platform' => 256, 'sec-ch-ua-mobile' => 256, 'accept-language' => 256,
         'payment-signature' => 4096, 'x-payment' => 4096, 'payment-authorization' => 4096,
-        'd3pay-session' => self::PAY_SESSION_MAX,
+        'd3pay-session' => self::COOKIE_TOKEN_MAX,
     ];
 
     const NEVER_FORWARDED_HEADERS = [
@@ -80,7 +78,7 @@ final class Protocol
     // Presenting one of these under its cap is a payment, and buys the payment budget.
     const PAYMENT_HEADER_CAPS = [
         'payment-signature' => 4096, 'x-payment' => 4096, 'payment-authorization' => 4096,
-        'd3pay-session' => self::PAY_SESSION_MAX,
+        'd3pay-session' => self::COOKIE_TOKEN_MAX,
     ];
 
     // payment-header.ts ORIGIN_STRIPPED_HEADERS: never to the origin.
@@ -651,7 +649,7 @@ final class Protocol
         }
 
         $session = self::readCookie($byName['cookie'] ?? null, self::PAY_SESSION_COOKIE);
-        return $session !== null && $session !== '' && strlen($session) <= self::PAY_SESSION_MAX;
+        return $session !== null && $session !== '' && strlen($session) <= self::COOKIE_TOKEN_MAX;
     }
 
     /** edgeRequestPresentsPayment: on the request, or lifted from an MCP call onto the payload. */
@@ -1013,13 +1011,9 @@ final class Protocol
         $headers = $forwarded['headers'];
         $dropped = $forwarded['droppedHeaders'];
 
-        $owns = [
-            [self::PAY_SESSION_COOKIE, self::PAY_SESSION_HEADER, self::PAY_SESSION_MAX],
-            [self::PERSON_PASS_COOKIE, self::PERSON_PASS_HEADER, self::PERSON_PASS_MAX],
-        ];
-        foreach ($owns as $own) {
+        foreach ([[self::PAY_SESSION_COOKIE, self::PAY_SESSION_HEADER], [self::PERSON_PASS_COOKIE, self::PERSON_PASS_HEADER]] as $own) {
             $value = self::readCookie($byName['cookie'] ?? null, $own[0]);
-            if ($value !== null && $value !== '' && strlen($value) <= $own[2]) $headers[$own[1]] = $value;
+            if ($value !== null && $value !== '' && strlen($value) <= self::COOKIE_TOKEN_MAX) $headers[$own[1]] = $value;
         }
 
         // Overwritten whenever there is a body or a claimed digest: a forged one never passes through.

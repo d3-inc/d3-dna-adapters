@@ -303,10 +303,10 @@ describe('D3 Pay', () => {
     expect(log.originCalls).toHaveLength(0);
   });
 
-  it('should forward a pass and a session up to 512 characters', async () => {
+  it('should forward a pass and a session up to 4096 characters', async () => {
     const log = stubOutbound({ action: 'pass' });
-    const pass = 'p'.repeat(512);
-    const session = 's'.repeat(512);
+    const pass = 'p'.repeat(4096);
+    const session = 's'.repeat(4096);
     await run(siteRequest({ headers: { cookie: `__Host-d3person=${pass}; __Host-d3pay=${session}` } }));
 
     expect(log.policyCalls[0].payload.headers['d3pay-person']).toBe(pass);

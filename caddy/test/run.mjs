@@ -183,6 +183,17 @@ if (process.argv[2] === 'live') {
       /private/.test(h(r, 'cache-control') ?? ''),
     `${r.res.headers.getSetCookie().join(' | ')} cc=${h(r, 'cache-control')}`
   );
+  r = await visit('/a', {
+    scenario: 'pass',
+    headers: { 'x-d3-set-cookie-1': 'planted=1; Path=/', 'x-d3-set-cookie-2': 'planted=2; Path=/' },
+  });
+  ok(
+    "a numbered cookie header the visitor sent: no cookie planted, the origin's caching kept",
+    served(r) &&
+      r.res.headers.getSetCookie().join('|') === 'site_session=KEEP; Path=/' &&
+      h(r, 'cache-control') === 'public, max-age=60',
+    `${r.res.headers.getSetCookie().join(' | ')} cc=${h(r, 'cache-control')}`
+  );
   r = await visit('/a', { scenario: 'paid_dna' });
   ok(
     "DNA charge: CORS list appended, the site's kept",
@@ -261,12 +272,12 @@ if (process.argv[2] === 'live') {
   );
   await visit('/a', {
     scenario: 'pass',
-    headers: { cookie: `__Host-d3pay=${'s'.repeat(512)}; __Host-d3person=${'p'.repeat(512)}` },
+    headers: { cookie: `__Host-d3pay=${'s'.repeat(4096)}; __Host-d3person=${'p'.repeat(4096)}` },
   });
   const long = await lastSubrequest();
   ok(
-    'to DNA: our cookies up to 512 characters each',
-    long.headers['d3pay-session']?.length === 512 && long.headers['d3pay-person']?.length === 512
+    'to DNA: our cookies up to 4096 characters each',
+    long.headers['d3pay-session']?.length === 4096 && long.headers['d3pay-person']?.length === 4096
   );
   ok(
     "to DNA: our two cookies by name, never the visitor's spoofed headers",
