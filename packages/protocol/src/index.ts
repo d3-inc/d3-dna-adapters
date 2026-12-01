@@ -140,7 +140,10 @@ export type { HttpPolicyClientOptions } from './adapter/http-policy-client';
 export { blockResponse, paymentUnavailableResponse, withEdgeHeader } from './adapter/edge-response';
 export {
   buildPaymentResponse,
+  FORWARD_AUTH_SET_COOKIE_HEADERS,
   headerSafePaymentHeaders,
+  headerSafeSetCookies,
+  MAX_SET_COOKIES,
   paymentEdgeMode,
   withPaymentHeaders,
 } from './adapter/payment-response';

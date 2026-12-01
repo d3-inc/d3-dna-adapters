@@ -239,6 +239,30 @@ describe('withD3Mcp', () => {
     expect(res.headers.get('payment-receipt')).toBe('abc');
   });
 
+  it("puts every cookie we hand after the route's own", async () => {
+    const h = harness({
+      action: 'pass',
+      payment: {
+        headers: { 'set-cookie': '__Host-d3pay=new; Path=/' },
+        setCookies: ['__Host-d3visitor=v; Path=/'],
+      },
+    });
+    const route = async () =>
+      new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: {} }), {
+        headers: [
+          ['content-type', 'application/json'],
+          ['set-cookie', 'site=1; Path=/'],
+        ],
+      });
+    const res = await withD3Mcp(route, CONFIG, h.deps)(call({ name: 'a' }));
+
+    expect(res.headers.getSetCookie()).toEqual([
+      'site=1; Path=/',
+      '__Host-d3pay=new; Path=/',
+      '__Host-d3visitor=v; Path=/',
+    ]);
+  });
+
   it('hands the route only what the caller sent, building nothing from the verdict', async () => {
     const h = harness({
       action: 'pass',

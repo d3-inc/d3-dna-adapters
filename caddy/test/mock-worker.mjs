@@ -58,6 +58,36 @@ const SCENARIOS = {
     },
     '',
   ],
+  // The check's 302: its pending pass and a visitor id, each a Set-Cookie of its own.
+  check_offer: () => [
+    302,
+    {
+      'cache-control': 'no-store',
+      'x-d3-edge': 'payment-redirect',
+      location: 'https://dna.d3.com/check?offer=o1',
+      'set-cookie': [
+        '__Host-d3person=PENDING; Path=/; Secure; HttpOnly',
+        '__Host-d3visitor=VISITOR; Path=/; Secure',
+      ],
+    },
+    '',
+  ],
+  // A pass with two cookies: the second on its numbered header, as /v1/forward-auth sends it.
+  paid_dna_visitor: () => [
+    200,
+    {
+      'x-d3-edge': 'pass',
+      'payment-receipt': 'eyJzdGF0dXMiOiJzdWNjZXNzIn0=',
+      'set-cookie': '__Host-d3pay=ROTATED; Path=/; Secure; HttpOnly; SameSite=Lax',
+      'x-d3-set-cookie-1': '__Host-d3visitor=VISITOR; Path=/; Secure',
+    },
+    '',
+  ],
+  visitor_only: () => [
+    200,
+    { 'x-d3-edge': 'pass', 'x-d3-set-cookie-1': '__Host-d3visitor=VISITOR; Path=/; Secure' },
+    '',
+  ],
   unavailable: () => [502, { ...json, 'x-d3-edge': 'fail-closed' }, '{"error":"payment_unavailable"}'],
   paid_dna: () => [
     200,

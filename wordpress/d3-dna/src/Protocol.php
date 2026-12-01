@@ -36,7 +36,7 @@ final class Protocol
     const PAY_SESSION_HEADER = 'd3pay-session';
     const PERSON_PASS_COOKIE = '__Host-d3person';
     const PERSON_PASS_HEADER = 'd3pay-person';
-    const COOKIE_TOKEN_MAX = 64;
+    const COOKIE_TOKEN_MAX = 4096;
     const VISITOR_ID_ZONE_COOKIE = '__Secure-d3visitor';
     const VISITOR_ID_HOST_COOKIE = '__Host-d3visitor';
     const PAY_HANDOFF_PARAM = 'd3pay_handoff';
@@ -66,7 +66,7 @@ final class Protocol
         'sec-fetch-mode' => 32, 'sec-fetch-dest' => 32, 'upgrade-insecure-requests' => 32,
         'sec-ch-ua' => 256, 'sec-ch-ua-platform' => 256, 'sec-ch-ua-mobile' => 256, 'accept-language' => 256,
         'payment-signature' => 4096, 'x-payment' => 4096, 'payment-authorization' => 4096,
-        'd3pay-session' => 64,
+        'd3pay-session' => self::COOKIE_TOKEN_MAX,
     ];
 
     const NEVER_FORWARDED_HEADERS = [
@@ -78,7 +78,7 @@ final class Protocol
     // Presenting one of these under its cap is a payment, and buys the payment budget.
     const PAYMENT_HEADER_CAPS = [
         'payment-signature' => 4096, 'x-payment' => 4096, 'payment-authorization' => 4096,
-        'd3pay-session' => 64,
+        'd3pay-session' => self::COOKIE_TOKEN_MAX,
     ];
 
     // payment-header.ts ORIGIN_STRIPPED_HEADERS: never to the origin.
@@ -1138,6 +1138,33 @@ final class Protocol
         return $safe;
     }
 
+    const MAX_SET_COOKIES = 2;
+
+    /** headerSafeSetCookies: the list's entries under the value rule, past the cap dropped. */
+    public static function headerSafeSetCookies($cookies)
+    {
+        $safe = [];
+        if (!is_array($cookies) || $cookies !== array_values($cookies)) return $safe;
+
+        foreach ($cookies as $cookie) {
+            if (count($safe) >= self::MAX_SET_COOKIES) break;
+            if (self::headerSafe('set-cookie', $cookie)) $safe[] = $cookie;
+        }
+
+        return $safe;
+    }
+
+    /** Every Set-Cookie of an instruction, in order: the one in headers, then setCookies. */
+    public static function paymentSetCookies($payment)
+    {
+        $cookies = [];
+        foreach (self::headerSafePaymentHeaders(self::prop($payment, 'headers')) as $name => $value) {
+            if (strtolower($name) === 'set-cookie') $cookies[] = $value;
+        }
+
+        return array_merge($cookies, self::headerSafeSetCookies(self::prop($payment, 'setCookies')));
+    }
+
     public static function paymentEdgeMode($status)
     {
         if ($status === 402) return 'payment-required';
@@ -1147,8 +1174,11 @@ final class Protocol
         return 'fail-closed';
     }
 
-    /** A built answer: headers as [name, value] pairs, later names winning, as a JS object literal spreads. */
-    private static function answer($status, $body, array $headers, $mode)
+    /**
+     * A built answer: headers as [name, value] pairs, later names winning, as a JS object literal spreads.
+     * Set-Cookie rides apart, as a list: one header line each, where a pair would keep only the last.
+     */
+    private static function answer($status, $body, array $headers, $mode, array $setCookies = [])
     {
         $headers[] = ['x-d3-edge', $mode];
         $hasType = false;
@@ -1156,14 +1186,17 @@ final class Protocol
             if (strtolower($pair[0]) === 'content-type') $hasType = true;
         }
 
-        return ['status' => $status, 'body' => $body, 'headers' => $headers, 'mode' => $mode, 'content_type' => $hasType];
+        return [
+            'status' => $status, 'body' => $body, 'headers' => $headers, 'mode' => $mode, 'content_type' => $hasType,
+            'set_cookies' => $setCookies,
+        ];
     }
 
     private static function paymentHeaderPairs($payment)
     {
         $pairs = [];
         foreach (self::headerSafePaymentHeaders(self::prop($payment, 'headers')) as $name => $value) {
-            $pairs[] = [$name, $value];
+            if (strtolower($name) !== 'set-cookie') $pairs[] = [$name, $value];
         }
 
         return $pairs;
@@ -1177,7 +1210,8 @@ final class Protocol
         if ($result === null) return self::paymentUnavailableAnswer();
 
         $headers = array_merge([['content-type', self::JSON_TYPE], ['cache-control', 'no-store']], self::paymentHeaderPairs($payment));
-        return self::answer(200, self::jsonEncode((object) ['jsonrpc' => '2.0', 'id' => $id, 'result' => $result]), $headers, $mode);
+        $encoded = self::jsonEncode((object) ['jsonrpc' => '2.0', 'id' => $id, 'result' => $result]);
+        return self::answer(200, $encoded, $headers, $mode, self::paymentSetCookies($payment));
     }
 
     /** buildPaymentResponse. `$rpc` is the call read off the request, or null when none was; a notification has no id to answer. */
@@ -1195,7 +1229,7 @@ final class Protocol
         $headers[] = ['cache-control', 'no-store'];
         $headers = array_merge($headers, self::paymentHeaderPairs($payment));
         $body = self::prop($payment, 'body');
-        return self::answer($status, is_string($body) ? $body : null, $headers, $mode);
+        return self::answer($status, is_string($body) ? $body : null, $headers, $mode, self::paymentSetCookies($payment));
     }
 
     /** blockResponse: the 403 every adapter answers, with the rule and verdict that decided. */

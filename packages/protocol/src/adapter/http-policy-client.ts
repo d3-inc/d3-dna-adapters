@@ -106,13 +106,22 @@ async function errorReasonOf(res: Response): Promise<string | null> {
  * would be too late.
  */
 export function builtAnswerOf(response: Response): Promise<BuiltAnswer> {
-  const headers = Object.fromEntries(response.headers);
+  const headers = joinedHeadersOf(response.headers);
   if (response.body === null) return Promise.resolve({ headers });
 
   return response
     .clone()
     .text()
     .then((body) => ({ headers, body }));
+}
+
+/** `get` joins a repeated `Set-Cookie`, where iterating yields each and a record keeps only the last. */
+function joinedHeadersOf(source: Headers): Record<string, string> {
+  const headers: Record<string, string> = {};
+  source.forEach((_, name) => {
+    headers[name] = source.get(name) ?? '';
+  });
+  return headers;
 }
 
 export async function sendReport(

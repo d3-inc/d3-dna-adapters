@@ -11,6 +11,10 @@ export const ADAPTER_MECHANISMS = [
   'decorate',
   'bare-pass',
   'rewrite-body',
+  // Emits every `setCookies` line as a `Set-Cookie` of its own, on an answer and on a decorated pass.
+  'set-cookies',
+  // Forwards `__Host-d3pay` and `__Host-d3person` up to 4096 characters, where an older build stops at 64.
+  'long-credentials',
 ] as const;
 
 export type AdapterMechanism = (typeof ADAPTER_MECHANISMS)[number];

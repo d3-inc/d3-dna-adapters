@@ -113,7 +113,7 @@ async function core(label, { port, reports }) {
   check(`${label}: pass: the key as a bearer`, s.decisions[0]?.auth === 'Bearer test-key');
   check(
     `${label}: pass: names this plugin, never the visitor's dna-adapter`,
-    s.decisions[0]?.adapter === 'wordpress:1.0.0',
+    s.decisions[0]?.adapter === 'wordpress:1.1.0',
     s.decisions[0]?.adapter
   );
   check(
@@ -128,6 +128,34 @@ async function core(label, { port, reports }) {
     `${label}: pass: the site cookies but sid and ours`,
     p.cookies?.theme === 'dark' && !p.cookies?.sid && !p.cookies?.['__Host-d3pay'],
     p.cookies
+  );
+  // One cookie a request: nginx and Apache refuse a header line past 8k, and both at the cap make one.
+  const forwardedAt = async (length) => {
+    const forwarded = {};
+    for (const [cookie, header] of [
+      ['__Host-d3pay', 'd3pay-session'],
+      ['__Host-d3person', 'd3pay-person'],
+    ]) {
+      const sent = tag();
+      await send(port, `/page?t=${sent}`, { headers: { cookie: `${cookie}=${'c'.repeat(length)}` } });
+      const payload = (await seen(sent)).decisions[0]?.payload;
+      forwarded[header] = payload === undefined ? 'no decision' : payload.headers[header];
+    }
+
+    return forwarded;
+  };
+
+  const atCap = await forwardedAt(4096);
+  check(
+    `${label}: pass: our cookies up to 4096 characters each`,
+    atCap['d3pay-session']?.length === 4096 && atCap['d3pay-person']?.length === 4096,
+    atCap
+  );
+  const pastCap = await forwardedAt(4097);
+  check(
+    `${label}: pass: neither of our cookies past 4096`,
+    pastCap['d3pay-session'] === undefined && pastCap['d3pay-person'] === undefined,
+    pastCap
   );
   check(
     `${label}: pass: our cookies on their own headers`,
@@ -344,6 +372,18 @@ async function core(label, { port, reports }) {
     { h: res.headers, t: res.text }
   );
 
+  res = await send(port, `/page?t=${tag()}&scenario=redirectcookies`);
+  check(
+    `${label}: 302: each cookie DNA hands, a Set-Cookie of its own`,
+    res.status === 302 &&
+      JSON.stringify(headerValues(res, 'set-cookie')) ===
+        JSON.stringify([
+          '__Host-d3person=PENDING; Path=/; Secure',
+          '__Host-d3visitor=VISITOR; Path=/; Secure',
+        ]),
+    headerValues(res, 'set-cookie')
+  );
+
   res = await send(port, `/page?t=${tag()}&scenario=stub`);
   check(
     `${label}: pay copy: a 200 in place of the page`,
@@ -352,6 +392,26 @@ async function core(label, { port, reports }) {
   );
 
   // ── A paid page ────────────────────────────────────────────────────────────
+  res = await send(port, `/page?t=${tag()}&scenario=cookieonly`);
+  check(
+    `${label}: paid: a cookie alone still keeps the page out of shared caches`,
+    res.status === 200 &&
+      headerValues(res, 'set-cookie').includes('__Host-d3visitor=VISITOR; Path=/; Secure') &&
+      /private/.test(res.headers['cache-control'] ?? ''),
+    res.headers
+  );
+
+  res = await send(port, `/page?t=${tag()}&scenario=paidcookies`);
+  const both = headerValues(res, 'set-cookie');
+  check(
+    `${label}: paid: every cookie DNA hands beside the site's`,
+    res.status === 200 &&
+      both.some((c) => c.startsWith('site_session=')) &&
+      both.some((c) => c.startsWith('__Host-d3pay=NEWSESSION')) &&
+      both.includes('__Host-d3visitor=VISITOR; Path=/; Secure'),
+    both
+  );
+
   res = await send(port, `/page?t=${tag()}&scenario=paid`);
   const cookies = headerValues(res, 'set-cookie');
   check(

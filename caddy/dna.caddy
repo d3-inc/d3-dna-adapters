@@ -98,7 +98,7 @@ http://:8114 {
 			header_up X-Forwarded-Proto {scheme}
 			header_up x-d3-adapter-set 2
 			# Our build of this file, by its own version. A copy you change sends a type of its own (PROTOCOL.md, Naming your adapter).
-			header_up dna-adapter caddy:1.0.1
+			header_up dna-adapter caddy:1.1.0
 			header_up x-d3-adapter-key {env.DNA_API_KEY}
 			# The pinned client IP: the endpoint never trusts X-Forwarded-For.
 			header_up x-d3-real-ip {client_ip}
@@ -172,6 +172,10 @@ http://:8114 {
 					d3_x402 {rp.header.Payment-Response}
 					d3_x402_v1 {rp.header.X-Payment-Response}
 					d3_cookie {rp.header.Set-Cookie}
+					# One placeholder joins repeated values into one line, so each cookie
+					# past the first comes on a header of its own (PROTOCOL.md, Revision 2).
+					d3_cookie_1 {rp.header.X-D3-Set-Cookie-1}
+					d3_cookie_2 {rp.header.X-D3-Set-Cookie-2}
 					d3_expose {rp.header.Access-Control-Expose-Headers}
 					d3_cc {rp.header.Cache-Control}
 				}
@@ -229,6 +233,16 @@ http://:8114 {
 			+Set-Cookie {vars.d3_cookie}
 			defer
 		}
+		@cookie_1 not vars {vars.d3_cookie_1} ""
+		header @cookie_1 {
+			+Set-Cookie {vars.d3_cookie_1}
+			defer
+		}
+		@cookie_2 not vars {vars.d3_cookie_2} ""
+		header @cookie_2 {
+			+Set-Cookie {vars.d3_cookie_2}
+			defer
+		}
 		@expose not vars {vars.d3_expose} ""
 		header @expose {
 			+Access-Control-Expose-Headers {vars.d3_expose}
@@ -246,7 +260,7 @@ http://:8114 {
 		# A page carrying any of those is the visitor's alone: no shared cache
 		# stores it, and its freshness is kept. Same result as privateCacheControl
 		# in packages/protocol, on headers alone so a large page is never buffered.
-		@paid expression `{vars.d3_receipt} != "" || {vars.d3_x402} != "" || {vars.d3_x402_v1} != "" || {vars.d3_cookie} != "" || {vars.d3_expose} != ""`
+		@paid expression `{vars.d3_receipt} != "" || {vars.d3_x402} != "" || {vars.d3_x402_v1} != "" || {vars.d3_cookie} != "" || {vars.d3_cookie_1} != "" || {vars.d3_cookie_2} != "" || {vars.d3_expose} != ""`
 		header @paid ?Cache-Control private
 		header @paid {
 			# Prefix private, then take it off where the site's value already says a

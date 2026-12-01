@@ -136,6 +136,17 @@ if (process.argv[2] === 'live') {
     'redemption: 302 back with the new session cookie',
     r.res.status === 302 && r.res.headers.getSetCookie().some((c) => c.startsWith('__Host-d3pay=NEWSESSION'))
   );
+  r = await visit('/a', { scenario: 'check_offer' });
+  ok(
+    'check: the 302 carries each cookie DNA hands, a Set-Cookie of its own',
+    r.res.status === 302 &&
+      JSON.stringify(r.res.headers.getSetCookie()) ===
+        JSON.stringify([
+          '__Host-d3person=PENDING; Path=/; Secure; HttpOnly',
+          '__Host-d3visitor=VISITOR; Path=/; Secure',
+        ]),
+    r.res.headers.getSetCookie().join(' | ')
+  );
   r = await visit('/a', { scenario: 'unavailable' });
   ok('payment unavailable: 502, never the page', unavailable(r));
 
@@ -149,6 +160,41 @@ if (process.argv[2] === 'live') {
       cookies.some((c) => c.startsWith('__Host-d3pay=ROTATED')),
     cookies.join(' | ')
   );
+  r = await visit('/a', { scenario: 'paid_dna_visitor' });
+  const both = r.res.headers.getSetCookie();
+  ok(
+    "DNA charge: each cookie DNA hands appended, the site's kept",
+    served(r) &&
+      both.includes('site_session=KEEP; Path=/') &&
+      both.some((c) => c.startsWith('__Host-d3pay=ROTATED')) &&
+      both.includes('__Host-d3visitor=VISITOR; Path=/; Secure') &&
+      !r.res.headers.has('x-d3-set-cookie-1'),
+    both.join(' | ')
+  );
+  ok(
+    'DNA charge: the origin never saw the numbered cookie header',
+    !JSON.stringify(r.json?.headers ?? {}).includes('VISITOR')
+  );
+  r = await visit('/a', { scenario: 'visitor_only' });
+  ok(
+    'a numbered cookie alone: appended, and the page kept out of shared caches',
+    served(r) &&
+      r.res.headers.getSetCookie().includes('__Host-d3visitor=VISITOR; Path=/; Secure') &&
+      /private/.test(h(r, 'cache-control') ?? ''),
+    `${r.res.headers.getSetCookie().join(' | ')} cc=${h(r, 'cache-control')}`
+  );
+  r = await visit('/a', {
+    scenario: 'pass',
+    headers: { 'x-d3-set-cookie-1': 'planted=1; Path=/', 'x-d3-set-cookie-2': 'planted=2; Path=/' },
+  });
+  ok(
+    "a numbered cookie header the visitor sent: no cookie planted, the origin's caching kept",
+    served(r) &&
+      r.res.headers.getSetCookie().join('|') === 'site_session=KEEP; Path=/' &&
+      h(r, 'cache-control') === 'public, max-age=60',
+    `${r.res.headers.getSetCookie().join(' | ')} cc=${h(r, 'cache-control')}`
+  );
+  r = await visit('/a', { scenario: 'paid_dna' });
   ok(
     "DNA charge: CORS list appended, the site's kept",
     /x-site-thing/.test(h(r, 'access-control-expose-headers')) &&
@@ -224,6 +270,15 @@ if (process.argv[2] === 'live') {
     'to DNA: never an X-Original-* the visitor set',
     !('x-original-url' in sub.headers) && !('x-original-method' in sub.headers)
   );
+  await visit('/a', {
+    scenario: 'pass',
+    headers: { cookie: `__Host-d3pay=${'s'.repeat(4096)}; __Host-d3person=${'p'.repeat(4096)}` },
+  });
+  const long = await lastSubrequest();
+  ok(
+    'to DNA: our cookies up to 4096 characters each',
+    long.headers['d3pay-session']?.length === 4096 && long.headers['d3pay-person']?.length === 4096
+  );
   ok(
     "to DNA: our two cookies by name, never the visitor's spoofed headers",
     sub.headers['d3pay-session'] === 'SESS42' && sub.headers['d3pay-person'] === 'PASS7'
@@ -238,7 +293,7 @@ if (process.argv[2] === 'live') {
   );
   ok(
     "to DNA: names this file's build, never the visitor's dna-adapter",
-    sub.headers['dna-adapter'] === 'caddy:1.0.1',
+    sub.headers['dna-adapter'] === 'caddy:1.1.0',
     `dna-adapter=${sub.headers['dna-adapter']}`
   );
   ok(

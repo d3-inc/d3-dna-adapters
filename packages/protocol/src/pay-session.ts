@@ -19,15 +19,19 @@ export const PAY_SESSION_HEADER = 'd3pay-session';
 
 export const PAY_SESSION_TOKEN_LENGTH = 43;
 
-export const PAY_SESSION_MAX_LENGTH = 64;
+/**
+ * What the other payment headers get, so a longer token needs no new build. A build before
+ * `long-credentials` stops at 64, and the worker hands a longer token only to a build that lists it.
+ */
+export const PAY_SESSION_MAX_LENGTH = 4096;
 
 /** The browser-check pass (ADR 0057): a person's browser reads a check route free while it holds. */
 export const PERSON_PASS_COOKIE = '__Host-d3person';
 
 export const PERSON_PASS_HEADER = 'd3pay-person';
 
-/** `<13-digit expiry>.<43-char signature>` is 57; the cap leaves no room for anything else. */
-export const PERSON_PASS_MAX_LENGTH = 64;
+/** The worker seals a 64-character pass today; the cap is the session's, for the same reason. */
+export const PERSON_PASS_MAX_LENGTH = 4096;
 
 /**
  * The visitor id (ADR 0087), two names because the scope decides: a delegated

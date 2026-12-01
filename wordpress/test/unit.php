@@ -222,6 +222,7 @@ foreach ($parity->answers as $case) {
     $label = 'buildPaymentResponse: ' . $case->name;
     same("$label (status)", $built['status'], $case->status);
     same("$label (headers)", headers_object($built['headers']), $case->headers);
+    same("$label (cookies)", $built['set_cookies'], $case->setCookies);
     $want = $case->body ?? null;
     if (P::jsonDecode($want) !== null) {
         exact("$label (body)", $built['body'], P::jsonDecode($want));
@@ -327,7 +328,8 @@ check('only the first handoff counts', P::handoffFromQuery("d3pay_handoff=bad&d3
 check('a payment header under its cap pays', P::presentsPayment(['x-payment' => 'p'], null, []));
 check('a payment header past its cap does not', !P::presentsPayment(['x-payment' => str_repeat('p', 4097)], null, []));
 check('our session cookie pays', P::presentsPayment(['cookie' => '__Host-d3pay=' . str_repeat('s', 43)], null, []));
-check('an oversized session cookie does not', !P::presentsPayment(['cookie' => '__Host-d3pay=' . str_repeat('s', 65)], null, []));
+check('a session cookie up to 4096 does', P::presentsPayment(['cookie' => '__Host-d3pay=' . str_repeat('s', 4096)], null, []));
+check('an oversized session cookie does not', !P::presentsPayment(['cookie' => '__Host-d3pay=' . str_repeat('s', 4097)], null, []));
 check('the person pass is not a payment', !P::presentsPayment(['cookie' => '__Host-d3person=p'], null, []));
 check('a handoff on the URL pays', P::presentsPayment([], "d3pay_handoff=$handoff", []));
 check('a payment lifted onto the payload pays', P::presentsPayment([], null, ['payment-authorization' => 'Payment k']));
@@ -616,6 +618,7 @@ same('payment headers: Set-Cookie and the CORS list appended, the rest replace, 
     'replace' => ['payment-receipt' => 'ours', 'cache-control' => 'private, max-age=60'],
     'append' => [['set-cookie', '__Host-d3pay=N; Path=/'], ['access-control-expose-headers', 'payment-receipt']],
 ]);
+same('payment headers: each extra cookie appended after the first', Runtime::decoratedHeaders([], ['set-cookie' => 'a=1'], true, ['b=2'])['append'], [['set-cookie', 'a=1'], ['set-cookie', 'b=2']]);
 same('payment headers: an origin with no caching is made private', Runtime::decoratedHeaders([], ['payment-receipt' => 'r'], true)['replace'], ['payment-receipt' => 'r', 'cache-control' => 'private']);
 same('no payment headers, no change to the origin\'s caching', Runtime::decoratedHeaders(['Cache-Control: public'], [], false), ['replace' => [], 'append' => []]);
 same('the answer\'s no-store replaces the origin\'s caching', Runtime::decoratedHeaders(['Cache-Control: public'], ['cache-control' => 'no-store'], true)['replace'], ['cache-control' => 'no-store']);
@@ -623,6 +626,7 @@ same('the answer\'s no-store replaces the origin\'s caching', Runtime::decorated
 $cors = ['Access-Control-Expose-Headers: X-WP-Total, Link', 'Set-Cookie: a=1; Expires=Thu, 01 Jan 2030 00:00:00 GMT'];
 check('an exact header line is found, its name in any case', Runtime::hasHeaderLine($cors, 'set-cookie', 'a=1; Expires=Thu, 01 Jan 2030 00:00:00 GMT')
     && Runtime::hasHeaderLine($cors, 'ACCESS-CONTROL-EXPOSE-HEADERS', 'X-WP-Total, Link'));
+check('a value with spaces around it is found, so it is never appended twice', Runtime::hasHeaderLine(['Set-Cookie: a=1'], 'set-cookie', ' a=1 '));
 check('a CORS list WordPress replaced no longer holds ours', !Runtime::hasHeaderLine($cors, 'access-control-expose-headers', 'payment-receipt'));
 check('the origin\'s own header read back by name', Runtime::responseHeader(['Content-Type: application/json', 'content-type: x'], 'content-type') === 'application/json, x');
 

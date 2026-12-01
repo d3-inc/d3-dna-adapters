@@ -25,6 +25,35 @@ export function headerSafePaymentHeaders(
   return safe;
 }
 
+/** One slot cookie and the visitor id is the most an answer carries today; the rest of the room is headroom. */
+export const MAX_SET_COOKIES = 2;
+
+/**
+ * On a forward-auth `200`, each `setCookies` value rides one of these, in order: a proxy that copies
+ * `Set-Cookie` by name joins repeated values into one line. `caddy/dna.caddy` reads each by name.
+ */
+export const FORWARD_AUTH_SET_COOKIE_HEADERS = ['x-d3-set-cookie-1', 'x-d3-set-cookie-2'] as const;
+
+/** `setCookies` under the same value rule, past the cap dropped: a list is no reason to grow an answer without bound. */
+export function headerSafeSetCookies(cookies: unknown): string[] {
+  if (!Array.isArray(cookies)) return [];
+
+  return cookies
+    .filter((cookie): cookie is string => typeof cookie === 'string' && HEADER_SAFE_VALUE.test(cookie))
+    .slice(0, MAX_SET_COOKIES);
+}
+
+/** The instruction's headers, then each extra cookie as a `Set-Cookie` of its own. */
+function answerHeaders(payment: PaymentInstruction, base: Record<string, string>, edgeMode: string): Headers {
+  const headers = new Headers({
+    ...base,
+    ...headerSafePaymentHeaders(payment.headers),
+    'x-d3-edge': edgeMode,
+  });
+  for (const cookie of headerSafeSetCookies(payment.setCookies)) headers.append('set-cookie', cookie);
+  return headers;
+}
+
 function isRedirect(status: number): boolean {
   return status >= 300 && status <= 399;
 }
@@ -59,13 +88,15 @@ export function buildPaymentResponse(
   const status = payment.status ?? 502;
   return new Response(payment.body ?? null, {
     status,
-    headers: {
-      // A redirect carries no body, and a JSON type on it misleads the client that follows it.
-      ...(isRedirect(status) ? {} : { 'content-type': 'application/json; charset=utf-8' }),
-      'cache-control': 'no-store',
-      ...headerSafePaymentHeaders(payment.headers),
-      'x-d3-edge': edgeMode,
-    },
+    headers: answerHeaders(
+      payment,
+      {
+        // A redirect carries no body, and a JSON type on it misleads the client that follows it.
+        ...(isRedirect(status) ? {} : { 'content-type': 'application/json; charset=utf-8' }),
+        'cache-control': 'no-store',
+      },
+      edgeMode
+    ),
   });
 }
 
@@ -91,12 +122,11 @@ function jsonRpcResponse(
 
   return new Response(JSON.stringify({ jsonrpc: '2.0', id, result }), {
     status: 200,
-    headers: {
-      'content-type': 'application/json; charset=utf-8',
-      'cache-control': 'no-store',
-      ...headerSafePaymentHeaders(payment.headers),
-      'x-d3-edge': edgeMode,
-    },
+    headers: answerHeaders(
+      payment,
+      { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+      edgeMode
+    ),
   });
 }
 
@@ -130,7 +160,8 @@ export function privateCacheControl(origin: string | null): string {
 
 export function withPaymentHeaders(response: Response, payment: PaymentInstruction | undefined): Response {
   const safe = headerSafePaymentHeaders(payment?.headers);
-  if (Object.keys(safe).length === 0) return response;
+  const cookies = headerSafeSetCookies(payment?.setCookies);
+  if (Object.keys(safe).length === 0 && cookies.length === 0) return response;
 
   // The origin's headers are immutable until the response is re-wrapped.
   const copy = new Response(response.body, response);
@@ -138,6 +169,8 @@ export function withPaymentHeaders(response: Response, payment: PaymentInstructi
     if (MERGED_HEADERS.has(name.toLowerCase()) && copy.headers.has(name)) copy.headers.append(name, value);
     else copy.headers.set(name, value);
   }
+
+  for (const cookie of cookies) copy.headers.append('set-cookie', cookie);
 
   copy.headers.set('cache-control', privateCacheControl(copy.headers.get('cache-control')));
   return copy;

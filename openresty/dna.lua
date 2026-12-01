@@ -50,7 +50,7 @@ local PAY_SESSION_COOKIE  = "__Host-d3pay"
 local PAY_SESSION_HEADER  = "d3pay-session"
 local PERSON_PASS_COOKIE  = "__Host-d3person"
 local PERSON_PASS_HEADER  = "d3pay-person"
-local COOKIE_TOKEN_MAX    = 64
+local COOKIE_TOKEN_MAX    = 4096
 local VISITOR_ID_ZONE_COOKIE = "__Secure-d3visitor"
 local VISITOR_ID_HOST_COOKIE = "__Host-d3visitor"
 local PAY_HANDOFF_PARAM   = "d3pay_handoff"
@@ -993,6 +993,33 @@ function M.header_safe_payment_headers(headers)
   return safe
 end
 
+M.MAX_SET_COOKIES = 2
+
+-- headerSafeSetCookies: the list's entries under the value rule, past the cap dropped.
+function M.header_safe_set_cookies(cookies)
+  local safe = array()
+  if not is_array(cookies) then return safe end
+  for _, cookie in ipairs(cookies) do
+    if #safe >= M.MAX_SET_COOKIES then break end
+    if M.header_safe("set-cookie", cookie) then safe[#safe + 1] = cookie end
+  end
+
+  return safe
+end
+
+-- Every Set-Cookie of an instruction, in order: the one in headers, then setCookies.
+function M.payment_set_cookies(payment)
+  local cookies = array()
+  for name, value in pairs(M.header_safe_payment_headers(payment and payment.headers)) do
+    if string.lower(name) == "set-cookie" then cookies[#cookies + 1] = value end
+  end
+  for _, cookie in ipairs(M.header_safe_set_cookies(payment and payment.setCookies)) do
+    cookies[#cookies + 1] = cookie
+  end
+
+  return cookies
+end
+
 function M.payment_edge_mode(status)
   if status == 402 then return "payment-required" end
   if status >= 300 and status <= 399 then return "payment-redirect" end
@@ -1001,7 +1028,8 @@ function M.payment_edge_mode(status)
 end
 
 -- Headers are a list, applied in order with later names winning, as a JS object literal spreads.
-local function answer(status, body, headers, mode)
+-- Set-Cookie rides apart, as a list: one header line each, where a pair would keep only the last.
+local function answer(status, body, headers, mode, set_cookies)
   local list = {}
   for _, pair in ipairs(headers) do list[#list + 1] = pair end
   list[#list + 1] = { "x-d3-edge", mode }
@@ -1009,13 +1037,18 @@ local function answer(status, body, headers, mode)
   for _, pair in ipairs(list) do
     if string.lower(pair[1]) == "content-type" then content_type = true end
   end
-  return { status = status, body = body, headers = list, mode = mode, content_type = content_type }
+  return {
+    status = status, body = body, headers = list, mode = mode, content_type = content_type,
+    set_cookies = set_cookies or array(),
+  }
 end
 
 local function payment_header_pairs(payment)
   local safe, pairs_out = M.header_safe_payment_headers(payment.headers), {}
   local names = {}
-  for name in pairs(safe) do names[#names + 1] = name end
+  for name in pairs(safe) do
+    if string.lower(name) ~= "set-cookie" then names[#names + 1] = name end
+  end
   table.sort(names)
   for _, name in ipairs(names) do pairs_out[#pairs_out + 1] = { name, safe[name] } end
   return pairs_out
@@ -1034,7 +1067,8 @@ local function json_rpc_answer(payment, mode, id)
 
   local headers = { { "content-type", JSON_TYPE }, { "cache-control", "no-store" } }
   for _, pair in ipairs(payment_header_pairs(payment)) do headers[#headers + 1] = pair end
-  return answer(200, M.json_encode({ jsonrpc = "2.0", id = id, result = result }), headers, mode)
+  local encoded = M.json_encode({ jsonrpc = "2.0", id = id, result = result })
+  return answer(200, encoded, headers, mode, M.payment_set_cookies(payment))
 end
 
 -- buildPaymentResponse: rpc_id nil when no call was read, M.null for a null id.
@@ -1047,7 +1081,8 @@ build_payment_answer = function(payment, mode, rpc_id)
   if not (status >= 300 and status <= 399) then headers[#headers + 1] = { "content-type", JSON_TYPE } end
   headers[#headers + 1] = { "cache-control", "no-store" }
   for _, pair in ipairs(payment_header_pairs(payment)) do headers[#headers + 1] = pair end
-  return answer(status, type(payment.body) == "string" and payment.body or nil, headers, mode)
+  local body = type(payment.body) == "string" and payment.body or nil
+  return answer(status, body, headers, mode, M.payment_set_cookies(payment))
 end
 
 M.build_payment_answer = build_payment_answer
@@ -1314,7 +1349,7 @@ end
 
 -- Our build of this install, by its own version. A copy you change sends a type of its own (PROTOCOL.md, Naming your adapter).
 -- Only the full install sends it: web_bot_auth_verify.lua runs revision 1, a different build.
-local DNA_ADAPTER = "openresty:1.0.2"
+local DNA_ADAPTER = "openresty:1.1.0"
 
 local function post_decision(settings, payload, budget_ms)
   local httpc = http.new()
@@ -1419,6 +1454,7 @@ function M.access(revision)
     state.answer = built
     ngx.status = built.status
     for _, pair in ipairs(built.headers) do ngx.header[pair[1]] = pair[2] end
+    if #built.set_cookies > 0 then ngx.header["Set-Cookie"] = built.set_cookies end
     -- Lua would otherwise fill in nginx's default_type.
     if not built.content_type then ngx.header["Content-Type"] = nil end
     if built.body then
@@ -1480,8 +1516,12 @@ function M.access(revision)
   -- Set here, so proxy_pass adds the origin's Set-Cookie beside ours rather than
   -- replacing it; M.header_filter then narrows the origin's caching.
   local paid_headers = M.header_safe_payment_headers(payment and payment.headers)
-  for name, value in pairs(paid_headers) do ngx.header[name] = value end
-  if next(paid_headers) ~= nil then state.payment_headers = paid_headers end
+  local paid_cookies = M.payment_set_cookies(payment)
+  for name, value in pairs(paid_headers) do
+    if string.lower(name) ~= "set-cookie" then ngx.header[name] = value end
+  end
+  if #paid_cookies > 0 then ngx.header["Set-Cookie"] = paid_cookies end
+  if next(paid_headers) ~= nil or #paid_cookies > 0 then state.payment_headers = paid_headers end
 
   if mcp and mcp.rpc then
     state.mcp_edits = M.mcp_result_edits(mcp.rpc.method, payment and payment.meta, M.key_argument_on(host))
@@ -1659,6 +1699,8 @@ function M.log()
   if state.answer then
     local headers = {}
     for _, pair in ipairs(state.answer.headers) do headers[string.lower(pair[1])] = pair[2] end
+    -- Joined as a Headers.get joins them (builtAnswerOf).
+    if #state.answer.set_cookies > 0 then headers["set-cookie"] = table.concat(state.answer.set_cookies, ", ") end
     report.answer = { headers = headers, body = state.answer.body }
   else
     -- Seconds per upstream tried, comma-separated; the origin round trip is their sum.
