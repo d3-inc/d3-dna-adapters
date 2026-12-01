@@ -65,8 +65,8 @@ remove-what-you-name: an unusual header the recipe doesn't clear would
 still reach us.
 
 Behind Cloudflare's proxy there is nothing to set: the recipe also sends
-`CF-Connecting-IP` and `CF-Worker` as `x-d3-cf-connecting-ip` and
-`x-d3-cf-worker`, and DNA verifies on the visitor's address when the
+`CF-Connecting-IP` and `CF-Worker` as fields of `x-d3-real-ip`, and DNA
+verifies on the visitor's address when the
 request came from Cloudflare's edge and not from a Worker
 ([protocol](../PROTOCOL.md#behind-cloudflare)). Don't use
 `real_ip_header CF-Connecting-IP` for this: `$remote_addr` would then

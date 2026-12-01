@@ -526,16 +526,24 @@ A recipe must set `dna-adapter` itself, overwriting any copy the visitor
 sent.
 
 The endpoint's own CDN owns every `cf-*` name on the side-request, so a
-recipe sends the visitor's `CF-Connecting-IP` and `CF-Worker` as
-`x-d3-cf-connecting-ip` and `x-d3-cf-worker`, set by the proxy and
-replacing any copy the visitor sent. The endpoint reads them only from a
-build whose record lists `cloudflare-client`, and judges them as
-[Behind Cloudflare](#behind-cloudflare) says, with two readings of its own:
+recipe sends the visitor's `CF-Connecting-IP` and `CF-Worker` as fields of
+the pinned `x-d3-real-ip`:
 
-- an empty value is an absent header, because a proxy that sets a header
-  from a missing one may send it empty;
-- `x-d3-cf-worker` dropped for length or listed in `x-d3-excluded-headers`
-  counts as sent, as a dropped `cf-worker` does.
+```
+x-d3-real-ip: <connecting address>; cf-connecting-ip=<value>; cf-worker=<value>
+```
+
+They ride that header, and no header of their own, because every recipe
+since August 2026 sets `x-d3-real-ip` itself: a visitor can never add the
+fields through an older recipe, which passes other `x-d3-*` names and a
+visitor's `dna-adapter` straight through. The endpoint judges them as
+[Behind Cloudflare](#behind-cloudflare) says, whatever build the call names,
+and reads them so:
+
+- an empty field is absent, because a proxy sets one from a header it did
+  not receive;
+- a repeated field, or one with no `=`, drops both, keeping the address;
+- `cf-worker` listed in `x-d3-excluded-headers` counts as sent.
 
 Repeated headers must reach the endpoint joined into one value, as Caddy
 and nginx 1.23 or later join them. A proxy that passes only the first copy

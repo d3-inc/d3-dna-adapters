@@ -48,6 +48,17 @@ const withRepeatedHeaders = (path, lines) =>
     socket.on('error', reject);
   });
 
+// The pinned x-d3-real-ip as the recipe writes it: `<address>; cf-connecting-ip=<v>; cf-worker=<v>`.
+const pinnedOf = (sub) => {
+  const [address, ...fields] = (sub.headers['x-d3-real-ip'] ?? '').split(';');
+  return {
+    address: address.trim(),
+    fields: Object.fromEntries(
+      fields.map((f) => [f.slice(0, f.indexOf('=')).trim(), f.slice(f.indexOf('=') + 1).trim()])
+    ),
+  };
+};
+
 const lastSubrequest = async () => (await (await fetch(`${WORKER}/__log`)).json()).at(-1);
 const served = (r) => r.res.status === 200 && r.json?.origin === true;
 
@@ -82,8 +93,8 @@ if (process.argv[2] === 'live') {
       sub.headers['x-forwarded-method'] === 'GET' &&
       sub.headers['x-forwarded-uri'] === '/article?a=1' &&
       sub.headers['x-forwarded-host'] === '127.0.0.1' &&
-      sub.headers['x-d3-real-ip'] !== '66.249.66.1' &&
-      /^[\d.:a-f]+$/i.test(sub.headers['x-d3-real-ip'] ?? '') &&
+      pinnedOf(sub).address !== '66.249.66.1' &&
+      /^[\d.:a-f]+$/i.test(pinnedOf(sub).address) &&
       sub.headers['dna-adapter'] === 'nginx:1.2.0' &&
       sub.headers['x-d3-adapter-key'] === 'test-key',
     JSON.stringify(sub.headers)
@@ -102,49 +113,49 @@ if (process.argv[2] === 'live') {
     scenario: 'pass',
     headers: { 'cf-connecting-ip': '66.249.66.1', 'cf-worker': 'attacker.example' },
   });
-  const cf = await lastSubrequest();
+  const cf = pinnedOf(await lastSubrequest());
   ok(
-    'to DNA: CF-Connecting-IP and CF-Worker under our own names',
-    cf.headers['x-d3-cf-connecting-ip'] === '66.249.66.1' &&
-      cf.headers['x-d3-cf-worker'] === 'attacker.example',
-    `ip=${cf.headers['x-d3-cf-connecting-ip']} worker=${cf.headers['x-d3-cf-worker']}`
+    'to DNA: CF-Connecting-IP and CF-Worker as fields of the pinned x-d3-real-ip',
+    cf.address !== '' &&
+      cf.fields['cf-connecting-ip'] === '66.249.66.1' &&
+      cf.fields['cf-worker'] === 'attacker.example',
+    JSON.stringify(cf)
+  );
+  await visit('/a', { scenario: 'pass' });
+  const none = pinnedOf(await lastSubrequest());
+  ok(
+    'to DNA: empty fields when Cloudflare sent neither header',
+    none.fields['cf-connecting-ip'] === '' && none.fields['cf-worker'] === '',
+    JSON.stringify(none)
   );
   await visit('/a', {
     scenario: 'pass',
-    headers: { 'x-d3-cf-connecting-ip': '66.249.66.1', 'x-d3-cf-worker': 'forged' },
+    headers: { 'x-d3-real-ip': '172.64.200.208; cf-connecting-ip=66.249.66.1; cf-worker=' },
   });
-  const forged = await lastSubrequest();
+  const forged = pinnedOf(await lastSubrequest());
   ok(
-    "to DNA: never a visitor's x-d3-cf-connecting-ip or x-d3-cf-worker",
-    !('x-d3-cf-connecting-ip' in forged.headers) && !('x-d3-cf-worker' in forged.headers),
-    JSON.stringify(forged.headers)
+    "to DNA: never a visitor's x-d3-real-ip",
+    forged.address !== '172.64.200.208' && forged.fields['cf-connecting-ip'] === '',
+    JSON.stringify(forged)
   );
   await visit('/a', { scenario: 'pass', headers: { cf_connecting_ip: '66.249.66.1' } });
   ok(
     "to DNA: never a visitor's cf_connecting_ip as CF-Connecting-IP",
-    !('x-d3-cf-connecting-ip' in (await lastSubrequest()).headers)
+    pinnedOf(await lastSubrequest()).fields['cf-connecting-ip'] === ''
   );
   await withRepeatedHeaders('/a', ['CF-Connecting-IP: 66.249.66.1', 'CF-Connecting-IP: 203.0.113.9']);
-  const twoIps = (await lastSubrequest()).headers['x-d3-cf-connecting-ip'] ?? '';
+  const twoIps = pinnedOf(await lastSubrequest()).fields['cf-connecting-ip'] ?? '';
   ok(
     'to DNA: two CF-Connecting-IP headers arrive joined, never as one address',
     twoIps.includes('66.249.66.1') && twoIps.includes('203.0.113.9'),
     `ip=${JSON.stringify(twoIps)}`
   );
   await withRepeatedHeaders('/a', ['CF-Worker:', 'CF-Worker: attacker.example']);
-  const twoWorkers = (await lastSubrequest()).headers['x-d3-cf-worker'] ?? '';
+  const twoWorkers = pinnedOf(await lastSubrequest()).fields['cf-worker'] ?? '';
   ok(
     'to DNA: an empty CF-Worker never hides a second one',
     twoWorkers.includes('attacker.example'),
     `worker=${JSON.stringify(twoWorkers)}`
-  );
-  await visit('/a', {
-    scenario: 'pass',
-    headers: { 'cf-connecting-ip': '66.249.66.1', 'x-d3-cf-connecting-ip': '203.0.113.9' },
-  });
-  ok(
-    "to DNA: CF-Connecting-IP replaces a visitor's x-d3-cf-connecting-ip",
-    (await lastSubrequest()).headers['x-d3-cf-connecting-ip'] === '66.249.66.1'
   );
 
   const slow = await visit('/article', { scenario: 'block', headers: { 'x-test-delay-ms': '1500' } });

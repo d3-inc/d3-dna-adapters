@@ -101,10 +101,8 @@ http://:8114 {
 			header_up dna-adapter caddy:1.2.0
 			header_up x-d3-adapter-key {env.DNA_API_KEY}
 			# The pinned client IP: the endpoint never trusts X-Forwarded-For.
-			header_up x-d3-real-ip {client_ip}
-			# Renamed: the endpoint's own Cloudflare owns every cf-* name on this hop.
-			header_up x-d3-cf-connecting-ip {http.request.header.CF-Connecting-IP}
-			header_up x-d3-cf-worker {http.request.header.CF-Worker}
+			# Cloudflare's two headers ride this pinned one: the endpoint's own Cloudflare owns every cf-* name.
+			header_up x-d3-real-ip "{client_ip}; cf-connecting-ip={http.request.header.CF-Connecting-IP}; cf-worker={http.request.header.CF-Worker}"
 			# Our two cookies by name. The rest of the jar goes too: revision 2
 			# forwards every header and cookie but the site's exclusions. Ours leave
 			# the jar, so an oversized one never crosses twice.

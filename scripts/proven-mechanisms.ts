@@ -179,13 +179,10 @@ function mechanismProblems(
   return problems;
 }
 
-// No forward-auth hook rewrites a body, and Next middleware never holds the origin's. Only a forward-auth
-// recipe renames the Cloudflare headers: a decision build forwards them as they came.
+// No forward-auth hook rewrites a body, and Next middleware never holds the origin's.
 function impossibleFor(type: AdapterType): readonly string[] {
   const forwardAuthOnly = ADAPTER_TYPE_ENDPOINTS[type].every((endpoint) => endpoint === 'forward-auth');
-  if (forwardAuthOnly) return ['rewrite-body'];
-
-  return type === 'vercel-middleware' ? ['rewrite-body', 'cloudflare-client'] : ['cloudflare-client'];
+  return forwardAuthOnly || type === 'vercel-middleware' ? ['rewrite-body'] : [];
 }
 
 /** A build on the base branch may be re-cited, never re-scoped: the worker's row for it is already written. */

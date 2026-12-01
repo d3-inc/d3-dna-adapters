@@ -15,9 +15,6 @@ export const ADAPTER_MECHANISMS = [
   'set-cookies',
   // Forwards `__Host-d3pay` and `__Host-d3person` up to 4096 characters, where an older build stops at 64.
   'long-credentials',
-  // A forward-auth recipe: sends `CF-Connecting-IP` and `CF-Worker` as `x-d3-cf-connecting-ip` and
-  // `x-d3-cf-worker`, always replacing a copy the visitor sent under those names.
-  'cloudflare-client',
 ] as const;
 
 export type AdapterMechanism = (typeof ADAPTER_MECHANISMS)[number];

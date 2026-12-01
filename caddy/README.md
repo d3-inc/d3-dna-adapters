@@ -120,7 +120,7 @@ To DNA:
   revision from `dna.caddy`. Behind a load balancer, set `trusted_proxies` and
   turn on `trusted_proxies_strict`, or a visitor can choose the IP DNA sees.
 - Behind Cloudflare's proxy there is nothing to set: `CF-Connecting-IP` and
-  `CF-Worker` also travel as `x-d3-cf-connecting-ip` and `x-d3-cf-worker`, and
+  `CF-Worker` also travel as fields of `x-d3-real-ip`, and
   DNA verifies on the visitor's address when the request came from Cloudflare's
   edge and not from a Worker ([protocol](../PROTOCOL.md#behind-cloudflare)).
   Don't list Cloudflare in `trusted_proxies`: DNA would then see the visitor's
