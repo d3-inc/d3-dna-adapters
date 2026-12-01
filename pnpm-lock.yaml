@@ -33,6 +33,9 @@ importers:
       globals:
         specifier: ^17.14.0
         version: 17.14.0
+      miniflare:
+        specifier: 5.20260801.1-alpha
+        version: 5.20260801.1-alpha(@types/node@26.6.6)
       prettier:
         specifier: 3.9.6
         version: 3.9.6

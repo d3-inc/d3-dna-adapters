@@ -32,6 +32,8 @@ jobs:
       # The last gate before a tag: a stale snippet.js would ship a paste that is
       # not what cloudflare-snippet/src/ builds.
       - run: pnpm check:snippet
+      # The same for worker.js and packages/.
+      - run: pnpm check:worker
       - run: node scripts/pack-release.ts
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

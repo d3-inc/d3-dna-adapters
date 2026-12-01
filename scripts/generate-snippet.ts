@@ -5,10 +5,11 @@
 //
 //   pnpm generate:snippet          rebuild and write
 //   pnpm generate:snippet --check  rebuild and fail on any difference (CI)
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { format, resolveConfig } from 'prettier';
+import { checkOrWrite } from './generated-file.ts';
 import { bundleProblem, sizeProblem, sizeReport } from './snippet-bundle.ts';
 
 const ROOT = new URL('../', import.meta.url);
@@ -63,20 +64,11 @@ const generated = await render();
 const oversized = sizeProblem(generated);
 if (oversized !== undefined) refuse(oversized);
 
-const report = sizeReport(generated);
-
-if (process.argv.includes('--check')) {
-  const committed = await readFile(OUTPUT, 'utf8').catch(() => '');
-  if (committed !== generated) {
-    console.error(
-      'cloudflare-snippet/snippet.js is stale: it does not match a fresh build of\n' +
-        'cloudflare-snippet/src/. Run `pnpm generate:snippet` and commit the result.'
-    );
-    process.exit(1);
-  }
-
-  console.log(`snippet.js is current (${report})`);
-} else {
-  await writeFile(OUTPUT, generated);
-  console.log(`wrote cloudflare-snippet/snippet.js (${report})`);
-}
+await checkOrWrite({
+  output: OUTPUT,
+  path: 'cloudflare-snippet/snippet.js',
+  generated,
+  source: 'cloudflare-snippet/src/',
+  command: 'pnpm generate:snippet',
+  sizeReport: sizeReport(generated),
+});

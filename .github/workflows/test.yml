@@ -27,6 +27,8 @@ jobs:
       # Before the rest: a stale snippet.js means every check below ran against
       # a file that is not what cloudflare-snippet/src/ builds.
       - run: pnpm check:snippet
+      # The same for worker.js, which is built from packages/, so any change there can stale it.
+      - run: pnpm check:worker
       - run: pnpm format:check
       - run: pnpm lint
       - run: pnpm typecheck

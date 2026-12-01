@@ -5,5 +5,10 @@
     "types": ["node"],
     "allowImportingTsExtensions": true
   },
-  "include": ["cloudflare-snippet/**/*.ts", "scripts/**/*.ts", "openresty/**/*.ts"]
+  "include": [
+    "cloudflare-snippet/**/*.ts",
+    "cloudflare-worker-single-file/**/*.ts",
+    "scripts/**/*.ts",
+    "openresty/**/*.ts"
+  ]
 }

@@ -1,0 +1,128 @@
+import { readFileSync } from 'node:fs';
+import { Miniflare, Response as WorkerdResponse } from 'miniflare';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { WORKER_RELEASE } from '../scripts/worker-bundle.ts';
+
+const WORKER = readFileSync(new URL('./worker.js', import.meta.url), 'utf8');
+
+const KEY = 'd3_k_' + 'a'.repeat(43) + 'AAAAAA';
+
+const DNA_HOST = 'edge-api.d3.com';
+
+const SITE = 'https://www.example.com/pricing?plan=pro';
+
+interface Outbound {
+  url: string;
+  authorization: string | null;
+  adapter: string | null;
+}
+
+let outbound: Outbound[];
+let decide: () => WorkerdResponse;
+
+// The file alone, as an upload holds it: one ES module, loaded by workerd, with
+// every fetch it makes answered here in place of DNA and the site's origin.
+function uploaded(bindings: Record<string, string>): Miniflare {
+  return new Miniflare({
+    modules: [{ type: 'ESModule', path: 'worker.js', contents: WORKER }],
+    compatibilityDate: '2025-06-01',
+    bindings,
+    outboundService(request) {
+      const url = new URL(request.url);
+      outbound.push({
+        url: request.url,
+        authorization: request.headers.get('authorization'),
+        adapter: request.headers.get('dna-adapter'),
+      });
+      if (url.host !== DNA_HOST) return new WorkerdResponse('the origin page');
+
+      return url.pathname === '/v1/decision' ? decide() : new WorkerdResponse(null, { status: 204 });
+    },
+  });
+}
+
+const to = (host: string) => outbound.filter((call) => new URL(call.url).host === host);
+
+const decisionCalls = () => to(DNA_HOST).filter((call) => call.url.endsWith('/v1/decision'));
+
+beforeEach(() => {
+  outbound = [];
+  decide = () => WorkerdResponse.json({ action: 'pass' });
+});
+
+describe('worker.js with DNA_API_KEY set', () => {
+  let worker: Miniflare;
+
+  beforeAll(() => {
+    worker = uploaded({ DNA_API_KEY: KEY });
+  });
+
+  afterAll(() => worker.dispose());
+
+  it('should ask DNA with the secret as its bearer, name its release, and reach the origin', async () => {
+    const response = await worker.dispatchFetch(SITE);
+
+    expect(decisionCalls()).toEqual([
+      {
+        url: `https://${DNA_HOST}/v1/decision`,
+        authorization: `Bearer ${KEY}`,
+        adapter: `cloudflare:${WORKER_RELEASE}`,
+      },
+    ]);
+    expect(to('www.example.com')).toEqual([{ url: SITE, authorization: null, adapter: null }]);
+    expect(response.headers.get('x-d3-edge')).toBe('pass');
+    expect(await response.text()).toBe('the origin page');
+  });
+
+  it('should answer 403 on a block without reaching the origin', async () => {
+    decide = () => WorkerdResponse.json({ action: 'block', reason: 'policy' });
+
+    const response = await worker.dispatchFetch(SITE);
+    await response.arrayBuffer();
+
+    expect(response.status).toBe(403);
+    expect(to('www.example.com')).toEqual([]);
+  });
+
+  it('should fail open, and say so, when DNA refuses the key', async () => {
+    // The path that logs through the stand-in: a throw there would be a 500 here.
+    decide = () => WorkerdResponse.json({ error: 'unknown-key' }, { status: 401 });
+
+    const response = await worker.dispatchFetch(SITE);
+
+    expect(response.headers.get('x-d3-edge')).toBe('fail-open');
+    expect(await response.text()).toBe('the origin page');
+  });
+});
+
+describe('worker.js with no secret', () => {
+  let worker: Miniflare;
+
+  beforeAll(() => {
+    worker = uploaded({});
+  });
+
+  afterAll(() => worker.dispose());
+
+  it('should pass every request to the origin without calling DNA, as the adapter does unconfigured', async () => {
+    const response = await worker.dispatchFetch(SITE);
+
+    expect(to(DNA_HOST)).toEqual([]);
+    expect(to('www.example.com')).toEqual([{ url: SITE, authorization: null, adapter: null }]);
+    expect(response.headers.get('x-d3-edge')).toBe('disabled');
+    expect(await response.text()).toBe('the origin page');
+  });
+});
+
+describe('worker.js as a file', () => {
+  it('should import nothing, so one upload is the whole Worker', () => {
+    expect(WORKER).not.toMatch(/^\s*import\b/m);
+    expect(WORKER).not.toMatch(/\b(?:import|require)\(/);
+    expect(WORKER.match(/^export .*$/gm)).toEqual(['export { src_default as default };']);
+  });
+
+  it('should hold no key, only the name of the secret it reads', () => {
+    expect(WORKER).not.toContain('d3_k_');
+    expect(WORKER).toContain("'DNA_API_KEY'");
+  });
+});
