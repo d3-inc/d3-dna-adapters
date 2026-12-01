@@ -293,8 +293,42 @@ if (process.argv[2] === 'live') {
   );
   ok(
     "to DNA: names this file's build, never the visitor's dna-adapter",
-    sub.headers['dna-adapter'] === 'caddy:1.1.0',
+    sub.headers['dna-adapter'] === 'caddy:1.2.0',
     `dna-adapter=${sub.headers['dna-adapter']}`
+  );
+  await visit('/a', {
+    scenario: 'pass',
+    headers: { 'cf-connecting-ip': '66.249.66.1', 'cf-worker': 'attacker.example' },
+  });
+  const cf = await lastSubrequest();
+  ok(
+    'to DNA: CF-Connecting-IP and CF-Worker under our own names',
+    cf.headers['x-d3-cf-connecting-ip'] === '66.249.66.1' &&
+      cf.headers['x-d3-cf-worker'] === 'attacker.example',
+    `ip=${cf.headers['x-d3-cf-connecting-ip']} worker=${cf.headers['x-d3-cf-worker']}`
+  );
+  await visit('/a', {
+    scenario: 'pass',
+    headers: { 'x-d3-cf-connecting-ip': '66.249.66.1', 'x-d3-cf-worker': 'forged' },
+  });
+  const forged = await lastSubrequest();
+  ok(
+    "to DNA: never a visitor's x-d3-cf-connecting-ip or x-d3-cf-worker",
+    !forged.headers['x-d3-cf-connecting-ip'] && !forged.headers['x-d3-cf-worker'],
+    `ip=${JSON.stringify(forged.headers['x-d3-cf-connecting-ip'])} worker=${JSON.stringify(forged.headers['x-d3-cf-worker'])}`
+  );
+  await visit('/a', {
+    scenario: 'pass',
+    headers: { 'cf-connecting-ip': '66.249.66.1', 'x-d3-cf-connecting-ip': '203.0.113.9' },
+  });
+  ok(
+    "to DNA: CF-Connecting-IP replaces a visitor's x-d3-cf-connecting-ip",
+    (await lastSubrequest()).headers['x-d3-cf-connecting-ip'] === '66.249.66.1'
+  );
+  await visit('/a', { scenario: 'pass', headers: { cf_connecting_ip: '66.249.66.1' } });
+  ok(
+    "to DNA: never a visitor's cf_connecting_ip as CF-Connecting-IP",
+    !(await lastSubrequest()).headers['x-d3-cf-connecting-ip']
   );
   ok(
     "to DNA: the key from DNA_API_KEY, never the visitor's",

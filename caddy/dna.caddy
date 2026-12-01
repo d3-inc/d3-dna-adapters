@@ -98,10 +98,16 @@ http://:8114 {
 			header_up X-Forwarded-Proto {scheme}
 			header_up x-d3-adapter-set 2
 			# Our build of this file, by its own version. A copy you change sends a type of its own (PROTOCOL.md, Naming your adapter).
-			header_up dna-adapter caddy:1.1.0
+			header_up dna-adapter caddy:1.2.0
 			header_up x-d3-adapter-key {env.DNA_API_KEY}
 			# The pinned client IP: the endpoint never trusts X-Forwarded-For.
 			header_up x-d3-real-ip {client_ip}
+			# Behind Cloudflare's proxy, the visitor's IP and whether a Worker sent the
+			# request. Renamed, because DNA's endpoint sits behind Cloudflare too, which
+			# owns every cf-* name on that hop. Set, never deleted, so a visitor's copy
+			# is always replaced; DNA decides whether to trust them.
+			header_up x-d3-cf-connecting-ip {http.request.header.CF-Connecting-IP}
+			header_up x-d3-cf-worker {http.request.header.CF-Worker}
 			# Our two cookies by name. The rest of the jar goes too: revision 2
 			# forwards every header and cookie but the site's exclusions. Ours leave
 			# the jar, so an oversized one never crosses twice.

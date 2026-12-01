@@ -119,6 +119,12 @@ To DNA:
 - Host, method and URL come from the request Caddy received, and the key and
   revision from `dna.caddy`. Behind a load balancer, set `trusted_proxies` and
   turn on `trusted_proxies_strict`, or a visitor can choose the IP DNA sees.
+- Behind Cloudflare's proxy there is nothing to set: `CF-Connecting-IP` and
+  `CF-Worker` also travel as `x-d3-cf-connecting-ip` and `x-d3-cf-worker`, and
+  DNA verifies on the visitor's address when the request came from Cloudflare's
+  edge and not from a Worker ([protocol](../PROTOCOL.md#behind-cloudflare)).
+  Don't list Cloudflare in `trusted_proxies`: DNA would then see the visitor's
+  address without the Worker check.
 - No request body, so a signed `POST` or `PUT` gets a capped verdict
   (`claimed`, reason `body-unattested`); `GET` and `HEAD` are unaffected.
 
@@ -151,4 +157,5 @@ value narrowed; a `header` directive in the site can rewrite either.
 [`test/run.sh`](./test/run.sh) runs `dna.caddy` in real Caddy against a mock
 decision endpoint and origin: every answer above, what reaches DNA and the
 origin, a site built of `handle` blocks and `try_files`, DNA failing in each
-way, and both budgets. It needs `caddy` and `node` on `PATH`.
+way, and both budgets. It needs `caddy` and `node` on `PATH`. The nginx
+recipe's suite reuses its mock decision endpoint.

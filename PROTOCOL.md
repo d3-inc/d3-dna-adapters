@@ -76,21 +76,21 @@ build can do, and that site's visitors pay for it.
 
 ## Request
 
-| Field                              | Type                            | Required | Meaning                                                                                |
-| ---------------------------------- | ------------------------------- | -------- | -------------------------------------------------------------------------------------- |
-| `method`                           | string                          | yes      | The agent's HTTP method.                                                               |
-| `url`                              | string                          | yes      | Request target: path plus query, e.g. `/search?q=1`. Not an absolute URL.              |
-| `host`                             | string                          | yes      | The `Host` / authority the agent addressed.                                            |
-| `headers`                          | object                          | yes      | Lowercase-keyed subset of the agent's headers — see below.                             |
-| `requestId`                        | string (≤64)                    | no       | Your correlation id. Links this decision to an outcome report and to logs.             |
-| `ip`                               | string                          | no       | The agent's IP. Used for fingerprint matching, then hashed or dropped.                 |
-| `timestamp`                        | ISO-8601 or epoch sec           | no       | When you observed the request. Informational.                                          |
-| `adapterSet`                       | positive integer                | no       | What you do with the answer — see **Declaring what you can do**. Absent means nothing. |
-| `cookies`                          | object                          | no       | From revision 2: every cookie by name — see **Forwarding everything**.                 |
-| `droppedHeaders`, `droppedCookies` | string[]                        | no       | Names sent but dropped for length.                                                     |
-| `droppedUnlisted`                  | `{ headers, cookies }` booleans | no       | More drops than a list holds: any unlisted name may have been sent.                    |
-| `excluded`                         | `{ headers, cookies }` string[] | no       | The names the site keeps back, so they read as withheld, not absent.                   |
-| `mcp`                              | `{ method?, tool?, source }`    | no       | From revision 3: the MCP call, read from the body or the `Mcp-*` headers.              |
+| Field                              | Type                            | Required | Meaning                                                                                                                               |
+| ---------------------------------- | ------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `method`                           | string                          | yes      | The agent's HTTP method.                                                                                                              |
+| `url`                              | string                          | yes      | Request target: path plus query, e.g. `/search?q=1`. Not an absolute URL.                                                             |
+| `host`                             | string                          | yes      | The `Host` / authority the agent addressed.                                                                                           |
+| `headers`                          | object                          | yes      | Lowercase-keyed subset of the agent's headers — see below.                                                                            |
+| `requestId`                        | string (≤64)                    | no       | Your correlation id. Links this decision to an outcome report and to logs.                                                            |
+| `ip`                               | string                          | no       | The connection's address, never one from a header — see **Behind Cloudflare**. Used for fingerprint matching, then hashed or dropped. |
+| `timestamp`                        | ISO-8601 or epoch sec           | no       | When you observed the request. Informational.                                                                                         |
+| `adapterSet`                       | positive integer                | no       | What you do with the answer — see **Declaring what you can do**. Absent means nothing.                                                |
+| `cookies`                          | object                          | no       | From revision 2: every cookie by name — see **Forwarding everything**.                                                                |
+| `droppedHeaders`, `droppedCookies` | string[]                        | no       | Names sent but dropped for length.                                                                                                    |
+| `droppedUnlisted`                  | `{ headers, cookies }` booleans | no       | More drops than a list holds: any unlisted name may have been sent.                                                                   |
+| `excluded`                         | `{ headers, cookies }` string[] | no       | The names the site keeps back, so they read as withheld, not absent.                                                                  |
+| `mcp`                              | `{ method?, tool?, source }`    | no       | From revision 3: the MCP call, read from the body or the `Mcp-*` headers.                                                             |
 
 `url` carries the query because signatures may cover `@query`; strip
 nothing. `host` must be the authority the agent used, not your origin's
@@ -192,6 +192,25 @@ received, and overwrites whatever the client claimed:
 
 `GET` and `HEAD` never have a body worth hashing, which is nearly all
 agent traffic.
+
+### Behind Cloudflare
+
+A site behind Cloudflare's proxy sees Cloudflare's edge as every visitor.
+Send that connection address as `ip` all the same, and never resolve
+`CF-Connecting-IP` yourself: DNA reads the visitor's address from
+`cf-connecting-ip` only when
+
+- `ip` is in Cloudflare's published ranges;
+- no `cf-worker` was sent, dropped for length or excluded, because a
+  Cloudflare Worker can set `CF-Connecting-IP` on a request to any origin;
+- the header holds one public address;
+- the build is one of [our types](#naming-your-adapter) that forwards
+  header names as they arrived.
+
+Forward both headers under their own names, as forwarding everything does.
+A build that names no type of ours keeps the address it sent. So does one
+that reads headers through CGI variables, as PHP does: there a visitor's
+`cf_connecting_ip` and Cloudflare's `CF-Connecting-IP` are one name.
 
 ## Response
 
@@ -503,6 +522,13 @@ copies them onto the side-request; below revision 2, recipes must strip
 `Cookie`, `Authorization`, `Proxy-Authorization`, and any inbound `x-d3-*`.
 A recipe must set `dna-adapter` itself, overwriting any copy the visitor
 sent.
+
+The endpoint's own CDN owns every `cf-*` name on the side-request, so a
+recipe sends the visitor's `CF-Connecting-IP` and `CF-Worker` as
+`x-d3-cf-connecting-ip` and `x-d3-cf-worker`, set by the proxy and
+replacing any copy the visitor sent. The endpoint reads them only from a
+build whose record lists `cloudflare-client`, and judges them as
+[Behind Cloudflare](#behind-cloudflare) says.
 `requestId` is generated server-side, and there are no outcome reports —
 there is no adapter code to send one.
 

@@ -59,6 +59,23 @@ clears what we must never receive (`Cookie`, `Authorization`,
 remove-what-you-name: an unusual header the recipe doesn't clear would
 still reach us.
 
+Behind Cloudflare's proxy there is nothing to set: the recipe also sends
+`CF-Connecting-IP` and `CF-Worker` as `x-d3-cf-connecting-ip` and
+`x-d3-cf-worker`, and DNA verifies on the visitor's address when the
+request came from Cloudflare's edge and not from a Worker
+([protocol](../PROTOCOL.md#behind-cloudflare)). Don't use
+`real_ip_header CF-Connecting-IP` for this: `$remote_addr` would then
+carry the header's address without the Worker check. Leave
+`underscores_in_headers` off, nginx's default: turned on, a visitor's
+`cf_connecting_ip` header also reads as `$http_cf_connecting_ip`.
+
+## Testing it
+
+[`test/run.sh`](./test/run.sh) runs `d3-edge.conf` in stock nginx
+(Docker) against a mock decision endpoint and origin: pass, block, what
+reaches DNA, the Cloudflare headers, and DNA slow or down. It needs
+`docker` and `node` on `PATH`.
+
 No request body is ever sent — `auth_request` runs before nginx reads
 the client body, so there is nothing to forward. The one consequence:
 signed `POST`/`PUT` requests get a capped verdict (`claimed`, reason

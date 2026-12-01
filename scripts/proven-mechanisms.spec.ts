@@ -138,6 +138,16 @@ describe('provenMechanismProblems', () => {
     ]);
   });
 
+  it('refuses cloudflare-client on a build that calls the decision endpoint', () => {
+    const record = {
+      openresty: [build('1.0.0', { 'cloudflare-client': ['openresty/test/run.mjs: renames'] }, 3)],
+    } as unknown as ProvenMechanisms;
+
+    expect(provenMechanismProblems(record, context())).toContain(
+      'openresty@1.0.0: openresty cannot cloudflare-client'
+    );
+  });
+
   it('lets a released build be re-cited, never re-scoped or removed', () => {
     const base: ProvenMechanisms = {
       snippet: [
