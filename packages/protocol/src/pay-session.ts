@@ -30,7 +30,7 @@ export const PERSON_PASS_COOKIE = '__Host-d3person';
 
 export const PERSON_PASS_HEADER = 'd3pay-person';
 
-/** `<13-digit expiry>.<43-char signature>` is 57 today; the cap is the session's, for the same reason. */
+/** The worker seals a 64-character pass today; the cap is the session's, for the same reason. */
 export const PERSON_PASS_MAX_LENGTH = 4096;
 
 /**

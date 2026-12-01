@@ -28,6 +28,12 @@ export function headerSafePaymentHeaders(
 /** One slot cookie and the visitor id is the most an answer carries today; the rest of the room is headroom. */
 export const MAX_SET_COOKIES = 2;
 
+/**
+ * On a forward-auth `200`, each `setCookies` value rides one of these, in order: a proxy that copies
+ * `Set-Cookie` by name joins repeated values into one line. `caddy/dna.caddy` reads each by name.
+ */
+export const FORWARD_AUTH_SET_COOKIE_HEADERS = ['x-d3-set-cookie-1', 'x-d3-set-cookie-2'] as const;
+
 /** `setCookies` under the same value rule, past the cap dropped: a list is no reason to grow an answer without bound. */
 export function headerSafeSetCookies(cookies: unknown): string[] {
   if (!Array.isArray(cookies)) return [];

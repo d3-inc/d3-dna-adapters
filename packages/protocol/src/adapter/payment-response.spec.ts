@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildPaymentResponse,
+  FORWARD_AUTH_SET_COOKIE_HEADERS,
   headerSafePaymentHeaders,
   headerSafeSetCookies,
   MAX_SET_COOKIES,
@@ -49,6 +50,10 @@ describe('headerSafeSetCookies', () => {
   it('keeps no more than the cap', () => {
     const cookies = Array.from({ length: MAX_SET_COOKIES + 1 }, (_, i) => `c${i}=1`);
     expect(headerSafeSetCookies(cookies)).toEqual(cookies.slice(0, MAX_SET_COOKIES));
+  });
+
+  it('has a forward-auth header for every cookie it keeps', () => {
+    expect(FORWARD_AUTH_SET_COOKIE_HEADERS).toHaveLength(MAX_SET_COOKIES);
   });
 
   it('is empty for anything but a list', () => {
