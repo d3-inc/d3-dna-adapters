@@ -1,8 +1,4 @@
-// Turns the shipped d3-edge.conf into the config the suite runs: the same
-// location blocks, pointed at the mock DNA and the echo origin over plain HTTP.
-// Every swap must match exactly once, so a recipe edit that moves one of these
-// lines fails here instead of testing something the recipe no longer ships.
-// Usage: node render-conf.mjs <host> <out>
+// Usage: node render-conf.mjs <host> <out>. Each swap must match once, so the suite never drifts from the recipe.
 import { readFileSync, writeFileSync } from 'node:fs';
 
 const [host, out] = process.argv.slice(2);

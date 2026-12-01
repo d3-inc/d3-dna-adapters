@@ -19,6 +19,11 @@ dependencies.
 nginx built with `http_auth_request_module` — included in every distro
 package (`nginx -V 2>&1 | grep auth_request` to confirm).
 
+Behind Cloudflare, nginx 1.23 or later: an older nginx hands
+`$http_cf_worker` only the first of two headers, so with
+`underscores_in_headers on` a sender's empty `cf_worker` hides
+Cloudflare's `CF-Worker`. Debian 12 ships 1.22; use nginx.org's packages.
+
 ## Install
 
 1. Merge [`d3-edge.conf`](./d3-edge.conf) into your server block: the
@@ -67,7 +72,10 @@ request came from Cloudflare's edge and not from a Worker
 `real_ip_header CF-Connecting-IP` for this: `$remote_addr` would then
 carry the header's address without the Worker check. Leave
 `underscores_in_headers` off, nginx's default: turned on, a visitor's
-`cf_connecting_ip` header also reads as `$http_cf_connecting_ip`.
+`cf_connecting_ip` header also reads as `$http_cf_connecting_ip`. Never
+remove `CF-Worker` or `CF-Connecting-IP` before the check, with
+`more_clear_input_headers` or otherwise: without `CF-Worker`, DNA reads a
+Worker's request as Cloudflare's own.
 
 ## Testing it
 

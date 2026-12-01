@@ -102,10 +102,7 @@ http://:8114 {
 			header_up x-d3-adapter-key {env.DNA_API_KEY}
 			# The pinned client IP: the endpoint never trusts X-Forwarded-For.
 			header_up x-d3-real-ip {client_ip}
-			# Behind Cloudflare's proxy, the visitor's IP and whether a Worker sent the
-			# request. Renamed, because DNA's endpoint sits behind Cloudflare too, which
-			# owns every cf-* name on that hop. Set, never deleted, so a visitor's copy
-			# is always replaced; DNA decides whether to trust them.
+			# Renamed: the endpoint's own Cloudflare owns every cf-* name on this hop.
 			header_up x-d3-cf-connecting-ip {http.request.header.CF-Connecting-IP}
 			header_up x-d3-cf-worker {http.request.header.CF-Worker}
 			# Our two cookies by name. The rest of the jar goes too: revision 2

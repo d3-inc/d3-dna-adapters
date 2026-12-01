@@ -1,5 +1,7 @@
 // d3-edge.conf in real nginx. `node run.mjs live` with the mock DNA up,
 // `node run.mjs dead` with it stopped.
+import { connect } from 'node:net';
+
 const SITE = 'http://127.0.0.1:8130';
 const WORKER = 'http://127.0.0.1:9020';
 let pass = 0,
@@ -32,6 +34,19 @@ const visit = async (path, { scenario, headers = {} } = {}) => {
   const text = await res.text();
   return { res, json: parseJson(text), ms: Date.now() - t0 };
 };
+
+// fetch merges repeated headers before sending; a socket sends each line as written.
+const withRepeatedHeaders = (path, lines) =>
+  new Promise((resolve, reject) => {
+    const socket = connect(8130, '127.0.0.1', () =>
+      socket.write(
+        `GET ${path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n${lines.join('\r\n')}\r\n\r\n`
+      )
+    );
+    socket.on('data', () => {});
+    socket.on('end', resolve);
+    socket.on('error', reject);
+  });
 
 const lastSubrequest = async () => (await (await fetch(`${WORKER}/__log`)).json()).at(-1);
 const served = (r) => r.res.status === 200 && r.json?.origin === true;
@@ -108,6 +123,20 @@ if (process.argv[2] === 'live') {
   ok(
     "to DNA: never a visitor's cf_connecting_ip as CF-Connecting-IP",
     !('x-d3-cf-connecting-ip' in (await lastSubrequest()).headers)
+  );
+  await withRepeatedHeaders('/a', ['CF-Connecting-IP: 66.249.66.1', 'CF-Connecting-IP: 203.0.113.9']);
+  const twoIps = (await lastSubrequest()).headers['x-d3-cf-connecting-ip'] ?? '';
+  ok(
+    'to DNA: two CF-Connecting-IP headers arrive joined, never as one address',
+    twoIps.includes('66.249.66.1') && twoIps.includes('203.0.113.9'),
+    `ip=${JSON.stringify(twoIps)}`
+  );
+  await withRepeatedHeaders('/a', ['CF-Worker:', 'CF-Worker: attacker.example']);
+  const twoWorkers = (await lastSubrequest()).headers['x-d3-cf-worker'] ?? '';
+  ok(
+    'to DNA: an empty CF-Worker never hides a second one',
+    twoWorkers.includes('attacker.example'),
+    `worker=${JSON.stringify(twoWorkers)}`
   );
   await visit('/a', {
     scenario: 'pass',

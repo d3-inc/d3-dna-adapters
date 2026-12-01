@@ -196,9 +196,9 @@ agent traffic.
 ### Behind Cloudflare
 
 A site behind Cloudflare's proxy sees Cloudflare's edge as every visitor.
-Send that connection address as `ip` all the same, and never resolve
-`CF-Connecting-IP` yourself: DNA reads the visitor's address from
-`cf-connecting-ip` only when
+On the decision endpoint, send that connection address as `ip` all the
+same, and never resolve `CF-Connecting-IP` yourself: DNA reads the
+visitor's address from `cf-connecting-ip` only when
 
 - `ip` is in Cloudflare's published ranges;
 - no `cf-worker` was sent, dropped for length or excluded, because a
@@ -210,7 +210,9 @@ Send that connection address as `ip` all the same, and never resolve
 Forward both headers under their own names, as forwarding everything does.
 A build that names no type of ours keeps the address it sent. So does one
 that reads headers through CGI variables, as PHP does: there a visitor's
-`cf_connecting_ip` and Cloudflare's `CF-Connecting-IP` are one name.
+`cf_connecting_ip` and Cloudflare's `CF-Connecting-IP` are one name. A
+forward-auth recipe renames both, as [its section](#the-forward-auth-dialect)
+says.
 
 ## Response
 
@@ -528,7 +530,17 @@ recipe sends the visitor's `CF-Connecting-IP` and `CF-Worker` as
 `x-d3-cf-connecting-ip` and `x-d3-cf-worker`, set by the proxy and
 replacing any copy the visitor sent. The endpoint reads them only from a
 build whose record lists `cloudflare-client`, and judges them as
-[Behind Cloudflare](#behind-cloudflare) says.
+[Behind Cloudflare](#behind-cloudflare) says, with two readings of its own:
+
+- an empty value is an absent header, because a proxy that sets a header
+  from a missing one may send it empty;
+- `x-d3-cf-worker` dropped for length or listed in `x-d3-excluded-headers`
+  counts as sent, as a dropped `cf-worker` does.
+
+Repeated headers must reach the endpoint joined into one value, as Caddy
+and nginx 1.23 or later join them. A proxy that passes only the first copy
+and reads `cf_worker` as `CF-Worker` would let a sender's empty one hide
+Cloudflare's.
 `requestId` is generated server-side, and there are no outcome reports —
 there is no adapter code to send one.
 

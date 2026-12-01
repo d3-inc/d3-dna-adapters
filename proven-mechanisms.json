@@ -612,7 +612,9 @@
           "caddy/test/run.mjs: to DNA: CF-Connecting-IP and CF-Worker under our own names",
           "caddy/test/run.mjs: to DNA: never a visitor's x-d3-cf-connecting-ip or x-d3-cf-worker",
           "caddy/test/run.mjs: to DNA: CF-Connecting-IP replaces a visitor's x-d3-cf-connecting-ip",
-          "caddy/test/run.mjs: to DNA: never a visitor's cf_connecting_ip as CF-Connecting-IP"
+          "caddy/test/run.mjs: to DNA: never a visitor's cf_connecting_ip as CF-Connecting-IP",
+          "caddy/test/run.mjs: to DNA: two CF-Connecting-IP headers arrive joined, never as one address",
+          "caddy/test/run.mjs: to DNA: an empty CF-Worker never hides a second one"
         ]
       }
     }
@@ -730,7 +732,9 @@
           "nginx-auth-request/test/run.mjs: to DNA: CF-Connecting-IP and CF-Worker under our own names",
           "nginx-auth-request/test/run.mjs: to DNA: never a visitor's x-d3-cf-connecting-ip or x-d3-cf-worker",
           "nginx-auth-request/test/run.mjs: to DNA: CF-Connecting-IP replaces a visitor's x-d3-cf-connecting-ip",
-          "nginx-auth-request/test/run.mjs: to DNA: never a visitor's cf_connecting_ip as CF-Connecting-IP"
+          "nginx-auth-request/test/run.mjs: to DNA: never a visitor's cf_connecting_ip as CF-Connecting-IP",
+          "nginx-auth-request/test/run.mjs: to DNA: two CF-Connecting-IP headers arrive joined, never as one address",
+          "nginx-auth-request/test/run.mjs: to DNA: an empty CF-Worker never hides a second one"
         ]
       }
     }

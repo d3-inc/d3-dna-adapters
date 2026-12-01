@@ -124,7 +124,10 @@ To DNA:
   DNA verifies on the visitor's address when the request came from Cloudflare's
   edge and not from a Worker ([protocol](../PROTOCOL.md#behind-cloudflare)).
   Don't list Cloudflare in `trusted_proxies`: DNA would then see the visitor's
-  address without the Worker check.
+  address without the Worker check. Never remove `CF-Worker` or
+  `CF-Connecting-IP` before `invoke dna`, with `request_header -CF-Worker` or
+  otherwise: without `CF-Worker`, DNA reads a Worker's request as Cloudflare's
+  own.
 - No request body, so a signed `POST` or `PUT` gets a capped verdict
   (`claimed`, reason `body-unattested`); `GET` and `HEAD` are unaffected.
 

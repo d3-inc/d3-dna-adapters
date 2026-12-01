@@ -70,6 +70,19 @@ const hostless = (path) =>
     socket.on('error', reject);
   });
 
+// fetch merges repeated headers before sending; a socket sends each line as written.
+const withRepeatedHeaders = (path, lines) =>
+  new Promise((resolve, reject) => {
+    const socket = connect(8080, '127.0.0.1', () =>
+      socket.write(
+        `GET ${path} HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nConnection: close\r\n${lines.join('\r\n')}\r\n\r\n`
+      )
+    );
+    socket.on('data', () => {});
+    socket.on('end', resolve);
+    socket.on('error', reject);
+  });
+
 const firstByte = async (path, scenario) => {
   const t0 = Date.now();
   const res = await fetch(BARE + path, { headers: { 'x-test-scenario': scenario } });
@@ -329,6 +342,20 @@ if (process.argv[2] === 'live') {
   ok(
     "to DNA: never a visitor's cf_connecting_ip as CF-Connecting-IP",
     !(await lastSubrequest()).headers['x-d3-cf-connecting-ip']
+  );
+  await withRepeatedHeaders('/a', ['CF-Connecting-IP: 66.249.66.1', 'CF-Connecting-IP: 203.0.113.9']);
+  const twoIps = (await lastSubrequest()).headers['x-d3-cf-connecting-ip'] ?? '';
+  ok(
+    'to DNA: two CF-Connecting-IP headers arrive joined, never as one address',
+    twoIps.includes('66.249.66.1') && twoIps.includes('203.0.113.9'),
+    `ip=${JSON.stringify(twoIps)}`
+  );
+  await withRepeatedHeaders('/a', ['CF-Worker:', 'CF-Worker: attacker.example']);
+  const twoWorkers = (await lastSubrequest()).headers['x-d3-cf-worker'] ?? '';
+  ok(
+    'to DNA: an empty CF-Worker never hides a second one',
+    twoWorkers.includes('attacker.example'),
+    `worker=${JSON.stringify(twoWorkers)}`
   );
   ok(
     "to DNA: the key from DNA_API_KEY, never the visitor's",
