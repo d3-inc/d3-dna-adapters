@@ -38,8 +38,8 @@ http://:8113 {
 	reverse_proxy {$DNA_ENDPOINT:https://edge-api.d3.com} {
 		header_up Host {$DNA_ENDPOINT_HOST:edge-api.d3.com}
 		transport http {
-			# 500ms covers a cold isolate; a canceled call is never logged.
-			response_header_timeout {$DNA_TIMEOUT:500ms}
+			# 5s covers a cold isolate; a canceled call is never logged.
+			response_header_timeout {$DNA_TIMEOUT:5s}
 			# Otherwise Go adds an Accept-Encoding the visitor never sent, and a
 			# rule on that header would read it.
 			compression off
@@ -58,7 +58,7 @@ http://:8114 {
 	reverse_proxy {$DNA_ENDPOINT:https://edge-api.d3.com} {
 		header_up Host {$DNA_ENDPOINT_HOST:edge-api.d3.com}
 		transport http {
-			response_header_timeout {$DNA_PAYMENT_TIMEOUT:10s}
+			response_header_timeout {$DNA_PAYMENT_TIMEOUT:15s}
 			compression off
 		}
 	}

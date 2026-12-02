@@ -364,8 +364,9 @@ The pass is **not** a payment. It never buys the budget below.
 ### The budget
 
 A request presenting a payment gets a second, much larger timeout —
-**10 s**, against the hot path's. Settlement happens inside that call and
-the caller is waiting for it. The hot-path budget on a redemption is a
+**10 s** in the SDKs and 15 s in the Caddy recipe, against the hot
+path's. Settlement happens inside that call and the caller is waiting
+for it. The hot-path budget on a redemption is a
 guaranteed timeout, and with `DNA_FAIL_MODE=closed` a guaranteed `403` for
 someone who just paid.
 

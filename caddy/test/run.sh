@@ -4,7 +4,7 @@
 set -u
 cd "$(dirname "$0")"
 export DNA_API_KEY=test-key DNA_ENDPOINT=http://127.0.0.1:9000 DNA_ENDPOINT_HOST=mock
-# Short budgets keep the timeout checks quick; production defaults are 500ms and 10s.
+# Short budgets keep the timeout checks quick; production defaults are 5s and 15s.
 export DNA_TIMEOUT=500ms DNA_PAYMENT_TIMEOUT=3s
 export DNA_EXCLUDE_HEADERS=x-internal-token DNA_EXCLUDE_COOKIES=sid
 pids=()

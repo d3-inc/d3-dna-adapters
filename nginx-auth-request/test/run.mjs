@@ -158,10 +158,10 @@ if (process.argv[2] === 'live') {
     `worker=${JSON.stringify(twoWorkers)}`
   );
 
-  const slow = await visit('/article', { scenario: 'block', headers: { 'x-test-delay-ms': '1500' } });
+  const slow = await visit('/article', { scenario: 'block', headers: { 'x-test-delay-ms': '7000' } });
   ok(
-    'slow DNA: origin served within the budget',
-    served(slow) && slow.ms < 1400,
+    'slow DNA: origin served once the 5 s budget runs out',
+    served(slow) && slow.ms >= 4900 && slow.ms < 6500,
     `status=${slow.res.status} ${slow.ms}ms`
   );
 }

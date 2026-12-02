@@ -77,8 +77,8 @@ your site down:
 
 | Request            | Budget (variable)            | If DNA is down, slow, or failing                |
 | ------------------ | ---------------------------- | ----------------------------------------------- |
-| No payment         | 500 ms (`DNA_TIMEOUT`)       | `200`, your page served, `x-d3-edge: fail-open` |
-| Presents a payment | 10 s (`DNA_PAYMENT_TIMEOUT`) | `502 payment_unavailable`, never a free page    |
+| No payment         | 5 s (`DNA_TIMEOUT`)          | `200`, your page served, `x-d3-edge: fail-open` |
+| Presents a payment | 15 s (`DNA_PAYMENT_TIMEOUT`) | `502 payment_unavailable`, never a free page    |
 
 Both budgets take a Caddy duration, such as `750ms`.
 
@@ -90,7 +90,7 @@ the visitor as it came.
 
 A request presents a payment when it carries `Payment-Signature`, `X-Payment`
 or `Payment-Authorization`, the `__Host-d3pay` cookie, or `?d3pay_handoff=` on
-the URL. Settlement happens inside the 10 s.
+the URL. Settlement happens inside the 15 s.
 
 A missing, unknown, expired or revoked key also answers `200 fail-open`, with
 `x-d3-reason` set to `unknown-key`, `expired` or `revoked`. Alert on it: nothing

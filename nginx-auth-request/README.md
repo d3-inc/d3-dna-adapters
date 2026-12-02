@@ -48,8 +48,8 @@ the recipe carry that, and each one is load-bearing:
   untouched.
 - **`auth_request off` inside the fallback** — without it the fallback
   re-runs the check and loops.
-- **The 500 ms timeouts** — a hung endpoint must degrade like a down
-  one, inside the same budget every D3 Edge adapter uses.
+- **The 5 s timeouts** — a hung endpoint must degrade like a down
+  one.
 
 Two failure modes stay server-side by design: a dead or revoked adapter
 key answers `200 fail-open` (never `401` — nginx couldn't tell it apart
