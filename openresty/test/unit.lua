@@ -193,10 +193,7 @@ end
 for _, case in ipairs(parity.settings) do
   local s = dna.settings(function(name) return case.env[name] end)
   local want = case.out
-  -- The one deliberate difference: the unpaid budget defaults to 500 ms.
-  local timeout_set = case.env.DNA_TIMEOUT_MS or case.env.POLICY_TIMEOUT_MS
-  if not (timeout_set and tonumber(timeout_set) and tonumber(timeout_set) > 0) then want.timeoutMs = 500 end
-  -- And this port does not sample: every request is sent, so it states no rate.
+  -- This port does not sample: every request is sent, so it states no rate.
   want.sampleRate = nil
   same("readAdapterSettings: " .. case.name, {
     endpoint = s.endpoint, apiKey = s.api_key, failMode = s.fail_mode, timeoutMs = s.timeout_ms,

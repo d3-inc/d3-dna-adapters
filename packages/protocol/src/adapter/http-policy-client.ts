@@ -26,9 +26,9 @@ const REPORT_TIMEOUT_MS = 3000;
  * was written independently in each adapter, which is two places to get the
  * second wrong.
  */
-export const DEFAULT_POLICY_TIMEOUT_MS = 2000;
+export const DEFAULT_POLICY_TIMEOUT_MS = 5_000;
 
-export const DEFAULT_PAYMENT_TIMEOUT_MS = 10_000;
+export const DEFAULT_PAYMENT_TIMEOUT_MS = 15_000;
 
 function jsonHeaders(bearer?: string): Record<string, string> {
   const headers: Record<string, string> = { 'content-type': 'application/json' };

@@ -99,8 +99,8 @@ PHP's environment. A constant wins. Nothing is stored in the database.
 | `DNA_API_KEY`               | unset                                 | Your org's key. **Unset means pure passthrough**: nothing is asked.                                   |
 | `DNA_ENABLED`               | unset                                 | `false` turns DNA off without removing the key.                                                       |
 | `DNA_FAIL_MODE`             | `open`                                | `open`: serve the page when DNA can't answer. `closed`: answer `403` instead.                         |
-| `DNA_TIMEOUT_MS`            | `1000`                                | The limit on the whole call to DNA, connecting included.                                              |
-| `DNA_PAYMENT_TIMEOUT_MS`    | `10000`                               | The limit for a request that pays: settlement happens inside it.                                      |
+| `DNA_TIMEOUT_MS`            | `5000`                                | The limit on the whole call to DNA, connecting included.                                              |
+| `DNA_PAYMENT_TIMEOUT_MS`    | `15000`                               | The limit for a request that pays: settlement happens inside it.                                      |
 | `DNA_EXCLUDE_HEADERS`       | unset                                 | Comma-separated header names that never leave your server. Up to 128: past that, a log warning.       |
 | `DNA_EXCLUDE_COOKIES`       | unset                                 | Comma-separated cookie names that never leave your server. Up to 128, likewise.                       |
 | `DNA_DEBUG_LOG_RAW_PAYLOAD` | unset                                 | `true` stores every request header on DNA's record, except excluded ones and credentials. Debug only. |
@@ -114,9 +114,8 @@ every domain the site serves (a multisite network's, a multilingual plugin's).
 `WP_HOME` doesn't stand in for it: many hosts build that from the same header.
 **Tools → DNA** fills it in with your site's address.
 
-`DNA_TIMEOUT_MS` is 1 s where the SDKs use 2: PHP opens a new connection to
-DNA for each request, and every page waits on it. On PHP 8.5 the connection is
-kept between requests.
+PHP opens a new connection to DNA for each request, and every page waits on
+it. On PHP 8.5 the connection is kept between requests.
 
 ## What leaves your server
 

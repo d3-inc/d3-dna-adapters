@@ -29,8 +29,8 @@ final class Protocol
 
     const DEFAULT_ENDPOINT = 'https://edge-api.d3.com/v1/decision';
     // Not the SDKs' 2 s: PHP opens a fresh TLS connection per request, and every page waits on it.
-    const DEFAULT_TIMEOUT_MS = 1000;
-    const DEFAULT_PAYMENT_TIMEOUT_MS = 10000;
+    const DEFAULT_TIMEOUT_MS = 5000;
+    const DEFAULT_PAYMENT_TIMEOUT_MS = 15000;
 
     const PAY_SESSION_COOKIE = '__Host-d3pay';
     const PAY_SESSION_HEADER = 'd3pay-session';
@@ -220,7 +220,7 @@ final class Protocol
         return $n > 0 && is_finite($n) ? $n : $fallback;
     }
 
-    /** readAdapterSettings, but the unpaid budget defaults to DEFAULT_TIMEOUT_MS. `$lookup(name)` is a string or null. */
+    /** readAdapterSettings. `$lookup(name)` is a string or null. */
     public static function settings(callable $lookup)
     {
         $names = self::SETTING_NAMES;

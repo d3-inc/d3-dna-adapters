@@ -101,7 +101,7 @@ describe('enforcement', () => {
 
     const call = log.policyCalls[0];
     expect(call.headers.get('authorization')).toBe(`Bearer ${KEY}`);
-    expect(call.headers.get('dna-adapter')).toBe('snippet:2.2.0');
+    expect(call.headers.get('dna-adapter')).toBe('snippet:2.3.0');
     expect(call.payload).toMatchObject({
       method: 'GET',
       url: '/page?x=1',
@@ -655,11 +655,11 @@ describe('snippet-specific behavior', () => {
     expect(snippetDefault.fetch).toBeTypeOf('function');
   });
 
-  it('should give the decision call 500 ms by default, enough to outlast a cold worker', async () => {
+  it('should give the decision call 5 s by default, the budget every adapter shares', async () => {
     stubOutbound({ action: 'pass' });
     const timeout = vi.spyOn(AbortSignal, 'timeout');
     await snippetDefault.fetch(siteRequest());
-    expect(timeout).toHaveBeenCalledWith(500);
+    expect(timeout).toHaveBeenCalledWith(5000);
   });
 
   it('should stay a single dependency-free file under the 32 KB Snippets limit', () => {

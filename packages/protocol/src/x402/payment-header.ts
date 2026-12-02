@@ -72,7 +72,7 @@ const ORIGIN_STRIPPED_HEADERS: readonly string[] = [
 /**
  * A payment in any of the three places one can ride: a header, our cookie, or a
  * handoff on the URL. A place left out is a redemption answered on the adapter's
- * 500 ms unpaid budget, and blocked when it overruns.
+ * unpaid budget, and blocked when it overruns.
  */
 export function requestPresentsPayment(request: Request): boolean {
   return hasPaymentHeader(request.headers) || handoffFromUrl(request.url) !== null;
