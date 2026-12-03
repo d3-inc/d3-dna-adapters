@@ -45,7 +45,7 @@ The SDKs took these names at 0.10.0. Earlier versions are
 get no new versions.
 
 Full documentation: [ai.d3.com/docs](https://ai.d3.com/docs). Questions:
-[hello@d3.com](mailto:hello@d3.com).
+[dna@d3.com](mailto:dna@d3.com).
 
 ## Tests
 

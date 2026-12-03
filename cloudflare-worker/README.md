@@ -40,4 +40,4 @@ reference](https://ai.d3.com/docs/sdks/cloudflare#configuration-reference).
 
 The deploy button clones just this directory into your GitHub account
 as a new repo — you own it from there. Issues are welcome; for anything
-else, write to [hello@d3.com](mailto:hello@d3.com).
+else, write to [dna@d3.com](mailto:dna@d3.com).

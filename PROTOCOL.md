@@ -605,4 +605,4 @@ The shortest correct implementation in this repo is
 `snippet.js` beside it is that source bundled into one self-contained
 file, so read the source rather than the artifact. If you build one for a platform we
 don't cover, we'd like to hear about it:
-[hello@d3.com](mailto:hello@d3.com).
+[dna@d3.com](mailto:dna@d3.com).
