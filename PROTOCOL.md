@@ -397,7 +397,7 @@ these hold (`samePageRedirectTarget`):
 
 Any other redirect goes back to the client as the site sent it: another page
 has its own price and rules, and another host is outside the grant and the
-cookie. If the second fetch fails, the client gets the first redirect, with the
+cookie. If the second fetch throws, the client gets the first redirect, with the
 receipt. A relative `Location` on the second answer is resolved against the
 address the adapter followed to.
 

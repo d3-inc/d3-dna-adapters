@@ -853,6 +853,31 @@ describe('DNA at the adapter', () => {
       expect(log.originCalls.map((call) => call.url)).toEqual([PAGE, `${PAGE}/`]);
       expect(log.policyCalls).toHaveLength(1);
       expect(log.reportCalls).toHaveLength(1);
+      expect(log.reportCalls[0]?.report).toMatchObject({ path: '/cities/sf', mode: 'pass', status: 200 });
+      expect(log.reportCalls[0]?.report.contentLength).toBe('the page'.length);
+    });
+
+    it('keeps the rest of the query on both fetches when the handoff rides beside it', async () => {
+      const log = stubOutbound(PAID, (request) =>
+        new URL(request.url).pathname.endsWith('/')
+          ? new Response('the page', { status: 200 })
+          : new Response(null, { status: 307, headers: { location: '/cities/sf/?a=1' } })
+      );
+      const response = await run(siteRequest({ url: `${PAGE}?a=1&d3pay_handoff=${HANDOFF}` }));
+
+      expect(response.status).toBe(200);
+      expect(log.originCalls.map((call) => call.url)).toEqual([`${PAGE}?a=1`, `${PAGE}/?a=1`]);
+    });
+
+    it('follows through an ORIGIN_URL rewrite, back to the configured origin', async () => {
+      const log = stubOutbound(PAID, siteWithSlashRedirect());
+      const response = await run(siteRequest({ url: PAGE }), { ORIGIN_URL: 'https://origin.internal:8443' });
+
+      expect(response.status).toBe(200);
+      expect(log.originCalls.map((call) => call.url)).toEqual([
+        'https://origin.internal:8443/cities/sf',
+        'https://origin.internal:8443/cities/sf/',
+      ]);
     });
 
     it('strips the pay credentials from both fetches and keeps the site its own headers', async () => {
@@ -888,6 +913,7 @@ describe('DNA at the adapter', () => {
       const response = await run(siteRequest({ url: PAGE, method: 'HEAD' }));
 
       expect(response.status).toBe(200);
+      expect(response.headers.get('payment-receipt')).toBe('abc');
       expect(log.originCalls.map((call) => call.method)).toEqual(['HEAD', 'HEAD']);
     });
 
