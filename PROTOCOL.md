@@ -352,14 +352,15 @@ someone who just paid.
 
 `decision.payment` is an instruction, not a decision to make:
 
-| Field        | Meaning                                                                                        |
-| ------------ | ---------------------------------------------------------------------------------------------- |
-| `status`     | Answer with this instead of reaching the origin. Absent ⇒ pass on.                             |
-| `headers`    | Headers to put on the answer, or on the origin's response.                                     |
-| `body`       | Already serialized. Ignored when `status` is absent.                                           |
-| `bodyKind`   | `json-rpc`: answer `200` with `{ jsonrpc, id, result: body }`, `id` from the call. Revision 3. |
-| `meta`       | On a pass, merged into a JSON-RPC result's `_meta`: the receipt. Revision 3.                   |
-| `setCookies` | Up to 2 more `Set-Cookie` values, each its own header after the one in `headers`.              |
+| Field                    | Meaning                                                                                        |
+| ------------------------ | ---------------------------------------------------------------------------------------------- |
+| `status`                 | Answer with this instead of reaching the origin. Absent ⇒ pass on.                             |
+| `headers`                | Headers to put on the answer, or on the origin's response.                                     |
+| `body`                   | Already serialized. Ignored when `status` is absent.                                           |
+| `bodyKind`               | `json-rpc`: answer `200` with `{ jsonrpc, id, result: body }`, `id` from the call. Revision 3. |
+| `meta`                   | On a pass, merged into a JSON-RPC result's `_meta`: the receipt. Revision 3.                   |
+| `setCookies`             | Up to 2 more `Set-Cookie` values, each its own header after the one in `headers`.              |
+| `followSamePageRedirect` | On a pass a payment credential let through: follow the redirect to the same page. See below.   |
 
 The endpoint sends `setCookies` only to a build it knows emits them (one
 of [our types](#naming-your-adapter), at a version that does). Any other
@@ -377,6 +378,35 @@ tag. Two rules the adapter owns:
 
 Tag a `402` `payment-required`, a `3xx` `payment-redirect`, and anything
 else `fail-closed`.
+
+### A paid pass the site redirects
+
+The worker charges before the site answers, and the adapter strips the
+credential before it asks the site. A redirect from the site leaves an agent
+without cookies holding a charge and no page.
+
+The worker sets `followSamePageRedirect` on a pass when a payment credential
+let the request through and the request is not a browser navigation. An adapter that reads it fetches
+the site with manual redirects and follows **one** redirect, only when all of
+these hold (`samePageRedirectTarget`):
+
+- The request is a `GET` or `HEAD`.
+- The redirect leads to the same page: same scheme, host, port and query,
+  and a path that differs only by its trailing slash (`isSamePayPage`).
+- The redirect sets no cookie and its `Location` has no user information.
+
+Any other redirect goes back to the client as the site sent it: another page
+has its own price and rules, and another host is outside the grant and the
+cookie. If the second fetch fails, the client gets the first redirect, with the
+receipt. A relative `Location` on the second answer is resolved against the
+address the adapter followed to.
+
+The page is served at the address the client asked for, so a relative link in
+its body resolves from there. A `Location` naming the `ORIGIN_URL` host is
+another host, and is returned.
+
+The Cloudflare adapter follows. The Cloudflare Snippet, the Vercel middleware
+and Caddy forward-auth return the redirect.
 
 ### Failing closed, exactly here
 

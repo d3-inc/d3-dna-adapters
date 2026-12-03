@@ -318,6 +318,8 @@ export interface PaymentInstruction {
   bodyKind?: 'json-rpc';
   /** Added to a JSON-RPC result's `_meta` by a revision 3 adapter: the receipt. */
   meta?: Record<string, unknown>;
+  /** On a pass a payment credential let through: the adapter may follow the site's redirect to the same page. */
+  followSamePageRedirect?: true;
 }
 
 /** The decision returned to the inner worker by a PolicyClient. */
