@@ -127,10 +127,11 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
       });
 
     let decision: ClientDecision;
+    const policyStart = Date.now();
     try {
       decision = await client.getDecision(payload);
     } catch (err) {
-      logPolicyCallFailure(log, err, { paying, failMode: cfg.failMode });
+      logPolicyCallFailure(log, err, { paying, failMode: cfg.failMode, elapsedMs: Date.now() - policyStart });
       // A paying request never falls open: the page is priced and the charge may
       // already have landed, so the answer is the same 502 the worker gives (ADR 0044).
       if (paying) return reportBuilt('fail-closed', paymentUnavailableResponse());

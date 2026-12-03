@@ -124,10 +124,11 @@ export function withD3Mcp<R extends Request, A extends unknown[]>(
     }
 
     let decision: ClientDecision;
+    const policyStart = Date.now();
     try {
       decision = await client.getDecision(payload);
     } catch (err) {
-      logPolicyCallFailure(log, err, { paying, failMode: cfg.failMode });
+      logPolicyCallFailure(log, err, { paying, failMode: cfg.failMode, elapsedMs: Date.now() - policyStart });
       if (paying) return reportBuilt('fail-closed', paymentUnavailableResponse());
 
       if (cfg.failMode === 'closed') {
