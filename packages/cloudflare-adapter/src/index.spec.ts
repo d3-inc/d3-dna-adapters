@@ -30,6 +30,7 @@ const UNCONFIGURED: Partial<Env> = { DNA_ENDPOINT: undefined, DNA_API_KEY: undef
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 interface FetchLog {
@@ -37,6 +38,7 @@ interface FetchLog {
   originCalls: Request[];
   reportCalls: { headers: Headers; report: ResponseReport }[];
   reportStatus: number;
+  policyAsked: Promise<void>;
 }
 
 function stubOutbound(
@@ -44,7 +46,15 @@ function stubOutbound(
   originBody: BodyInit = 'origin says hi',
   originHeaders?: Record<string, string>
 ): FetchLog {
-  const log: FetchLog = { policyCalls: [], originCalls: [], reportCalls: [], reportStatus: 202 };
+  let policyAsked: () => void = () => {};
+
+  const log: FetchLog = {
+    policyCalls: [],
+    originCalls: [],
+    reportCalls: [],
+    reportStatus: 202,
+    policyAsked: new Promise((resolve) => (policyAsked = resolve)),
+  };
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = input instanceof Request ? input : new Request(input, init);
     if (request.url === REPORT_URL) {
@@ -56,6 +66,7 @@ function stubOutbound(
     }
 
     if (request.url === POLICY_URL) {
+      policyAsked();
       if (decision === 'hang') {
         return new Promise<Response>((_, reject) => {
           init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
@@ -221,14 +232,15 @@ describe('fail-open (§8: enforcement failure must never take the site down)', (
 
   it('should fall back to the shared default budget when the var is unusable', async () => {
     const log = stubOutbound('hang');
-    const started = Date.now();
-    const res = await run(siteRequest(), { DNA_TIMEOUT_MS: 'soon' });
-    const elapsed = Date.now() - started;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
 
-    // Bounded both ways: a lower bound alone also passes on a fallback that
-    // picked up some other, larger budget — the payment one is 5x this.
-    expect(elapsed).toBeGreaterThanOrEqual(DEFAULT_POLICY_TIMEOUT_MS * 0.8);
-    expect(elapsed).toBeLessThan(DEFAULT_POLICY_TIMEOUT_MS * 2);
+    const answered = run(siteRequest(), { DNA_TIMEOUT_MS: 'soon' });
+    await log.policyAsked;
+    await vi.advanceTimersByTimeAsync(DEFAULT_POLICY_TIMEOUT_MS - 1);
+    expect(log.originCalls).toHaveLength(0);
+
+    await vi.advanceTimersByTimeAsync(1);
+    const res = await answered;
     expect(res.headers.get('x-d3-edge')).toBe('fail-open');
     expect(log.originCalls).toHaveLength(1);
   });
