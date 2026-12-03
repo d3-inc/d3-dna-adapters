@@ -1,5 +1,6 @@
 import { configure, dispose } from '@logtape/logtape';
 import { createLogRecorder, type LogRecorder } from '@logtape/testing';
+import { Worker } from 'node:worker_threads';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ClientDecision, RequestPayload, ResponseReport } from '../types';
 import { builtAnswerOf, createHttpPolicyClient, sendReport } from './http-policy-client';
@@ -132,7 +133,57 @@ describe('createHttpPolicyClient', () => {
       vi.useRealTimers();
     }
   });
+
+  it('asks for an uncompressed answer, so a received body needs no decompression rounds', async () => {
+    const { impl, calls } = stubFetch(Response.json({ action: 'pass' }));
+    await createHttpPolicyClient({ url: URL, timeoutMs: 1000 }, impl).getDecision(PAYLOAD);
+    expect((calls[0].init.headers as Record<string, string>)['accept-encoding']).toBe('identity');
+  });
+
+  it('keeps an answer that arrived while the instance was blocked past the deadline', async () => {
+    const origin = await startOriginThread();
+    try {
+      const client = createHttpPolicyClient({ url: origin.url, timeoutMs: 200 });
+      const decision = client.getDecision(PAYLOAD);
+      await origin.received;
+      blockEventLoop(500);
+      await expect(decision).resolves.toMatchObject({ action: 'pass' });
+    } finally {
+      await origin.stop();
+    }
+  });
 });
+
+function blockEventLoop(ms: number): void {
+  const end = Date.now() + ms;
+  while (Date.now() < end);
+}
+
+/** An origin on its own thread answers 50 ms after it receives the call, while the test blocks this thread. */
+async function startOriginThread(): Promise<{
+  url: string;
+  received: Promise<void>;
+  stop: () => Promise<number>;
+}> {
+  const worker = new Worker(
+    `const { parentPort } = require('node:worker_threads');
+     const server = require('node:http').createServer((req, res) => {
+       req.resume();
+       req.on('end', () => {
+         parentPort.postMessage('received');
+         setTimeout(() => {
+           res.setHeader('content-type', 'application/json');
+           res.end('{"action":"pass"}');
+         }, 50);
+       });
+     });
+     server.listen(0, '127.0.0.1', () => parentPort.postMessage(server.address().port));`,
+    { eval: true }
+  );
+  const port = await new Promise<number>((resolve) => worker.once('message', resolve));
+  const received = new Promise<void>((resolve) => worker.once('message', () => resolve()));
+  return { url: `http://127.0.0.1:${port}/v1/decision`, received, stop: () => worker.terminate() };
+}
 
 describe('builtAnswerOf', () => {
   it('copies the headers and the body, and leaves the response readable', async () => {
@@ -216,6 +267,23 @@ describe('sendReport', () => {
         level: 'error',
         message: 'response report failed',
       });
+    });
+
+    it('as a warning on a timeout, which costs the visitor nothing', async () => {
+      vi.useFakeTimers();
+      try {
+        const { impl } = stubFetch('hang');
+        const sent = sendReport(REPORT, { url: URL }, impl);
+        await vi.advanceTimersByTimeAsync(3000);
+        await expect(sent).resolves.toBeUndefined();
+        recorder.assertLogged({
+          category: ['d3-edge', 'policy-client'],
+          level: 'warning',
+          message: 'response report failed',
+        });
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 });

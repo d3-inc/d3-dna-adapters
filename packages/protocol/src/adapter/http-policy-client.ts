@@ -1,5 +1,7 @@
 import { edgeLogger } from '../logging/logger';
 import { DNA_ADAPTER_HEADER } from './adapter-name';
+import { armDeadline } from './deadline';
+import { isTimeout } from './policy-failure-log';
 import { SAMPLE_RATE_HEADER } from './sampling';
 import type { BuiltAnswer, ClientDecision, PolicyClient, RequestPayload, ResponseReport } from '../types';
 
@@ -31,7 +33,10 @@ export const DEFAULT_POLICY_TIMEOUT_MS = 2000;
 export const DEFAULT_PAYMENT_TIMEOUT_MS = 10_000;
 
 function jsonHeaders(bearer?: string): Record<string, string> {
-  const headers: Record<string, string> = { 'content-type': 'application/json' };
+  const headers: Record<string, string> = {
+    'content-type': 'application/json',
+    'accept-encoding': 'identity',
+  };
   if (bearer) headers.authorization = `Bearer ${bearer}`;
   return headers;
 }
@@ -47,7 +52,7 @@ export function createHttpPolicyClient(
   return {
     async getDecision(payload: RequestPayload): Promise<ClientDecision> {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), opts.timeoutMs);
+      const cancelDeadline = armDeadline(controller, opts.timeoutMs);
       try {
         const res = await fetchImpl(opts.url, {
           method: 'POST',
@@ -83,7 +88,7 @@ export function createHttpPolicyClient(
 
         return body;
       } finally {
-        clearTimeout(timer);
+        cancelDeadline();
       }
     },
   };
@@ -130,7 +135,7 @@ export async function sendReport(
   fetchImpl: typeof fetch = fetch
 ): Promise<void> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), REPORT_TIMEOUT_MS);
+  const cancelDeadline = armDeadline(controller, REPORT_TIMEOUT_MS);
   try {
     const res = await fetchImpl(new URL('/v1/report', opts.url).toString(), {
       method: 'POST',
@@ -140,8 +145,9 @@ export async function sendReport(
     });
     if (!res.ok) throw new Error(`report endpoint HTTP ${res.status}`);
   } catch (err) {
-    log.error('response report failed', { err });
+    if (isTimeout(err)) log.warning('response report failed', { err });
+    else log.error('response report failed', { err });
   } finally {
-    clearTimeout(timer);
+    cancelDeadline();
   }
 }
