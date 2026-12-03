@@ -3,7 +3,9 @@
 // packages/protocol. Rebuild with `pnpm generate:worker`.
 //
 // Upload this whole file as a Worker's only module and set the secret
-// DNA_API_KEY; the file holds no key. See cloudflare-worker-single-file/README.md.
+// DNA_API_KEY; the file holds no key. Until the secret is set, every request
+// passes on to the site without a call to DNA. See
+// cloudflare-worker-single-file/README.md.
 
 // packages/protocol/src/purpose.ts
 var PURPOSE_HEADERS = ['sec-purpose', 'x-purpose', 'purpose'];
@@ -1465,4 +1467,20 @@ var ACME_CHALLENGE_PREFIX = '/.well-known/acme-challenge/';
 function isAcmeChallenge(request) {
   return new URL(request.url).pathname.startsWith(ACME_CHALLENGE_PREFIX);
 }
-export { src_default as default };
+
+// cloudflare-worker-single-file/src/template-timeout.ts
+var TEMPLATE_TIMEOUT_MS = '500';
+function withTemplateTimeout(env) {
+  const budgets = env;
+  if (isSet(budgets.DNA_TIMEOUT_MS) || isSet(budgets.POLICY_TIMEOUT_MS)) return env;
+  return { ...env, DNA_TIMEOUT_MS: TEMPLATE_TIMEOUT_MS };
+}
+function isSet(value) {
+  return value !== void 0 && value !== '';
+}
+
+// cloudflare-worker-single-file/src/worker.ts
+var worker_default = {
+  fetch: (request, env, ctx) => src_default.fetch(request, withTemplateTimeout(env), ctx),
+};
+export { worker_default as default };

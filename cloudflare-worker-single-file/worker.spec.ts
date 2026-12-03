@@ -9,6 +9,10 @@ const KEY = 'd3_k_' + 'a'.repeat(43) + 'AAAAAA';
 
 const DNA_HOST = 'edge-api.d3.com';
 
+const OVERRIDE_HOST = 'dna.example.net';
+
+const DNA_HOSTS = [DNA_HOST, OVERRIDE_HOST];
+
 const SITE = 'https://www.example.com/pricing?plan=pro';
 
 interface Outbound {
@@ -18,7 +22,7 @@ interface Outbound {
 }
 
 let outbound: Outbound[];
-let decide: () => WorkerdResponse;
+let decide: () => WorkerdResponse | Promise<WorkerdResponse>;
 
 // The file alone, as an upload holds it: one ES module, loaded by workerd, with
 // every fetch it makes answered here in place of DNA and the site's origin.
@@ -34,7 +38,7 @@ function uploaded(bindings: Record<string, string>): Miniflare {
         authorization: request.headers.get('authorization'),
         adapter: request.headers.get('dna-adapter'),
       });
-      if (url.host !== DNA_HOST) return new WorkerdResponse('the origin page');
+      if (!DNA_HOSTS.includes(url.host)) return new WorkerdResponse('the origin page');
 
       return url.pathname === '/v1/decision' ? decide() : new WorkerdResponse(null, { status: 204 });
     },
@@ -44,6 +48,14 @@ function uploaded(bindings: Record<string, string>): Miniflare {
 const to = (host: string) => outbound.filter((call) => new URL(call.url).host === host);
 
 const decisionCalls = () => to(DNA_HOST).filter((call) => call.url.endsWith('/v1/decision'));
+
+// Past the template's 500 ms budget, inside the adapter's own 2000 ms default.
+const SLOW_DECISION_MS = 1000;
+
+const decideSlowly = () =>
+  new Promise<WorkerdResponse>((resolve) =>
+    setTimeout(() => resolve(WorkerdResponse.json({ action: 'pass' })), SLOW_DECISION_MS)
+  );
 
 beforeEach(() => {
   outbound = [];
@@ -95,6 +107,59 @@ describe('worker.js with DNA_API_KEY set', () => {
   });
 });
 
+describe('worker.js and its budget for the decision call', () => {
+  const workers: Miniflare[] = [];
+  const started = (bindings: Record<string, string>) => {
+    const worker = uploaded(bindings);
+    workers.push(worker);
+    return worker;
+  };
+
+  afterAll(() => Promise.all(workers.map((worker) => worker.dispose())));
+
+  it("should give DNA the worker template's 500 ms when only the secret is set, and fail open past it", async () => {
+    decide = decideSlowly;
+
+    const response = await started({ DNA_API_KEY: KEY }).dispatchFetch(SITE);
+
+    expect(response.headers.get('x-d3-edge')).toBe('fail-open');
+    expect(await response.text()).toBe('the origin page');
+  });
+
+  it.each([['DNA_TIMEOUT_MS'], ['POLICY_TIMEOUT_MS']])(
+    'should keep the budget the install set in %s',
+    async (name) => {
+      decide = decideSlowly;
+
+      const response = await started({ DNA_API_KEY: KEY, [name]: '3000' }).dispatchFetch(SITE);
+      await response.arrayBuffer();
+
+      expect(response.headers.get('x-d3-edge')).toBe('pass');
+    }
+  );
+});
+
+describe('worker.js with DNA_ENDPOINT set', () => {
+  let worker: Miniflare;
+
+  beforeAll(() => {
+    worker = uploaded({ DNA_API_KEY: KEY, DNA_ENDPOINT: `https://${OVERRIDE_HOST}/v1/decision` });
+  });
+
+  afterAll(() => worker.dispose());
+
+  it('should ask that endpoint, with the secret as its bearer, and never the default one', async () => {
+    const response = await worker.dispatchFetch(SITE);
+    await response.arrayBuffer();
+
+    expect(to(OVERRIDE_HOST).find((call) => call.url.endsWith('/v1/decision'))?.authorization).toBe(
+      `Bearer ${KEY}`
+    );
+    expect(to(DNA_HOST)).toEqual([]);
+    expect(response.headers.get('x-d3-edge')).toBe('pass');
+  });
+});
+
 describe('worker.js with no secret', () => {
   let worker: Miniflare;
 
@@ -118,7 +183,7 @@ describe('worker.js as a file', () => {
   it('should import nothing, so one upload is the whole Worker', () => {
     expect(WORKER).not.toMatch(/^\s*import\b/m);
     expect(WORKER).not.toMatch(/\b(?:import|require)\(/);
-    expect(WORKER.match(/^export .*$/gm)).toEqual(['export { src_default as default };']);
+    expect(WORKER.match(/^export .*$/gm)).toEqual(['export { worker_default as default };']);
   });
 
   it('should hold no key, only the name of the secret it reads', () => {

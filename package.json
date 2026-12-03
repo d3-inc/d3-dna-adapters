@@ -10,12 +10,13 @@
     "check:snippet": "node scripts/generate-snippet.ts --check",
     "generate:worker": "node scripts/generate-worker.ts",
     "check:worker": "node scripts/generate-worker.ts --check",
-    "typecheck": "pnpm -r typecheck && tsc --noEmit",
+    "typecheck": "pnpm -r typecheck && tsc --noEmit && tsc --noEmit -p cloudflare-worker-single-file",
     "build": "pnpm -r build",
     "lint": "eslint .",
     "format:check": "prettier --check ."
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261104.1",
     "@eslint/js": "^10.0.1",
     "@stylistic/eslint-plugin": "^5.10.0",
     "@types/node": "^26.6.6",

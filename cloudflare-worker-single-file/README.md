@@ -18,19 +18,21 @@ The file holds no key. It reads your org's key from a secret named
    it is sent.
 2. Set the secret `DNA_API_KEY`. Create the key at
    [dashboard.d3.com/keys](https://dashboard.d3.com/keys).
-3. Set the variables `DNA_TIMEOUT_MS = "500"` and `DNA_FAIL_MODE = "open"`, as
-   the worker template does.
-4. Add a route on your zone, like `www.example.com/*`. Your DNS record stays as
+3. Add a route on your zone, like `www.example.com/*`. Your DNS record stays as
    it is, and allowed traffic flows on to your site.
+
+The secret is the only setting it needs. With no variables set it runs as the
+worker template deploys: a 500 ms budget for the decision call, failing open.
 
 Check it's live with `curl -sI https://www.example.com/`. Every response
 carries an `x-d3-edge` header once it is.
 
 ## Without the secret
 
-The Worker passes every request to your site and never calls DNA. Each response
-carries `x-d3-edge: disabled`. The worker template does the same, so a Worker
-uploaded before its secret is set serves your site as before.
+The Worker passes every request to your site and never calls DNA, unless
+`DNA_ENDPOINT` is set. Each response carries `x-d3-edge: disabled`. The worker
+template does the same, so a Worker uploaded before its secret is set serves
+your site as before.
 
 ## Configuration
 
@@ -39,7 +41,7 @@ uploaded before its secret is set serves your site as before.
 | `DNA_API_KEY`            | secret | none                                  | Your org's key, the bearer for the decision call. Unset means off. |
 | `DNA_ENABLED`            | text   | on                                    | `false` turns DNA off without removing the key.                    |
 | `DNA_FAIL_MODE`          | text   | `open`                                | `open` passes traffic when the call fails. `closed` blocks.        |
-| `DNA_TIMEOUT_MS`         | text   | `2000`                                | Budget for the decision call. The worker template sets `500`.      |
+| `DNA_TIMEOUT_MS`         | text   | `500`                                 | Budget for the decision call, as the worker template sets it.      |
 | `DNA_PAYMENT_TIMEOUT_MS` | text   | `10000`                               | Budget for a request presenting a payment.                         |
 | `DNA_SAMPLE_RATE`        | text   | `1`                                   | Share of requests sent for a decision, as 1/n.                     |
 | `DNA_EXCLUDE_HEADERS`    | text   | none                                  | Comma-separated header names DNA is never sent.                    |
@@ -60,7 +62,7 @@ pnpm generate:worker    # rebuild and write
 pnpm check:worker       # rebuild and fail on any difference
 ```
 
-CI runs the check, so a committed file that no longer matches
+CI runs the check, so a committed file that no longer matches `src/`,
 `packages/cloudflare-adapter` and `packages/protocol` fails the build.
 [`worker.spec.ts`](./worker.spec.ts) loads the file in workerd as an upload
 holds it.
@@ -79,6 +81,10 @@ and readable:
   it is.
 - It exports the Worker alone. `withD3Edge` wraps a Worker this file does not
   have.
+- [`src/worker.ts`](./src/worker.ts) gives it the template's 500 ms budget,
+  which the template sets in its `wrangler.toml` and an upload has no
+  `wrangler.toml` for. A budget set under `DNA_TIMEOUT_MS` or
+  `POLICY_TIMEOUT_MS` stands.
 
 The generator refuses a bundle that reaches `node_modules`, one that still
 imports a module, one that calls its logger in a way the stand-in does not

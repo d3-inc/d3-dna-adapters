@@ -10,5 +10,7 @@
     "cloudflare-worker-single-file/**/*.ts",
     "scripts/**/*.ts",
     "openresty/**/*.ts"
-  ]
+  ],
+  // Typed against the Workers runtime instead, by cloudflare-worker-single-file/tsconfig.json.
+  "exclude": ["cloudflare-worker-single-file/src/worker.ts"]
 }
