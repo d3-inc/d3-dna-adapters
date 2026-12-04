@@ -403,27 +403,27 @@ describe('legacy setting names', () => {
   });
 });
 
+/** A stand-in for the policy worker behind a service binding, recording what reached it. */
+function policyWorkerBinding(decision: ClientDecision): { env: Partial<Env>; calls: Request[] } {
+  const calls: Request[] = [];
+  const POLICY_WORKER = {
+    async fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+      const request = input instanceof Request ? input : new Request(input, init);
+      calls.push(request);
+      return new URL(request.url).pathname === '/v1/report'
+        ? new Response(null, { status: 202 })
+        : Response.json(decision);
+    },
+  } as unknown as Fetcher;
+  return { env: { POLICY_WORKER, ...UNCONFIGURED }, calls };
+}
+
+const pathOf = (request: Request) => new URL(request.url).pathname;
+
 describe('the fleet deployment: a service binding, no URL, no key (ADR 0029 decision 1)', () => {
-  /** A stand-in for the policy worker's `Fleet` entrypoint, recording what reached it. */
-  function fleetBinding(decision: ClientDecision): { env: Partial<Env>; calls: Request[] } {
-    const calls: Request[] = [];
-    const POLICY_WORKER = {
-      async fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-        const request = input instanceof Request ? input : new Request(input, init);
-        calls.push(request);
-        return new URL(request.url).pathname === '/v1/report'
-          ? new Response(null, { status: 202 })
-          : Response.json(decision);
-      },
-    } as unknown as Fetcher;
-    return { env: { POLICY_WORKER, ...UNCONFIGURED }, calls };
-  }
-
-  const pathOf = (request: Request) => new URL(request.url).pathname;
-
   it('should ask over the binding with no bearer and enforce the answer', async () => {
     const outbound = stubOutbound({ action: 'pass', policyAction: 'log-only' });
-    const fleet = fleetBinding({ action: 'block', policyAction: 'block', ruleId: 'block:all' });
+    const fleet = policyWorkerBinding({ action: 'block', policyAction: 'block', ruleId: 'block:all' });
 
     const res = await run(siteRequest(), fleet.env);
 
@@ -438,7 +438,7 @@ describe('the fleet deployment: a service binding, no URL, no key (ADR 0029 deci
 
   it('should report over the same binding, also without a bearer', async () => {
     const outbound = stubOutbound({ action: 'pass', policyAction: 'log-only' });
-    const fleet = fleetBinding({ action: 'pass', policyAction: 'log-only' });
+    const fleet = policyWorkerBinding({ action: 'pass', policyAction: 'log-only' });
 
     await run(siteRequest(), fleet.env);
 
@@ -464,14 +464,55 @@ describe('the fleet deployment: a service binding, no URL, no key (ADR 0029 deci
     expect(res.headers.get('x-d3-edge')).toBe('fail-closed');
   });
 
-  it('should prefer the binding over a URL and key left in the config', async () => {
+  it('should prefer the binding over a URL left in the config', async () => {
     const outbound = stubOutbound({ action: 'pass', policyAction: 'log-only' });
-    const fleet = fleetBinding({ action: 'pass', policyAction: 'log-only' });
+    const fleet = policyWorkerBinding({ action: 'pass', policyAction: 'log-only' });
 
-    await run(siteRequest(), { ...fleet.env, DNA_ENDPOINT: POLICY_URL, DNA_API_KEY: KEY });
+    await run(siteRequest(), { ...fleet.env, DNA_ENDPOINT: POLICY_URL });
 
     expect(outbound.policyCalls).toHaveLength(0);
     expect(fleet.calls.some((r) => pathOf(r) === '/v1/decision')).toBe(true);
+  });
+});
+
+describe('a worker of our own: a service binding and its org key', () => {
+  it('should send the key over the binding, with the decision and the report', async () => {
+    const outbound = stubOutbound({ action: 'pass', policyAction: 'log-only' });
+    const binding = policyWorkerBinding({ action: 'pass', policyAction: 'log-only' });
+
+    const res = await run(siteRequest(), { ...binding.env, DNA_API_KEY: KEY });
+
+    expect(res.headers.get('x-d3-edge')).toBe('pass');
+    expect(outbound.policyCalls).toHaveLength(0);
+    expect(outbound.reportCalls).toHaveLength(0);
+    const decision = binding.calls.find((r) => pathOf(r) === '/v1/decision');
+    const report = binding.calls.find((r) => pathOf(r) === '/v1/report');
+    expect(decision?.headers.get('authorization')).toBe(`Bearer ${KEY}`);
+    expect(report?.headers.get('authorization')).toBe(`Bearer ${KEY}`);
+  });
+
+  it('should send no bearer over the binding from a legacy key name alone', async () => {
+    stubOutbound({ action: 'pass', policyAction: 'log-only' });
+    const binding = policyWorkerBinding({ action: 'pass', policyAction: 'log-only' });
+
+    await run(siteRequest(), { ...binding.env, POLICY_ADAPTER_KEY: KEY, POLICY_SHARED_SECRET: KEY });
+
+    const decision = binding.calls.find((r) => pathOf(r) === '/v1/decision');
+    const report = binding.calls.find((r) => pathOf(r) === '/v1/report');
+    expect(decision?.headers.has('authorization')).toBe(false);
+    expect(report?.headers.has('authorization')).toBe(false);
+  });
+
+  it('should pass straight through under DNA_ENABLED=false, binding and key set', async () => {
+    const outbound = stubOutbound({ action: 'block' });
+    const binding = policyWorkerBinding({ action: 'block', policyAction: 'block', ruleId: 'block:all' });
+
+    const res = await run(siteRequest(), { ...binding.env, DNA_API_KEY: KEY, DNA_ENABLED: 'false' });
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get('x-d3-edge')).toBe('disabled');
+    expect(binding.calls).toHaveLength(0);
+    expect(outbound.policyCalls).toHaveLength(0);
   });
 });
 

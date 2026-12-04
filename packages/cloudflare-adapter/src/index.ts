@@ -11,6 +11,7 @@ import {
   extractEdgeRequest,
   McpKeyArgumentMemory,
   mcpOriginRequest,
+  isSwitchedOff,
   readAdapterSettings,
   pathOf,
   paymentEdgeMode,
@@ -231,15 +232,24 @@ interface PolicyTransport {
 
 // A binding routes by itself and the worker reads only the path, so the host is
 // a placeholder; `.invalid` keeps it from ever being taken for a public one.
-const FLEET_DECISION_URL = 'https://policy-worker.invalid/v1/decision';
+const BINDING_DECISION_URL = 'https://policy-worker.invalid/v1/decision';
 
 /**
- * Our fleet deployment holds the binding and no key, a customer's install its
- * org's key (docs/fleet-adapter.md). Neither ⇒ enforcement off.
+ * Our fleet deployment binds the policy worker and holds no key; a worker of our
+ * own binds it and sends its org's key; a customer's install calls the endpoint
+ * with its key (docs/fleet-adapter.md). None of them ⇒ enforcement off.
  */
 function policyTransport(env: Env, settings: AdapterSettings): PolicyTransport | null {
-  const fleet = env.POLICY_WORKER;
-  if (fleet) return { url: FLEET_DECISION_URL, fetch: (input, init) => fleet.fetch(input, init) };
+  if (isSwitchedOff(envSetting(env, 'DNA_ENABLED'))) return null;
+
+  const binding = env.POLICY_WORKER;
+  if (binding) {
+    return {
+      url: BINDING_DECISION_URL,
+      bearer: envSetting(env, 'DNA_API_KEY') || undefined,
+      fetch: (input, init) => binding.fetch(input, init),
+    };
+  }
 
   if (!settings.endpoint) return null;
   return { url: settings.endpoint, bearer: settings.apiKey, fetch };

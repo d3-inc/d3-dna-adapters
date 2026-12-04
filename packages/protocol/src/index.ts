@@ -89,7 +89,7 @@ export {
 export type { AdapterEndpoint, AdapterName, AdapterType } from './adapter/adapter-name';
 export { ADAPTER_MECHANISMS, isAdapterMechanism } from './adapter/mechanisms';
 export type { AdapterMechanism } from './adapter/mechanisms';
-export { DEFAULT_DNA_ENDPOINT, readAdapterSettings } from './adapter/adapter-settings';
+export { DEFAULT_DNA_ENDPOINT, isSwitchedOff, readAdapterSettings } from './adapter/adapter-settings';
 export { drawSampleRate, SAMPLE_RATE_HEADER } from './adapter/sampling';
 export {
   FORWARDED_MAX_TOTAL_LENGTH,

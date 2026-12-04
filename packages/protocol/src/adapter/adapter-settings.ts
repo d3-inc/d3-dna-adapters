@@ -102,10 +102,14 @@ export function dnaEndpoint(input: {
   hasDnaApiKey: boolean;
   enabled?: string;
 }): string | undefined {
-  if (input.enabled?.trim().toLowerCase() === 'false') return undefined;
+  if (isSwitchedOff(input.enabled)) return undefined;
 
   if (input.endpoint !== undefined) return input.endpoint || undefined;
   return input.hasDnaApiKey ? DEFAULT_DNA_ENDPOINT : undefined;
+}
+
+export function isSwitchedOff(enabled: string | undefined): boolean {
+  return enabled?.trim().toLowerCase() === 'false';
 }
 
 // For the endpoint, where an empty value is the off switch and so counts.

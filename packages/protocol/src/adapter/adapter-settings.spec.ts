@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_DNA_ENDPOINT,
   dnaEndpoint,
+  isSwitchedOff,
   readAdapterSettings,
   type SettingLookup,
 } from './adapter-settings';
@@ -193,6 +194,19 @@ describe('readAdapterSettings', () => {
     const env = from({ DNA_API_KEY: KEY });
     const s = readAdapterSettings(config, env);
     expect(s).toMatchObject({ apiKey: OLD_KEY, endpoint: undefined });
+  });
+});
+
+describe('isSwitchedOff', () => {
+  it('should read DNA_ENABLED=false, in any case and with spaces, as off', () => {
+    expect(isSwitchedOff('false')).toBe(true);
+    expect(isSwitchedOff(' FALSE ')).toBe(true);
+  });
+
+  it('should read any other value, or none, as not switched off', () => {
+    expect(isSwitchedOff(undefined)).toBe(false);
+    expect(isSwitchedOff('')).toBe(false);
+    expect(isSwitchedOff('no')).toBe(false);
   });
 });
 
