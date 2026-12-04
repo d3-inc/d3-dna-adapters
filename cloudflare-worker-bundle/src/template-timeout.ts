@@ -4,19 +4,30 @@
  */
 export const TEMPLATE_TIMEOUT_MS = '500';
 
-interface TimeoutSettings {
-  DNA_TIMEOUT_MS?: unknown;
-  POLICY_TIMEOUT_MS?: unknown;
-}
+const TIMEOUT_NAMES = ['DNA_TIMEOUT_MS', 'POLICY_TIMEOUT_MS'] as const;
 
-/** The template's budget, unless the install set one under either name the adapter reads. */
+type TimeoutSettings = Partial<Record<(typeof TIMEOUT_NAMES)[number], unknown>>;
+
+/** The template's budget, unless the install set one the adapter can use. */
 export function withTemplateTimeout<E extends object>(env: E): E {
-  const budgets: TimeoutSettings = env;
-  if (isSet(budgets.DNA_TIMEOUT_MS) || isSet(budgets.POLICY_TIMEOUT_MS)) return env;
-  return { ...env, DNA_TIMEOUT_MS: TEMPLATE_TIMEOUT_MS };
+  return isUsableBudget(budgetTheAdapterReads(env)) ? env : { ...env, DNA_TIMEOUT_MS: TEMPLATE_TIMEOUT_MS };
 }
 
-// As the adapter reads a setting: an empty value is unset.
-function isSet(value: unknown): boolean {
-  return value !== undefined && value !== '';
+// As the adapter reads it: the first name holding a non-empty text, number or boolean.
+function budgetTheAdapterReads(env: TimeoutSettings): string | undefined {
+  return TIMEOUT_NAMES.map((name) => settingText(env[name])).find(
+    (value) => value !== undefined && value !== ''
+  );
+}
+
+function settingText(value: unknown): string | undefined {
+  return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'
+    ? String(value)
+    : undefined;
+}
+
+// As the adapter's positiveNumber: for any other value it waits its own 2000 ms.
+function isUsableBudget(value: string | undefined): boolean {
+  const ms = Number(value);
+  return value !== undefined && Number.isFinite(ms) && ms > 0;
 }

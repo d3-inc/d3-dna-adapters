@@ -84,8 +84,9 @@ and readable:
   have.
 - [`src/worker.ts`](./src/worker.ts) gives it the template's 500 ms budget,
   which the template sets in its `wrangler.toml` and an upload has no
-  `wrangler.toml` for. A budget set under `DNA_TIMEOUT_MS` or
-  `POLICY_TIMEOUT_MS` stands.
+  `wrangler.toml` for. A positive number set under `DNA_TIMEOUT_MS` or
+  `POLICY_TIMEOUT_MS` stands. Any other value gets 500 ms, where the adapter
+  alone would wait 2000.
 
 The generator refuses a bundle that reaches `node_modules`, one that still
 imports a module, one that calls its logger in a way the stand-in does not

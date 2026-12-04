@@ -23,6 +23,23 @@ describe('withTemplateTimeout', () => {
   });
 
   it.each([
+    ['zero', { DNA_TIMEOUT_MS: '0' }],
+    ['negative', { DNA_TIMEOUT_MS: '-1' }],
+    ['not a number', { DNA_TIMEOUT_MS: '500ms' }],
+    ['blank', { POLICY_TIMEOUT_MS: ' ' }],
+    ['a binding that is not text', { DNA_TIMEOUT_MS: { ms: 3000 } }],
+    [
+      'unusable, with a usable legacy one the adapter never reads',
+      { DNA_TIMEOUT_MS: '500ms', POLICY_TIMEOUT_MS: '3000' },
+    ],
+  ])(
+    'gives the template budget in place of one the adapter cannot use: %s',
+    (_kind, env: Record<string, unknown>) => {
+      expect(withTemplateTimeout(env).DNA_TIMEOUT_MS).toBe(TEMPLATE_TIMEOUT_MS);
+    }
+  );
+
+  it.each([
     ['DNA_TIMEOUT_MS', '3000'],
     ['POLICY_TIMEOUT_MS', '3000'],
     ['DNA_TIMEOUT_MS', 3000],

@@ -139,6 +139,19 @@ describe('worker.js and its budget for the decision call', () => {
       expect(response.headers.get('x-d3-edge')).toBe('pass');
     }
   );
+
+  it.each([
+    ['zero', { DNA_TIMEOUT_MS: '0' }],
+    ['not a number', { DNA_TIMEOUT_MS: '500ms' }],
+    ['unusable, ahead of a usable legacy one', { DNA_TIMEOUT_MS: '500ms', POLICY_TIMEOUT_MS: '3000' }],
+  ])('should give DNA 500 ms, not the adapter’s 2000, when the budget set is %s', async (_kind, budget) => {
+    decide = decideSlowly;
+
+    const response = await started({ DNA_API_KEY: KEY, ...budget }).dispatchFetch(SITE);
+
+    expect(response.headers.get('x-d3-edge')).toBe('fail-open');
+    expect(await response.text()).toBe('the origin page');
+  });
 });
 
 describe('worker.js with DNA_ENDPOINT set', () => {
