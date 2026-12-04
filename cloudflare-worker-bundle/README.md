@@ -23,7 +23,8 @@ The file holds no key. It reads your org's key from a secret named
    it is, and allowed traffic flows on to your site.
 
 The secret is the only setting it needs. With no variables set it runs as the
-worker template deploys: a 500 ms budget for the decision call, failing open.
+worker template deploys: the adapter's 2000 ms budget for the decision call,
+failing open.
 
 Check it's live with `curl -sI https://www.example.com/`. The `x-d3-edge`
 header says what the Worker did:
@@ -53,7 +54,7 @@ your site as before.
 | `DNA_API_KEY`            | secret | none                                  | Your org's key, the bearer for the decision call. Unset means off. |
 | `DNA_ENABLED`            | text   | on                                    | `false` turns DNA off without removing the key.                    |
 | `DNA_FAIL_MODE`          | text   | `open`                                | `open` passes traffic when the call fails. `closed` blocks.        |
-| `DNA_TIMEOUT_MS`         | text   | `500`                                 | Budget for the decision call, as the worker template sets it.      |
+| `DNA_TIMEOUT_MS`         | text   | `2000`                                | Budget for the decision call, in milliseconds.                     |
 | `DNA_PAYMENT_TIMEOUT_MS` | text   | `10000`                               | Budget for a request presenting a payment.                         |
 | `DNA_SAMPLE_RATE`        | text   | `1`                                   | Share of requests sent for a decision, as 1/n.                     |
 | `DNA_EXCLUDE_HEADERS`    | text   | none                                  | Comma-separated header names DNA is never sent.                    |
@@ -93,12 +94,6 @@ and readable:
   it is.
 - It exports the Worker alone. `withD3Edge` wraps a Worker this file does not
   have.
-- [`src/worker.ts`](./src/worker.ts) gives it the template's 500 ms budget,
-  which the template sets in its `wrangler.toml` and an upload has no
-  `wrangler.toml` for. The adapter reads `DNA_TIMEOUT_MS`, and
-  `POLICY_TIMEOUT_MS` only when that is unset or empty. A positive number in
-  the one it reads stands. Any other value gets 500 ms, where the adapter alone
-  would wait 2000, even when the other name holds a usable budget.
 
 The generator refuses a bundle that reaches `node_modules`, one that still
 imports a module, one that calls its logger in a way the stand-in does not

@@ -1,9 +1,15 @@
 import { readFileSync } from 'node:fs';
 import { Miniflare, Response as WorkerdResponse } from 'miniflare';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { DEFAULT_POLICY_TIMEOUT_MS } from '../packages/protocol/src/adapter/http-policy-client.ts';
 import { WORKER_RELEASE } from '../scripts/worker-bundle.ts';
 
 const WORKER = readFileSync(new URL('./worker.js', import.meta.url), 'utf8');
+
+const TEMPLATE_WRANGLER_TOML = readFileSync(
+  new URL('../cloudflare-worker/wrangler.toml', import.meta.url),
+  'utf8'
+);
 
 const KEY = 'd3_k_' + 'a'.repeat(43) + 'AAAAAA';
 
@@ -49,13 +55,14 @@ const to = (host: string) => outbound.filter((call) => new URL(call.url).host ==
 
 const decisionCalls = () => to(DNA_HOST).filter((call) => call.url.endsWith('/v1/decision'));
 
-// Past the template's 500 ms budget, inside the adapter's own 2000 ms default.
-const SLOW_DECISION_MS = 1000;
-
-const decideSlowly = () =>
+const decideAfter = (ms: number) => () =>
   new Promise<WorkerdResponse>((resolve) =>
-    setTimeout(() => resolve(WorkerdResponse.json({ action: 'pass' })), SLOW_DECISION_MS)
+    setTimeout(() => resolve(WorkerdResponse.json({ action: 'pass' })), ms)
   );
+
+const decideInOneSecond = decideAfter(1000);
+
+const decidePastTheDefault = decideAfter(DEFAULT_POLICY_TIMEOUT_MS + 1000);
 
 beforeEach(() => {
   outbound = [];
@@ -119,38 +126,74 @@ describe('worker.js and its budget for the decision call', () => {
 
   afterAll(() => Promise.all(workers.map((worker) => worker.dispose())));
 
-  it("should give DNA the worker template's 500 ms when only the secret is set, and fail open past it", async () => {
-    decide = decideSlowly;
-
-    const response = await started({ DNA_API_KEY: KEY }).dispatchFetch(SITE);
-
-    expect(response.headers.get('x-d3-edge')).toBe('fail-open');
-    expect(await response.text()).toBe('the origin page');
+  it("should run the adapter's default, as the worker template does by setting no budget", () => {
+    expect(TEMPLATE_WRANGLER_TOML).not.toMatch(/^\s*(?:DNA|POLICY)_TIMEOUT_MS\s*=/m);
   });
 
-  it.each([['DNA_TIMEOUT_MS'], ['POLICY_TIMEOUT_MS']])(
-    'should keep the budget the install set in %s',
-    async (name) => {
-      decide = decideSlowly;
+  it("should wait for a decision past 500 ms when only the secret is set, as the adapter's 2000 ms default allows", async () => {
+    decide = decideInOneSecond;
 
-      const response = await started({ DNA_API_KEY: KEY, [name]: '3000' }).dispatchFetch(SITE);
+    const response = await started({ DNA_API_KEY: KEY }).dispatchFetch(SITE);
+    await response.arrayBuffer();
+
+    expect(response.headers.get('x-d3-edge')).toBe('pass');
+  });
+
+  it(
+    "should fail open at the adapter's 2000 ms default when only the secret is set",
+    async () => {
+      decide = decidePastTheDefault;
+
+      const start = Date.now();
+      const response = await started({ DNA_API_KEY: KEY }).dispatchFetch(SITE);
+      const elapsed = Date.now() - start;
+
+      expect(response.headers.get('x-d3-edge')).toBe('fail-open');
+      expect(await response.text()).toBe('the origin page');
+      expect(elapsed).toBeGreaterThanOrEqual(DEFAULT_POLICY_TIMEOUT_MS * 0.9);
+      expect(elapsed).toBeLessThan(DEFAULT_POLICY_TIMEOUT_MS + 1000);
+    },
+    DEFAULT_POLICY_TIMEOUT_MS * 4
+  );
+
+  it.each([['DNA_TIMEOUT_MS'], ['POLICY_TIMEOUT_MS']])(
+    'should keep a shorter budget the install set in %s',
+    async (name) => {
+      decide = decideInOneSecond;
+
+      const response = await started({ DNA_API_KEY: KEY, [name]: '500' }).dispatchFetch(SITE);
+
+      expect(response.headers.get('x-d3-edge')).toBe('fail-open');
+      expect(await response.text()).toBe('the origin page');
+    }
+  );
+
+  it(
+    'should keep a longer budget the install set in DNA_TIMEOUT_MS',
+    async () => {
+      decide = decideAfter(DEFAULT_POLICY_TIMEOUT_MS + 500);
+
+      const response = await started({
+        DNA_API_KEY: KEY,
+        DNA_TIMEOUT_MS: String(DEFAULT_POLICY_TIMEOUT_MS + 1500),
+      }).dispatchFetch(SITE);
       await response.arrayBuffer();
 
       expect(response.headers.get('x-d3-edge')).toBe('pass');
-    }
+    },
+    DEFAULT_POLICY_TIMEOUT_MS * 4
   );
 
   it.each([
     ['zero', { DNA_TIMEOUT_MS: '0' }],
     ['not a number', { DNA_TIMEOUT_MS: '500ms' }],
-    ['unusable, ahead of a usable legacy one', { DNA_TIMEOUT_MS: '500ms', POLICY_TIMEOUT_MS: '3000' }],
-  ])('should give DNA 500 ms, not the adapter’s 2000, when the budget set is %s', async (_kind, budget) => {
-    decide = decideSlowly;
+  ])("should wait the adapter's 2000 ms when the budget set is %s", async (_kind, budget) => {
+    decide = decideInOneSecond;
 
     const response = await started({ DNA_API_KEY: KEY, ...budget }).dispatchFetch(SITE);
+    await response.arrayBuffer();
 
-    expect(response.headers.get('x-d3-edge')).toBe('fail-open');
-    expect(await response.text()).toBe('the origin page');
+    expect(response.headers.get('x-d3-edge')).toBe('pass');
   });
 });
 
@@ -198,7 +241,7 @@ describe('worker.js as a file', () => {
   it('should import nothing, so one upload is the whole Worker', () => {
     expect(WORKER).not.toMatch(/^\s*import\b/m);
     expect(WORKER).not.toMatch(/\b(?:import|require)\(/);
-    expect(WORKER.match(/^export .*$/gm)).toEqual(['export { worker_default as default };']);
+    expect(WORKER.match(/^export .*$/gm)).toEqual([expect.stringMatching(/^export \{ \w+ as default \};$/)]);
   });
 
   it('should hold no key, only the name of the secret it reads', () => {
