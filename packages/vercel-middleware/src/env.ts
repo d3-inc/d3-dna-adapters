@@ -15,7 +15,7 @@ export interface D3MiddlewareConfig {
   enabled?: boolean;
   /** Hot-path budget for the policy call, ms (default 5000). */
   timeoutMs?: number;
-  /** Budget for a request presenting a payment, ms (default 10000). Sized in
+  /** Budget for a request presenting a payment, ms (default 15000). Sized in
    *  seconds, not the hot path's milliseconds: settlement happens inside it. */
   paymentTimeoutMs?: number;
   /** "open" (default): pass traffic when the policy call fails; "closed": block. */

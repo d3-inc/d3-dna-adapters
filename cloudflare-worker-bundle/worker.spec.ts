@@ -130,7 +130,7 @@ describe('worker.js and its budget for the decision call', () => {
     expect(TEMPLATE_WRANGLER_TOML).not.toMatch(/^\s*(?:DNA|POLICY)_TIMEOUT_MS\s*=/m);
   });
 
-  it("should wait for a decision past 500 ms when only the secret is set, as the adapter's 2000 ms default allows", async () => {
+  it("should wait for a decision past 500 ms when only the secret is set, as the adapter's default allows", async () => {
     decide = decideInOneSecond;
 
     const response = await started({ DNA_API_KEY: KEY }).dispatchFetch(SITE);
@@ -140,7 +140,7 @@ describe('worker.js and its budget for the decision call', () => {
   });
 
   it(
-    "should fail open at the adapter's 2000 ms default when only the secret is set",
+    "should fail open at the adapter's default when only the secret is set",
     async () => {
       decide = decidePastTheDefault;
 
@@ -187,7 +187,7 @@ describe('worker.js and its budget for the decision call', () => {
   it.each([
     ['zero', { DNA_TIMEOUT_MS: '0' }],
     ['not a number', { DNA_TIMEOUT_MS: '500ms' }],
-  ])("should wait the adapter's 2000 ms when the budget set is %s", async (_kind, budget) => {
+  ])("should wait the adapter's default when the budget set is %s", async (_kind, budget) => {
     decide = decideInOneSecond;
 
     const response = await started({ DNA_API_KEY: KEY, ...budget }).dispatchFetch(SITE);
