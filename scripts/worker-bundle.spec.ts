@@ -12,10 +12,7 @@ const LOGGER = "var log = edgeLogger('policy-client');\n";
 
 const OK = {
   code: `var name = adapterNameOf('cloudflare', "${WORKER_RELEASE}");\n${LOGGER}log.error('policy call failed');\n`,
-  inputs: [
-    'packages/cloudflare-adapter/src/index.ts',
-    'cloudflare-worker-single-file/src/console-logtape.ts',
-  ],
+  inputs: ['packages/cloudflare-adapter/src/index.ts', 'cloudflare-worker-bundle/src/console-logtape.ts'],
 };
 
 describe('bundleProblem', () => {
@@ -81,10 +78,7 @@ describe('sizeProblem', () => {
   });
 
   it('passes the file this repo ships', () => {
-    const worker = readFileSync(
-      new URL('../cloudflare-worker-single-file/worker.js', import.meta.url),
-      'utf8'
-    );
+    const worker = readFileSync(new URL('../cloudflare-worker-bundle/worker.js', import.meta.url), 'utf8');
     expect(sizeProblem(worker)).toBeUndefined();
   });
 });

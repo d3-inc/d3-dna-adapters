@@ -1,7 +1,8 @@
-# D3 Edge worker, as one file
+# D3 Edge worker, bundled
 
-The [Cloudflare adapter](../packages/cloudflare-adapter) built into a single
-ES module: [`worker.js`](./worker.js). It is for an install that uploads a
+The [worker template](../cloudflare-worker), prebuilt: the
+[Cloudflare adapter](../packages/cloudflare-adapter) bundled into one ES
+module, [`worker.js`](./worker.js), so it uploads without npm or a build. It is for an install that uploads a
 Worker script instead of deploying a repo, such as an AI agent working through
 Cloudflare's API. It runs the same code as the [worker
 template](../cloudflare-worker), which installs the adapter from npm, and reads

@@ -10,7 +10,7 @@
     "check:snippet": "node scripts/generate-snippet.ts --check",
     "generate:worker": "node scripts/generate-worker.ts",
     "check:worker": "node scripts/generate-worker.ts --check",
-    "typecheck": "pnpm -r typecheck && tsc --noEmit && tsc --noEmit -p cloudflare-worker-single-file",
+    "typecheck": "pnpm -r typecheck && tsc --noEmit && tsc --noEmit -p cloudflare-worker-bundle",
     "build": "pnpm -r build",
     "lint": "eslint .",
     "format:check": "prettier --check ."

@@ -7,10 +7,10 @@
   },
   "include": [
     "cloudflare-snippet/**/*.ts",
-    "cloudflare-worker-single-file/**/*.ts",
+    "cloudflare-worker-bundle/**/*.ts",
     "scripts/**/*.ts",
     "openresty/**/*.ts"
   ],
-  // Typed against the Workers runtime instead, by cloudflare-worker-single-file/tsconfig.json.
-  "exclude": ["cloudflare-worker-single-file/src/worker.ts"]
+  // Typed against the Workers runtime instead, by cloudflare-worker-bundle/tsconfig.json.
+  "exclude": ["cloudflare-worker-bundle/src/worker.ts"]
 }

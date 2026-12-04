@@ -62,7 +62,7 @@ export default defineConfig(
   },
   {
     // The generated Worker, linted for the same reason and without the paste's CONFIG.
-    files: ['cloudflare-worker-single-file/worker.js'],
+    files: ['cloudflare-worker-bundle/worker.js'],
     languageOptions: { globals: globals.serviceworker },
     rules: {
       ...generatedFileRules,

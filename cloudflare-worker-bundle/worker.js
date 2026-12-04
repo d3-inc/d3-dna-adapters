@@ -5,7 +5,7 @@
 // Upload this whole file as a Worker's only module and set the secret
 // DNA_API_KEY; the file holds no key. Until the secret is set, every request
 // passes on to the site without a call to DNA. See
-// cloudflare-worker-single-file/README.md.
+// cloudflare-worker-bundle/README.md.
 
 // packages/protocol/src/purpose.ts
 var PURPOSE_HEADERS = ['sec-purpose', 'x-purpose', 'purpose'];
@@ -128,7 +128,7 @@ function holdsOwnCookie(cookieHeader) {
   return cookieHeader.split(';').some((pair) => isNamespaceCookie(cookieName(pair.trim())));
 }
 
-// cloudflare-worker-single-file/src/console-logtape.ts
+// cloudflare-worker-bundle/src/console-logtape.ts
 var LEVELS = ['trace', 'debug', 'info', 'warning', 'error', 'fatal'];
 var CONSOLE_METHOD = {
   trace: 'debug',
@@ -1468,7 +1468,7 @@ function isAcmeChallenge(request) {
   return new URL(request.url).pathname.startsWith(ACME_CHALLENGE_PREFIX);
 }
 
-// cloudflare-worker-single-file/src/template-timeout.ts
+// cloudflare-worker-bundle/src/template-timeout.ts
 var TEMPLATE_TIMEOUT_MS = '500';
 function withTemplateTimeout(env) {
   const budgets = env;
@@ -1479,7 +1479,7 @@ function isSet(value) {
   return value !== void 0 && value !== '';
 }
 
-// cloudflare-worker-single-file/src/worker.ts
+// cloudflare-worker-bundle/src/worker.ts
 var worker_default = {
   fetch: (request, env, ctx) => src_default.fetch(request, withTemplateTimeout(env), ctx),
 };
