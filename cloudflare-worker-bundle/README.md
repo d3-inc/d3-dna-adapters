@@ -25,8 +25,17 @@ The file holds no key. It reads your org's key from a secret named
 The secret is the only setting it needs. With no variables set it runs as the
 worker template deploys: a 500 ms budget for the decision call, failing open.
 
-Check it's live with `curl -sI https://www.example.com/`. Every response
-carries an `x-d3-edge` header once it is.
+Check it's live with `curl -sI https://www.example.com/`. The `x-d3-edge`
+header says what the Worker did:
+
+| Value       | Meaning                                                    |
+| ----------- | ---------------------------------------------------------- |
+| `pass`      | DNA decided, and the request went on to your site.         |
+| `disabled`  | DNA is off: no `DNA_API_KEY`, or `DNA_ENABLED` is `false`. |
+| `fail-open` | DNA refused the key or did not answer within the budget.   |
+
+A header alone shows the route works. Only `pass` (or a `403` with `block`)
+shows DNA is deciding.
 
 ## Without the secret
 
