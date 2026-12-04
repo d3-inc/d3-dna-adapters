@@ -246,7 +246,7 @@ function policyTransport(env: Env, settings: AdapterSettings): PolicyTransport |
   if (binding) {
     return {
       url: BINDING_DECISION_URL,
-      bearer: settings.apiKey,
+      bearer: envSetting(env, 'DNA_API_KEY') || undefined,
       fetch: (input, init) => binding.fetch(input, init),
     };
   }

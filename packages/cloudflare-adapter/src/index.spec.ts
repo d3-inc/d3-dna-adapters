@@ -491,6 +491,18 @@ describe('a worker of our own: a service binding and its org key', () => {
     expect(report?.headers.get('authorization')).toBe(`Bearer ${KEY}`);
   });
 
+  it('should send no bearer over the binding from a legacy key name alone', async () => {
+    stubOutbound({ action: 'pass', policyAction: 'log-only' });
+    const binding = policyWorkerBinding({ action: 'pass', policyAction: 'log-only' });
+
+    await run(siteRequest(), { ...binding.env, POLICY_ADAPTER_KEY: KEY, POLICY_SHARED_SECRET: KEY });
+
+    const decision = binding.calls.find((r) => pathOf(r) === '/v1/decision');
+    const report = binding.calls.find((r) => pathOf(r) === '/v1/report');
+    expect(decision?.headers.has('authorization')).toBe(false);
+    expect(report?.headers.has('authorization')).toBe(false);
+  });
+
   it('should pass straight through under DNA_ENABLED=false, binding and key set', async () => {
     const outbound = stubOutbound({ action: 'block' });
     const binding = policyWorkerBinding({ action: 'block', policyAction: 'block', ruleId: 'block:all' });
