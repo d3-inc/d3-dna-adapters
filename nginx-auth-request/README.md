@@ -19,6 +19,11 @@ dependencies.
 nginx built with `http_auth_request_module` — included in every distro
 package (`nginx -V 2>&1 | grep auth_request` to confirm).
 
+Behind Cloudflare, nginx 1.23 or later: an older nginx hands
+`$http_cf_worker` only the first of two headers, so with
+`underscores_in_headers on` a sender's empty `cf_worker` hides
+Cloudflare's `CF-Worker`. Debian 12 ships 1.22; use nginx.org's packages.
+
 ## Install
 
 1. Merge [`d3-edge.conf`](./d3-edge.conf) into your server block: the
@@ -43,8 +48,8 @@ the recipe carry that, and each one is load-bearing:
   untouched.
 - **`auth_request off` inside the fallback** — without it the fallback
   re-runs the check and loops.
-- **The 500 ms timeouts** — a hung endpoint must degrade like a down
-  one, inside the same budget every D3 Edge adapter uses.
+- **The 5 s timeouts** — a hung endpoint must degrade like a down
+  one.
 
 Two failure modes stay server-side by design: a dead or revoked adapter
 key answers `200 fail-open` (never `401` — nginx couldn't tell it apart
@@ -58,6 +63,26 @@ clears what we must never receive (`Cookie`, `Authorization`,
 (`x-d3-real-ip`, the adapter key, no client-set `x-d3-*`). Note this is
 remove-what-you-name: an unusual header the recipe doesn't clear would
 still reach us.
+
+Behind Cloudflare's proxy there is nothing to set: the recipe also sends
+`CF-Connecting-IP` and `CF-Worker` as fields of `x-d3-real-ip`, and DNA
+verifies on the visitor's address when the
+request came from Cloudflare's edge and not from a Worker
+([protocol](../PROTOCOL.md#behind-cloudflare)). Don't use
+`real_ip_header CF-Connecting-IP` for this: `$remote_addr` would then
+carry the header's address without the Worker check. Leave
+`underscores_in_headers` off, nginx's default: turned on, a visitor's
+`cf_connecting_ip` header also reads as `$http_cf_connecting_ip`. Never
+remove `CF-Worker` or `CF-Connecting-IP` before the check, with
+`more_clear_input_headers` or otherwise: without `CF-Worker`, DNA reads a
+Worker's request as Cloudflare's own.
+
+## Testing it
+
+[`test/run.sh`](./test/run.sh) runs `d3-edge.conf` in stock nginx
+(Docker) against a mock decision endpoint and origin: pass, block, what
+reaches DNA, the Cloudflare headers, and DNA slow or down. It needs
+`docker` and `node` on `PATH`.
 
 No request body is ever sent — `auth_request` runs before nginx reads
 the client body, so there is nothing to forward. The one consequence:

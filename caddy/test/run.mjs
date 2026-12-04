@@ -70,6 +70,30 @@ const hostless = (path) =>
     socket.on('error', reject);
   });
 
+// fetch merges repeated headers before sending; a socket sends each line as written.
+const withRepeatedHeaders = (path, lines) =>
+  new Promise((resolve, reject) => {
+    const socket = connect(8080, '127.0.0.1', () =>
+      socket.write(
+        `GET ${path} HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nConnection: close\r\n${lines.join('\r\n')}\r\n\r\n`
+      )
+    );
+    socket.on('data', () => {});
+    socket.on('end', resolve);
+    socket.on('error', reject);
+  });
+
+// The pinned x-d3-real-ip as the recipe writes it: `<address>; cf-connecting-ip=<v>; cf-worker=<v>`.
+const pinnedOf = (sub) => {
+  const [address, ...fields] = (sub.headers['x-d3-real-ip'] ?? '').split(';');
+  return {
+    address: address.trim(),
+    fields: Object.fromEntries(
+      fields.map((f) => [f.slice(0, f.indexOf('=')).trim(), f.slice(f.indexOf('=') + 1).trim()])
+    ),
+  };
+};
+
 const firstByte = async (path, scenario) => {
   const t0 = Date.now();
   const res = await fetch(BARE + path, { headers: { 'x-test-scenario': scenario } });
@@ -293,8 +317,56 @@ if (process.argv[2] === 'live') {
   );
   ok(
     "to DNA: names this file's build, never the visitor's dna-adapter",
-    sub.headers['dna-adapter'] === 'caddy:1.1.0',
+    sub.headers['dna-adapter'] === 'caddy:1.2.0',
     `dna-adapter=${sub.headers['dna-adapter']}`
+  );
+  await visit('/a', {
+    scenario: 'pass',
+    headers: { 'cf-connecting-ip': '66.249.66.1', 'cf-worker': 'attacker.example' },
+  });
+  const cf = pinnedOf(await lastSubrequest());
+  ok(
+    'to DNA: CF-Connecting-IP and CF-Worker as fields of the pinned x-d3-real-ip',
+    cf.address !== '' &&
+      cf.fields['cf-connecting-ip'] === '66.249.66.1' &&
+      cf.fields['cf-worker'] === 'attacker.example',
+    JSON.stringify(cf)
+  );
+  await visit('/a', { scenario: 'pass' });
+  const none = pinnedOf(await lastSubrequest());
+  ok(
+    'to DNA: empty fields when Cloudflare sent neither header',
+    none.fields['cf-connecting-ip'] === '' && none.fields['cf-worker'] === '',
+    JSON.stringify(none)
+  );
+  await visit('/a', {
+    scenario: 'pass',
+    headers: { 'x-d3-real-ip': '172.64.200.208; cf-connecting-ip=66.249.66.1; cf-worker=' },
+  });
+  const forged = pinnedOf(await lastSubrequest());
+  ok(
+    "to DNA: never a visitor's x-d3-real-ip",
+    forged.address !== '172.64.200.208' && forged.fields['cf-connecting-ip'] === '',
+    JSON.stringify(forged)
+  );
+  await visit('/a', { scenario: 'pass', headers: { cf_connecting_ip: '66.249.66.1' } });
+  ok(
+    "to DNA: never a visitor's cf_connecting_ip as CF-Connecting-IP",
+    pinnedOf(await lastSubrequest()).fields['cf-connecting-ip'] === ''
+  );
+  await withRepeatedHeaders('/a', ['CF-Connecting-IP: 66.249.66.1', 'CF-Connecting-IP: 203.0.113.9']);
+  const twoIps = pinnedOf(await lastSubrequest()).fields['cf-connecting-ip'] ?? '';
+  ok(
+    'to DNA: two CF-Connecting-IP headers arrive joined, never as one address',
+    twoIps.includes('66.249.66.1') && twoIps.includes('203.0.113.9'),
+    `ip=${JSON.stringify(twoIps)}`
+  );
+  await withRepeatedHeaders('/a', ['CF-Worker:', 'CF-Worker: attacker.example']);
+  const twoWorkers = pinnedOf(await lastSubrequest()).fields['cf-worker'] ?? '';
+  ok(
+    'to DNA: an empty CF-Worker never hides a second one',
+    twoWorkers.includes('attacker.example'),
+    `worker=${JSON.stringify(twoWorkers)}`
   );
   ok(
     "to DNA: the key from DNA_API_KEY, never the visitor's",

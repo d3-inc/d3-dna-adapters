@@ -30,8 +30,8 @@ variables where they exist:
 | `apiKey`             | `DNA_API_KEY`            | —                                     | Your org's key, bearer for the decision call. Unset means pure passthrough.                                      |
 | `enabled`            | `DNA_ENABLED`            | `true`                                | `false` turns DNA off without removing the key: pure passthrough.                                                |
 | `failMode`           | `DNA_FAIL_MODE`          | `open`                                | `open`: pass traffic when the call fails. `closed`: block instead.                                               |
-| `timeoutMs`          | `DNA_TIMEOUT_MS`         | `500`                                 | Hard budget for the decision call.                                                                               |
-| `paymentTimeoutMs`   | `DNA_PAYMENT_TIMEOUT_MS` | `10000`                               | Budget for a request presenting a payment — settlement happens inside it.                                        |
+| `timeoutMs`          | `DNA_TIMEOUT_MS`         | `5000`                                | Hard budget for the decision call.                                                                               |
+| `paymentTimeoutMs`   | `DNA_PAYMENT_TIMEOUT_MS` | `15000`                               | Budget for a request presenting a payment — settlement happens inside it.                                        |
 | `endpoint`           | `DNA_ENDPOINT`           | `https://edge-api.d3.com/v1/decision` | Decision endpoint, not in `CONFIG` by default. Add it only if we give you another.                               |
 | `sampleRate`         | —                        | `1`                                   | Fraction of requests that get a decision call, as 1/n and at least `0.001`. Unsampled requests return untouched. |
 | `alwaysSampleSigned` | —                        | `false`                               | Call on every request carrying signature headers, whatever `sampleRate` says.                                    |
@@ -138,7 +138,7 @@ credential:
   cookie travels to the decision endpoint as a `d3pay-session` header of
   its own. A `Payment-Authorization` header or a `?d3pay_handoff=` on
   the URL works the same way for an agent with no cookie jar.
-- **A paying request gets its own budget** (`paymentTimeoutMs`, 10 s),
+- **A paying request gets its own budget** (`paymentTimeoutMs`, 15 s),
   because settlement happens inside that call.
 - **A paying request never falls open.** Whatever `failMode` says, a
   failed decision call on a request carrying a credential answers `502

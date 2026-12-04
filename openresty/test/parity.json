@@ -5346,8 +5346,8 @@
       "env": {},
       "out": {
         "failMode": "open",
-        "timeoutMs": 2000,
-        "paymentTimeoutMs": 10000,
+        "timeoutMs": 5000,
+        "paymentTimeoutMs": 15000,
         "debugLogRawPayload": false,
         "exclude": {
           "headers": [],
@@ -5365,8 +5365,8 @@
         "endpoint": "https://edge-api.d3.com/v1/decision",
         "apiKey": "k",
         "failMode": "open",
-        "timeoutMs": 2000,
-        "paymentTimeoutMs": 10000,
+        "timeoutMs": 5000,
+        "paymentTimeoutMs": 15000,
         "debugLogRawPayload": false,
         "exclude": {
           "headers": [],
@@ -5383,8 +5383,8 @@
       "out": {
         "apiKey": "k",
         "failMode": "open",
-        "timeoutMs": 2000,
-        "paymentTimeoutMs": 10000,
+        "timeoutMs": 5000,
+        "paymentTimeoutMs": 15000,
         "debugLogRawPayload": false,
         "exclude": {
           "headers": [],
@@ -5402,8 +5402,8 @@
       "out": {
         "apiKey": "k",
         "failMode": "open",
-        "timeoutMs": 2000,
-        "paymentTimeoutMs": 10000,
+        "timeoutMs": 5000,
+        "paymentTimeoutMs": 15000,
         "debugLogRawPayload": false,
         "exclude": {
           "headers": [],
@@ -5421,8 +5421,8 @@
       "out": {
         "apiKey": "k",
         "failMode": "open",
-        "timeoutMs": 2000,
-        "paymentTimeoutMs": 10000,
+        "timeoutMs": 5000,
+        "paymentTimeoutMs": 15000,
         "debugLogRawPayload": false,
         "exclude": {
           "headers": [],
@@ -5474,8 +5474,8 @@
         "endpoint": "https://edge-api.d3.com/v1/decision",
         "apiKey": "k",
         "failMode": "open",
-        "timeoutMs": 2000,
-        "paymentTimeoutMs": 10000,
+        "timeoutMs": 5000,
+        "paymentTimeoutMs": 15000,
         "debugLogRawPayload": false,
         "exclude": {
           "headers": [],
@@ -5498,7 +5498,7 @@
         "apiKey": "s",
         "failMode": "closed",
         "timeoutMs": 250,
-        "paymentTimeoutMs": 10000,
+        "paymentTimeoutMs": 15000,
         "debugLogRawPayload": true,
         "exclude": {
           "headers": [],
@@ -5517,8 +5517,8 @@
         "endpoint": "https://edge-api.d3.com/v1/decision",
         "apiKey": "k",
         "failMode": "open",
-        "timeoutMs": 2000,
-        "paymentTimeoutMs": 10000,
+        "timeoutMs": 5000,
+        "paymentTimeoutMs": 15000,
         "debugLogRawPayload": false,
         "exclude": {
           "headers": [],
@@ -5539,8 +5539,8 @@
         "endpoint": "https://edge-api.d3.com/v1/decision",
         "apiKey": "new",
         "failMode": "open",
-        "timeoutMs": 2000,
-        "paymentTimeoutMs": 10000,
+        "timeoutMs": 5000,
+        "paymentTimeoutMs": 15000,
         "debugLogRawPayload": false,
         "exclude": {
           "headers": [],

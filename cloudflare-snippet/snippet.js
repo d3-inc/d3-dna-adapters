@@ -11,9 +11,9 @@ const CONFIG = {
   // false turns DNA off without removing the key: pure passthrough.
   enabled: true,
   // Hard budget for the decision call, in milliseconds.
-  timeoutMs: 500,
+  timeoutMs: 5000,
   // Budget for a request presenting a payment: settlement happens inside the call.
-  paymentTimeoutMs: 10000,
+  paymentTimeoutMs: 15000,
   // 'open' passes traffic when the decision call fails; 'closed' blocks instead.
   // A request presenting a payment never falls open, whatever this says.
   failMode: 'open',
@@ -542,7 +542,7 @@ var SAMPLE_RATE_HEADER = 'x-d3-sample-rate';
 // cloudflare-snippet/src/snippet.ts
 var DEFAULT_ENDPOINT = 'https://edge-api.d3.com/v1/decision';
 var ADAPTER_SET = 2;
-var DNA_ADAPTER = 'snippet:2.2.0';
+var DNA_ADAPTER = 'snippet:2.3.0';
 var MAX_HASHED_BODY_BYTES = 1e6;
 function dnaEndpoint(config) {
   if (String(config.enabled).trim().toLowerCase() === 'false') return void 0;

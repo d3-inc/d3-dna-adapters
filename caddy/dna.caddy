@@ -38,8 +38,8 @@ http://:8113 {
 	reverse_proxy {$DNA_ENDPOINT:https://edge-api.d3.com} {
 		header_up Host {$DNA_ENDPOINT_HOST:edge-api.d3.com}
 		transport http {
-			# 500ms covers a cold isolate; a canceled call is never logged.
-			response_header_timeout {$DNA_TIMEOUT:500ms}
+			# 5s covers a cold isolate; a canceled call is never logged.
+			response_header_timeout {$DNA_TIMEOUT:5s}
 			# Otherwise Go adds an Accept-Encoding the visitor never sent, and a
 			# rule on that header would read it.
 			compression off
@@ -58,7 +58,7 @@ http://:8114 {
 	reverse_proxy {$DNA_ENDPOINT:https://edge-api.d3.com} {
 		header_up Host {$DNA_ENDPOINT_HOST:edge-api.d3.com}
 		transport http {
-			response_header_timeout {$DNA_PAYMENT_TIMEOUT:10s}
+			response_header_timeout {$DNA_PAYMENT_TIMEOUT:15s}
 			compression off
 		}
 	}
@@ -98,10 +98,11 @@ http://:8114 {
 			header_up X-Forwarded-Proto {scheme}
 			header_up x-d3-adapter-set 2
 			# Our build of this file, by its own version. A copy you change sends a type of its own (PROTOCOL.md, Naming your adapter).
-			header_up dna-adapter caddy:1.1.0
+			header_up dna-adapter caddy:1.2.0
 			header_up x-d3-adapter-key {env.DNA_API_KEY}
 			# The pinned client IP: the endpoint never trusts X-Forwarded-For.
-			header_up x-d3-real-ip {client_ip}
+			# Cloudflare's two headers ride this pinned one: the endpoint's own Cloudflare owns every cf-* name.
+			header_up x-d3-real-ip "{client_ip}; cf-connecting-ip={http.request.header.CF-Connecting-IP}; cf-worker={http.request.header.CF-Worker}"
 			# Our two cookies by name. The rest of the jar goes too: revision 2
 			# forwards every header and cookie but the site's exclusions. Ours leave
 			# the jar, so an oversized one never crosses twice.

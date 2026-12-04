@@ -226,12 +226,12 @@ describe('fail-open (§8: enforcement failure must never take the site down)', (
     const elapsed = Date.now() - started;
 
     // Bounded both ways: a lower bound alone also passes on a fallback that
-    // picked up some other, larger budget — the payment one is 5x this.
+    // picked up some other, larger budget — the payment one is 3x this.
     expect(elapsed).toBeGreaterThanOrEqual(DEFAULT_POLICY_TIMEOUT_MS * 0.8);
     expect(elapsed).toBeLessThan(DEFAULT_POLICY_TIMEOUT_MS * 2);
     expect(res.headers.get('x-d3-edge')).toBe('fail-open');
     expect(log.originCalls).toHaveLength(1);
-  });
+  }, 15_000);
 
   it('should pass traffic on an invalid decision body', async () => {
     stubOutbound({ action: 'self-destruct' } as unknown as ClientDecision);

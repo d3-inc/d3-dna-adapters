@@ -13,7 +13,7 @@ x-wordpress-env: &wordpress-env
     if (getenv('DNA_TEST_BOOT') !== 'no' && is_file('/var/www/html/wp-content/plugins/d3-dna/boot.php')) include '/var/www/html/wp-content/plugins/d3-dna/boot.php';
   DNA_API_KEY: test-key
   DNA_ENDPOINT: http://mock:9010/v1/decision
-  # Short budgets keep the timeout checks quick; production defaults are 1 s and 10 s.
+  # Short budgets keep the timeout checks quick; production defaults are 5 s and 15 s.
   DNA_TIMEOUT_MS: '500'
   DNA_PAYMENT_TIMEOUT_MS: '3000'
   DNA_EXCLUDE_HEADERS: x-internal-token

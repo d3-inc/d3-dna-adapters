@@ -166,4 +166,5 @@ createServer((req, res) => {
     if (delay > 0) setTimeout(reply, delay);
     else reply();
   });
-}).listen(9000, '127.0.0.1');
+  // MOCK_PORT moves it: the nginx suite runs its own copy.
+}).listen(Number(process.env.MOCK_PORT ?? 9000), '127.0.0.1');

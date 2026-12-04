@@ -77,8 +77,8 @@ your site down:
 
 | Request            | Budget (variable)            | If DNA is down, slow, or failing                |
 | ------------------ | ---------------------------- | ----------------------------------------------- |
-| No payment         | 500 ms (`DNA_TIMEOUT`)       | `200`, your page served, `x-d3-edge: fail-open` |
-| Presents a payment | 10 s (`DNA_PAYMENT_TIMEOUT`) | `502 payment_unavailable`, never a free page    |
+| No payment         | 5 s (`DNA_TIMEOUT`)          | `200`, your page served, `x-d3-edge: fail-open` |
+| Presents a payment | 15 s (`DNA_PAYMENT_TIMEOUT`) | `502 payment_unavailable`, never a free page    |
 
 Both budgets take a Caddy duration, such as `750ms`.
 
@@ -90,7 +90,7 @@ the visitor as it came.
 
 A request presents a payment when it carries `Payment-Signature`, `X-Payment`
 or `Payment-Authorization`, the `__Host-d3pay` cookie, or `?d3pay_handoff=` on
-the URL. Settlement happens inside the 10 s.
+the URL. Settlement happens inside the 15 s.
 
 A missing, unknown, expired or revoked key also answers `200 fail-open`, with
 `x-d3-reason` set to `unknown-key`, `expired` or `revoked`. Alert on it: nothing
@@ -119,6 +119,15 @@ To DNA:
 - Host, method and URL come from the request Caddy received, and the key and
   revision from `dna.caddy`. Behind a load balancer, set `trusted_proxies` and
   turn on `trusted_proxies_strict`, or a visitor can choose the IP DNA sees.
+- Behind Cloudflare's proxy there is nothing to set: `CF-Connecting-IP` and
+  `CF-Worker` also travel as fields of `x-d3-real-ip`, and
+  DNA verifies on the visitor's address when the request came from Cloudflare's
+  edge and not from a Worker ([protocol](../PROTOCOL.md#behind-cloudflare)).
+  Don't list Cloudflare in `trusted_proxies`: DNA would then see the visitor's
+  address without the Worker check. Never remove `CF-Worker` or
+  `CF-Connecting-IP` before `invoke dna`, with `request_header -CF-Worker` or
+  otherwise: without `CF-Worker`, DNA reads a Worker's request as Cloudflare's
+  own.
 - No request body, so a signed `POST` or `PUT` gets a capped verdict
   (`claimed`, reason `body-unattested`); `GET` and `HEAD` are unaffected.
 
@@ -151,4 +160,5 @@ value narrowed; a `header` directive in the site can rewrite either.
 [`test/run.sh`](./test/run.sh) runs `dna.caddy` in real Caddy against a mock
 decision endpoint and origin: every answer above, what reaches DNA and the
 origin, a site built of `handle` blocks and `try_files`, DNA failing in each
-way, and both budgets. It needs `caddy` and `node` on `PATH`.
+way, and both budgets. It needs `caddy` and `node` on `PATH`. The nginx
+recipe's suite reuses its mock decision endpoint.
