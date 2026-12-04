@@ -16,7 +16,7 @@ importers:
   .:
     devDependencies:
       '@cloudflare/workers-types':
-        specifier: ^5.20261104.1
+        specifier: 5.20261104.1
         version: 5.20261104.1
       '@eslint/js':
         specifier: ^10.0.1
