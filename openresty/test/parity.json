@@ -5345,7 +5345,6 @@
       "name": "nothing set is off",
       "env": {},
       "out": {
-        "switchedOff": false,
         "failMode": "open",
         "timeoutMs": 5000,
         "paymentTimeoutMs": 15000,
@@ -5364,7 +5363,6 @@
       },
       "out": {
         "endpoint": "https://edge-api.d3.com/v1/decision",
-        "switchedOff": false,
         "apiKey": "k",
         "failMode": "open",
         "timeoutMs": 5000,
@@ -5383,7 +5381,6 @@
         "POLICY_ADAPTER_KEY": "k"
       },
       "out": {
-        "switchedOff": false,
         "apiKey": "k",
         "failMode": "open",
         "timeoutMs": 5000,
@@ -5403,7 +5400,6 @@
         "DNA_ENDPOINT": ""
       },
       "out": {
-        "switchedOff": false,
         "apiKey": "k",
         "failMode": "open",
         "timeoutMs": 5000,
@@ -5423,7 +5419,6 @@
         "DNA_ENABLED": " FALSE "
       },
       "out": {
-        "switchedOff": true,
         "apiKey": "k",
         "failMode": "open",
         "timeoutMs": 5000,
@@ -5450,7 +5445,6 @@
       },
       "out": {
         "endpoint": "http://127.0.0.1:9000/v1/decision",
-        "switchedOff": false,
         "apiKey": "k",
         "failMode": "closed",
         "timeoutMs": 300,
@@ -5478,7 +5472,6 @@
       },
       "out": {
         "endpoint": "https://edge-api.d3.com/v1/decision",
-        "switchedOff": false,
         "apiKey": "k",
         "failMode": "open",
         "timeoutMs": 5000,
@@ -5502,7 +5495,6 @@
       },
       "out": {
         "endpoint": "https://edge.example/v1/decision",
-        "switchedOff": false,
         "apiKey": "s",
         "failMode": "closed",
         "timeoutMs": 250,
@@ -5523,7 +5515,6 @@
       },
       "out": {
         "endpoint": "https://edge-api.d3.com/v1/decision",
-        "switchedOff": false,
         "apiKey": "k",
         "failMode": "open",
         "timeoutMs": 5000,
@@ -5546,7 +5537,6 @@
       },
       "out": {
         "endpoint": "https://edge-api.d3.com/v1/decision",
-        "switchedOff": false,
         "apiKey": "new",
         "failMode": "open",
         "timeoutMs": 5000,

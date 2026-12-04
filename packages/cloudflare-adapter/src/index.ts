@@ -11,6 +11,7 @@ import {
   extractEdgeRequest,
   McpKeyArgumentMemory,
   mcpOriginRequest,
+  isSwitchedOff,
   readAdapterSettings,
   pathOf,
   paymentEdgeMode,
@@ -239,7 +240,7 @@ const BINDING_DECISION_URL = 'https://policy-worker.invalid/v1/decision';
  * with its key (docs/fleet-adapter.md). None of them ⇒ enforcement off.
  */
 function policyTransport(env: Env, settings: AdapterSettings): PolicyTransport | null {
-  if (settings.switchedOff) return null;
+  if (isSwitchedOff(envSetting(env, 'DNA_ENABLED'))) return null;
 
   const binding = env.POLICY_WORKER;
   if (binding) {
