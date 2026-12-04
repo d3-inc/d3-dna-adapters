@@ -1,8 +1,9 @@
 export interface Env {
   /**
-   * The policy worker's `Fleet` entrypoint, bound only on our own fleet
-   * deployment (wrangler.fleet.toml). Bound ⇒ it is the address and the
-   * credential both: DNA_ENDPOINT and DNA_API_KEY go unread.
+   * The policy worker, bound only by our own workers. Bound ⇒ it is the address
+   * and DNA_ENDPOINT goes unread. The fleet deployment binds its `Fleet`
+   * entrypoint and holds no key (wrangler.fleet.toml); our own sites bind the
+   * default entrypoint and send DNA_API_KEY, checked as on the public endpoint.
    */
   POLICY_WORKER?: Fetcher;
   /** The org's API key, a secret. Set ⇒ DNA is on, calling the default endpoint. */

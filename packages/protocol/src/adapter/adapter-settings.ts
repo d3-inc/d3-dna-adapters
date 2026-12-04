@@ -33,6 +33,8 @@ export type SettingLookup = (name: AdapterSettingName) => string | undefined;
 export interface AdapterSettings {
   /** The decision URL; `undefined` means DNA is off and traffic passes untouched. */
   endpoint?: string;
+  /** `DNA_ENABLED=false`: off whatever else is set, a service binding included. */
+  switchedOff: boolean;
   apiKey?: string;
   failMode: 'open' | 'closed';
   timeoutMs: number;
@@ -76,12 +78,14 @@ export function readAdapterSettings(...sources: SettingLookup[]): AdapterSetting
     log.warn(overflow);
   }
 
+  const enabled = read(names.enabled);
   return {
     endpoint: dnaEndpoint({
       endpoint: endpoint?.value,
       hasDnaApiKey: apiKey?.name === 'DNA_API_KEY',
-      enabled: read(names.enabled),
+      enabled,
     }),
+    switchedOff: isSwitchedOff(enabled),
     apiKey: apiKey?.value,
     failMode: read(names.failMode) === 'closed' ? 'closed' : 'open',
     timeoutMs: positiveNumber(read(names.timeoutMs), DEFAULT_POLICY_TIMEOUT_MS),
@@ -102,10 +106,14 @@ export function dnaEndpoint(input: {
   hasDnaApiKey: boolean;
   enabled?: string;
 }): string | undefined {
-  if (input.enabled?.trim().toLowerCase() === 'false') return undefined;
+  if (isSwitchedOff(input.enabled)) return undefined;
 
   if (input.endpoint !== undefined) return input.endpoint || undefined;
   return input.hasDnaApiKey ? DEFAULT_DNA_ENDPOINT : undefined;
+}
+
+export function isSwitchedOff(enabled: string | undefined): boolean {
+  return enabled?.trim().toLowerCase() === 'false';
 }
 
 // For the endpoint, where an empty value is the off switch and so counts.

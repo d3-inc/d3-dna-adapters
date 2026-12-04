@@ -96,6 +96,7 @@ describe('readAdapterSettings', () => {
     );
     expect(s).toEqual({
       endpoint: CUSTOM,
+      switchedOff: false,
       apiKey: OLD_KEY,
       timeoutMs: 700,
       paymentTimeoutMs: 9000,
@@ -135,6 +136,7 @@ describe('readAdapterSettings', () => {
     );
     expect(s).toEqual({
       endpoint: CUSTOM,
+      switchedOff: false,
       apiKey: KEY,
       timeoutMs: 300,
       paymentTimeoutMs: 4000,
@@ -220,6 +222,19 @@ describe('readAdapterSettings: empty values', () => {
     expect(readAdapterSettings(from({ DNA_API_KEY: KEY, DNA_ENABLED: '' })).endpoint).toBe(
       DEFAULT_DNA_ENDPOINT
     );
+  });
+});
+
+describe('readAdapterSettings: the off switch', () => {
+  it('should report DNA_ENABLED=false, in any case, with no key or endpoint to turn off', () => {
+    expect(readAdapterSettings(from({ DNA_ENABLED: 'false' })).switchedOff).toBe(true);
+    expect(readAdapterSettings(from({ DNA_ENABLED: ' FALSE ' })).switchedOff).toBe(true);
+  });
+
+  it('should read any other value, or none, as not switched off', () => {
+    expect(readAdapterSettings(from({})).switchedOff).toBe(false);
+    expect(readAdapterSettings(from({ DNA_ENABLED: '' })).switchedOff).toBe(false);
+    expect(readAdapterSettings(from({ DNA_ENABLED: 'no' })).switchedOff).toBe(false);
   });
 });
 
