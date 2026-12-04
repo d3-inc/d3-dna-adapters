@@ -33,9 +33,11 @@ header says what the Worker did:
 | `pass`      | DNA decided, and the request went on to your site.         |
 | `disabled`  | DNA is off: no `DNA_API_KEY`, or `DNA_ENABLED` is `false`. |
 | `fail-open` | DNA refused the key or did not answer within the budget.   |
+| `unsampled` | `DNA_SAMPLE_RATE` left this request out, so no decision.   |
 
 A header alone shows the route works. Only `pass` (or a `403` with `block`)
-shows DNA is deciding.
+shows DNA is deciding, and only off `/.well-known/acme-challenge/`: that path
+always passes without a decision, so certificate renewals never break.
 
 ## Without the secret
 
@@ -93,9 +95,10 @@ and readable:
   have.
 - [`src/worker.ts`](./src/worker.ts) gives it the template's 500 ms budget,
   which the template sets in its `wrangler.toml` and an upload has no
-  `wrangler.toml` for. A positive number set under `DNA_TIMEOUT_MS` or
-  `POLICY_TIMEOUT_MS` stands. Any other value gets 500 ms, where the adapter
-  alone would wait 2000.
+  `wrangler.toml` for. The adapter reads `DNA_TIMEOUT_MS`, and
+  `POLICY_TIMEOUT_MS` only when that is unset or empty. A positive number in
+  the one it reads stands. Any other value gets 500 ms, where the adapter alone
+  would wait 2000, even when the other name holds a usable budget.
 
 The generator refuses a bundle that reaches `node_modules`, one that still
 imports a module, one that calls its logger in a way the stand-in does not
