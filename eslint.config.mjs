@@ -4,6 +4,14 @@ import { defineConfig } from 'eslint/config';
 import globals from 'globals';
 import ts from 'typescript-eslint';
 
+const generatedFileRules = {
+  '@stylistic/padding-line-between-statements': 'off',
+  // A constant esbuild kept because its module had other live exports; the
+  // author cannot delete it here and the next build would bring it back.
+  '@typescript-eslint/no-unused-vars': 'off',
+  'no-undef': 'error',
+};
+
 // The rules d3-dna lints this code with, less import-x: its rules here only warned,
 // and it needs a patched install to clear the minimatch advisory.
 export default defineConfig(
@@ -50,12 +58,16 @@ export default defineConfig(
     // by hand, and the next build loses the fix.
     files: ['cloudflare-snippet/snippet.js'],
     languageOptions: { globals: { ...globals.serviceworker, CONFIG: 'readonly' } },
+    rules: generatedFileRules,
+  },
+  {
+    // The generated Worker, linted for the same reason and without the paste's CONFIG.
+    files: ['cloudflare-worker-bundle/worker.js'],
+    languageOptions: { globals: globals.serviceworker },
     rules: {
-      '@stylistic/padding-line-between-statements': 'off',
-      // A constant esbuild kept because its module had other live exports; the
-      // author cannot delete it here and the next build would bring it back.
-      '@typescript-eslint/no-unused-vars': 'off',
-      'no-undef': 'error',
+      ...generatedFileRules,
+      // The adapter asks whether a build defined its version; here esbuild has answered `true`.
+      'no-constant-condition': 'off',
     },
   },
   {

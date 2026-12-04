@@ -3,12 +3,16 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { assertTarballs, planRelease, readJson, readTarball, tarballName } from './release-plan.ts';
-import { RELEASE_PACKAGES, sha512Integrity } from './release.ts';
+import { RELEASE_PACKAGES, parseReleaseTag, sha512Integrity } from './release.ts';
+import { releaseMismatch } from './worker-bundle.ts';
 
 const OUT = resolve('release');
 const run = (cmd: string, args: string[], cwd?: string) => execFileSync(cmd, args, { cwd, stdio: 'inherit' });
 
 const plan = await planRelease();
+
+const workerMismatch = releaseMismatch(parseReleaseTag(plan.tag));
+if (workerMismatch !== undefined) throw new Error(workerMismatch);
 
 // The three packages share one version, set from the tag.
 for (const p of RELEASE_PACKAGES) {
