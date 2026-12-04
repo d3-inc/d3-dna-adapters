@@ -137,6 +137,7 @@ export {
   sendReport,
 } from './adapter/http-policy-client';
 export type { HttpPolicyClientOptions } from './adapter/http-policy-client';
+export { logPolicyCallFailure } from './adapter/policy-failure-log';
 export { blockResponse, paymentUnavailableResponse, withEdgeHeader } from './adapter/edge-response';
 export {
   buildPaymentResponse,
