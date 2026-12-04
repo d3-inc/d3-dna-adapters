@@ -91,7 +91,13 @@ The generator refuses a bundle that reaches `node_modules`, one that still
 imports a module, one that calls its logger in a way the stand-in does not
 answer, and one over 64 KB.
 
-The file names itself `cloudflare:<release>` in `dna-adapter`, as the npm
-package of that release does. The release is `WORKER_RELEASE` in
-[`scripts/worker-bundle.ts`](../scripts/worker-bundle.ts): raise it in the
-change that prepares a release, and regenerate.
+The file names itself `cloudflare:<release>+bundle.<hash>` in `dna-adapter`,
+for example `cloudflare:0.12.0+bundle.2f4a102ac6b9`. The hash changes with
+every byte of the build, so a bundle made between releases is told apart from
+the published adapter. Version order ignores the `+bundle` part, so DNA treats
+the file as that release: never as a later one whose features it may lack.
+
+The release is `WORKER_RELEASE` in
+[`scripts/worker-bundle.ts`](../scripts/worker-bundle.ts). Raise it in the
+change that prepares a release, and regenerate. Publishing a release tag it
+does not match fails; a prerelease tag leaves it as it is.

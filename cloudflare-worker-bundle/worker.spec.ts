@@ -78,7 +78,9 @@ describe('worker.js with DNA_API_KEY set', () => {
       {
         url: `https://${DNA_HOST}/v1/decision`,
         authorization: `Bearer ${KEY}`,
-        adapter: `cloudflare:${WORKER_RELEASE}`,
+        adapter: expect.stringMatching(
+          new RegExp(`^cloudflare:${WORKER_RELEASE.replaceAll('.', '\\.')}\\+bundle\\.[0-9a-f]{12}$`)
+        ),
       },
     ]);
     expect(to('www.example.com')).toEqual([{ url: SITE, authorization: null, adapter: null }]);

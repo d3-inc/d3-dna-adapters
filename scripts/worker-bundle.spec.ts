@@ -1,17 +1,25 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { compareAdapterVersions, parseAdapterName } from '../packages/protocol/src/adapter/adapter-name.ts';
 import {
   MAX_WORKER_BYTES,
+  VERSION_SENTINEL,
   WORKER_RELEASE,
   bundleProblem,
+  bundleVersion,
+  nameBundle,
+  releaseMismatch,
   loggerCallProblem,
   sizeProblem,
 } from './worker-bundle.ts';
 
 const LOGGER = "var log = edgeLogger('policy-client');\n";
 
+const VERSION = `${WORKER_RELEASE}+bundle.0123456789ab`;
+
 const OK = {
-  code: `var name = adapterNameOf('cloudflare', "${WORKER_RELEASE}");\n${LOGGER}log.error('policy call failed');\n`,
+  code: `var name = adapterNameOf('cloudflare', "${VERSION}");\n${LOGGER}log.error('policy call failed');\n`,
+  version: VERSION,
   inputs: ['packages/cloudflare-adapter/src/index.ts', 'cloudflare-worker-bundle/src/console-logtape.ts'],
 };
 
@@ -35,13 +43,49 @@ describe('bundleProblem', () => {
   });
 
   it('refuses a bundle that names no build', () => {
-    const code = OK.code.replace(`"${WORKER_RELEASE}"`, '__DNA_ADAPTER_VERSION__');
+    const code = OK.code.replace(`"${VERSION}"`, '__DNA_ADAPTER_VERSION__');
     expect(bundleProblem({ ...OK, code })).toMatch(/names no build/);
   });
 
   it('refuses a bundle that names another release', () => {
-    const code = OK.code.replace(WORKER_RELEASE, '0.0.1');
+    const code = OK.code.replace(VERSION, '0.0.1');
     expect(bundleProblem({ ...OK, code })).toMatch(/does not name itself/);
+  });
+});
+
+describe('bundleVersion', () => {
+  const built = `var name = adapterNameOf('cloudflare', ${JSON.stringify(VERSION_SENTINEL)});`;
+
+  it('names the release, with build metadata the policy worker orders as that release', () => {
+    const version = bundleVersion(built);
+    const name = parseAdapterName(`cloudflare:${version}`);
+
+    expect(version).toMatch(new RegExp(`^${WORKER_RELEASE.replaceAll('.', '\\.')}\\+bundle\\.[0-9a-f]{12}$`));
+    expect(name).toEqual({ type: 'cloudflare', version });
+    expect(compareAdapterVersions(version, WORKER_RELEASE)).toBe(0);
+  });
+
+  it('changes when any byte of the build changes, and only then', () => {
+    expect(bundleVersion(built)).toBe(bundleVersion(built));
+    expect(bundleVersion(`${built}\n`)).not.toBe(bundleVersion(built));
+  });
+
+  it('puts the version in place of the sentinel', () => {
+    const version = bundleVersion(built);
+    expect(nameBundle(built, version)).toBe(`var name = adapterNameOf('cloudflare', "${version}");`);
+  });
+});
+
+describe('releaseMismatch', () => {
+  it('lets the release WORKER_RELEASE names publish, and any prerelease', () => {
+    expect(releaseMismatch({ version: WORKER_RELEASE, prerelease: false })).toBeUndefined();
+    expect(releaseMismatch({ version: '9.9.9-next.1', prerelease: true })).toBeUndefined();
+  });
+
+  it('refuses a release the bundle does not name', () => {
+    expect(releaseMismatch({ version: '9.9.9', prerelease: false })).toMatch(
+      /names release .*, not 9\.9\.9: raise WORKER_RELEASE/
+    );
   });
 });
 
