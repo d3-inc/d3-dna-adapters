@@ -99,6 +99,18 @@ const SCENARIOS = {
     },
     '',
   ],
+  paid_settled: () => [
+    200,
+    {
+      'x-d3-edge': 'pass',
+      'payment-receipt': 'eyJzdGF0dXMiOiJzdWNjZXNzIn0=',
+      'x-d3-settlement': 'req_01.a:b-c',
+    },
+    '',
+  ],
+  paid_settled_spaced: () => [200, { 'x-d3-edge': 'pass', 'x-d3-settlement': 'a b' }, ''],
+  paid_settled_comma: () => [200, { 'x-d3-edge': 'pass', 'x-d3-settlement': 'a,b' }, ''],
+  paid_settled_long: () => [200, { 'x-d3-edge': 'pass', 'x-d3-settlement': 'a'.repeat(129) }, ''],
   paid_x402: () => [
     200,
     {

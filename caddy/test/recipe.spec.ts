@@ -9,4 +9,19 @@ describe('caddy/dna.caddy', () => {
     expect(recipe).toContain(`{rp.header.${name}}`);
     expect(recipe).not.toContain(`{http.request.header.${name}}`);
   });
+
+  it("strips a visitor settlement id in both spellings before it sets DNA's", () => {
+    const strip = ['request_header -x-d3-settlement', 'request_header -x_d3_settlement'].map((line) =>
+      recipe.indexOf(line)
+    );
+    const set = recipe.indexOf('request_header @settled x-d3-settlement {vars.d3_settlement}');
+    expect(strip.every((at) => at >= 0)).toBe(true);
+    expect(set).toBeGreaterThan(Math.max(...strip));
+  });
+
+  it("reads the settlement id off DNA's answer, only a plain id of at most 128 characters", () => {
+    expect(recipe).toContain('d3_settlement {rp.header.x-d3-settlement}');
+    expect(recipe).not.toContain('{http.request.header.x-d3-settlement}');
+    expect(recipe).toContain("matches('^[a-za-z0-9._:-]{1,128}$')");
+  });
 });

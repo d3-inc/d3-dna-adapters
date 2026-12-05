@@ -11,8 +11,9 @@ Every rule works, as on Cloudflare: any header or cookie, **Charge** and
 per call. On PHP-FPM and LiteSpeed it also reports what WordPress answered.
 
 On a pass that carries DNA's verdict, WordPress gets it as
-`$_SERVER['HTTP_X_D3_TIER']` and `$_SERVER['HTTP_X_D3_IDENTITY']`. A visitor's
-own copies never reach `$_SERVER`.
+`$_SERVER['HTTP_X_D3_TIER']` and `$_SERVER['HTTP_X_D3_IDENTITY']`. When the
+request paid, it also gets `$_SERVER['HTTP_X_D3_SETTLEMENT']`, DNA's id for that
+payment. A visitor's own copies never reach `$_SERVER`.
 
 ## What it covers
 

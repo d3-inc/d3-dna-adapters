@@ -88,7 +88,7 @@ final class Protocol
     ];
 
     // Only DNA's verdict may reach the site under these names, never a visitor's.
-    const VERDICT_HEADERS = ['x-d3-tier', 'x-d3-identity'];
+    const VERDICT_HEADERS = ['x-d3-tier', 'x-d3-identity', 'x-d3-settlement'];
 
     // Appended to the origin's own; every other payment header replaces the origin's.
     const MERGED_HEADERS = ['access-control-expose-headers', 'set-cookie'];
@@ -1139,6 +1139,13 @@ final class Protocol
     }
 
     const MAX_SET_COOKIES = 2;
+
+    /** settlementIdOf: a plain id or null, since the site stores the value. */
+    public static function settlementId($payment)
+    {
+        $id = self::prop($payment, 'settlement');
+        return is_string($id) && preg_match('/^[A-Za-z0-9._:-]{1,128}$/D', $id) === 1 ? $id : null;
+    }
 
     /** headerSafeSetCookies: the list's entries under the value rule, past the cap dropped. */
     public static function headerSafeSetCookies($cookies)

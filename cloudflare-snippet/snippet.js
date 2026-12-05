@@ -162,6 +162,28 @@ var NEVER_FORWARDED_HEADERS = /* @__PURE__ */ new Set([
   'cf-access-client-secret',
 ]);
 
+// packages/protocol/src/adapter/settlement.ts
+var SETTLEMENT_HEADER = 'x-d3-settlement';
+var SETTLEMENT_ID = /^[A-Za-z0-9._:-]{1,128}$/;
+function isSettlementHeaderName(name) {
+  return name.toLowerCase().replaceAll('_', '-') === SETTLEMENT_HEADER;
+}
+function settlementIdOf(payment) {
+  const id = payment?.settlement;
+  return typeof id === 'string' && SETTLEMENT_ID.test(id) ? id : null;
+}
+function dropSettlementHeaders(headers) {
+  for (const name of [...headers.keys()].filter(isSettlementHeaderName)) headers.delete(name);
+}
+function withSettlementHeader(request, payment) {
+  const id = settlementIdOf(payment);
+  if (id === null) return request;
+  const headers = new Headers(request.headers);
+  headers.set(SETTLEMENT_HEADER, id);
+  const Same = request.constructor;
+  return new Same(request, { headers });
+}
+
 // packages/protocol/src/x402/payment-header.ts
 var X402_PAYMENT_HEADER_V2 = 'payment-signature';
 var X402_PAYMENT_HEADER_V1 = 'x-payment';
@@ -196,10 +218,13 @@ function stripPaymentHeaders(request) {
   const cookie = request.headers.get('cookie');
   const hasCookie = cookie !== null && holdsOwnCookie(cookie);
   const url = stripPayParams(request.url);
-  const hasHeader = ORIGIN_STRIPPED_HEADERS.some((name) => request.headers.has(name));
+  const hasHeader =
+    ORIGIN_STRIPPED_HEADERS.some((name) => request.headers.has(name)) ||
+    [...request.headers.keys()].some(isSettlementHeaderName);
   if (!hasCookie && !hasHeader && url === request.url) return request;
   const headers = new Headers(request.headers);
   for (const name of ORIGIN_STRIPPED_HEADERS) headers.delete(name);
+  dropSettlementHeaders(headers);
   if (hasCookie) {
     const kept = stripOwnCookies(cookie);
     if (kept === null) headers.delete('cookie');
@@ -542,7 +567,7 @@ var SAMPLE_RATE_HEADER = 'x-d3-sample-rate';
 // cloudflare-snippet/src/snippet.ts
 var DEFAULT_ENDPOINT = 'https://edge-api.d3.com/v1/decision';
 var ADAPTER_SET = 2;
-var DNA_ADAPTER = 'snippet:2.3.0';
+var DNA_ADAPTER = 'snippet:2.4.0';
 var MAX_HASHED_BODY_BYTES = 1e6;
 function dnaEndpoint(config) {
   if (String(config.enabled).trim().toLowerCase() === 'false') return void 0;
@@ -558,7 +583,7 @@ function createSnippet(config) {
     // Unlike the Worker adapter there is no outcome report: Snippets have no
     // waitUntil, so the request is logged at decision time and nothing more.
     async fetch(request) {
-      if (!endpoint) return withEdgeHeader(await fetch(request), 'disabled');
+      if (!endpoint) return withEdgeHeader(await fetch(stripPaymentHeaders(request)), 'disabled');
       const paying = requestPresentsPayment(request);
       const sampleRate = drawSampleRate(request, config, paying);
       if (sampleRate === null) return fetch(stripPaymentHeaders(request));
@@ -592,7 +617,7 @@ function createSnippet(config) {
       if (payment?.status !== void 0) {
         return buildPaymentResponse(payment, paymentEdgeMode(payment.status));
       }
-      const response = await fetch(stripPaymentHeaders(request));
+      const response = await fetch(withSettlementHeader(stripPaymentHeaders(request), payment));
       return withPaymentHeaders(withEdgeHeader(response, 'pass'), payment);
     },
   };

@@ -58,6 +58,8 @@ const SCENARIOS = {
       payment: { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' }, body: '<p>copy</p>' },
     }),
   paid: () => pass({ payment: { headers: paidHeaders } }),
+  settled: () => pass({ payment: { headers: paidHeaders, settlement: 'req_01.a:b-c' } }),
+  settledinvalid: () => pass({ payment: { headers: paidHeaders, settlement: 'a b' } }),
   // A cookie in headers and one more beside it (set-cookies), on a redirect and on a paid page.
   redirectcookies: () =>
     pass({

@@ -373,14 +373,15 @@ someone who just paid.
 
 `decision.payment` is an instruction, not a decision to make:
 
-| Field        | Meaning                                                                                        |
-| ------------ | ---------------------------------------------------------------------------------------------- |
-| `status`     | Answer with this instead of reaching the origin. Absent ⇒ pass on.                             |
-| `headers`    | Headers to put on the answer, or on the origin's response.                                     |
-| `body`       | Already serialized. Ignored when `status` is absent.                                           |
-| `bodyKind`   | `json-rpc`: answer `200` with `{ jsonrpc, id, result: body }`, `id` from the call. Revision 3. |
-| `meta`       | On a pass, merged into a JSON-RPC result's `_meta`: the receipt. Revision 3.                   |
-| `setCookies` | Up to 2 more `Set-Cookie` values, each its own header after the one in `headers`.              |
+| Field        | Meaning                                                                                                                    |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| `status`     | Answer with this instead of reaching the origin. Absent ⇒ pass on.                                                         |
+| `headers`    | Headers to put on the answer, or on the origin's response.                                                                 |
+| `body`       | Already serialized. Ignored when `status` is absent.                                                                       |
+| `bodyKind`   | `json-rpc`: answer `200` with `{ jsonrpc, id, result: body }`, `id` from the call. Revision 3.                             |
+| `meta`       | On a pass, merged into a JSON-RPC result's `_meta`: the receipt. Revision 3.                                               |
+| `setCookies` | Up to 2 more `Set-Cookie` values, each its own header after the one in `headers`.                                          |
+| `settlement` | A string id for the payment this request made, present only when money moved. See [The settlement id](#the-settlement-id). |
 
 The endpoint sends `setCookies` only to a build it knows emits them (one
 of [our types](#naming-your-adapter), at a version that does). Any other
@@ -428,6 +429,35 @@ set. Each `setCookies` value is appended too, as a `Set-Cookie` of its
 own. Replacing the origin's `Set-Cookie` would log the visitor out of
 the site to hand them ours, and replacing its CORS list would revoke a
 browser's access to headers the site deliberately exposed.
+
+### The settlement id
+
+When a request paid and money moved, `payment.settlement` names that payment. On a pass the
+adapter forwards it to the origin as the request header `X-D3-Settlement`, so the origin can
+act on a paid request (grant access, fulfil an order) without decoding a receipt. An adapter
+never decodes one.
+
+The id is DNA's own, the id of the decision, on every rail. It is not the facilitator's
+transaction id or a chain hash: the receipt the payer gets still names those.
+
+| Rule                    | Detail                                                                                                                       |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| Forward only a plain id | Only when it matches `^[A-Za-z0-9._:-]{1,128}$`. Anything else is dropped, never escaped.                                    |
+| Never relay a visitor's | Drop any `X-D3-Settlement` the client sent, in every spelling (case-insensitive, `_` read as `-`, so `X_D3_Settlement` too). |
+| Strip on every path     | Pass, fail-open, disabled, unsampled and certificate challenges all reach the origin without a client's copy.                |
+| Absent otherwise        | A pass with no `settlement` sets no header.                                                                                  |
+
+An adapter that predates the field ignores it, and the origin sees no header.
+
+The origin's side of the contract:
+
+- Act only when the header is present.
+- Act at most once per id: the same id can arrive again on a retry.
+- Accept traffic only from the proxy that runs the adapter. The header proves a payment only
+  behind it; a request that reaches the origin another way can carry any value.
+- Run an adapter that strips the header: OpenResty 1.3.0, WordPress 1.3.0, Caddy 1.3.0, the
+  Snippet 2.4.0, or an SDK release after 0.10.0. An older one passes a visitor's copy through.
+  nginx `auth_request` never charges, so it never sends the header and does not strip it.
 
 ## Sampling
 
@@ -618,6 +648,10 @@ in `x-d3-set-cookie-1` and `x-d3-set-cookie-2`, because a proxy that copies
 one header by name joins repeated values into one line. The proxy appends
 each to the origin's response as a `Set-Cookie`, and sends none of them to
 the origin.
+
+A `200` pass whose payment moved money also carries `x-d3-settlement`. The proxy copies it
+onto the request to the origin, as [The settlement id](#the-settlement-id) sets out, and
+strips a client's copy in every spelling before it does, on every path.
 
 [Failing closed](#failing-closed-exactly-here) and the
 [budget](#the-budget) apply as written: a request presenting a payment

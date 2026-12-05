@@ -318,6 +318,11 @@ export interface PaymentInstruction {
   bodyKind?: 'json-rpc';
   /** Added to a JSON-RPC result's `_meta` by a revision 3 adapter: the receipt. */
   meta?: Record<string, unknown>;
+  /**
+   * DNA's id for the payment this request made, set only when money moved. The adapter forwards it to the
+   * origin as `x-d3-settlement`; an adapter predating the field ignores it.
+   */
+  settlement?: string;
 }
 
 /** The decision returned to the inner worker by a PolicyClient. */
