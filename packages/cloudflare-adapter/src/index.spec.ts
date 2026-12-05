@@ -39,9 +39,11 @@ interface FetchLog {
   reportStatus: number;
 }
 
+type OriginAnswer = (request: Request) => Response | Promise<Response>;
+
 function stubOutbound(
   decision: ClientDecision | { status: number } | 'hang',
-  originBody: BodyInit = 'origin says hi',
+  originBody: BodyInit | OriginAnswer = 'origin says hi',
   originHeaders?: Record<string, string>
 ): FetchLog {
   const log: FetchLog = { policyCalls: [], originCalls: [], reportCalls: [], reportStatus: 202 };
@@ -74,6 +76,7 @@ function stubOutbound(
     }
 
     log.originCalls.push(request);
+    if (typeof originBody === 'function') return originBody(request);
     return new Response(originBody, { status: 200, headers: originHeaders });
   });
   return log;
@@ -855,6 +858,220 @@ describe('DNA at the adapter', () => {
     expect(log.policyCalls[0]?.payload.headers['payment-authorization']).toBe(
       PAY_HEADERS['payment-authorization']
     );
+  });
+
+  describe('a paid request the site redirects', () => {
+    const RECEIPT = { 'payment-receipt': 'abc' };
+    const PAID = { action: 'pass', payment: { headers: RECEIPT, followSamePageRedirect: true } } as const;
+    const PAGE = 'https://ai.d3.com/cities/sf';
+    const HANDOFF = `${'i'.repeat(22)}.${'s'.repeat(43)}`;
+
+    function siteWithSlashRedirect(location = '/cities/sf/'): OriginAnswer {
+      return (request) =>
+        new URL(request.url).pathname.endsWith('/')
+          ? new Response('the page', { status: 200 })
+          : new Response('moved', { status: 307, headers: { location } });
+    }
+
+    it('serves the page the site redirected to, with the receipt, to an agent that keeps no cookie', async () => {
+      const log = stubOutbound(
+        {
+          action: 'pass',
+          payment: {
+            headers: { ...RECEIPT, 'set-cookie': '__Host-d3pay=s; Path=/' },
+            followSamePageRedirect: true,
+          },
+        },
+        siteWithSlashRedirect()
+      );
+      const response = await run(siteRequest({ url: `${PAGE}?d3pay_handoff=${HANDOFF}` }));
+
+      expect(response.status).toBe(200);
+      expect(await response.text()).toBe('the page');
+      expect(response.headers.get('payment-receipt')).toBe('abc');
+      expect(response.headers.getSetCookie()).toContain('__Host-d3pay=s; Path=/');
+      expect(response.headers.get('x-d3-edge')).toBe('pass');
+      expect(log.originCalls.map((call) => call.url)).toEqual([PAGE, `${PAGE}/`]);
+      expect(log.policyCalls).toHaveLength(1);
+      expect(log.reportCalls).toHaveLength(1);
+      expect(log.reportCalls[0]?.report).toMatchObject({ path: '/cities/sf', mode: 'pass', status: 200 });
+      expect(log.reportCalls[0]?.report.contentLength).toBe('the page'.length);
+    });
+
+    it('keeps the rest of the query on both fetches when the handoff rides beside it', async () => {
+      const log = stubOutbound(PAID, (request) =>
+        new URL(request.url).pathname.endsWith('/')
+          ? new Response('the page', { status: 200 })
+          : new Response(null, { status: 307, headers: { location: '/cities/sf/?a=1' } })
+      );
+      const response = await run(siteRequest({ url: `${PAGE}?a=1&d3pay_handoff=${HANDOFF}` }));
+
+      expect(response.status).toBe(200);
+      expect(log.originCalls.map((call) => call.url)).toEqual([`${PAGE}?a=1`, `${PAGE}/?a=1`]);
+    });
+
+    it('follows through an ORIGIN_URL rewrite, back to the configured origin', async () => {
+      const log = stubOutbound(PAID, siteWithSlashRedirect());
+      const response = await run(siteRequest({ url: PAGE }), { ORIGIN_URL: 'https://origin.internal:8443' });
+
+      expect(response.status).toBe(200);
+      expect(log.originCalls.map((call) => call.url)).toEqual([
+        'https://origin.internal:8443/cities/sf',
+        'https://origin.internal:8443/cities/sf/',
+      ]);
+    });
+
+    it('strips the pay credentials from both fetches and keeps the site its own headers', async () => {
+      const log = stubOutbound(PAID, siteWithSlashRedirect());
+      await run(
+        siteRequest({
+          url: PAGE,
+          headers: {
+            'payment-authorization': 'Payment ' + 'a'.repeat(43),
+            cookie: `theme=dark; __Host-d3pay=${SESSION}`,
+            'x-site': 'kept',
+          },
+        })
+      );
+
+      expect(log.originCalls).toHaveLength(2);
+      for (const call of log.originCalls) {
+        expect(call.headers.get('payment-authorization')).toBeNull();
+        expect(call.headers.get('cookie')).toBe('theme=dark');
+        expect(call.headers.get('x-site')).toBe('kept');
+      }
+    });
+
+    it('asks the site with manual redirects, so the fetch itself never follows one', async () => {
+      const log = stubOutbound(PAID, siteWithSlashRedirect());
+      await run(siteRequest({ url: PAGE, redirect: 'follow' }));
+
+      expect(log.originCalls.map((call) => call.redirect)).toEqual(['manual', 'manual']);
+    });
+
+    it('follows a HEAD', async () => {
+      const log = stubOutbound(PAID, siteWithSlashRedirect());
+      const response = await run(siteRequest({ url: PAGE, method: 'HEAD' }));
+
+      expect(response.status).toBe(200);
+      expect(response.headers.get('payment-receipt')).toBe('abc');
+      expect(log.originCalls.map((call) => call.method)).toEqual(['HEAD', 'HEAD']);
+    });
+
+    it('follows /page/ to /page', async () => {
+      const log = stubOutbound(PAID, (request) =>
+        new URL(request.url).pathname.endsWith('/')
+          ? new Response(null, { status: 301, headers: { location: '/cities/sf' } })
+          : new Response('the page', { status: 200 })
+      );
+      const response = await run(siteRequest({ url: `${PAGE}/` }));
+
+      expect(response.status).toBe(200);
+      expect(log.originCalls.map((call) => call.url)).toEqual([`${PAGE}/`, PAGE]);
+    });
+
+    it('returns the redirect when the worker did not ask for the follow, as an older worker does', async () => {
+      const log = stubOutbound({ action: 'pass', payment: { headers: RECEIPT } }, siteWithSlashRedirect());
+      const response = await run(siteRequest({ url: PAGE }));
+
+      expect(response.status).toBe(307);
+      expect(response.headers.get('payment-receipt')).toBe('abc');
+      expect(log.originCalls).toHaveLength(1);
+    });
+
+    it('returns the redirect on a free pass', async () => {
+      const log = stubOutbound({ action: 'pass' }, siteWithSlashRedirect());
+      const response = await run(siteRequest({ url: PAGE }));
+
+      expect(response.status).toBe(307);
+      expect(log.originCalls).toHaveLength(1);
+    });
+
+    it('returns a redirect to another page, which has its own price and rules', async () => {
+      const log = stubOutbound(PAID, siteWithSlashRedirect('/cities/la/'));
+      const response = await run(siteRequest({ url: PAGE }));
+
+      expect(response.status).toBe(307);
+      expect(response.headers.get('location')).toBe('/cities/la/');
+      expect(log.originCalls).toHaveLength(1);
+    });
+
+    it('returns a redirect to another host, which the grant and cookie do not cover', async () => {
+      const log = stubOutbound(PAID, siteWithSlashRedirect('https://www.ai.d3.com/cities/sf/'));
+      const response = await run(siteRequest({ url: PAGE }));
+
+      expect(response.status).toBe(307);
+      expect(log.originCalls).toHaveLength(1);
+    });
+
+    it('returns a redirect that sets a cookie, so the client still gets it', async () => {
+      const log = stubOutbound(
+        PAID,
+        () =>
+          new Response(null, {
+            status: 307,
+            headers: { location: '/cities/sf/', 'set-cookie': 'route=b; Path=/' },
+          })
+      );
+      const response = await run(siteRequest({ url: PAGE }));
+
+      expect(response.status).toBe(307);
+      expect(response.headers.getSetCookie()).toContain('route=b; Path=/');
+      expect(log.originCalls).toHaveLength(1);
+    });
+
+    it('fetches a POST as it came and returns its redirect', async () => {
+      const log = stubOutbound(PAID, siteWithSlashRedirect());
+      const response = await run(siteRequest({ url: PAGE, method: 'POST', body: 'x', redirect: 'follow' }));
+
+      expect(response.status).toBe(307);
+      expect(log.originCalls).toHaveLength(1);
+      expect(log.originCalls[0]?.redirect).toBe('follow');
+      expect(await log.originCalls[0]?.text()).toBe('x');
+    });
+
+    it('returns the first redirect, with the receipt, when the second fetch fails', async () => {
+      const log = stubOutbound(PAID, (request) => {
+        if (new URL(request.url).pathname.endsWith('/')) {
+          return new Promise((_, reject) => setTimeout(() => reject(new Error('origin down')), 0));
+        }
+
+        return new Response(null, { status: 307, headers: { location: '/cities/sf/' } });
+      });
+      const response = await run(siteRequest({ url: PAGE }));
+
+      expect(response.status).toBe(307);
+      expect(response.headers.get('location')).toBe('/cities/sf/');
+      expect(response.headers.get('payment-receipt')).toBe('abc');
+      expect(log.originCalls).toHaveLength(2);
+    });
+
+    it('follows one redirect only, so a loop ends at the second answer', async () => {
+      const log = stubOutbound(PAID, (request) => {
+        const slashed = new URL(request.url).pathname.endsWith('/');
+        return new Response(null, {
+          status: 308,
+          headers: { location: slashed ? '/cities/sf' : '/cities/sf/' },
+        });
+      });
+      const response = await run(siteRequest({ url: PAGE }));
+
+      expect(response.status).toBe(308);
+      expect(response.headers.get('location')).toBe(PAGE);
+      expect(log.originCalls).toHaveLength(2);
+    });
+
+    it('resolves a relative Location on the second answer against the address it came from', async () => {
+      stubOutbound(PAID, (request) =>
+        new URL(request.url).pathname.endsWith('/')
+          ? new Response(null, { status: 302, headers: { location: 'login' } })
+          : new Response(null, { status: 307, headers: { location: '/cities/sf/' } })
+      );
+      const response = await run(siteRequest({ url: PAGE }));
+
+      expect(response.status).toBe(302);
+      expect(response.headers.get('location')).toBe(`${PAGE}/login`);
+    });
   });
 
   it('forwards only our cookie, strips it before the origin, and appends the Set-Cookie a redemption returns', async () => {

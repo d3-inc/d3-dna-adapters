@@ -139,6 +139,12 @@ export {
 export type { HttpPolicyClientOptions } from './adapter/http-policy-client';
 export { blockResponse, paymentUnavailableResponse, withEdgeHeader } from './adapter/edge-response';
 export {
+  followsSamePageRedirect,
+  isSamePayPage,
+  parsedUrl,
+  samePageRedirectTarget,
+} from './adapter/paid-redirect';
+export {
   buildPaymentResponse,
   FORWARD_AUTH_SET_COOKIE_HEADERS,
   headerSafePaymentHeaders,

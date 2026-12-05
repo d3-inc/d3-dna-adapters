@@ -113,6 +113,10 @@ call's `_meta`, nor a `d3pay_handoff`, `d3pay_check` or `d3pay_browser` query
 parameter: the adapter strips them before the fetch, on a pass and on
 fail-open, and appends `Set-Cookie` and `Payment-Receipt` to the response on the
 way back, plus the receipt under `_meta` in an MCP result.
+When the worker charged a `GET` or `HEAD` and the site redirects it from `/page`
+to `/page/` or back, the adapter fetches the new address itself and returns that
+page, so the agent gets what it paid for. It follows one such redirect and no
+other.
 
 Two paths hand the origin the request as it arrived: DNA switched off
 (passthrough) and an ACME challenge.

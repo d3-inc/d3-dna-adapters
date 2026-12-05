@@ -9,6 +9,7 @@ import {
   edgeLogger,
   edgeRequestPresentsPayment,
   extractEdgeRequest,
+  followsSamePageRedirect,
   McpKeyArgumentMemory,
   mcpOriginRequest,
   isSwitchedOff,
@@ -16,6 +17,8 @@ import {
   pathOf,
   paymentEdgeMode,
   paymentUnavailableResponse,
+  parsedUrl,
+  samePageRedirectTarget,
   sendReport,
   stripPaymentHeaders,
   unreadableCallResponse,
@@ -186,7 +189,10 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
     }
 
     // The origin sees the receipt on its response and never the credential.
-    const { response, originLatencyMs } = await timedOriginFetch(originFetch, forOrigin(), env, ctx);
+    const fetchPassed = followsSamePageRedirect(request.method, decision.payment)
+      ? followingSamePageRedirect(originFetch)
+      : originFetch;
+    const { response, originLatencyMs } = await timedOriginFetch(fetchPassed, forOrigin(), env, ctx);
     // A settled payment carries its receipt onto the origin's own response, and into an MCP result's `_meta`.
     const receipted = withPaymentHeaders(withEdgeHeader(response, 'pass'), decision.payment);
     const passed = mcp?.rpc
@@ -272,6 +278,37 @@ async function proxyToOrigin(request: Request, env: Env): Promise<Response> {
   target.pathname = incoming.pathname;
   target.search = incoming.search;
   return fetch(new Request(target.toString(), request));
+}
+
+/** The worker has already charged, and the agent may keep no cookie to carry the payment to the site's new address. */
+function followingSamePageRedirect<E extends Env>(originFetch: OriginFetch<E>): OriginFetch<E> {
+  return async (request, env, ctx) => {
+    const sent = new Request(request, { redirect: 'manual' });
+    const response = await originFetch(sent, env, ctx);
+    const target = samePageRedirectTarget(sent, response);
+    if (target === null) return response;
+
+    let followed: Response;
+    try {
+      followed = await originFetch(new Request(target, sent), env, ctx);
+    } catch {
+      return response;
+    }
+
+    response.body?.cancel().catch(() => undefined);
+    return withLocationResolvedFrom(followed, target);
+  };
+}
+
+/** The client reads a relative `Location` against the address it asked for, not the one the adapter followed to. */
+function withLocationResolvedFrom(response: Response, base: URL): Response {
+  const location = response.headers.get('location');
+  const resolved = location === null ? null : parsedUrl(location, base);
+  if (resolved === null || resolved.href === location) return response;
+
+  const headers = new Headers(response.headers);
+  headers.set('location', resolved.href);
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
 
 async function timedOriginFetch<E extends Env>(
