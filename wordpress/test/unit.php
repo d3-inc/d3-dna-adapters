@@ -519,6 +519,19 @@ same('WordPress login cookies are kept back by default, by the names the request
 same('a WooCommerce session is kept back too', Runtime::withWordPressSessionCookies([], "wp_woocommerce_session_$hash=s"), ["wp_woocommerce_session_$hash"]);
 same('a cookie only shaped like one is not', Runtime::withWordPressSessionCookies([], "wordpress_logged_in_{$hash}x=u; xwordpress_$hash=v"), []);
 
+foreach (['req_01.a:b-c', str_repeat('a', 128), '0'] as $id) {
+    same("settlementId: $id is read", P::settlementId((object) ['settlement' => $id]), $id);
+}
+foreach ([
+    'empty' => '', 'a space' => 'a b', 'a CRLF' => "abc\r\nx-evil: 1", 'a trailing newline' => "abc\n",
+    'a comma' => 'a,b', 'past 128' => str_repeat('a', 129), 'not a string' => 42, 'null' => null,
+] as $label => $bad) {
+    same("settlementId: $label is none", P::settlementId((object) ['settlement' => $bad]), null);
+}
+same('settlementId: a payment with none is none', P::settlementId((object) []), null);
+same('settlementId: no payment is none', P::settlementId(null), null);
+check('settlement header is a verdict header', in_array('x-d3-settlement', P::VERDICT_HEADERS, true));
+
 $id = Runtime::requestId();
 check('a request id is a v4 UUID', preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/D', $id) === 1, $id);
 
@@ -527,7 +540,7 @@ $_SERVER = [
     'REQUEST_URI' => '/p?t=1&d3pay_handoff=h&keep=1&d3pay_browser=1', 'QUERY_STRING' => 't=1&d3pay_handoff=h&keep=1&d3pay_browser=1',
     'HTTP_COOKIE' => 'sid=1; __Host-d3pay=s; theme=dark; __Secure-d3visitor=v; __Host-d3person =p',
     'HTTP_PAYMENT_SIGNATURE' => 'x', 'HTTP_X_PAYMENT' => 'x', 'HTTP_PAYMENT_AUTHORIZATION' => 'x', 'HTTP_D3PAY_SESSION' => 'x',
-    'HTTP_D3PAY_PERSON' => 'x', 'HTTP_MCP_PARAM_DNA_KEY' => 'x', 'HTTP_X_D3_TIER' => 'proven', 'HTTP_X_D3_IDENTITY' => 'forged',
+    'HTTP_D3PAY_PERSON' => 'x', 'HTTP_MCP_PARAM_DNA_KEY' => 'x', 'HTTP_X_D3_TIER' => 'proven', 'HTTP_X_D3_IDENTITY' => 'forged', 'HTTP_X_D3_SETTLEMENT' => 'forged',
     'HTTP_AUTHORIZATION' => 'Bearer site',
 ];
 $_GET = ['t' => '1', 'd3pay_handoff' => 'h', 'keep' => '1', 'd3pay_browser' => '1'];
@@ -536,7 +549,7 @@ $_REQUEST = ['t' => '1', 'd3pay_handoff' => 'h', 'keep' => '1', 'd3pay_browser' 
 Runtime::stripForOrigin();
 check('strip: no payment header, mirrored key or visitor verdict', !array_intersect_key($_SERVER, array_flip([
     'HTTP_PAYMENT_SIGNATURE', 'HTTP_X_PAYMENT', 'HTTP_PAYMENT_AUTHORIZATION', 'HTTP_D3PAY_SESSION', 'HTTP_D3PAY_PERSON',
-    'HTTP_MCP_PARAM_DNA_KEY', 'HTTP_X_D3_TIER', 'HTTP_X_D3_IDENTITY',
+    'HTTP_MCP_PARAM_DNA_KEY', 'HTTP_X_D3_TIER', 'HTTP_X_D3_IDENTITY', 'HTTP_X_D3_SETTLEMENT',
 ])), $_SERVER);
 check('strip: the site\'s own bearer stays', $_SERVER['HTTP_AUTHORIZATION'] === 'Bearer site');
 check('strip: no cookie of ours in the header', $_SERVER['HTTP_COOKIE'] === 'sid=1; theme=dark', $_SERVER['HTTP_COOKIE']);
@@ -548,7 +561,7 @@ $_SERVER = [
     'REQUEST_URI' => '/p?a+b&d3pay_handoff=h', 'QUERY_STRING' => 'a+b&d3pay_handoff=h', 'REDIRECT_QUERY_STRING' => 'a+b&d3pay_handoff=h',
     'UNENCODED_URL' => '/p?d3pay_handoff=h', 'argv' => ['a', 'b&d3pay_handoff=h'], 'argc' => 2,
 ];
-$_ENV = ['HTTP_COOKIE' => '__Host-d3pay=s; a=1', 'HTTP_X_PAYMENT' => 'p', 'HTTP_X_D3_TIER' => 'proven', 'QUERY_STRING' => 'd3pay_handoff=h', 'PATH' => '/bin'];
+$_ENV = ['HTTP_COOKIE' => '__Host-d3pay=s; a=1', 'HTTP_X_PAYMENT' => 'p', 'HTTP_X_D3_TIER' => 'proven', 'HTTP_X_D3_SETTLEMENT' => 'forged', 'QUERY_STRING' => 'd3pay_handoff=h', 'PATH' => '/bin'];
 $_GET = [];
 $_COOKIE = [];
 Runtime::stripForOrigin();

@@ -82,6 +82,8 @@ http://:8114 {
 		# The browser-check pass is not a payment, so it never buys this budget.
 		@paying expression `{http.request.header.Payment-Signature} != "" || {http.request.header.X-Payment} != "" || {http.request.header.Payment-Authorization} != "" || {http.request.cookie.__Host-d3pay} != "" || query({'d3pay_handoff': '*'})`
 		vars d3_gateway 127.0.0.1:8113
+		# A var no answer set is null, and a regex match on null is an error that fails the request.
+		vars d3_settlement ""
 		vars @paying d3_gateway 127.0.0.1:8114
 
 		reverse_proxy {vars.d3_gateway} {
@@ -98,7 +100,7 @@ http://:8114 {
 			header_up X-Forwarded-Proto {scheme}
 			header_up x-d3-adapter-set 2
 			# Our build of this file, by its own version. A copy you change sends a type of its own (PROTOCOL.md, Naming your adapter).
-			header_up dna-adapter caddy:1.2.0
+			header_up dna-adapter caddy:1.3.0
 			header_up x-d3-adapter-key {env.DNA_API_KEY}
 			# The pinned client IP: the endpoint never trusts X-Forwarded-For.
 			# Cloudflare's two headers ride this pinned one: the endpoint's own Cloudflare owns every cf-* name.
@@ -179,6 +181,7 @@ http://:8114 {
 					d3_cookie_2 {rp.header.X-D3-Set-Cookie-2}
 					d3_expose {rp.header.Access-Control-Expose-Headers}
 					d3_cc {rp.header.Cache-Control}
+					d3_settlement {rp.header.X-D3-Settlement}
 				}
 			}
 			# Every other status (403, 402, 302, 502) is returned as it came.
@@ -192,6 +195,9 @@ http://:8114 {
 		request_header -D3pay-Session
 		request_header -D3pay-Person
 		request_header -Mcp-Param-Dna-Key
+		# Both spellings, as nginx and PHP read the underscore one as the same header.
+		request_header -X-D3-Settlement
+		request_header -X_D3_Settlement
 		# Every cookie of ours, the visitor id included. Spaces before `=` too, and
 		# the `=` itself optional: Caddy's cookie reader trims the one and the
 		# package treats a bare name as a cookie, so a name DNA was handed must not
@@ -207,6 +213,10 @@ http://:8114 {
 			-d3pay_check
 			-d3pay_browser
 		}
+
+		# After the strips, which would otherwise delete DNA's own.
+		@settled expression `{vars.d3_settlement}.matches('^[A-Za-z0-9._:-]{1,128}$')`
+		request_header @settled X-D3-Settlement {vars.d3_settlement}
 
 		# Set-Cookie and the CORS list are appended, so the site keeps its own.
 		@edge not vars {vars.d3_edge} ""

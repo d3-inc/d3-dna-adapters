@@ -131,10 +131,11 @@ To DNA:
 - No request body, so a signed `POST` or `PUT` gets a capped verdict
   (`claimed`, reason `body-unattested`); `GET` and `HEAD` are unaffected.
 
-To your origin: nothing of DNA's. No payment header, neither cookie, and no
-`d3pay_handoff`, `d3pay_check` or `d3pay_browser` on the URL. The receipt and
-DNA's `Set-Cookie` are added to your response, never to the request your
-origin sees.
+To your origin: nothing of DNA's but one header. No payment header, neither
+cookie, and no `d3pay_handoff`, `d3pay_check` or `d3pay_browser` on the URL. The
+receipt and DNA's `Set-Cookie` are added to your response, never to the request
+your origin sees. When the request paid, the origin gets `X-D3-Settlement`, DNA's
+id for that payment; a visitor's own copy, in any spelling, never reaches it.
 
 A URL without those three reaches your origin byte for byte. One that carries
 them, which only happens on the way back from DNA, has the rest of its query

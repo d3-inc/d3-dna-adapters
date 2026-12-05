@@ -101,7 +101,7 @@ describe('enforcement', () => {
 
     const call = log.policyCalls[0];
     expect(call.headers.get('authorization')).toBe(`Bearer ${KEY}`);
-    expect(call.headers.get('dna-adapter')).toBe('snippet:2.3.0');
+    expect(call.headers.get('dna-adapter')).toBe('snippet:2.4.0');
     expect(call.payload).toMatchObject({
       method: 'GET',
       url: '/page?x=1',
@@ -427,6 +427,53 @@ describe('D3 Pay', () => {
     expect(budgets).toEqual([1000]);
     // Not a credential, but still our parameter: the origin never sees it.
     expect(log.originCalls[0].url).toBe('https://ai.d3.com/page');
+  });
+});
+
+describe('the settlement id', () => {
+  const forged = () => {
+    const headers = new Headers({ 'user-agent': 'agent', 'x-d3-settlement': 'forged' });
+    headers.set('X_D3_Settlement', 'forged');
+    return siteRequest({ headers });
+  };
+
+  it('reaches the origin as x-d3-settlement when the payment settled', async () => {
+    const log = stubOutbound({
+      action: 'pass',
+      payment: { headers: { 'payment-response': 'abc' }, settlement: 'req_1' },
+    });
+    await run(forged());
+    expect(log.originCalls[0].headers.get('x-d3-settlement')).toBe('req_1');
+    expect(log.originCalls[0].headers.get('x_d3_settlement')).toBeNull();
+  });
+
+  it('is absent on a pass with no settlement, whatever the visitor sent', async () => {
+    const log = stubOutbound({ action: 'pass', payment: { headers: { 'payment-response': 'abc' } } });
+    await run(forged());
+    expect(log.originCalls[0].headers.get('x-d3-settlement')).toBeNull();
+  });
+
+  it('drops an invalid id instead of forwarding it', async () => {
+    const log = stubOutbound({ action: 'pass', payment: { settlement: 'a b' } });
+    await run(forged());
+    expect(log.originCalls[0].headers.get('x-d3-settlement')).toBeNull();
+  });
+
+  it('strips a visitor copy when it is disabled, fails open or is not sampled', async () => {
+    const disabled = stubOutbound({ action: 'pass' });
+    await run(forged(), { enabled: false });
+    expect(disabled.originCalls[0].headers.get('x-d3-settlement')).toBeNull();
+
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const failOpen = stubOutbound({ status: 500 });
+    await run(forged());
+    expect(failOpen.originCalls[0].headers.get('x-d3-settlement')).toBeNull();
+
+    vi.spyOn(Math, 'random').mockReturnValue(0.9);
+    const unsampled = stubOutbound({ action: 'pass' });
+    await run(forged(), { sampleRate: 0.1 });
+    expect(unsampled.originCalls[0].headers.get('x-d3-settlement')).toBeNull();
+    vi.restoreAllMocks();
   });
 });
 

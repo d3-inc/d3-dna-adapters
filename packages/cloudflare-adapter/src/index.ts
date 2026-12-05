@@ -22,11 +22,13 @@ import {
   withEdgeHeader,
   withMcpResult,
   withPaymentHeaders,
+  withSettlementHeader,
   type BuiltAnswer,
   type ClientDecision,
   type AdapterSettingName,
   type AdapterSettings,
   type EdgeMode,
+  type PaymentInstruction,
 } from '@d3-inc/d3-dna-protocol';
 import { ADAPTER_NAME } from './adapter-name';
 import type { Env } from './env';
@@ -97,7 +99,8 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
       policy.fetch
     );
     // The origin never sees a credential: not in a header, a cookie, the URL, or an MCP call's body.
-    const forOrigin = () => mcpOriginRequest(stripPaymentHeaders(request), mcp);
+    const forOrigin = (payment?: PaymentInstruction) =>
+      mcpOriginRequest(withSettlementHeader(stripPaymentHeaders(request), payment), mcp);
     const requestId = crypto.randomUUID();
     payload.requestId = requestId;
 
@@ -186,7 +189,12 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
     }
 
     // The origin sees the receipt on its response and never the credential.
-    const { response, originLatencyMs } = await timedOriginFetch(originFetch, forOrigin(), env, ctx);
+    const { response, originLatencyMs } = await timedOriginFetch(
+      originFetch,
+      forOrigin(decision.payment),
+      env,
+      ctx
+    );
     // A settled payment carries its receipt onto the origin's own response, and into an MCP result's `_meta`.
     const receipted = withPaymentHeaders(withEdgeHeader(response, 'pass'), decision.payment);
     const passed = mcp?.rpc

@@ -113,7 +113,7 @@ async function core(label, { port, reports }) {
   check(`${label}: pass: the key as a bearer`, s.decisions[0]?.auth === 'Bearer test-key');
   check(
     `${label}: pass: names this plugin, never the visitor's dna-adapter`,
-    s.decisions[0]?.adapter === 'wordpress:1.2.0',
+    s.decisions[0]?.adapter === 'wordpress:1.3.0',
     s.decisions[0]?.adapter
   );
   check(
@@ -239,6 +239,22 @@ async function core(label, { port, reports }) {
     res.json?.headers['x-d3-tier'] === 'claimed',
     res.json?.headers
   );
+
+  const forgedSettlement = { 'x-d3-settlement': 'forged', X_D3_Settlement: 'forged' };
+  res = await send(port, `/page?t=${tag()}&scenario=settled`, { headers: forgedSettlement });
+  check(
+    `${label}: settled: WordPress gets DNA's id, never the visitor's`,
+    res.status === 200 && res.json?.headers['x-d3-settlement'] === 'req_01.a:b-c',
+    res.json?.headers
+  );
+  for (const scenario of ['paid', 'pass', 'settledinvalid', 'error500']) {
+    res = await send(port, `/page?t=${tag()}&scenario=${scenario}`, { headers: forgedSettlement });
+    check(
+      `${label}: ${scenario}: no settlement id, and a forged one stripped`,
+      res.status === 200 && res.json?.headers['x-d3-settlement'] === undefined,
+      res.json?.headers
+    );
+  }
 
   // ── Ours beyond the credentials: to DNA in the cookie map, never to WordPress ─
   for (const name of ['__Host-d3visitor', '__Secure-d3visitor']) {
@@ -1115,7 +1131,12 @@ async function closed() {
 async function disabled() {
   const id = tag();
   const res = await send(SITES.fpm.port, `/page?t=${id}&d3pay_handoff=x&keep=1`, {
-    headers: { cookie: '__Host-d3pay=s; a=1', 'payment-signature': 'p', 'x-d3-tier': 'proven' },
+    headers: {
+      cookie: '__Host-d3pay=s; a=1',
+      'payment-signature': 'p',
+      'x-d3-tier': 'proven',
+      'x-d3-settlement': 'forged',
+    },
   });
   const s = await seen(id);
   check(
@@ -1128,6 +1149,7 @@ async function disabled() {
     res.json?.headers.cookie === 'a=1' &&
       !res.json?.headers['payment-signature'] &&
       !res.json?.headers['x-d3-tier'] &&
+      !res.json?.headers['x-d3-settlement'] &&
       res.json?.url === `/page?t=${id}&keep=1`,
     res.json
   );
@@ -1227,11 +1249,14 @@ async function prefix() {
 
 async function unloaded() {
   let res = await send(SITES.fpm.port, `/page?t=${tag()}`, {
-    headers: { cookie: 'a=1', 'x-d3-tier': 'proven' },
+    headers: { cookie: 'a=1', 'x-d3-tier': 'proven', 'x-d3-settlement': 'forged' },
   });
   check(
-    'no Runtime.php: the page, tagged fail-open',
-    res.status === 200 && res.headers['x-d3-edge'] === 'fail-open' && !res.json?.headers['x-d3-tier'],
+    'no Runtime.php: the page, tagged fail-open, with no forged verdict or settlement',
+    res.status === 200 &&
+      res.headers['x-d3-edge'] === 'fail-open' &&
+      !res.json?.headers['x-d3-tier'] &&
+      !res.json?.headers['x-d3-settlement'],
     res.headers
   );
   res = await send(SITES.fpm.port, `/page?t=${tag()}`, { headers: { cookie: '__Host-d3pay=s; a=1' } });

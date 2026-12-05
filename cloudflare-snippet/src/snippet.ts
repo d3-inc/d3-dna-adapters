@@ -47,6 +47,7 @@ import {
   PERSON_PASS_MAX_LENGTH,
 } from '../../packages/protocol/src/pay-session';
 import { SAMPLE_RATE_HEADER } from '../../packages/protocol/src/adapter/sampling';
+import { withSettlementHeader } from '../../packages/protocol/src/adapter/settlement';
 import type { ClientDecision, RequestPayload } from '../../packages/protocol/src/types';
 import { requestPresentsPayment, stripPaymentHeaders } from '../../packages/protocol/src/x402/payment-header';
 
@@ -84,7 +85,7 @@ const DEFAULT_ENDPOINT = 'https://edge-api.d3.com/v1/decision';
 const ADAPTER_SET = 2;
 
 /** Our build of this file, by its own version. A copy you change sends a type of its own (PROTOCOL.md, Naming your adapter). */
-const DNA_ADAPTER = 'snippet:2.3.0';
+const DNA_ADAPTER = 'snippet:2.4.0';
 
 /** Snippets get 2 MB of memory, so only bodies up to this size are hashed. */
 const MAX_HASHED_BODY_BYTES = 1_000_000;
@@ -108,7 +109,7 @@ export function createSnippet(config: SnippetConfig): { fetch(request: Request):
     // Unlike the Worker adapter there is no outcome report: Snippets have no
     // waitUntil, so the request is logged at decision time and nothing more.
     async fetch(request: Request): Promise<Response> {
-      if (!endpoint) return withEdgeHeader(await fetch(request), 'disabled');
+      if (!endpoint) return withEdgeHeader(await fetch(stripPaymentHeaders(request)), 'disabled');
 
       const paying = requestPresentsPayment(request);
       // No Response clone and no header either: an unsampled request costs what
@@ -162,7 +163,7 @@ export function createSnippet(config: SnippetConfig): { fetch(request: Request):
         return buildPaymentResponse(payment, paymentEdgeMode(payment.status));
       }
 
-      const response = await fetch(stripPaymentHeaders(request));
+      const response = await fetch(withSettlementHeader(stripPaymentHeaders(request), payment));
       return withPaymentHeaders(withEdgeHeader(response, 'pass'), payment);
     },
   };

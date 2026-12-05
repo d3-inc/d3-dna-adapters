@@ -995,6 +995,13 @@ end
 
 M.MAX_SET_COOKIES = 2
 
+-- settlementIdOf. The origin stores the value, so nothing but a plain id reaches it.
+function M.settlement_id(payment)
+  local id = is_record(payment) and payment.settlement or nil
+  if type(id) ~= "string" or #id > 128 or not string.find(id, "^[%w._:-]+$") then return nil end
+  return id
+end
+
 -- headerSafeSetCookies: the list's entries under the value rule, past the cap dropped.
 function M.header_safe_set_cookies(cookies)
   local safe = array()
@@ -1228,7 +1235,7 @@ function M.forget_state(ref) if ref then states:delete(ref) end end
 -- ── The phases ───────────────────────────────────────────────────────────────
 
 -- nginx reads `X_D3_Tier` as the same header under underscores_in_headers, so every spelling goes.
-local VERDICT_HEADERS = { ["x-d3-tier"] = true, ["x-d3-identity"] = true }
+local VERDICT_HEADERS = { ["x-d3-tier"] = true, ["x-d3-identity"] = true, ["x-d3-settlement"] = true }
 
 -- Only DNA's verdict may reach the upstream under these names, never a visitor's.
 function M.clear_verdict_headers()
@@ -1349,7 +1356,7 @@ end
 
 -- Our build of this install, by its own version. A copy you change sends a type of its own (PROTOCOL.md, Naming your adapter).
 -- Only the full install sends it: web_bot_auth_verify.lua runs revision 1, a different build.
-local DNA_ADAPTER = "openresty:1.2.0"
+local DNA_ADAPTER = "openresty:1.3.0"
 
 local function post_decision(settings, payload, budget_ms)
   local httpc = http.new()
@@ -1537,6 +1544,8 @@ function M.access(revision)
     ngx.req.set_header("X-D3-Tier", type(verdict.tier) == "string" and verdict.tier or "")
     ngx.req.set_header("X-D3-Identity", type(verdict.identity) == "string" and verdict.identity or "")
   end
+  local settlement = M.settlement_id(payment)
+  if settlement then ngx.req.set_header("X-D3-Settlement", settlement) end
 end
 
 local function response_cache_control()

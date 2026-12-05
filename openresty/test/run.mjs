@@ -107,7 +107,7 @@ async function live() {
   check('pass: the key as a bearer', s.decisions[0]?.auth === 'Bearer test-key');
   check(
     "pass: names this install, never the visitor's dna-adapter",
-    s.decisions[0]?.adapter === 'openresty:1.2.0',
+    s.decisions[0]?.adapter === 'openresty:1.3.0',
     s.decisions[0]?.adapter
   );
   check(
@@ -730,6 +730,27 @@ async function live() {
     res.json?.headers
   );
 
+  const forgedSettlement = { 'x-d3-settlement': 'forged', X_D3_Settlement: 'forged' };
+  const noSettlement = (h) => h?.['x-d3-settlement'] === undefined && h?.x_d3_settlement === undefined;
+
+  res = await send(SITES.include, `/page?t=${tag()}&scenario=settled`, { headers: forgedSettlement });
+  check(
+    "settled: the origin gets DNA's id, and neither forged copy",
+    res.status === 200 &&
+      res.json?.headers['x-d3-settlement'] === 'req_01.a:b-c' &&
+      res.json?.headers.x_d3_settlement === undefined,
+    res.json?.headers
+  );
+
+  for (const scenario of ['paid', 'pass', 'settledinvalid', 'error500', 'badjson']) {
+    res = await send(SITES.include, `/page?t=${tag()}&scenario=${scenario}`, { headers: forgedSettlement });
+    check(
+      `${scenario}: no settlement id, forged copies stripped`,
+      res.status === 200 && noSettlement(res.json?.headers),
+      res.json?.headers
+    );
+  }
+
   res = await send(SITES.include, `/mcp?t=${tag()}`, {
     method: 'POST',
     headers: JSON_TYPE,
@@ -971,6 +992,8 @@ async function disabled() {
     headers: {
       'x-d3-tier': 'proven',
       X_D3_Identity: 'googlebot',
+      'x-d3-settlement': 'forged',
+      X_D3_Settlement: 'forged',
       'payment-authorization': 'Payment k',
       cookie: `__Host-d3pay=${session}; site=1`,
     },
@@ -983,7 +1006,12 @@ async function disabled() {
   );
   check(
     'disabled: still no forged verdict or credential at the origin',
-    !h['x-d3-tier'] && !h.x_d3_identity && !h['payment-authorization'] && h.cookie === 'site=1',
+    !h['x-d3-tier'] &&
+      !h.x_d3_identity &&
+      !h['x-d3-settlement'] &&
+      !h.x_d3_settlement &&
+      !h['payment-authorization'] &&
+      h.cookie === 'site=1',
     h
   );
   check(
@@ -1077,7 +1105,13 @@ async function nolib() {
 
 async function unloaded() {
   let res = await send(SITES.include, `/page?t=${tag()}`, {
-    headers: { X_D3_Tier: 'proven', 'x-d3-identity': 'googlebot', cookie: 'site=1' },
+    headers: {
+      X_D3_Tier: 'proven',
+      'x-d3-identity': 'googlebot',
+      'x-d3-settlement': 'forged',
+      X_D3_Settlement: 'forged',
+      cookie: 'site=1',
+    },
   });
   check(
     'no dna.lua: the page, tagged fail-open',
@@ -1088,6 +1122,8 @@ async function unloaded() {
     'no dna.lua: a forged verdict never reaches the origin',
     !res.json?.headers.x_d3_tier &&
       !res.json?.headers['x-d3-identity'] &&
+      !res.json?.headers['x-d3-settlement'] &&
+      !res.json?.headers.x_d3_settlement &&
       res.json?.headers.cookie === 'site=1',
     res.json?.headers
   );

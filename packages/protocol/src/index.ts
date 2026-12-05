@@ -148,6 +148,13 @@ export {
   withPaymentHeaders,
 } from './adapter/payment-response';
 export {
+  dropSettlementHeaders,
+  isSettlementHeaderName,
+  SETTLEMENT_HEADER,
+  settlementIdOf,
+  withSettlementHeader,
+} from './adapter/settlement';
+export {
   ACCEPT_MAX_LENGTH,
   ADAPTER_SET,
   ANS_HEADERS,

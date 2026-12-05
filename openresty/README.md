@@ -13,7 +13,9 @@ per call. After each response it reports what your origin answered.
 
 On a pass that carries DNA's verdict it also hands it to your upstream as
 `X-D3-Tier` and `X-D3-Identity` request headers. They're set only on paths one
-of your rules covers. A visitor's own copies never reach your upstream.
+of your rules covers. When the request paid, your upstream also gets
+`X-D3-Settlement`, DNA's id for that payment. A visitor's own copies never reach
+your upstream.
 
 ## Requirements
 

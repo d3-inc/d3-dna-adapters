@@ -1,4 +1,5 @@
 import { MCP_DNA_KEY_HEADER } from '../adapter/forwarding.constants';
+import { dropSettlementHeaders, isSettlementHeaderName } from '../adapter/settlement';
 import type { RequestPayload } from '../types';
 import {
   PAYMENT_AUTHORIZATION_HEADER,
@@ -110,8 +111,8 @@ export function hasPaymentHeader(headers: Headers | Record<string, string>): boo
 
 /**
  * The request without any DNA credential, for the origin fetch: no payment
- * header, neither of our cookies, and no handoff, auth check or browser check
- * left on the URL. The origin sees the receipt on its response and never a
+ * header, neither of our cookies, no visitor's settlement header, and no
+ * handoff, auth check or browser check left on the URL. The origin sees the receipt on its response and never a
  * credential it could replay.
  */
 export function stripPaymentHeaders(request: Request): Request {
@@ -121,11 +122,14 @@ export function stripPaymentHeaders(request: Request): Request {
   // request the origin received.
   const hasCookie = cookie !== null && holdsOwnCookie(cookie);
   const url = stripPayParams(request.url);
-  const hasHeader = ORIGIN_STRIPPED_HEADERS.some((name) => request.headers.has(name));
+  const hasHeader =
+    ORIGIN_STRIPPED_HEADERS.some((name) => request.headers.has(name)) ||
+    [...request.headers.keys()].some(isSettlementHeaderName);
   if (!hasCookie && !hasHeader && url === request.url) return request;
 
   const headers = new Headers(request.headers);
   for (const name of ORIGIN_STRIPPED_HEADERS) headers.delete(name);
+  dropSettlementHeaders(headers);
 
   if (hasCookie) {
     const kept = stripOwnCookies(cookie);

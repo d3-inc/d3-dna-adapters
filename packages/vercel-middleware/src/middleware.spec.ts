@@ -573,6 +573,53 @@ describe('the request the site receives', () => {
   });
 });
 
+describe('the settlement id', () => {
+  const forged = () => {
+    const headers = new Headers({ 'user-agent': 'agent', 'x-d3-settlement': 'forged' });
+    headers.set('X_D3_Settlement', 'forged');
+    return new Request('https://ai.d3.com/page', { headers });
+  };
+
+  const upstream = (h: Harness) => (h.nextCalls[0]?.request ?? h.rewriteCalls[0]?.request)?.headers;
+
+  it('reaches the site as x-d3-settlement when the payment settled', async () => {
+    const h = harness({
+      action: 'pass',
+      payment: { headers: { 'payment-receipt': 'abc' }, settlement: 'req_1' },
+    });
+    await createD3Middleware(BASE_CONFIG, h.deps)(forged());
+    expect(upstream(h)?.get('x-d3-settlement')).toBe('req_1');
+    expect(upstream(h)?.get('x_d3_settlement')).toBeNull();
+  });
+
+  it('is absent on a pass with no settlement, whatever the visitor sent', async () => {
+    const h = harness({ action: 'pass', payment: { headers: { 'payment-receipt': 'abc' } } });
+    await createD3Middleware(BASE_CONFIG, h.deps)(forged());
+    expect(upstream(h)?.get('x-d3-settlement')).toBeNull();
+  });
+
+  it('drops an invalid id instead of forwarding it', async () => {
+    const h = harness({ action: 'pass', payment: { settlement: 'a b' } });
+    await createD3Middleware(BASE_CONFIG, h.deps)(forged());
+    expect(upstream(h)?.get('x-d3-settlement')).toBeNull();
+  });
+
+  it('strips a visitor copy when it fails open, is disabled, or is not sampled', async () => {
+    const failOpen = harness('throw');
+    await createD3Middleware(BASE_CONFIG, failOpen.deps)(forged());
+    expect(upstream(failOpen)?.get('x-d3-settlement')).toBeNull();
+
+    const disabled = harness({ action: 'pass' });
+    await createD3Middleware({ ...BASE_CONFIG, enabled: false }, disabled.deps)(forged());
+    expect(upstream(disabled)?.get('x-d3-settlement')).toBeNull();
+
+    vi.spyOn(Math, 'random').mockReturnValue(0.9);
+    const unsampled = harness({ action: 'pass' });
+    await createD3Middleware({ ...BASE_CONFIG, sampleRate: 0.1 }, unsampled.deps)(forged());
+    expect(upstream(unsampled)?.get('x-d3-settlement')).toBeNull();
+  });
+});
+
 describe('sampling', () => {
   const SAMPLED: D3MiddlewareConfig = { ...BASE_CONFIG, sampleRate: 0.25 };
 

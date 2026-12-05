@@ -23,8 +23,8 @@ $d3_dna_refuse_unloaded = function () {
         $ours = $ours || (($_SERVER['HTTP_' . $name] ?? '') !== '');
         unset($_SERVER['HTTP_' . $name]);
     }
-    unset($_SERVER['HTTP_X_D3_TIER'], $_SERVER['HTTP_X_D3_IDENTITY'], $_SERVER['HTTP_D3PAY_PERSON']);
-    unset($_ENV['HTTP_X_D3_TIER'], $_ENV['HTTP_X_D3_IDENTITY'], $_ENV['HTTP_D3PAY_PERSON']);
+    unset($_SERVER['HTTP_X_D3_TIER'], $_SERVER['HTTP_X_D3_IDENTITY'], $_SERVER['HTTP_X_D3_SETTLEMENT'], $_SERVER['HTTP_D3PAY_PERSON']);
+    unset($_ENV['HTTP_X_D3_TIER'], $_ENV['HTTP_X_D3_IDENTITY'], $_ENV['HTTP_X_D3_SETTLEMENT'], $_ENV['HTTP_D3PAY_PERSON']);
 
     $ours = $ours || strpos((string) ($_SERVER['HTTP_COOKIE'] ?? ''), '__Host-d3pay') !== false;
     // $_ENV holds the request too where variables_order lists E.

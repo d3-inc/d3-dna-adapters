@@ -257,6 +257,17 @@ check("after an error the person pass alone does not",
 check("after an error an empty mirrored key does not",
   not dna.may_pay_after_error({ ["mcp-param-dna-key"] = "" }, nil, no_body))
 
+check("a settlement id is read from the payment", dna.settlement_id({ settlement = "req_01.a:b-c" }) == "req_01.a:b-c")
+check("a settlement id of 128 characters is read", dna.settlement_id({ settlement = string.rep("a", 128) }) ~= nil)
+check("a settlement id past 128 is none", dna.settlement_id({ settlement = string.rep("a", 129) }) == nil)
+check("an empty settlement id is none", dna.settlement_id({ settlement = "" }) == nil)
+check("a settlement id with a space is none", dna.settlement_id({ settlement = "a b" }) == nil)
+check("a settlement id with a CRLF is none", dna.settlement_id({ settlement = "abc\r\nx-evil: 1" }) == nil)
+check("a settlement id ending in a newline is none", dna.settlement_id({ settlement = "abc\n" }) == nil)
+check("a settlement id that is not a string is none", dna.settlement_id({ settlement = 42 }) == nil)
+check("a payment with no settlement is none", dna.settlement_id({}) == nil)
+check("no payment is no settlement", dna.settlement_id(nil) == nil)
+
 check("an ACME challenge is never decided", dna.is_acme_challenge("/.well-known/acme-challenge/tok"))
 check("other well-known paths are", not dna.is_acme_challenge("/.well-known/security.txt"))
 

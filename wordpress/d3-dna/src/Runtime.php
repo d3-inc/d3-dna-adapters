@@ -9,7 +9,7 @@ namespace D3\Dna;
 final class Runtime
 {
     // Our build of this plugin. A copy you change sends a type of its own (PROTOCOL.md, Naming your adapter).
-    const DNA_ADAPTER = 'wordpress:1.2.0';
+    const DNA_ADAPTER = 'wordpress:1.3.0';
 
     const DECISION_MAX_BYTES = 4194304;
     const BODY_CHUNK = 65536;
@@ -189,6 +189,9 @@ final class Runtime
             $_SERVER['HTTP_X_D3_TIER'] = is_string($verdict->tier ?? null) ? $verdict->tier : '';
             $_SERVER['HTTP_X_D3_IDENTITY'] = is_string($verdict->identity ?? null) ? $verdict->identity : '';
         }
+
+        $settlement = Protocol::settlementId($payment);
+        if ($settlement !== null) $_SERVER['HTTP_X_D3_SETTLEMENT'] = $settlement;
 
         self::passOn('pass');
     }

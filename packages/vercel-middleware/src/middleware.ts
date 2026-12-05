@@ -11,9 +11,11 @@ import {
   paymentEdgeMode,
   sendReport,
   stripPaymentHeaders,
+  withSettlementHeader,
   withPaymentHeaders,
   type BuiltAnswer,
   type ClientDecision,
+  type PaymentInstruction,
   type EdgeMode,
 } from '@d3-inc/d3-dna-protocol';
 import { MIDDLEWARE_ADAPTER_NAME } from './adapter-name';
@@ -153,13 +155,16 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
       return reportBuilt(mode, buildPaymentResponse(decision.payment, mode));
     }
 
-    return reportOutcome('pass', withPaymentHeaders(continueStripped(request, 'pass'), decision.payment));
+    return reportOutcome(
+      'pass',
+      withPaymentHeaders(continueStripped(request, 'pass', decision.payment), decision.payment)
+    );
   };
 
   // Unconditional, unlike the budget: `requestPresentsPayment` is false for an
   // oversized value, and that value must still not reach the origin.
-  function continueStripped(request: Request, mode: string): Response {
-    const clean = stripPaymentHeaders(request);
+  function continueStripped(request: Request, mode: string, payment?: PaymentInstruction): Response {
+    const clean = withSettlementHeader(stripPaymentHeaders(request), payment);
     const init = { headers: { 'x-d3-edge': mode }, request: { headers: clean.headers } };
     // A redeemed handoff rides the query string, and `next()` cannot drop it: only a
     // rewrite changes the URL the site is served on.

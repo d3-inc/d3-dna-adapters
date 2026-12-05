@@ -12,11 +12,13 @@ import {
   paymentEdgeMode,
   sendReport,
   stripPaymentHeaders,
+  withSettlementHeader,
   unreadableCallResponse,
   withMcpResult,
   withPaymentHeaders,
   type BuiltAnswer,
   type ClientDecision,
+  type PaymentInstruction,
   type EdgeMode,
 } from '@d3-inc/d3-dna-protocol';
 import { MCP_ROUTE_ADAPTER_NAME } from './adapter-name';
@@ -53,7 +55,7 @@ export function withD3Mcp<R extends Request, A extends unknown[]>(
   const keyArgument = new McpKeyArgumentMemory();
 
   return async function d3McpRoute(request: R, ...rest: A): Promise<Response> {
-    if (!cfg.endpoint) return handler(request, ...rest);
+    if (!cfg.endpoint) return handler(sameRequestType(request, stripPaymentHeaders(request)), ...rest);
 
     const endpoint = cfg.endpoint;
     const host = new URL(request.url).host;
@@ -77,12 +79,11 @@ export function withD3Mcp<R extends Request, A extends unknown[]>(
       deps.fetchImpl
     );
     // The handler gets its own request type back (a `NextRequest`), not the plain one the strip builds.
-    const forOrigin = (): R => {
-      const stripped = stripPaymentHeaders(request);
-      const same =
-        stripped === request ? request : new (request.constructor as new (input: Request) => R)(stripped);
-      return mcpOriginRequest(same, mcp);
-    };
+    const forOrigin = (payment?: PaymentInstruction): R =>
+      mcpOriginRequest(
+        sameRequestType(request, withSettlementHeader(stripPaymentHeaders(request), payment)),
+        mcp
+      );
 
     const report = (
       mode: EdgeMode,
@@ -146,7 +147,7 @@ export function withD3Mcp<R extends Request, A extends unknown[]>(
     }
 
     const receipted = withPaymentHeaders(
-      withEdge(await handler(forOrigin(), ...rest), 'pass'),
+      withEdge(await handler(forOrigin(decision.payment), ...rest), 'pass'),
       decision.payment
     );
     const passed = mcp?.rpc
@@ -164,4 +165,9 @@ function withEdge(response: Response, mode: string): Response {
   const out = new Response(response.body, response);
   out.headers.set('x-d3-edge', mode);
   return out;
+}
+
+/** The handler gets its own request type back (a `NextRequest`), not the plain one the strip builds. */
+function sameRequestType<R extends Request>(original: R, changed: Request): R {
+  return changed === original ? original : new (original.constructor as new (input: Request) => R)(changed);
 }

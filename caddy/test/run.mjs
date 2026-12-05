@@ -317,7 +317,7 @@ if (process.argv[2] === 'live') {
   );
   ok(
     "to DNA: names this file's build, never the visitor's dna-adapter",
-    sub.headers['dna-adapter'] === 'caddy:1.2.0',
+    sub.headers['dna-adapter'] === 'caddy:1.3.0',
     `dna-adapter=${sub.headers['dna-adapter']}`
   );
   await visit('/a', {
@@ -528,6 +528,40 @@ if (process.argv[2] === 'live') {
   );
   r = await visit('/api/x', { site: FLEET, scenario: 'gate402' });
   ok('a gate reaches the visitor from inside a handle block', r.res.status === 402);
+
+  console.log("\n=== The settlement id: only DNA's, only when money moved");
+  const forgedSettlement = { 'x-d3-settlement': 'forged', x_d3_settlement: 'forged' };
+  const noSettlement = (seen) =>
+    !seen.json?.headers?.['x-d3-settlement'] && !seen.json?.headers?.x_d3_settlement;
+  r = await visit('/a', { scenario: 'paid_settled', headers: forgedSettlement });
+  ok(
+    "settled: the origin gets DNA's id and neither forged copy",
+    served(r) && r.json?.headers?.['x-d3-settlement'] === 'req_01.a:b-c' && !r.json?.headers?.x_d3_settlement,
+    JSON.stringify(r.json?.headers)
+  );
+  ok('settled: the visitor never sees the id on the response', !r.res.headers.has('x-d3-settlement'));
+  r = await visit('/api/x', { site: FLEET, scenario: 'paid_settled', headers: forgedSettlement });
+  ok(
+    'settled: the same inside a handle block',
+    served(r) && r.json?.headers?.['x-d3-settlement'] === 'req_01.a:b-c',
+    JSON.stringify(r.json?.headers)
+  );
+  for (const scenario of [
+    'pass',
+    'paid_dna',
+    'paid_settled_spaced',
+    'paid_settled_comma',
+    'paid_settled_long',
+    'worker_fail_open',
+    'infra500',
+  ]) {
+    r = await visit('/a', { scenario, headers: forgedSettlement });
+    ok(
+      `${scenario}: no settlement id, forged copies stripped`,
+      served(r) && noSettlement(r),
+      JSON.stringify(r.json?.headers)
+    );
+  }
 
   console.log('\n=== DNA down, or answering because it failed');
   for (const [scenario, status] of [
