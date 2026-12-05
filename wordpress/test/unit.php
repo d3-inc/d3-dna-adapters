@@ -519,7 +519,6 @@ same('WordPress login cookies are kept back by default, by the names the request
 same('a WooCommerce session is kept back too', Runtime::withWordPressSessionCookies([], "wp_woocommerce_session_$hash=s"), ["wp_woocommerce_session_$hash"]);
 same('a cookie only shaped like one is not', Runtime::withWordPressSessionCookies([], "wordpress_logged_in_{$hash}x=u; xwordpress_$hash=v"), []);
 
-// The settlement id the site stores: a plain id or null.
 foreach (['req_01.a:b-c', str_repeat('a', 128), '0'] as $id) {
     same("settlementId: $id is read", P::settlementId((object) ['settlement' => $id]), $id);
 }

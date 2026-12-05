@@ -1140,7 +1140,7 @@ final class Protocol
 
     const MAX_SET_COOKIES = 2;
 
-    /** settlementIdOf: a plain id or null, since the site stores the value. */
+    /** settlementIdOf. The site stores the value, so nothing but a plain id reaches it. */
     public static function settlementId($payment)
     {
         $id = self::prop($payment, 'settlement');

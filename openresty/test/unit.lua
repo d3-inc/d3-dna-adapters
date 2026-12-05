@@ -257,7 +257,6 @@ check("after an error the person pass alone does not",
 check("after an error an empty mirrored key does not",
   not dna.may_pay_after_error({ ["mcp-param-dna-key"] = "" }, nil, no_body))
 
--- The settlement id the origin stores: a plain id or nothing.
 check("a settlement id is read from the payment", dna.settlement_id({ settlement = "req_01.a:b-c" }) == "req_01.a:b-c")
 check("a settlement id of 128 characters is read", dna.settlement_id({ settlement = string.rep("a", 128) }) ~= nil)
 check("a settlement id past 128 is none", dna.settlement_id({ settlement = string.rep("a", 129) }) == nil)

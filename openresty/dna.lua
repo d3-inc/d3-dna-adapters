@@ -995,7 +995,7 @@ end
 
 M.MAX_SET_COOKIES = 2
 
--- settlementIdOf: a plain id or nil, since the origin stores the value.
+-- settlementIdOf. The origin stores the value, so nothing but a plain id reaches it.
 function M.settlement_id(payment)
   local id = is_record(payment) and payment.settlement or nil
   if type(id) ~= "string" or #id > 128 or not string.find(id, "^[%w._:-]+$") then return nil end

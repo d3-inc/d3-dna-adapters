@@ -240,7 +240,6 @@ async function core(label, { port, reports }) {
     res.json?.headers
   );
 
-  // ── The settlement id to WordPress, only DNA's ─────────────────────────────
   const forgedSettlement = { 'x-d3-settlement': 'forged', X_D3_Settlement: 'forged' };
   res = await send(port, `/page?t=${tag()}&scenario=settled`, { headers: forgedSettlement });
   check(

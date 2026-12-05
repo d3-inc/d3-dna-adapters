@@ -214,7 +214,7 @@ http://:8114 {
 			-d3pay_browser
 		}
 
-		# After the strips above, and only when DNA reported a payment that moved money.
+		# After the strips, which would otherwise delete DNA's own.
 		@settled expression `{vars.d3_settlement}.matches('^[A-Za-z0-9._:-]{1,128}$')`
 		request_header @settled X-D3-Settlement {vars.d3_settlement}
 
