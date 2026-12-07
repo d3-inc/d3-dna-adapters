@@ -47,7 +47,7 @@
     "@logtape/logtape": "^2.3.0"
   },
   "devDependencies": {
-    "@logtape/testing": "^2.3.0",
+    "@logtape/testing": "^2.4.3",
     "tsup": "^9.0.0",
     "typescript": "^6.0.3",
     "vitest": "^4.1.12"
