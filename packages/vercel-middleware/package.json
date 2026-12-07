@@ -48,7 +48,7 @@
     "@d3-inc/d3-dna-protocol": "workspace:*"
   },
   "devDependencies": {
-    "@types/node": "^26.2.0",
+    "@types/node": "^26.6.11",
     "tsup": "^9.0.0",
     "typescript": "^6.0.3",
     "vitest": "^4.1.12"

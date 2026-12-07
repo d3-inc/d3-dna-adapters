@@ -28,6 +28,11 @@ shaped for a human reviewer.
 - Pin dependency versions in each `package.json`. This repo installs alone, so
   there is no shared catalog.
 
+## Dependencies
+
+See `docs/dependencies.md` (AI-maintained upkeep guide and memory) before changing dependencies, Node, or the
+package manager version.
+
 ## Before you push
 
 ```sh
