@@ -530,20 +530,21 @@ if (process.argv[2] === 'live') {
   ok('a gate reaches the visitor from inside a handle block', r.res.status === 402);
 
   console.log("\n=== The settlement id: only DNA's, only when money moved");
-  const forgedSettlement = { 'x-d3-settlement': 'forged', x_d3_settlement: 'forged' };
-  const noSettlement = (seen) =>
-    !seen.json?.headers?.['x-d3-settlement'] && !seen.json?.headers?.x_d3_settlement;
+  const SPELLINGS = ['x-d3-settlement', 'x_d3_settlement', 'x-d3_settlement', 'x_d3-settlement'];
+  const forgedSettlement = Object.fromEntries(SPELLINGS.map((name) => [name, 'forged']));
+  const noSettlement = (seen) => SPELLINGS.every((name) => !seen.json?.headers?.[name]);
+  const onlyDnas = (seen) => SPELLINGS.slice(1).every((name) => !seen.json?.headers?.[name]);
   r = await visit('/a', { scenario: 'paid_settled', headers: forgedSettlement });
   ok(
     "settled: the origin gets DNA's id and neither forged copy",
-    served(r) && r.json?.headers?.['x-d3-settlement'] === 'req_01.a:b-c' && !r.json?.headers?.x_d3_settlement,
+    served(r) && r.json?.headers?.['x-d3-settlement'] === 'req_01.a:b-c' && onlyDnas(r),
     JSON.stringify(r.json?.headers)
   );
   ok('settled: the visitor never sees the id on the response', !r.res.headers.has('x-d3-settlement'));
   r = await visit('/api/x', { site: FLEET, scenario: 'paid_settled', headers: forgedSettlement });
   ok(
     'settled: the same inside a handle block',
-    served(r) && r.json?.headers?.['x-d3-settlement'] === 'req_01.a:b-c',
+    served(r) && r.json?.headers?.['x-d3-settlement'] === 'req_01.a:b-c' && onlyDnas(r),
     JSON.stringify(r.json?.headers)
   );
   for (const scenario of [

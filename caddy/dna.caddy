@@ -195,9 +195,11 @@ http://:8114 {
 		request_header -D3pay-Session
 		request_header -D3pay-Person
 		request_header -Mcp-Param-Dna-Key
-		# Both spellings, as nginx and PHP read the underscore one as the same header.
+		# Every spelling, as nginx and PHP read an underscore as a hyphen.
 		request_header -X-D3-Settlement
 		request_header -X_D3_Settlement
+		request_header -X-D3_Settlement
+		request_header -X_D3-Settlement
 		# Every cookie of ours, the visitor id included. Spaces before `=` too, and
 		# the `=` itself optional: Caddy's cookie reader trims the one and the
 		# package treats a bare name as a cookie, so a name DNA was handed must not
