@@ -46,6 +46,8 @@ still served, but a request carrying a payment, one of DNA's cookies or a
      `http {}`;
    - `include /etc/nginx/lua/dna.server.conf;` in each `server` you want
      covered. Every location in it inherits DNA.
+   - a `server_name` on each such `server`, and a default server that
+     refuses every other host (see [Hosts](#hosts)).
 3. Set `DNA_API_KEY` in nginx's environment, with your key from
    [dashboard.d3.com/keys](https://dashboard.d3.com/keys): for systemd, an
    `Environment=` line under `[Service]` in `sudo systemctl edit openresty`,
@@ -73,6 +75,22 @@ revision 1: rules see a fixed list of headers and no cookies, MCP tool calls
 aren't charged, and nothing is reported. To upgrade, save the new files, add
 both includes, and delete every old `access_by_lua_file` line: one left in a
 location replaces the include's there. Your old `env` lines can stay.
+
+## Hosts
+
+DNA applies the rules of the host it is told, and a host your org never added
+has none: every request to it passes. DNA is told the host nginx routed on.
+When the request line names a host, nginx routes on that one whatever the
+`Host` header says, and so does DNA.
+
+A server that is the default for its port answers every `Host`, so there the
+visitor picks the host DNA checks. Name your sites with `server_name` and give
+each port a default server that refuses the rest:
+
+```nginx
+server { listen 80 default_server; return 444; }
+server { listen 443 ssl default_server; ssl_reject_handshake on; }
+```
 
 ## Configuration
 

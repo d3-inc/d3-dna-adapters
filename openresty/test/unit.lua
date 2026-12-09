@@ -388,6 +388,13 @@ check("a streamed body that never says jsonrpc is left alone",
   dna.mcp_carriage_of("POST", get_json, nil, {}, { names_credential = true }).unreadable_credential == false)
 check("a streamed call is never parsed", dna.mcp_carriage_of("POST", get_json, nil, {}, { names_credential = false }).rpc == nil)
 
+check("the Host header is reported when it names the routed host", dna.reported_host("Site.example:8443", "site.example") == "Site.example:8443")
+check("an IPv6 Host keeps its port", dna.reported_host("[::1]:8120", "[::1]") == "[::1]:8120")
+check("a Host with a trailing dot keeps its port", dna.reported_host("site.example.:8443", "site.example") == "site.example.:8443")
+check("a Host naming another site gives way to the routed host", dna.reported_host("other.example", "site.example") == "site.example")
+check("a Host that only starts with the routed host gives way", dna.reported_host("site.example.evil", "site.example") == "site.example")
+check("no Host header reports the routed host", dna.reported_host(nil, "site.example") == "site.example")
+
 -- nginx hides every variable without an `env` line, so a missing one is a setting silently ignored.
 local main_conf = assert(io.open(here .. "../dna.main.conf", "rb")):read("*a")
 for _, names in pairs(dna.SETTING_NAMES) do

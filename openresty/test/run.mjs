@@ -3,6 +3,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { request } from 'node:http';
+import { connect } from 'node:net';
 
 const SITES = { include: 8120, tryFiles: 8121, legacy: 8122 };
 const MOCK = 'http://127.0.0.1:9010';
@@ -44,6 +45,17 @@ function send(port, path, { method = 'GET', headers = {}, body } = {}) {
     req.on('error', reject);
     if (body !== undefined) req.write(body);
     req.end();
+  });
+}
+
+/** One request written by hand, for a request line node's client never sends. */
+function sendRaw(port, head) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    const socket = connect(port, '127.0.0.1', () => socket.write(head));
+    socket.on('data', (c) => chunks.push(c));
+    socket.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    socket.on('error', reject);
   });
 }
 
@@ -107,7 +119,7 @@ async function live() {
   check('pass: the key as a bearer', s.decisions[0]?.auth === 'Bearer test-key');
   check(
     "pass: names this install, never the visitor's dna-adapter",
-    s.decisions[0]?.adapter === 'openresty:1.3.1',
+    s.decisions[0]?.adapter === 'openresty:1.3.2',
     s.decisions[0]?.adapter
   );
   check(
@@ -185,6 +197,19 @@ async function live() {
       s.reports[0]?.method === 'GET' &&
       s.reports[0]?.host === '127.0.0.1:8120',
     s.reports[0]
+  );
+
+  // ── The host DNA is told is the host nginx routed on ───────────────────────
+  id = tag();
+  await sendRaw(
+    SITES.include,
+    `GET http://routed.example/page?t=${id} HTTP/1.1\r\nHost: other.example\r\nConnection: close\r\n\r\n`
+  );
+  s = await seen(id);
+  check(
+    'host: an absolute request line, not the Host header, names the site',
+    s.decisions.length === 1 && s.decisions[0].payload.host === 'routed.example',
+    s.decisions[0]?.payload?.host
   );
 
   // ── The verdict to the upstream, only DNA's ────────────────────────────────

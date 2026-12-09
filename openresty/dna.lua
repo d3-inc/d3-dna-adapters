@@ -1197,6 +1197,16 @@ end
 -- turned the key argument on, as its last decision said.
 local key_argument_memory = lrucache.new(MCP_KEY_ARGUMENT_MAX_HOSTS)
 
+-- nginx routes an absolute request line by its own host, whatever the Host header says, and DNA picks the
+-- site's rules by the host it is told: reporting the header would let a visitor choose which rules apply.
+function M.reported_host(header, routed)
+  if header == nil or routed == nil or routed == "" then return routed or header end
+  local lower = header:lower()
+  local name = lower:match("^(%[[^%]]*%])") or lower:match("^([^:]*)")
+  if name == routed or name == routed .. "." then return header end
+  return routed
+end
+
 function M.remember_key_argument(host, on)
   if on then key_argument_memory:set(host, true, MCP_KEY_ARGUMENT_MEMORY_S) else key_argument_memory:delete(host) end
 end
@@ -1363,7 +1373,7 @@ end
 
 -- Our build of this install, by its own version. A copy you change sends a type of its own (PROTOCOL.md, Naming your adapter).
 -- Only the full install sends it: web_bot_auth_verify.lua runs revision 1, a different build.
-local DNA_ADAPTER = "openresty:1.3.1"
+local DNA_ADAPTER = "openresty:1.3.2"
 
 local function post_decision(settings, payload, budget_ms)
   local httpc = http.new()
@@ -1432,7 +1442,7 @@ function M.access(revision)
   local method = ngx.req.get_method()
   local body = M.read_body(method, by_name["content-type"])
   local request_uri = ngx.var.request_uri
-  local host = ngx.var.http_host or ngx.var.host
+  local host = M.reported_host(ngx.var.http_host, ngx.var.host)
   local request_id = ngx.var.request_id
 
   local payload, mcp = M.extract({
