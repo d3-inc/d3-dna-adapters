@@ -456,7 +456,7 @@ The origin's side of the contract:
 - Accept traffic only from the proxy that runs the adapter. The header proves a payment only
   behind it; a request that reaches the origin another way can carry any value.
 - Run an adapter that strips the header: OpenResty 1.3.0, WordPress 1.3.0, Caddy 1.3.0, the
-  Snippet 2.4.0, or an SDK release after 0.10.0. An older one passes a visitor's copy through.
+  Snippet 2.4.0, or an SDK release after 0.13.0. An older one passes a visitor's copy through.
   nginx `auth_request` never charges, so it never sends the header and does not strip it.
 
 ## Sampling
