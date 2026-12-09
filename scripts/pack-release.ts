@@ -14,7 +14,7 @@ const plan = await planRelease();
 const workerMismatch = releaseMismatch(parseReleaseTag(plan.tag));
 if (workerMismatch !== undefined) throw new Error(workerMismatch);
 
-// The three packages share one version, set from the tag.
+// The packages share one version, set from the tag.
 for (const p of RELEASE_PACKAGES) {
   const file = join('packages', p.dir, 'package.json');
   const manifest = readJson<{ name: string; version: string }>(file);

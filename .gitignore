@@ -6,3 +6,4 @@ dist/
 .env*
 wrangler.*.toml
 *.log
+.seller-check-key.json

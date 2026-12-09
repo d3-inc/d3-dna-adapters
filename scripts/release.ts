@@ -10,6 +10,7 @@ export const RELEASE_PACKAGES = [
     commonjs: false,
   },
   { dir: 'vercel-middleware', name: '@d3-inc/d3-dna-vercel-middleware', namesItself: true, commonjs: true },
+  { dir: 'seller-kit', name: '@d3-inc/d3-dna-seller-kit', namesItself: false, commonjs: true },
 ] as const;
 
 export const PROTOCOL_PACKAGE = RELEASE_PACKAGES[0].name;
