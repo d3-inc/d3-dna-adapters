@@ -113,7 +113,7 @@ async function core(label, { port, reports }) {
   check(`${label}: pass: the key as a bearer`, s.decisions[0]?.auth === 'Bearer test-key');
   check(
     `${label}: pass: names this plugin, never the visitor's dna-adapter`,
-    s.decisions[0]?.adapter === 'wordpress:1.3.0',
+    s.decisions[0]?.adapter === 'wordpress:1.3.1',
     s.decisions[0]?.adapter
   );
   check(
@@ -252,6 +252,22 @@ async function core(label, { port, reports }) {
     check(
       `${label}: ${scenario}: no settlement id, and a forged one stripped`,
       res.status === 200 && res.json?.headers['x-d3-settlement'] === undefined,
+      res.json?.headers
+    );
+  }
+
+  const forgedStamp = { 'x-d3-stamp': 'forged', X_D3_Stamp: 'forged' };
+  res = await send(port, `/page?t=${tag()}&scenario=stamped`, { headers: forgedStamp });
+  check(
+    `${label}: stamped: WordPress gets DNA's stamp, never the visitor's`,
+    res.status === 200 && res.json?.headers['x-d3-stamp'] === 'eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiIxIn0.c2ln-_',
+    res.json?.headers
+  );
+  for (const scenario of ['paid', 'pass', 'settled', 'stampedinvalid', 'stampedlong', 'error500']) {
+    res = await send(port, `/page?t=${tag()}&scenario=${scenario}`, { headers: forgedStamp });
+    check(
+      `${label}: ${scenario}: no stamp, and a forged one stripped`,
+      res.status === 200 && res.json?.headers['x-d3-stamp'] === undefined,
       res.json?.headers
     );
   }
@@ -1136,6 +1152,7 @@ async function disabled() {
       'payment-signature': 'p',
       'x-d3-tier': 'proven',
       'x-d3-settlement': 'forged',
+      'x-d3-stamp': 'forged',
     },
   });
   const s = await seen(id);
@@ -1150,6 +1167,7 @@ async function disabled() {
       !res.json?.headers['payment-signature'] &&
       !res.json?.headers['x-d3-tier'] &&
       !res.json?.headers['x-d3-settlement'] &&
+      !res.json?.headers['x-d3-stamp'] &&
       res.json?.url === `/page?t=${id}&keep=1`,
     res.json
   );
@@ -1249,14 +1267,15 @@ async function prefix() {
 
 async function unloaded() {
   let res = await send(SITES.fpm.port, `/page?t=${tag()}`, {
-    headers: { cookie: 'a=1', 'x-d3-tier': 'proven', 'x-d3-settlement': 'forged' },
+    headers: { cookie: 'a=1', 'x-d3-tier': 'proven', 'x-d3-settlement': 'forged', 'x-d3-stamp': 'forged' },
   });
   check(
     'no Runtime.php: the page, tagged fail-open, with no forged verdict or settlement',
     res.status === 200 &&
       res.headers['x-d3-edge'] === 'fail-open' &&
       !res.json?.headers['x-d3-tier'] &&
-      !res.json?.headers['x-d3-settlement'],
+      !res.json?.headers['x-d3-settlement'] &&
+      !res.json?.headers['x-d3-stamp'],
     res.headers
   );
   res = await send(SITES.fpm.port, `/page?t=${tag()}`, { headers: { cookie: '__Host-d3pay=s; a=1' } });

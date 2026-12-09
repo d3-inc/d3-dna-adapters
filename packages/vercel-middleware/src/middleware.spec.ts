@@ -620,6 +620,54 @@ describe('the settlement id', () => {
   });
 });
 
+describe('the stamp', () => {
+  const forged = () => {
+    const headers = new Headers({ 'user-agent': 'agent', 'x-d3-stamp': 'forged' });
+    headers.set('X_D3_Stamp', 'forged');
+    return new Request('https://ai.d3.com/page', { headers });
+  };
+
+  const upstream = (h: Harness) => (h.nextCalls[0]?.request ?? h.rewriteCalls[0]?.request)?.headers;
+
+  it('reaches the site as x-d3-stamp when the payment settled', async () => {
+    const h = harness({
+      action: 'pass',
+      payment: { headers: { 'payment-receipt': 'abc' }, settlement: 'req_1', stamp: 'aaa.bbb.ccc' },
+    });
+    await createD3Middleware(BASE_CONFIG, h.deps)(forged());
+    expect(upstream(h)?.get('x-d3-stamp')).toBe('aaa.bbb.ccc');
+    expect(upstream(h)?.get('x_d3_stamp')).toBeNull();
+    expect(upstream(h)?.get('x-d3-settlement')).toBe('req_1');
+  });
+
+  it('is absent on a pass with no stamp, whatever the visitor sent', async () => {
+    const h = harness({ action: 'pass', payment: { headers: { 'payment-receipt': 'abc' } } });
+    await createD3Middleware(BASE_CONFIG, h.deps)(forged());
+    expect(upstream(h)?.get('x-d3-stamp')).toBeNull();
+  });
+
+  it('drops an invalid stamp instead of forwarding it', async () => {
+    const h = harness({ action: 'pass', payment: { stamp: 'a b' } });
+    await createD3Middleware(BASE_CONFIG, h.deps)(forged());
+    expect(upstream(h)?.get('x-d3-stamp')).toBeNull();
+  });
+
+  it('strips a visitor copy when it fails open, is disabled, or is not sampled', async () => {
+    const failOpen = harness('throw');
+    await createD3Middleware(BASE_CONFIG, failOpen.deps)(forged());
+    expect(upstream(failOpen)?.get('x-d3-stamp')).toBeNull();
+
+    const disabled = harness({ action: 'pass' });
+    await createD3Middleware({ ...BASE_CONFIG, enabled: false }, disabled.deps)(forged());
+    expect(upstream(disabled)?.get('x-d3-stamp')).toBeNull();
+
+    vi.spyOn(Math, 'random').mockReturnValue(0.9);
+    const unsampled = harness({ action: 'pass' });
+    await createD3Middleware({ ...BASE_CONFIG, sampleRate: 0.1 }, unsampled.deps)(forged());
+    expect(upstream(unsampled)?.get('x-d3-stamp')).toBeNull();
+  });
+});
+
 describe('sampling', () => {
   const SAMPLED: D3MiddlewareConfig = { ...BASE_CONFIG, sampleRate: 0.25 };
 

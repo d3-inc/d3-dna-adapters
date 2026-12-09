@@ -532,6 +532,21 @@ same('settlementId: a payment with none is none', P::settlementId((object) []), 
 same('settlementId: no payment is none', P::settlementId(null), null);
 check('settlement header is a verdict header', in_array('x-d3-settlement', P::VERDICT_HEADERS, true));
 
+$jws = 'eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJyZXFfMSJ9.c2lnLV8';
+foreach ([$jws, 'a.b-c_d', str_repeat('a', 2048), '0'] as $stamp) {
+    same('stampValue: ' . substr($stamp, 0, 20) . ' is read', P::stampValue((object) ['stamp' => $stamp]), $stamp);
+}
+foreach ([
+    'empty' => '', 'a space' => 'a b', 'a CRLF' => "abc\r\nx-evil: 1", 'a trailing newline' => "abc\n",
+    'a comma' => 'a,b', 'a colon' => 'a:b', 'padding' => 'abc=', 'a plus' => 'a+b', 'a slash' => 'a/b',
+    'past 2048' => str_repeat('a', 2049), 'not a string' => 42, 'null' => null,
+] as $label => $bad) {
+    same("stampValue: $label is none", P::stampValue((object) ['stamp' => $bad]), null);
+}
+same('stampValue: a payment with none is none', P::stampValue((object) []), null);
+same('stampValue: no payment is none', P::stampValue(null), null);
+check('stamp header is a verdict header', in_array('x-d3-stamp', P::VERDICT_HEADERS, true));
+
 $id = Runtime::requestId();
 check('a request id is a v4 UUID', preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/D', $id) === 1, $id);
 
@@ -540,7 +555,7 @@ $_SERVER = [
     'REQUEST_URI' => '/p?t=1&d3pay_handoff=h&keep=1&d3pay_browser=1', 'QUERY_STRING' => 't=1&d3pay_handoff=h&keep=1&d3pay_browser=1',
     'HTTP_COOKIE' => 'sid=1; __Host-d3pay=s; theme=dark; __Secure-d3visitor=v; __Host-d3person =p',
     'HTTP_PAYMENT_SIGNATURE' => 'x', 'HTTP_X_PAYMENT' => 'x', 'HTTP_PAYMENT_AUTHORIZATION' => 'x', 'HTTP_D3PAY_SESSION' => 'x',
-    'HTTP_D3PAY_PERSON' => 'x', 'HTTP_MCP_PARAM_DNA_KEY' => 'x', 'HTTP_X_D3_TIER' => 'proven', 'HTTP_X_D3_IDENTITY' => 'forged', 'HTTP_X_D3_SETTLEMENT' => 'forged',
+    'HTTP_D3PAY_PERSON' => 'x', 'HTTP_MCP_PARAM_DNA_KEY' => 'x', 'HTTP_X_D3_TIER' => 'proven', 'HTTP_X_D3_IDENTITY' => 'forged', 'HTTP_X_D3_SETTLEMENT' => 'forged', 'HTTP_X_D3_STAMP' => 'forged',
     'HTTP_AUTHORIZATION' => 'Bearer site',
 ];
 $_GET = ['t' => '1', 'd3pay_handoff' => 'h', 'keep' => '1', 'd3pay_browser' => '1'];
@@ -549,7 +564,7 @@ $_REQUEST = ['t' => '1', 'd3pay_handoff' => 'h', 'keep' => '1', 'd3pay_browser' 
 Runtime::stripForOrigin();
 check('strip: no payment header, mirrored key or visitor verdict', !array_intersect_key($_SERVER, array_flip([
     'HTTP_PAYMENT_SIGNATURE', 'HTTP_X_PAYMENT', 'HTTP_PAYMENT_AUTHORIZATION', 'HTTP_D3PAY_SESSION', 'HTTP_D3PAY_PERSON',
-    'HTTP_MCP_PARAM_DNA_KEY', 'HTTP_X_D3_TIER', 'HTTP_X_D3_IDENTITY', 'HTTP_X_D3_SETTLEMENT',
+    'HTTP_MCP_PARAM_DNA_KEY', 'HTTP_X_D3_TIER', 'HTTP_X_D3_IDENTITY', 'HTTP_X_D3_SETTLEMENT', 'HTTP_X_D3_STAMP',
 ])), $_SERVER);
 check('strip: the site\'s own bearer stays', $_SERVER['HTTP_AUTHORIZATION'] === 'Bearer site');
 check('strip: no cookie of ours in the header', $_SERVER['HTTP_COOKIE'] === 'sid=1; theme=dark', $_SERVER['HTTP_COOKIE']);
@@ -561,7 +576,7 @@ $_SERVER = [
     'REQUEST_URI' => '/p?a+b&d3pay_handoff=h', 'QUERY_STRING' => 'a+b&d3pay_handoff=h', 'REDIRECT_QUERY_STRING' => 'a+b&d3pay_handoff=h',
     'UNENCODED_URL' => '/p?d3pay_handoff=h', 'argv' => ['a', 'b&d3pay_handoff=h'], 'argc' => 2,
 ];
-$_ENV = ['HTTP_COOKIE' => '__Host-d3pay=s; a=1', 'HTTP_X_PAYMENT' => 'p', 'HTTP_X_D3_TIER' => 'proven', 'HTTP_X_D3_SETTLEMENT' => 'forged', 'QUERY_STRING' => 'd3pay_handoff=h', 'PATH' => '/bin'];
+$_ENV = ['HTTP_COOKIE' => '__Host-d3pay=s; a=1', 'HTTP_X_PAYMENT' => 'p', 'HTTP_X_D3_TIER' => 'proven', 'HTTP_X_D3_SETTLEMENT' => 'forged', 'HTTP_X_D3_STAMP' => 'forged', 'QUERY_STRING' => 'd3pay_handoff=h', 'PATH' => '/bin'];
 $_GET = [];
 $_COOKIE = [];
 Runtime::stripForOrigin();

@@ -268,6 +268,21 @@ check("a settlement id that is not a string is none", dna.settlement_id({ settle
 check("a payment with no settlement is none", dna.settlement_id({}) == nil)
 check("no payment is no settlement", dna.settlement_id(nil) == nil)
 
+local jws = "eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJyZXFfMSJ9.c2lnLV8"
+check("a stamp is read from the payment", dna.stamp_value({ stamp = jws }) == jws)
+check("a stamp with dots, hyphens and underscores is read", dna.stamp_value({ stamp = "a.b-c_d" }) == "a.b-c_d")
+check("a stamp of 2048 characters is read", dna.stamp_value({ stamp = string.rep("a", 2048) }) ~= nil)
+check("a stamp past 2048 is none", dna.stamp_value({ stamp = string.rep("a", 2049) }) == nil)
+check("an empty stamp is none", dna.stamp_value({ stamp = "" }) == nil)
+check("a stamp with a space is none", dna.stamp_value({ stamp = "a b" }) == nil)
+check("a stamp with a CRLF is none", dna.stamp_value({ stamp = "abc\r\nx-evil: 1" }) == nil)
+check("a stamp ending in a newline is none", dna.stamp_value({ stamp = "abc\n" }) == nil)
+check("a stamp with a colon is none", dna.stamp_value({ stamp = "a:b" }) == nil)
+check("a stamp with base64 padding is none", dna.stamp_value({ stamp = "abc=" }) == nil)
+check("a stamp that is not a string is none", dna.stamp_value({ stamp = 42 }) == nil)
+check("a payment with no stamp is none", dna.stamp_value({}) == nil)
+check("no payment is no stamp", dna.stamp_value(nil) == nil)
+
 check("an ACME challenge is never decided", dna.is_acme_challenge("/.well-known/acme-challenge/tok"))
 check("other well-known paths are", not dna.is_acme_challenge("/.well-known/security.txt"))
 

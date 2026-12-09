@@ -60,6 +60,16 @@ const SCENARIOS = {
   paid: () => pass({ payment: { headers: paidHeaders } }),
   settled: () => pass({ payment: { headers: paidHeaders, settlement: 'req_01.a:b-c' } }),
   settledinvalid: () => pass({ payment: { headers: paidHeaders, settlement: 'a b' } }),
+  stamped: () =>
+    pass({
+      payment: {
+        headers: paidHeaders,
+        settlement: 'req_01',
+        stamp: 'eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiIxIn0.c2ln-_',
+      },
+    }),
+  stampedinvalid: () => pass({ payment: { headers: paidHeaders, stamp: 'a b' } }),
+  stampedlong: () => pass({ payment: { headers: paidHeaders, stamp: 'a'.repeat(2049) } }),
   // A cookie in headers and one more beside it (set-cookies), on a redirect and on a paid page.
   redirectcookies: () =>
     pass({

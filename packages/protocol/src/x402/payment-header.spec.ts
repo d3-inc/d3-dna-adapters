@@ -136,6 +136,13 @@ describe('stripPaymentHeaders', () => {
     expect([...stripped.headers.keys()]).toEqual(['user-agent']);
   });
 
+  it("removes a visitor's stamp header in every spelling", () => {
+    const headers = new Headers({ 'x-d3-stamp': 'forged', 'user-agent': 'agent' });
+    headers.set('X_D3_Stamp', 'forged');
+    const stripped = stripPaymentHeaders(new Request('https://ai.d3.com/premium', { headers }));
+    expect([...stripped.headers.keys()]).toEqual(['user-agent']);
+  });
+
   // The visitor id is the one cookie of ours a browser carries with no
   // credential beside it, and a presence check for the credentials alone left
   // it on the request the origin received.

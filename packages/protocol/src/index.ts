@@ -155,6 +155,14 @@ export {
   withSettlementHeader,
 } from './adapter/settlement';
 export {
+  dropStampHeaders,
+  isStampHeaderName,
+  STAMP_HEADER,
+  STAMP_MAX_LENGTH,
+  stampOf,
+  withStampHeader,
+} from './adapter/stamp';
+export {
   ACCEPT_MAX_LENGTH,
   ADAPTER_SET,
   ANS_HEADERS,

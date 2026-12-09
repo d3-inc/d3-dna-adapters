@@ -107,7 +107,7 @@ async function live() {
   check('pass: the key as a bearer', s.decisions[0]?.auth === 'Bearer test-key');
   check(
     "pass: names this install, never the visitor's dna-adapter",
-    s.decisions[0]?.adapter === 'openresty:1.3.0',
+    s.decisions[0]?.adapter === 'openresty:1.3.1',
     s.decisions[0]?.adapter
   );
   check(
@@ -751,6 +751,35 @@ async function live() {
     );
   }
 
+  const forgedStamp = { 'x-d3-stamp': 'forged', X_D3_Stamp: 'forged' };
+  const noStamp = (h) => h?.['x-d3-stamp'] === undefined && h?.x_d3_stamp === undefined;
+
+  res = await send(SITES.include, `/page?t=${tag()}&scenario=stamped`, { headers: forgedStamp });
+  check(
+    "stamped: the origin gets DNA's stamp and neither forged copy",
+    res.status === 200 &&
+      res.json?.headers['x-d3-stamp'] === 'eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiIxIn0.c2ln-_' &&
+      res.json?.headers.x_d3_stamp === undefined,
+    res.json?.headers
+  );
+
+  for (const scenario of [
+    'paid',
+    'pass',
+    'settled',
+    'stampedinvalid',
+    'stampedlong',
+    'error500',
+    'badjson',
+  ]) {
+    res = await send(SITES.include, `/page?t=${tag()}&scenario=${scenario}`, { headers: forgedStamp });
+    check(
+      `${scenario}: no stamp, forged copies stripped`,
+      res.status === 200 && noStamp(res.json?.headers),
+      res.json?.headers
+    );
+  }
+
   res = await send(SITES.include, `/mcp?t=${tag()}`, {
     method: 'POST',
     headers: JSON_TYPE,
@@ -994,6 +1023,8 @@ async function disabled() {
       X_D3_Identity: 'googlebot',
       'x-d3-settlement': 'forged',
       X_D3_Settlement: 'forged',
+      'x-d3-stamp': 'forged',
+      X_D3_Stamp: 'forged',
       'payment-authorization': 'Payment k',
       cookie: `__Host-d3pay=${session}; site=1`,
     },
@@ -1010,6 +1041,8 @@ async function disabled() {
       !h.x_d3_identity &&
       !h['x-d3-settlement'] &&
       !h.x_d3_settlement &&
+      !h['x-d3-stamp'] &&
+      !h.x_d3_stamp &&
       !h['payment-authorization'] &&
       h.cookie === 'site=1',
     h
@@ -1110,6 +1143,8 @@ async function unloaded() {
       'x-d3-identity': 'googlebot',
       'x-d3-settlement': 'forged',
       X_D3_Settlement: 'forged',
+      'x-d3-stamp': 'forged',
+      X_D3_Stamp: 'forged',
       cookie: 'site=1',
     },
   });
@@ -1124,6 +1159,8 @@ async function unloaded() {
       !res.json?.headers['x-d3-identity'] &&
       !res.json?.headers['x-d3-settlement'] &&
       !res.json?.headers.x_d3_settlement &&
+      !res.json?.headers['x-d3-stamp'] &&
+      !res.json?.headers.x_d3_stamp &&
       res.json?.headers.cookie === 'site=1',
     res.json?.headers
   );

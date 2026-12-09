@@ -307,12 +307,47 @@ describe('withD3Mcp', () => {
     });
   });
 
+  describe('the stamp', () => {
+    const forged = { 'x-d3-stamp': 'forged' };
+
+    it('reaches the route as x-d3-stamp when the payment settled', async () => {
+      const h = harness({ action: 'pass', payment: { settlement: 'req_1', stamp: 'aaa.bbb.ccc' } });
+      await withD3Mcp(h.handler, CONFIG, h.deps)(call({ name: 'a' }, { headers: forged }));
+      expect(h.handled[0]!.headers.get('x-d3-stamp')).toBe('aaa.bbb.ccc');
+      expect(h.handled[0]!.headers.get('x-d3-settlement')).toBe('req_1');
+    });
+
+    it('is absent on a pass with no stamp, whatever the caller sent', async () => {
+      const h = harness({ action: 'pass', payment: { meta: {} } });
+      await withD3Mcp(h.handler, CONFIG, h.deps)(call({ name: 'a' }, { headers: forged }));
+      expect(h.handled[0]!.headers.get('x-d3-stamp')).toBeNull();
+    });
+
+    it('drops an invalid stamp, and strips the caller copy when it fails open', async () => {
+      const invalid = harness({ action: 'pass', payment: { stamp: 'a b' } });
+      await withD3Mcp(invalid.handler, CONFIG, invalid.deps)(call({ name: 'a' }, { headers: forged }));
+      expect(invalid.handled[0]!.headers.get('x-d3-stamp')).toBeNull();
+
+      const open = harness('throw');
+      await withD3Mcp(open.handler, CONFIG, open.deps)(call({ name: 'a' }, { headers: forged }));
+      expect(open.handled[0]!.headers.get('x-d3-stamp')).toBeNull();
+    });
+  });
+
   it('runs the route untouched when DNA is off', async () => {
     const h = harness({ action: 'pass' });
     const request = call({ name: 'a' });
     await withD3Mcp(h.handler, { endpoint: '' }, h.deps)(request);
     expect(h.decisions).toHaveLength(0);
     expect(h.handled[0]).toBe(request);
+  });
+
+  it('still strips a forged stamp when DNA is off', async () => {
+    const h = harness({ action: 'pass' });
+    const request = call({ name: 'a' }, { headers: { 'x-d3-stamp': 'forged', x_d3_stamp: 'forged' } });
+    await withD3Mcp(h.handler, { endpoint: '' }, h.deps)(request);
+    const seen = h.handled[0]!.headers;
+    expect([seen.get('x-d3-stamp'), seen.get('x_d3_stamp')]).toEqual([null, null]);
   });
 
   it('still strips a forged settlement and any credential when DNA is off', async () => {

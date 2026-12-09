@@ -101,7 +101,7 @@ describe('enforcement', () => {
 
     const call = log.policyCalls[0];
     expect(call.headers.get('authorization')).toBe(`Bearer ${KEY}`);
-    expect(call.headers.get('dna-adapter')).toBe('snippet:2.4.0');
+    expect(call.headers.get('dna-adapter')).toBe('snippet:2.4.1');
     expect(call.payload).toMatchObject({
       method: 'GET',
       url: '/page?x=1',
@@ -473,6 +473,53 @@ describe('the settlement id', () => {
     const unsampled = stubOutbound({ action: 'pass' });
     await run(forged(), { sampleRate: 0.1 });
     expect(unsampled.originCalls[0].headers.get('x-d3-settlement')).toBeNull();
+    vi.restoreAllMocks();
+  });
+});
+
+describe('the stamp', () => {
+  const forged = () => {
+    const headers = new Headers({ 'user-agent': 'agent', 'x-d3-stamp': 'forged' });
+    headers.set('X_D3_Stamp', 'forged');
+    return siteRequest({ headers });
+  };
+
+  it('reaches the origin as x-d3-stamp when the payment settled', async () => {
+    const log = stubOutbound({
+      action: 'pass',
+      payment: { headers: { 'payment-response': 'abc' }, stamp: 'aaa.bbb.ccc' },
+    });
+    await run(forged());
+    expect(log.originCalls[0].headers.get('x-d3-stamp')).toBe('aaa.bbb.ccc');
+    expect(log.originCalls[0].headers.get('x_d3_stamp')).toBeNull();
+  });
+
+  it('is absent on a pass with no stamp, whatever the visitor sent', async () => {
+    const log = stubOutbound({ action: 'pass', payment: { headers: { 'payment-response': 'abc' } } });
+    await run(forged());
+    expect(log.originCalls[0].headers.get('x-d3-stamp')).toBeNull();
+  });
+
+  it('drops an invalid stamp instead of forwarding it', async () => {
+    const log = stubOutbound({ action: 'pass', payment: { stamp: 'a b' } });
+    await run(forged());
+    expect(log.originCalls[0].headers.get('x-d3-stamp')).toBeNull();
+  });
+
+  it('strips a visitor copy when it is disabled, fails open or is not sampled', async () => {
+    const disabled = stubOutbound({ action: 'pass' });
+    await run(forged(), { enabled: false });
+    expect(disabled.originCalls[0].headers.get('x-d3-stamp')).toBeNull();
+
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const failOpen = stubOutbound({ status: 500 });
+    await run(forged());
+    expect(failOpen.originCalls[0].headers.get('x-d3-stamp')).toBeNull();
+
+    vi.spyOn(Math, 'random').mockReturnValue(0.9);
+    const unsampled = stubOutbound({ action: 'pass' });
+    await run(forged(), { sampleRate: 0.1 });
+    expect(unsampled.originCalls[0].headers.get('x-d3-stamp')).toBeNull();
     vi.restoreAllMocks();
   });
 });

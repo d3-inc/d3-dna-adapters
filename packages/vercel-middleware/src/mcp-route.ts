@@ -13,6 +13,7 @@ import {
   sendReport,
   stripPaymentHeaders,
   withSettlementHeader,
+  withStampHeader,
   unreadableCallResponse,
   withMcpResult,
   withPaymentHeaders,
@@ -81,7 +82,10 @@ export function withD3Mcp<R extends Request, A extends unknown[]>(
     // The handler gets its own request type back (a `NextRequest`), not the plain one the strip builds.
     const forOrigin = (payment?: PaymentInstruction): R =>
       mcpOriginRequest(
-        sameRequestType(request, withSettlementHeader(stripPaymentHeaders(request), payment)),
+        sameRequestType(
+          request,
+          withStampHeader(withSettlementHeader(stripPaymentHeaders(request), payment), payment)
+        ),
         mcp
       );
 

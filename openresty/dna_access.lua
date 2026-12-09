@@ -40,7 +40,8 @@ local PAYING_HEADERS = {
   ["d3pay-session"] = true, ["mcp-param-dna-key"] = true,
 }
 local OTHER_HEADERS = {
-  ["x-d3-tier"] = true, ["x-d3-identity"] = true, ["x-d3-settlement"] = true, ["d3pay-person"] = true,
+  ["x-d3-tier"] = true, ["x-d3-identity"] = true, ["x-d3-settlement"] = true, ["x-d3-stamp"] = true,
+  ["d3pay-person"] = true,
 }
 -- As a call's JSON spells them, PHP's escaped `\/` included.
 local BODY_KEYS = { "dna_account_key", "dna.d3.com/key", "dna.d3.com\\/key", "x402/payment", "x402\\/payment" }

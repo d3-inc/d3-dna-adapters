@@ -12,6 +12,7 @@ import {
   sendReport,
   stripPaymentHeaders,
   withSettlementHeader,
+  withStampHeader,
   withPaymentHeaders,
   type BuiltAnswer,
   type ClientDecision,
@@ -164,7 +165,7 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
   // Unconditional, unlike the budget: `requestPresentsPayment` is false for an
   // oversized value, and that value must still not reach the origin.
   function continueStripped(request: Request, mode: string, payment?: PaymentInstruction): Response {
-    const clean = withSettlementHeader(stripPaymentHeaders(request), payment);
+    const clean = withStampHeader(withSettlementHeader(stripPaymentHeaders(request), payment), payment);
     const init = { headers: { 'x-d3-edge': mode }, request: { headers: clean.headers } };
     // A redeemed handoff rides the query string, and `next()` cannot drop it: only a
     // rewrite changes the URL the site is served on.

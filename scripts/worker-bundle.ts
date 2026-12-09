@@ -10,7 +10,7 @@ import { bakedNameProblem } from './release.ts';
  * Never raise it ahead of a release, since the policy worker grants a version's
  * features to every build that names it.
  */
-export const WORKER_RELEASE = '0.13.0';
+export const WORKER_RELEASE = '0.13.1';
 
 /** What esbuild bakes in where the version goes, before the build is hashed. */
 export const VERSION_SENTINEL = '0.0.0-bundle-version';

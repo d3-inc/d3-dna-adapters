@@ -13,8 +13,9 @@ per call. On PHP-FPM and LiteSpeed it also reports what WordPress answered.
 On a pass that carries DNA's verdict, WordPress gets it as
 `$_SERVER['HTTP_X_D3_TIER']` and `$_SERVER['HTTP_X_D3_IDENTITY']`. When the
 request paid, it also gets `$_SERVER['HTTP_X_D3_SETTLEMENT']`, DNA's id for that
-payment. A visitor's own copies never reach `$_SERVER`. Read these three there
-and nowhere else: `getallheaders()`, `apache_request_headers()` and
+payment, and `$_SERVER['HTTP_X_D3_STAMP']`, DNA's signed proof of it. A visitor's
+own copies never reach `$_SERVER`. Read these four there and nowhere else:
+`getallheaders()`, `apache_request_headers()` and
 `getenv('HTTP_X_D3_SETTLEMENT')` read the server's own copy of the request, which
 still holds what the visitor sent.
 

@@ -320,6 +320,8 @@ export interface PaymentInstruction {
   meta?: Record<string, unknown>;
   /** An adapter predating the field ignores it, so an old install never forwards `x-d3-settlement`. */
   settlement?: string;
+  /** A signed proof of the payment, for the origin to verify. An adapter predating the field ignores it, so an old install never forwards `x-d3-stamp`. */
+  stamp?: string;
 }
 
 /** The decision returned to the inner worker by a PolicyClient. */

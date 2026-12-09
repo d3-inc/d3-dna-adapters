@@ -317,7 +317,7 @@ if (process.argv[2] === 'live') {
   );
   ok(
     "to DNA: names this file's build, never the visitor's dna-adapter",
-    sub.headers['dna-adapter'] === 'caddy:1.3.0',
+    sub.headers['dna-adapter'] === 'caddy:1.3.1',
     `dna-adapter=${sub.headers['dna-adapter']}`
   );
   await visit('/a', {
@@ -560,6 +560,43 @@ if (process.argv[2] === 'live') {
     ok(
       `${scenario}: no settlement id, forged copies stripped`,
       served(r) && noSettlement(r),
+      JSON.stringify(r.json?.headers)
+    );
+  }
+
+  console.log("\n=== The stamp: only DNA's, only a compact token of at most 2048 bytes");
+  const STAMP_SPELLINGS = ['x-d3-stamp', 'x_d3_stamp', 'x-d3_stamp', 'x_d3-stamp'];
+  const forgedStamp = Object.fromEntries(STAMP_SPELLINGS.map((name) => [name, 'forged']));
+  const noStamp = (seen) => STAMP_SPELLINGS.every((name) => !seen.json?.headers?.[name]);
+  const onlyDnasStamp = (seen) => STAMP_SPELLINGS.slice(1).every((name) => !seen.json?.headers?.[name]);
+  const STAMP = 'eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiIxIn0.c2ln-_';
+  r = await visit('/a', { scenario: 'paid_stamped', headers: forgedStamp });
+  ok(
+    "stamped: the origin gets DNA's stamp and no forged copy",
+    served(r) && r.json?.headers?.['x-d3-stamp'] === STAMP && onlyDnasStamp(r),
+    JSON.stringify(r.json?.headers)
+  );
+  ok('stamped: the visitor never sees the stamp on the response', !r.res.headers.has('x-d3-stamp'));
+  r = await visit('/api/x', { site: FLEET, scenario: 'paid_stamped', headers: forgedStamp });
+  ok(
+    'stamped: the same inside a handle block',
+    served(r) && r.json?.headers?.['x-d3-stamp'] === STAMP && onlyDnasStamp(r),
+    JSON.stringify(r.json?.headers)
+  );
+  for (const scenario of [
+    'pass',
+    'paid_dna',
+    'paid_settled',
+    'paid_stamped_spaced',
+    'paid_stamped_padded',
+    'paid_stamped_long',
+    'worker_fail_open',
+    'infra500',
+  ]) {
+    r = await visit('/a', { scenario, headers: forgedStamp });
+    ok(
+      `${scenario}: no stamp, forged copies stripped`,
+      served(r) && noStamp(r),
       JSON.stringify(r.json?.headers)
     );
   }

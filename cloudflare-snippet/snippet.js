@@ -184,6 +184,31 @@ function withSettlementHeader(request, payment) {
   return new Same(request, { headers });
 }
 
+// packages/protocol/src/adapter/stamp.ts
+var STAMP_HEADER = 'x-d3-stamp';
+var STAMP_MAX_LENGTH = 2048;
+var STAMP_CHARSET = /^[A-Za-z0-9._-]+$/;
+function isStampHeaderName(name) {
+  return name.toLowerCase().replaceAll('_', '-') === STAMP_HEADER;
+}
+function stampOf(payment) {
+  const stamp = payment?.stamp;
+  return typeof stamp === 'string' && stamp.length <= STAMP_MAX_LENGTH && STAMP_CHARSET.test(stamp)
+    ? stamp
+    : null;
+}
+function dropStampHeaders(headers) {
+  for (const name of [...headers.keys()].filter(isStampHeaderName)) headers.delete(name);
+}
+function withStampHeader(request, payment) {
+  const stamp = stampOf(payment);
+  if (stamp === null) return request;
+  const headers = new Headers(request.headers);
+  headers.set(STAMP_HEADER, stamp);
+  const Same = request.constructor;
+  return new Same(request, { headers });
+}
+
 // packages/protocol/src/x402/payment-header.ts
 var X402_PAYMENT_HEADER_V2 = 'payment-signature';
 var X402_PAYMENT_HEADER_V1 = 'x-payment';
@@ -220,11 +245,12 @@ function stripPaymentHeaders(request) {
   const url = stripPayParams(request.url);
   const hasHeader =
     ORIGIN_STRIPPED_HEADERS.some((name) => request.headers.has(name)) ||
-    [...request.headers.keys()].some(isSettlementHeaderName);
+    [...request.headers.keys()].some((name) => isSettlementHeaderName(name) || isStampHeaderName(name));
   if (!hasCookie && !hasHeader && url === request.url) return request;
   const headers = new Headers(request.headers);
   for (const name of ORIGIN_STRIPPED_HEADERS) headers.delete(name);
   dropSettlementHeaders(headers);
+  dropStampHeaders(headers);
   if (hasCookie) {
     const kept = stripOwnCookies(cookie);
     if (kept === null) headers.delete('cookie');
@@ -567,7 +593,7 @@ var SAMPLE_RATE_HEADER = 'x-d3-sample-rate';
 // cloudflare-snippet/src/snippet.ts
 var DEFAULT_ENDPOINT = 'https://edge-api.d3.com/v1/decision';
 var ADAPTER_SET = 2;
-var DNA_ADAPTER = 'snippet:2.4.0';
+var DNA_ADAPTER = 'snippet:2.4.1';
 var MAX_HASHED_BODY_BYTES = 1e6;
 function dnaEndpoint(config) {
   if (String(config.enabled).trim().toLowerCase() === 'false') return void 0;
@@ -617,7 +643,9 @@ function createSnippet(config) {
       if (payment?.status !== void 0) {
         return buildPaymentResponse(payment, paymentEdgeMode(payment.status));
       }
-      const response = await fetch(withSettlementHeader(stripPaymentHeaders(request), payment));
+      const response = await fetch(
+        withStampHeader(withSettlementHeader(stripPaymentHeaders(request), payment), payment)
+      );
       return withPaymentHeaders(withEdgeHeader(response, 'pass'), payment);
     },
   };

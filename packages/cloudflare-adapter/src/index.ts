@@ -23,6 +23,7 @@ import {
   withMcpResult,
   withPaymentHeaders,
   withSettlementHeader,
+  withStampHeader,
   type BuiltAnswer,
   type ClientDecision,
   type AdapterSettingName,
@@ -100,7 +101,10 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
     );
     // The origin never sees a credential: not in a header, a cookie, the URL, or an MCP call's body.
     const forOrigin = (payment?: PaymentInstruction) =>
-      mcpOriginRequest(withSettlementHeader(stripPaymentHeaders(request), payment), mcp);
+      mcpOriginRequest(
+        withStampHeader(withSettlementHeader(stripPaymentHeaders(request), payment), payment),
+        mcp
+      );
     const requestId = crypto.randomUUID();
     payload.requestId = requestId;
 

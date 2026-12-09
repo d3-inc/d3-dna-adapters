@@ -810,6 +810,67 @@ describe('paid routes', () => {
     });
   });
 
+  describe('the stamp', () => {
+    const forged = { 'x-d3-stamp': 'forged', 'user-agent': 'agent' };
+
+    it('reaches the origin as x-d3-stamp when the payment settled', async () => {
+      const log = stubOutbound({
+        action: 'pass',
+        payment: { headers: { 'payment-response': 'abc' }, stamp: 'aaa.bbb.ccc' },
+      });
+      await run(siteRequest({ headers: forged }));
+      expect(log.originCalls[0]!.headers.get('x-d3-stamp')).toBe('aaa.bbb.ccc');
+    });
+
+    it('rides beside the settlement id', async () => {
+      const log = stubOutbound({ action: 'pass', payment: { settlement: 'req_1', stamp: 'aaa.bbb.ccc' } });
+      await run(siteRequest({ headers: forged }));
+      const origin = log.originCalls[0]!.headers;
+      expect(origin.get('x-d3-stamp')).toBe('aaa.bbb.ccc');
+      expect(origin.get('x-d3-settlement')).toBe('req_1');
+    });
+
+    it('is absent on a pass with no stamp, whatever the visitor sent', async () => {
+      const log = stubOutbound({ action: 'pass', payment: { headers: { 'payment-response': 'abc' } } });
+      await run(siteRequest({ headers: forged }));
+      expect(log.originCalls[0]!.headers.get('x-d3-stamp')).toBeNull();
+    });
+
+    it('replaces a visitor copy and every other spelling on a pass', async () => {
+      const log = stubOutbound({ action: 'pass', payment: { stamp: 'aaa.bbb.ccc' } });
+      const headers = new Headers(forged);
+      headers.set('X_D3_Stamp', 'forged');
+      await run(siteRequest({ headers }));
+      const origin = log.originCalls[0]!.headers;
+      expect(origin.get('x-d3-stamp')).toBe('aaa.bbb.ccc');
+      expect(origin.get('x_d3_stamp')).toBeNull();
+    });
+
+    it.each([
+      ['a space', 'a b'],
+      ['past 2048 bytes', 'a'.repeat(2049)],
+      ['standard base64', 'a+b/c='],
+    ])('drops a stamp with %s instead of forwarding it', async (_, stamp) => {
+      const log = stubOutbound({ action: 'pass', payment: { stamp } });
+      await run(siteRequest({ headers: forged }));
+      expect(log.originCalls[0]!.headers.get('x-d3-stamp')).toBeNull();
+    });
+
+    it('strips a visitor copy when it fails open, is disabled, or meets an ACME challenge', async () => {
+      const failOpen = stubOutbound({ status: 500 });
+      await run(siteRequest({ headers: forged }));
+      expect(failOpen.originCalls[0]!.headers.get('x-d3-stamp')).toBeNull();
+
+      const disabled = stubOutbound({ action: 'pass' });
+      await run(siteRequest({ headers: forged }), UNCONFIGURED);
+      expect(disabled.originCalls[0]!.headers.get('x-d3-stamp')).toBeNull();
+
+      const acme = stubOutbound({ action: 'pass' });
+      await run(siteRequest({ url: 'https://ai.d3.com/.well-known/acme-challenge/tok', headers: forged }));
+      expect(acme.originCalls[0]!.headers.get('x-d3-stamp')).toBeNull();
+    });
+  });
+
   it('drops a header value that could inject into the response', async () => {
     // Built from provider and tenant-authored input, so the adapter re-checks
     // what it was handed rather than trusting the worker's guard alone.

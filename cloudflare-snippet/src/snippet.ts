@@ -48,6 +48,7 @@ import {
 } from '../../packages/protocol/src/pay-session';
 import { SAMPLE_RATE_HEADER } from '../../packages/protocol/src/adapter/sampling';
 import { withSettlementHeader } from '../../packages/protocol/src/adapter/settlement';
+import { withStampHeader } from '../../packages/protocol/src/adapter/stamp';
 import type { ClientDecision, RequestPayload } from '../../packages/protocol/src/types';
 import { requestPresentsPayment, stripPaymentHeaders } from '../../packages/protocol/src/x402/payment-header';
 
@@ -85,7 +86,7 @@ const DEFAULT_ENDPOINT = 'https://edge-api.d3.com/v1/decision';
 const ADAPTER_SET = 2;
 
 /** Our build of this file, by its own version. A copy you change sends a type of its own (PROTOCOL.md, Naming your adapter). */
-const DNA_ADAPTER = 'snippet:2.4.0';
+const DNA_ADAPTER = 'snippet:2.4.1';
 
 /** Snippets get 2 MB of memory, so only bodies up to this size are hashed. */
 const MAX_HASHED_BODY_BYTES = 1_000_000;
@@ -163,7 +164,9 @@ export function createSnippet(config: SnippetConfig): { fetch(request: Request):
         return buildPaymentResponse(payment, paymentEdgeMode(payment.status));
       }
 
-      const response = await fetch(withSettlementHeader(stripPaymentHeaders(request), payment));
+      const response = await fetch(
+        withStampHeader(withSettlementHeader(stripPaymentHeaders(request), payment), payment)
+      );
       return withPaymentHeaders(withEdgeHeader(response, 'pass'), payment);
     },
   };

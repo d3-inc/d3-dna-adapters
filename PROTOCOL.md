@@ -382,6 +382,7 @@ someone who just paid.
 | `meta`       | On a pass, merged into a JSON-RPC result's `_meta`: the receipt. Revision 3.                                               |
 | `setCookies` | Up to 2 more `Set-Cookie` values, each its own header after the one in `headers`.                                          |
 | `settlement` | A string id for the payment this request made, present only when money moved. See [The settlement id](#the-settlement-id). |
+| `stamp`      | A signed token proving the payment, present only when money moved. See [The stamp](#the-stamp).                            |
 
 The endpoint sends `setCookies` only to a build it knows emits them (one
 of [our types](#naming-your-adapter), at a version that does). Any other
@@ -458,6 +459,28 @@ The origin's side of the contract:
 - Run an adapter that strips the header: OpenResty 1.3.0, WordPress 1.3.0, Caddy 1.3.0, the
   Snippet 2.4.0, or an SDK release after 0.13.0. An older one passes a visitor's copy through.
   nginx `auth_request` never charges, so it never sends the header and does not strip it.
+
+### The stamp
+
+When a request paid and DNA signed a proof of it, `payment.stamp` carries that token. On a pass
+the adapter forwards it to the origin as the request header `X-D3-Stamp`, beside
+`X-D3-Settlement`, so the origin can verify the payment against DNA's published key. An adapter
+never decodes or verifies one.
+
+| Rule                    | Detail                                                                                                                 |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Forward only a token    | Only when it is 1 to 2048 bytes of `[A-Za-z0-9._-]`, the compact JWS charset. Anything else is dropped, never escaped. |
+| Never relay a visitor's | Drop any `X-D3-Stamp` the client sent, in every spelling (case-insensitive, `_` read as `-`, so `X_D3_Stamp` too).     |
+| Strip on every path     | Pass, fail-open, disabled, unsampled and certificate challenges all reach the origin without a client's copy.          |
+| Absent otherwise        | A pass with no `stamp` sets no header.                                                                                 |
+
+An adapter that predates the field ignores it, and the origin sees no header. A checkout rule
+therefore charges only behind an adapter at or above these versions, which also strip a visitor's
+copy: OpenResty 1.3.1, WordPress 1.3.1, Caddy 1.3.1, the Snippet 2.4.1, Cloudflare and Vercel
+0.13.1. nginx `auth_request` never charges, so it never sends the header and does not strip it.
+
+The origin's side of the contract is the settlement id's: accept traffic only from the proxy that
+runs the adapter, and verify the token before acting on it.
 
 ## Sampling
 
@@ -651,7 +674,8 @@ the origin.
 
 A `200` pass whose payment moved money also carries `x-d3-settlement`. The proxy copies it
 onto the request to the origin, as [The settlement id](#the-settlement-id) sets out, and
-strips a client's copy in every spelling before it does, on every path.
+strips a client's copy in every spelling before it does, on every path. A pass that carries a
+`stamp` likewise carries `x-d3-stamp`, copied and stripped the same way.
 
 [Failing closed](#failing-closed-exactly-here) and the
 [budget](#the-budget) apply as written: a request presenting a payment

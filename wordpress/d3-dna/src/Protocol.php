@@ -88,7 +88,7 @@ final class Protocol
     ];
 
     // Only DNA's verdict may reach the site under these names, never a visitor's.
-    const VERDICT_HEADERS = ['x-d3-tier', 'x-d3-identity', 'x-d3-settlement'];
+    const VERDICT_HEADERS = ['x-d3-tier', 'x-d3-identity', 'x-d3-settlement', 'x-d3-stamp'];
 
     // Appended to the origin's own; every other payment header replaces the origin's.
     const MERGED_HEADERS = ['access-control-expose-headers', 'set-cookie'];
@@ -1145,6 +1145,13 @@ final class Protocol
     {
         $id = self::prop($payment, 'settlement');
         return is_string($id) && preg_match('/^[A-Za-z0-9._:-]{1,128}$/D', $id) === 1 ? $id : null;
+    }
+
+    /** stampOf. The site verifies the value, so nothing but a compact token (base64url and dots) reaches it. */
+    public static function stampValue($payment)
+    {
+        $stamp = self::prop($payment, 'stamp');
+        return is_string($stamp) && preg_match('/^[A-Za-z0-9._-]{1,2048}$/D', $stamp) === 1 ? $stamp : null;
     }
 
     /** headerSafeSetCookies: the list's entries under the value rule, past the cap dropped. */
