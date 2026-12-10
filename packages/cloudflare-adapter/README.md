@@ -99,9 +99,15 @@ scales the dashboard counts back up ([protocol](../../PROTOCOL.md#sampling)).
 
 ## What reaches DNA, and the origin
 
-From 0.10.0 every request header and cookie reaches DNA so rules can read them,
-except `Authorization`, `Proxy-Authorization` and anything listed in
-`DNA_EXCLUDE_HEADERS` or `DNA_EXCLUDE_COOKIES`. DNA reads them
+From 0.10.0 every request header reaches DNA so rules can read them, except
+`Authorization`, `Proxy-Authorization`, anything listed in
+`DNA_EXCLUDE_HEADERS`, and, from 0.14.0, the headers that usually carry your
+own credentials (`X-Api-Key`, `Api-Key`, `X-Auth-Token`, `X-Access-Token`,
+`X-CSRF-Token`, `X-XSRF-Token`, `X-Session-Token`, `X-Amz-Security-Token`,
+`X-Goog-Api-Key` and the like; the full list is `CREDENTIAL_HEADERS` in the
+protocol package). From 0.14.0 your cookies reach DNA only when you set
+`DNA_FORWARD_COOKIES=true`, less any listed in `DNA_EXCLUDE_COOKIES`; without
+it DNA gets their names alone and skips a rule that checks one. DNA reads them
 for rules and doesn't store them. Our two cookies
 travel under their own headers: `__Host-d3pay` (a DNA session) and
 `__Host-d3person` (a browser-check pass). Keep each list to 128 names: past

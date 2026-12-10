@@ -20,6 +20,7 @@ import {
   NEVER_FORWARDED_HEADERS,
   parseExclusionList,
   paymentEdgeMode,
+  requestExclusions,
   readAdapterSettings,
   readCookie,
   recordableName,
@@ -182,6 +183,34 @@ const withheldCases: {
     name: 'past 128 exclusions flagged',
     exclude: { headers: Array.from({ length: 130 }, (_, i) => `x-${i}`), cookies: [] },
     unlisted: { headers: false, cookies: false },
+  },
+];
+
+const requestExclusionCases: {
+  name: string;
+  cookie: string | null;
+  exclude: ForwardExclusions;
+  forwardCookies: boolean;
+}[] = [
+  { name: 'no jar', cookie: null, exclude: NONE, forwardCookies: false },
+  {
+    name: 'every cookie of the site kept back, after its own list, each once',
+    cookie: 'plan=pro; sid=s; plan=again;  cart = c ; bare',
+    exclude: { headers: ['x-internal'], cookies: ['cart', 'gone'] },
+    forwardCookies: false,
+  },
+  {
+    name: 'ours still go',
+    cookie:
+      '__Host-d3visitor=v; __Secure-d3visitor=z; __Host-d3pay=p; __Host-d3person=q; __Host-d3x=1; theme=dark',
+    exclude: NONE,
+    forwardCookies: false,
+  },
+  {
+    name: 'opted in, the site list alone',
+    cookie: 'plan=pro; sid=s',
+    exclude: { headers: [], cookies: ['sid'] },
+    forwardCookies: true,
   },
 ];
 
@@ -668,8 +697,10 @@ const settingsCases: { name: string; env: Record<string, string> }[] = [
       DNA_DEBUG_LOG_RAW_PAYLOAD: 'true',
       DNA_EXCLUDE_HEADERS: ' X-Internal , x-internal,,x-two ',
       DNA_EXCLUDE_COOKIES: 'Sid, sid',
+      DNA_FORWARD_COOKIES: ' TRUE ',
     },
   },
+  { name: 'cookies stay back on anything but true', env: { DNA_API_KEY: 'k', DNA_FORWARD_COOKIES: '1' } },
   {
     name: 'a bad timeout falls back',
     env: { DNA_API_KEY: 'k', DNA_TIMEOUT_MS: '-5', DNA_PAYMENT_TIMEOUT_MS: 'soon' },
@@ -709,6 +740,12 @@ export async function buildParity() {
       out: forwardAll(headersOf(c.headers), c.exclude, HEADER_LENGTH_CAPS),
     })),
     withheld: withheldCases.map((c) => ({ ...c, out: withheldOf(c.exclude, c.unlisted) })),
+    requestExclusions: requestExclusionCases.map((c) => ({
+      ...c,
+      out: requestExclusions(headersOf(c.cookie === null ? [] : [['cookie', c.cookie]]), c.exclude, {
+        forwardCookies: c.forwardCookies,
+      }),
+    })),
     exclusionList: [' A, b ,,a ', '', undefined, 'Sid,sid, Sid '].flatMap((raw) =>
       [true, false].map((lowercase) => ({
         raw: raw ?? null,

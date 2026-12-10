@@ -276,6 +276,8 @@ if (process.argv[2] === 'live') {
       'x-d3-adapter-key': 'forged',
       'x-forwarded-host': 'other.example',
       authorization: 'Bearer site-token',
+      'x-api-key': 'site-key',
+      'x-csrf-token': 'csrf',
       'x-partner-id': 'acme',
       'x-d3-excluded-headers': 'x-bot-token',
       'x-d3-excluded-cookies': 'gate',
@@ -308,16 +310,15 @@ if (process.argv[2] === 'live') {
     sub.headers['d3pay-session'] === 'SESS42' && sub.headers['d3pay-person'] === 'PASS7'
   );
   ok(
-    "to DNA: the cookie jar and every header, revision 2 over the visitor's 99",
-    /site=1/.test(sub.headers.cookie) &&
-      /theme=dark/.test(sub.headers.cookie) &&
+    "to DNA: every header but no cookie of the site, revision 2 over the visitor's 99",
+    sub.headers.cookie === '' &&
       sub.headers['x-partner-id'] === 'acme' &&
       sub.headers['x-d3-adapter-set'] === '2',
     `cookie=${sub.headers.cookie}`
   );
   ok(
     "to DNA: names this file's build, never the visitor's dna-adapter",
-    sub.headers['dna-adapter'] === 'caddy:1.2.0',
+    sub.headers['dna-adapter'] === 'caddy:1.3.0',
     `dna-adapter=${sub.headers['dna-adapter']}`
   );
   await visit('/a', {
@@ -375,9 +376,14 @@ if (process.argv[2] === 'live') {
   );
   ok('to DNA: never Authorization', !('authorization' in sub.headers));
   ok(
+    'to DNA: never an API key or CSRF token',
+    !('x-api-key' in sub.headers) && !('x-csrf-token' in sub.headers),
+    Object.keys(sub.headers).join()
+  );
+  ok(
     "to DNA: the site's exclusions, never the visitor's",
     sub.headers['x-d3-excluded-headers'] === 'x-internal-token' &&
-      sub.headers['x-d3-excluded-cookies'] === 'sid',
+      sub.headers['x-d3-excluded-cookies'] === 'sid,site,theme',
     `headers=${sub.headers['x-d3-excluded-headers']} cookies=${sub.headers['x-d3-excluded-cookies']}`
   );
   ok(
@@ -598,6 +604,54 @@ if (process.argv[2] === 'live') {
   );
   r = await visit('/a', { scenario: 'paid_dna', headers: { ...PAYING, 'x-test-delay-ms': '4000' } });
   ok(`paying past its ceiling: 502 (${r.ms}ms)`, unavailable(r) && r.ms < 3800, `status=${r.res.status}`);
+}
+
+if (process.argv[2] === 'live') {
+  console.log('\n=== The visitor id, without DNA_FORWARD_COOKIES');
+  for (const [name, jar] of [
+    ['host-scoped', 'a=1; __Host-d3visitor=V1; theme=x=y'],
+    ['zone-scoped', '__Secure-d3visitor=V2;b = 2'],
+    ['both', '__Host-d3visitor=V1; __Secure-d3visitor=V2; __Secure-d3own=forged'],
+  ]) {
+    await visit('/a', { scenario: 'pass', headers: { cookie: jar } });
+    const sent = await lastSubrequest();
+    const want = {
+      'host-scoped': ['__Host-d3visitor=V1;', 'sid,a,theme'],
+      'zone-scoped': ['__Secure-d3visitor=V2;', 'sid,b'],
+      both: ['__Host-d3visitor=V1; __Secure-d3visitor=V2;', 'sid'],
+    }[name];
+    ok(
+      `${name}: DNA gets the id alone, and every other name the site holds`,
+      sent.headers.cookie === want[0] && sent.headers['x-d3-excluded-cookies'] === want[1],
+      `cookie=${sent.headers.cookie} excluded=${sent.headers['x-d3-excluded-cookies']}`
+    );
+  }
+}
+
+if (process.argv[2] === 'cookies') {
+  console.log('\n=== DNA_FORWARD_COOKIES=true');
+  await visit('/a', {
+    scenario: 'pass',
+    headers: {
+      cookie: '__Host-d3pay=SESS42; site=1; __Host-d3visitor=V1; theme=dark',
+      'x-partner-id': 'acme',
+      'x-d3-adapter-set': '99',
+      'x-d3-excluded-cookies': 'gate',
+    },
+  });
+  const sent = await lastSubrequest();
+  ok(
+    "to DNA: the cookie jar and every header, revision 2 over the visitor's 99",
+    sent.headers.cookie === 'site=1; __Host-d3visitor=V1; theme=dark' &&
+      sent.headers['x-partner-id'] === 'acme' &&
+      sent.headers['x-d3-adapter-set'] === '2',
+    `cookie=${sent.headers.cookie}`
+  );
+  ok(
+    "only the site's own list echoed",
+    sent.headers['x-d3-excluded-cookies'] === 'sid',
+    `excluded=${sent.headers['x-d3-excluded-cookies']}`
+  );
 }
 
 if (process.argv[2] === 'dead') {

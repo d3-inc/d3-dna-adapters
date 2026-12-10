@@ -21,6 +21,7 @@ const ADAPTER_SETTING_NAMES = {
   debugLogRawPayload: ['DNA_DEBUG_LOG_RAW_PAYLOAD', 'DEBUG_LOG_RAW_PAYLOAD'],
   excludeHeaders: ['DNA_EXCLUDE_HEADERS'],
   excludeCookies: ['DNA_EXCLUDE_COOKIES'],
+  forwardCookies: ['DNA_FORWARD_COOKIES'],
   sampleRate: ['DNA_SAMPLE_RATE'],
 } as const;
 
@@ -40,6 +41,8 @@ export interface AdapterSettings {
   debugLogRawPayload: boolean;
   /** Comma-separated in the environment; header names compare lowercase, cookie names as sent. */
   exclude: ForwardExclusions;
+  /** Off unless set to `true`: the site's cookies then reach DNA by name and value, less `exclude.cookies`. */
+  forwardCookies: boolean;
   /** The share of requests sent for a decision, as 1/n; `1` sends every one. */
   sampleRate: number;
 }
@@ -88,6 +91,7 @@ export function readAdapterSettings(...sources: SettingLookup[]): AdapterSetting
     paymentTimeoutMs: positiveNumber(read(names.paymentTimeoutMs), DEFAULT_PAYMENT_TIMEOUT_MS),
     debugLogRawPayload: read(debugNames) === 'true',
     exclude,
+    forwardCookies: isSwitchedOn(read(names.forwardCookies)),
     sampleRate: sampleRate(read(names.sampleRate)),
   };
 }
@@ -110,6 +114,11 @@ export function dnaEndpoint(input: {
 
 export function isSwitchedOff(enabled: string | undefined): boolean {
   return enabled?.trim().toLowerCase() === 'false';
+}
+
+/** An opt-in: only `true` turns it on, so a typo leaves it off. */
+export function isSwitchedOn(setting: string | undefined): boolean {
+  return setting?.trim().toLowerCase() === 'true';
 }
 
 // For the endpoint, where an empty value is the off switch and so counts.

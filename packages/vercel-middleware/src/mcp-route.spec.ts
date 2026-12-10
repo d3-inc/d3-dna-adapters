@@ -206,14 +206,28 @@ describe('withD3Mcp', () => {
     const h = harness({ action: 'pass' });
     await withD3Mcp(
       h.handler,
-      { ...CONFIG, excludeHeaders: ['X-Api-Key'], excludeCookies: 'sid' },
+      { ...CONFIG, excludeHeaders: ['X-Internal'], forwardCookies: true, excludeCookies: 'sid' },
       h.deps
-    )(call({ name: 'a' }, { headers: { 'x-api-key': 'k', 'x-partner': 'acme', cookie: 'sid=s; plan=pro' } }));
+    )(
+      call({ name: 'a' }, { headers: { 'x-internal': 'k', 'x-partner': 'acme', cookie: 'sid=s; plan=pro' } })
+    );
 
     expect(h.decisions[0].headers['x-partner']).toBe('acme');
-    expect(h.decisions[0].headers['x-api-key']).toBeUndefined();
+    expect(h.decisions[0].headers['x-internal']).toBeUndefined();
     expect(h.decisions[0].cookies).toEqual({ plan: 'pro' });
-    expect(h.decisions[0].excluded).toEqual({ headers: ['x-api-key'], cookies: ['sid'] });
+    expect(h.decisions[0].excluded).toEqual({ headers: ['x-internal'], cookies: ['sid'] });
+  });
+
+  it('sends the site no cookie of its own by default, only their names', async () => {
+    const h = harness({ action: 'pass' });
+    await withD3Mcp(
+      h.handler,
+      CONFIG,
+      h.deps
+    )(call({ name: 'a' }, { headers: { cookie: 'sid=s; plan=pro' } }));
+
+    expect(h.decisions[0].cookies).toEqual({});
+    expect(h.decisions[0].excluded).toEqual({ headers: [], cookies: ['sid', 'plan'] });
   });
 
   it("puts our Set-Cookie after the route's own, and the receipt, on the route's response", async () => {

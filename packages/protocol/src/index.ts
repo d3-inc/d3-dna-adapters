@@ -89,7 +89,12 @@ export {
 export type { AdapterEndpoint, AdapterName, AdapterType } from './adapter/adapter-name';
 export { ADAPTER_MECHANISMS, isAdapterMechanism } from './adapter/mechanisms';
 export type { AdapterMechanism } from './adapter/mechanisms';
-export { DEFAULT_DNA_ENDPOINT, isSwitchedOff, readAdapterSettings } from './adapter/adapter-settings';
+export {
+  DEFAULT_DNA_ENDPOINT,
+  isSwitchedOff,
+  isSwitchedOn,
+  readAdapterSettings,
+} from './adapter/adapter-settings';
 export { drawSampleRate, SAMPLE_RATE_HEADER } from './adapter/sampling';
 export {
   FORWARDED_MAX_TOTAL_LENGTH,
@@ -98,11 +103,13 @@ export {
   forwardAll,
   exclusionOverflowWarning,
   parseExclusionList,
+  requestExclusions,
   withheldOf,
 } from './adapter/forward-all';
 export type { ForwardExclusions } from './adapter/forward-all';
 export {
   CARRIES_MCP_SINCE,
+  CREDENTIAL_HEADERS,
   FORWARDED_MAX_COOKIES,
   FORWARDED_MAX_NAMES,
   FORWARDS_ALL_SINCE,

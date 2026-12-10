@@ -163,6 +163,12 @@ foreach ($parity->withheld as $case) {
     same('withheldOf: ' . $case->name, P::withheldOf(to_array($case->exclude), to_array($case->unlisted)), $case->out);
 }
 
+foreach ($parity->requestExclusions as $case) {
+    $headers = $case->cookie === null ? [] : [['cookie', $case->cookie]];
+    same('requestExclusions: ' . $case->name,
+        P::requestExclusions(entries_of($headers), to_array($case->exclude), $case->forwardCookies), $case->out);
+}
+
 foreach ($parity->exclusionList as $case) {
     same('parseExclusionList: ' . json_encode($case->raw) . ' ' . json_encode($case->lowercase), P::parseExclusionList($case->raw, $case->lowercase), $case->out);
 }
@@ -274,6 +280,7 @@ foreach ($parity->settings as $case) {
         'endpoint' => $s['endpoint'], 'apiKey' => $s['api_key'], 'failMode' => $s['fail_mode'],
         'timeoutMs' => $s['timeout_ms'], 'paymentTimeoutMs' => $s['payment_timeout_ms'],
         'debugLogRawPayload' => $s['debug_log_raw_payload'], 'exclude' => $s['exclude'],
+        'forwardCookies' => $s['forward_cookies'],
     ], $want);
 }
 
@@ -367,7 +374,10 @@ list($p3, $m3) = P::extract($req, ['revision' => 3, 'exclude' => ['headers' => [
 check('revision 3 keeps an excluded header back', !isset($p3['headers']['x-custom']));
 check('revision 3 echoes the exclusion', $p3['excluded']['headers'] === ['x-custom']);
 check('revision 3 never forwards authorization', !isset($p3['headers']['authorization']));
-check('revision 3 forwards the site\'s cookies, not ours', $p3['cookies']['sid'] === '1' && !isset($p3['cookies']['__Host-d3pay']));
+check('revision 3 sends no cookie of the site by default, naming each', $p3['cookies'] === [] && $p3['excluded']['cookies'] === ['sid']);
+list($p3Jar) = P::extract($req, ['revision' => 3, 'exclude' => $none, 'forward_cookies' => true]);
+check('revision 3 forwards the site\'s cookies once opted in, not ours',
+    $p3Jar['cookies']['sid'] === '1' && !isset($p3Jar['cookies']['__Host-d3pay']) && !isset($p3Jar['excluded']));
 check('revision 3 lifts the call\'s key', $p3['headers']['payment-authorization'] === 'Payment k');
 check('revision 3 strips it from the origin\'s body', $m3['origin_body'] !== null && strpos($m3['origin_body'], 'dna.d3.com') === false);
 check('revision 3 names the call', $p3['mcp']['method'] === 'tools/call' && $p3['mcp']['tool'] === 'a');

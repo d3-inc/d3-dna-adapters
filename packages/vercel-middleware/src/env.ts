@@ -25,7 +25,9 @@ export interface D3MiddlewareConfig {
   debugLogRawPayload?: boolean;
   /** Request headers kept back from DNA; every other header is forwarded (ADR 0081). */
   excludeHeaders?: string | string[];
-  /** Cookies kept back from DNA by name; every other cookie is forwarded. */
+  /** Off by default: DNA gets the site's cookies only when this is `true`. Ours always go. */
+  forwardCookies?: boolean;
+  /** With `forwardCookies`, cookies still kept back from DNA by name. */
   excludeCookies?: string | string[];
   /** Share of requests sent for a decision, as 1/n (default 1); payments and signed requests are always sent. */
   sampleRate?: number;
@@ -57,6 +59,7 @@ function configLookup(config: D3MiddlewareConfig): SettingLookup {
     DNA_DEBUG_LOG_RAW_PAYLOAD: config.debugLogRawPayload?.toString(),
     DNA_EXCLUDE_HEADERS: listSetting(config.excludeHeaders),
     DNA_EXCLUDE_COOKIES: listSetting(config.excludeCookies),
+    DNA_FORWARD_COOKIES: config.forwardCookies?.toString(),
     DNA_SAMPLE_RATE: config.sampleRate?.toString(),
   };
   return (name) => byName[name];

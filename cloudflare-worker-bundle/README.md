@@ -58,7 +58,8 @@ your site as before.
 | `DNA_PAYMENT_TIMEOUT_MS` | text   | `15000`                               | Budget for a request presenting a payment.                         |
 | `DNA_SAMPLE_RATE`        | text   | `1`                                   | Share of requests sent for a decision, as 1/n.                     |
 | `DNA_EXCLUDE_HEADERS`    | text   | none                                  | Comma-separated header names DNA is never sent.                    |
-| `DNA_EXCLUDE_COOKIES`    | text   | none                                  | Comma-separated cookie names DNA is never sent.                    |
+| `DNA_FORWARD_COOKIES`    | text   | off                                   | `true` sends DNA your cookies; otherwise only their names go.      |
+| `DNA_EXCLUDE_COOKIES`    | text   | none                                  | With `DNA_FORWARD_COOKIES`, cookie names DNA is still never sent.  |
 | `DNA_ENDPOINT`           | text   | `https://edge-api.d3.com/v1/decision` | Decision endpoint. Set it only if we give you another.             |
 | `ORIGIN_URL`             | text   | none                                  | Send allowed traffic here instead of to what the zone routes to.   |
 

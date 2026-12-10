@@ -86,7 +86,7 @@ build can do, and that site's visitors pay for it.
 | `ip`                               | string                          | no       | The connection's address, never one from a header — see **Behind Cloudflare**. Used for fingerprint matching, then hashed or dropped. |
 | `timestamp`                        | ISO-8601 or epoch sec           | no       | When you observed the request. Informational.                                                                                         |
 | `adapterSet`                       | positive integer                | no       | What you do with the answer — see **Declaring what you can do**. Absent means nothing.                                                |
-| `cookies`                          | object                          | no       | From revision 2: every cookie by name — see **Forwarding everything**.                                                                |
+| `cookies`                          | object                          | no       | From revision 2: cookies by name — see **Forwarding everything**.                                                                     |
 | `droppedHeaders`, `droppedCookies` | string[]                        | no       | Names sent but dropped for length.                                                                                                    |
 | `droppedUnlisted`                  | `{ headers, cookies }` booleans | no       | More drops than a list holds: any unlisted name may have been sent.                                                                   |
 | `excluded`                         | `{ headers, cookies }` string[] | no       | The names the site keeps back, so they read as withheld, not absent.                                                                  |
@@ -111,15 +111,27 @@ else: no cookies, no `authorization`.
 
 ### Forwarding everything
 
-From revision 2 an adapter forwards every header and cookie so rules can
-read them, minus three sets:
+From revision 2 an adapter forwards every header so rules can read them,
+and every cookie once the site opts in, minus four sets:
 
 - **Never sent:** `authorization`, `proxy-authorization`, `cookie` (cookies
-  go by name in `cookies`), the hop headers, `mcp-param-dna-key`, and the
-  platform's own credentials (`x-vercel-oidc-token`, `cf-access-*`).
-- **The site's exclusions:** `DNA_EXCLUDE_HEADERS` and `DNA_EXCLUDE_COOKIES`,
-  echoed by name in `excluded`.
-- **Our two cookies,** which ride headers of their own (below).
+  go by name in `cookies`), the hop headers, `mcp-param-dna-key`, the
+  platform's own credentials (`x-vercel-oidc-token`, `cf-access-*`), and the
+  headers that conventionally carry a site's own credentials
+  (`CREDENTIAL_HEADERS` in `forwarding.constants.ts`: `x-api-key`, `api-key`,
+  `x-auth-token`, `x-access-token`, `x-csrf-token`, `x-xsrf-token`,
+  `x-session-token`, `x-amz-security-token`, `x-goog-api-key`, and the tokens
+  an auth proxy in front of the site injects). No setting opts any of them in.
+- **The site's cookies, unless it opts in:** without `DNA_FORWARD_COOKIES=true`
+  an adapter sends none of the site's cookies, only their names, echoed in
+  `excluded.cookies` after the site's own list. The endpoint so reads a rule
+  on one the request holds as withheld, and skips it, rather than reading the
+  cookie as absent. A cookie the request lacks still reads as absent.
+- **The site's exclusions:** `DNA_EXCLUDE_HEADERS` and, with cookies opted in,
+  `DNA_EXCLUDE_COOKIES`, echoed by name in `excluded`.
+- **Our two cookies,** which ride headers of their own (below). Every other
+  cookie of [ours](#our-names) is forwarded whether or not the site opts in:
+  the visitor id is how the endpoint knows a returning browser.
 
 A value without a cap of its own stops at 2048 chars, and those values
 together at 16 384; past either, the longest go first and each is named in
@@ -522,6 +534,8 @@ the connecting IP, which is the enforcement point's own egress. The client's own
 headers to forward](#which-headers-to-forward) — arrive because the proxy
 copies them onto the side-request; below revision 2, recipes must strip
 `Cookie`, `Authorization`, `Proxy-Authorization`, and any inbound `x-d3-*`.
+At any revision a recipe also strips the site's credential headers
+(`CREDENTIAL_HEADERS`), since the proxy copies those too.
 A recipe must set `dna-adapter` itself, overwriting any copy the visitor
 sent.
 
@@ -568,6 +582,11 @@ rewrites bodies, which no forward-auth hook can. From `2` the endpoint:
 - reads `d3pay-session` and `d3pay-person`, which the proxy sets from the
   `__Host-d3pay` and `__Host-d3person` cookies;
 - answers a gate, below.
+
+Unless the site sets `DNA_FORWARD_COOKIES=true`, the proxy sends a `Cookie`
+holding only the visitor id (`__Host-d3visitor`, `__Secure-d3visitor`) and
+appends the name of each other cookie on the request to
+`x-d3-excluded-cookies`, as an adapter does with `excluded.cookies`.
 
 The proxy sets `x-d3-adapter-set`, both exclusion lists and both `d3pay-*`
 headers itself, overwriting any copy the visitor sent. A

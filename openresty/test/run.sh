@@ -52,6 +52,11 @@ docker rm -f "$NAME" >/dev/null 2>&1
 start
 
 ERROR_LOG="$work/logs/error.log" node run.mjs live; live=$?
+
+docker rm -f "$NAME" >/dev/null 2>&1
+start -e DNA_FORWARD_COOKIES=true
+ERROR_LOG="$work/logs/error.log" node run.mjs cookies; cookies=$?
+
 kill "$mock"; wait "$mock" 2>/dev/null
 ERROR_LOG="$work/logs/error.log" node run.mjs dead; dead=$?
 
@@ -71,6 +76,6 @@ docker rm -f "$NAME" >/dev/null 2>&1
 LUA_DIR="$work/unloaded" start
 ERROR_LOG="$work/logs/error.log" node run.mjs unloaded; unloaded=$?
 
-failed=$(( live || dead || off || nolib || unloaded ))
+failed=$(( live || cookies || dead || off || nolib || unloaded ))
 [ "$failed" -eq 0 ] || { echo "--- error.log"; tail -40 "$work/logs/error.log"; }
 exit "$failed"

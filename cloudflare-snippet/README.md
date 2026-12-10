@@ -36,7 +36,8 @@ variables where they exist:
 | `sampleRate`         | —                        | `1`                                   | Fraction of requests that get a decision call, as 1/n and at least `0.001`. Unsampled requests return untouched. |
 | `alwaysSampleSigned` | —                        | `false`                               | Call on every request carrying signature headers, whatever `sampleRate` says.                                    |
 | `excludeHeaders`     | `DNA_EXCLUDE_HEADERS`    | `''`                                  | Comma-separated header names DNA is never sent — see What DNA is sent.                                           |
-| `excludeCookies`     | `DNA_EXCLUDE_COOKIES`    | `''`                                  | Comma-separated cookie names DNA is never sent.                                                                  |
+| `forwardCookies`     | `DNA_FORWARD_COOKIES`    | `false`                               | `true` sends DNA your cookies, for rules that check one. Otherwise only their names go.                          |
+| `excludeCookies`     | `DNA_EXCLUDE_COOKIES`    | `''`                                  | With `forwardCookies`, comma-separated cookie names DNA is still never sent.                                     |
 
 A `CONFIG` from an earlier copy of this file still works pasted into this
 one: `adapterKey` is read as `apiKey`, and `policyWorkerUrl` as `endpoint`.
@@ -48,16 +49,20 @@ whatever your zone already routes to.
 
 ## What DNA is sent
 
-Every header and cookie on a sampled request, which is what the worker
-and Vercel installs already send, and what lets an access rule match on
-one. These never travel, whatever you configure:
+Every header on a sampled request, and its cookies once you set
+`forwardCookies: true`, which is what the worker and Vercel installs
+already send, and what lets an access rule match on one. Without
+`forwardCookies` DNA gets your cookies' names alone, so a rule that checks
+one is skipped rather than matching on nothing. These never travel,
+whatever you configure:
 
-| Never sent                                                                  | Why                                                    |
-| --------------------------------------------------------------------------- | ------------------------------------------------------ |
-| `Authorization`, `Proxy-Authorization`                                      | they carry tokens the decision endpoint must not see   |
-| the raw `Cookie` header                                                     | cookies travel by name, never as one blob              |
-| `cf-access-jwt-assertion`, `cf-access-client-id`, `cf-access-client-secret` | Cloudflare Access's credentials for your own site      |
-| `connection`, `transfer-encoding`, `content-length`, `host`                 | the platform owns them; they describe the hop, not you |
+| Never sent                                                                                                                                                                                | Why                                                    |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| `Authorization`, `Proxy-Authorization`                                                                                                                                                    | they carry tokens the decision endpoint must not see   |
+| `X-Api-Key`, `Api-Key`, `X-Auth-Token`, `X-Access-Token`, `X-CSRF-Token`, `X-XSRF-Token`, `X-Session-Token`, `X-Amz-Security-Token`, `X-Goog-Api-Key` and the like (`CREDENTIAL_HEADERS`) | they carry your site's own credentials                 |
+| the raw `Cookie` header                                                                                                                                                                   | cookies travel by name, never as one blob              |
+| `cf-access-jwt-assertion`, `cf-access-client-id`, `cf-access-client-secret`                                                                                                               | Cloudflare Access's credentials for your own site      |
+| `connection`, `transfer-encoding`, `content-length`, `host`                                                                                                                               | the platform owns them; they describe the hop, not you |
 
 Values are capped so the decision call stays bounded: 2 KB per value and
 16 KB across them, 256 cookies, and 128 names per list. Anything past a
@@ -70,6 +75,7 @@ Keep your own names back with `excludeHeaders` and `excludeCookies`:
 
 ```js
 excludeHeaders: 'X-Internal-Key',
+forwardCookies: true,
 excludeCookies: 'session_id, csrf_token',
 ```
 

@@ -92,6 +92,12 @@ for _, case in ipairs(parity.withheld) do
   same("withheldOf: " .. case.name, dna.withheld_of(case.exclude, case.unlisted), case.out)
 end
 
+for _, case in ipairs(parity.requestExclusions) do
+  local headers = case.cookie ~= NULL and { { "cookie", case.cookie } } or {}
+  same("requestExclusions: " .. case.name,
+    dna.request_exclusions(entries_of(headers), case.exclude, case.forwardCookies), case.out)
+end
+
 for _, case in ipairs(parity.exclusionList) do
   local raw = case.raw ~= NULL and case.raw or nil
   same("parseExclusionList: " .. tostring(raw) .. " " .. tostring(case.lowercase),
@@ -198,6 +204,7 @@ for _, case in ipairs(parity.settings) do
   same("readAdapterSettings: " .. case.name, {
     endpoint = s.endpoint, apiKey = s.api_key, failMode = s.fail_mode, timeoutMs = s.timeout_ms,
     paymentTimeoutMs = s.payment_timeout_ms, debugLogRawPayload = s.debug_log_raw_payload, exclude = s.exclude,
+    forwardCookies = s.forward_cookies,
   }, want)
 end
 
@@ -280,7 +287,11 @@ local p3, m3 = dna.extract(req, { revision = 3, exclude = { headers = { "x-custo
 check("revision 3 keeps an excluded header back", p3.headers["x-custom"] == nil)
 check("revision 3 echoes the exclusion", p3.excluded and p3.excluded.headers[1] == "x-custom")
 check("revision 3 never forwards authorization", p3.headers.authorization == nil)
-check("revision 3 forwards the site's cookies, not ours", p3.cookies.sid == "1" and p3.cookies["__Host-d3pay"] == nil)
+check("revision 3 sends no cookie of the site by default, naming each",
+  next(p3.cookies) == nil and p3.excluded.cookies[1] == "sid" and #p3.excluded.cookies == 1)
+local p3_jar = dna.extract(req, { revision = 3, exclude = { headers = {}, cookies = {} }, forward_cookies = true })
+check("revision 3 forwards the site's cookies once opted in, not ours",
+  p3_jar.cookies.sid == "1" and p3_jar.cookies["__Host-d3pay"] == nil and p3_jar.excluded == nil)
 check("revision 3 lifts the call's key", p3.headers["payment-authorization"] == "Payment k")
 check("revision 3 strips it from the origin's body", m3.origin_body and not m3.origin_body:find("dna.d3.com/key", 1, true))
 check("revision 3 names the call", p3.mcp and p3.mcp.method == "tools/call" and p3.mcp.tool == "a")

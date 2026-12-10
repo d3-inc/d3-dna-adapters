@@ -103,6 +103,7 @@ describe('readAdapterSettings', () => {
       failMode: 'closed',
       debugLogRawPayload: true,
       exclude: { headers: [], cookies: [] },
+      forwardCookies: false,
       sampleRate: 1,
     });
   });
@@ -142,6 +143,7 @@ describe('readAdapterSettings', () => {
       failMode: 'open',
       debugLogRawPayload: false,
       exclude: { headers: [], cookies: [] },
+      forwardCookies: false,
       sampleRate: 1,
     });
   });
@@ -158,6 +160,14 @@ describe('readAdapterSettings', () => {
       headers: [],
       cookies: [],
     });
+  });
+
+  it('should forward cookies only when DNA_FORWARD_COOKIES is true', () => {
+    expect(readAdapterSettings(from({})).forwardCookies).toBe(false);
+    expect(readAdapterSettings(from({ DNA_FORWARD_COOKIES: ' True ' })).forwardCookies).toBe(true);
+    for (const off of ['', 'false', '1', 'yes', 'ture']) {
+      expect(readAdapterSettings(from({ DNA_FORWARD_COOKIES: off })).forwardCookies).toBe(false);
+    }
   });
 
   it('should switch on a half-migrated install: DNA_API_KEY beside the legacy URL', () => {

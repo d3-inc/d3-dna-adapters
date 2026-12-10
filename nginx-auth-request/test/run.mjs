@@ -78,6 +78,8 @@ if (process.argv[2] === 'live') {
     headers: {
       cookie: '__Host-d3pay=SESS42; site=1',
       authorization: 'Bearer site-token',
+      'x-api-key': 'site-key',
+      'x-xsrf-token': 'xsrf',
       'x-d3-method': 'POST',
       'x-d3-adapter-set': '99',
       'x-d3-adapter-key': 'forged',
@@ -95,14 +97,16 @@ if (process.argv[2] === 'live') {
       sub.headers['x-forwarded-host'] === '127.0.0.1' &&
       pinnedOf(sub).address !== '66.249.66.1' &&
       /^[\d.:a-f]+$/i.test(pinnedOf(sub).address) &&
-      sub.headers['dna-adapter'] === 'nginx:1.2.0' &&
+      sub.headers['dna-adapter'] === 'nginx:1.3.0' &&
       sub.headers['x-d3-adapter-key'] === 'test-key',
     JSON.stringify(sub.headers)
   );
   ok(
-    "to DNA: never the visitor's cookie, Authorization or x-d3-* copies",
+    "to DNA: never the visitor's cookie, Authorization, API key, CSRF token or x-d3-* copies",
     !('cookie' in sub.headers) &&
       !('authorization' in sub.headers) &&
+      !('x-api-key' in sub.headers) &&
+      !('x-xsrf-token' in sub.headers) &&
       !('x-d3-method' in sub.headers) &&
       !('x-d3-adapter-set' in sub.headers) &&
       !('d3pay-session' in sub.headers),

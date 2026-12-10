@@ -22,10 +22,13 @@ const CONFIG = {
   sampleRate: 1,
   // Call on every request carrying signature headers, whatever sampleRate says.
   alwaysSampleSigned: false,
-  // Names DNA is never sent, comma-separated — your session cookie, an internal
-  // API key. DNA reads a name you list as kept back rather than absent, so an
-  // access rule that checks one is skipped instead of matching on nothing.
+  // Names DNA is never sent, comma-separated — an internal API key. DNA reads a
+  // name you list as kept back rather than absent, so an access rule that checks
+  // one is skipped instead of matching on nothing.
   excludeHeaders: '',
+  // true sends DNA your cookies, for access rules that check one. Off, DNA gets
+  // their names only and skips those rules. excludeCookies still keeps some back.
+  forwardCookies: false,
   excludeCookies: '',
 };
 
@@ -147,6 +150,29 @@ var PURPOSE_HEADERS = ['sec-purpose', 'x-purpose', 'purpose'];
 var FORWARDED_MAX_COOKIES = 256;
 var FORWARDED_MAX_NAMES = 128;
 var MCP_DNA_KEY_HEADER = 'mcp-param-dna-key';
+var CREDENTIAL_HEADERS = [
+  'x-api-key',
+  'api-key',
+  'x-api-token',
+  'x-auth-token',
+  'x-access-token',
+  'x-refresh-token',
+  'x-id-token',
+  'x-session-token',
+  'x-session-id',
+  'x-csrf-token',
+  'x-csrftoken',
+  'x-xsrf-token',
+  'x-amz-security-token',
+  'x-amzn-oidc-accesstoken',
+  'x-amzn-oidc-data',
+  'x-goog-api-key',
+  'x-goog-iap-jwt-assertion',
+  'x-ms-token-aad-access-token',
+  'x-ms-token-aad-id-token',
+  'x-ms-token-aad-refresh-token',
+  'x-forwarded-access-token',
+];
 var NEVER_FORWARDED_HEADERS = /* @__PURE__ */ new Set([
   'connection',
   'transfer-encoding',
@@ -160,6 +186,7 @@ var NEVER_FORWARDED_HEADERS = /* @__PURE__ */ new Set([
   'cf-access-jwt-assertion',
   'cf-access-client-id',
   'cf-access-client-secret',
+  ...CREDENTIAL_HEADERS,
 ]);
 
 // packages/protocol/src/x402/payment-header.ts
@@ -222,6 +249,14 @@ function stripPaymentHeaders(request) {
 var FORWARDED_VALUE_MAX_LENGTH = 2048;
 var FORWARDED_MAX_TOTAL_LENGTH = 16384;
 var NO_EXCLUSIONS = { headers: [], cookies: [] };
+function requestExclusions(headers, exclude, { forwardCookies }) {
+  if (forwardCookies) return exclude;
+  const cookies = new Set(exclude.cookies);
+  for (const [name] of cookiesOf(headers.get('cookie'))) {
+    if (!OWN_COOKIES.includes(name) && !isNamespaceCookie(name)) cookies.add(name);
+  }
+  return { headers: exclude.headers, cookies: [...cookies] };
+}
 function parseExclusionList(raw, { lowercase }) {
   const names = (raw ?? '')
     .split(',')
@@ -542,7 +577,7 @@ var SAMPLE_RATE_HEADER = 'x-d3-sample-rate';
 // cloudflare-snippet/src/snippet.ts
 var DEFAULT_ENDPOINT = 'https://edge-api.d3.com/v1/decision';
 var ADAPTER_SET = 2;
-var DNA_ADAPTER = 'snippet:2.3.0';
+var DNA_ADAPTER = 'snippet:2.4.0';
 var MAX_HASHED_BODY_BYTES = 1e6;
 function dnaEndpoint(config) {
   if (String(config.enabled).trim().toLowerCase() === 'false') return void 0;
@@ -554,6 +589,7 @@ function createSnippet(config) {
   const apiKey = config.apiKey || config.adapterKey;
   const endpoint = dnaEndpoint(config);
   const exclude = exclusionsOf(config);
+  const forwardCookies = config.forwardCookies === true;
   return {
     // Unlike the Worker adapter there is no outcome report: Snippets have no
     // waitUntil, so the request is logged at decision time and nothing more.
@@ -573,7 +609,9 @@ function createSnippet(config) {
             // Absent reads as 1 at the endpoint, so a site that doesn't sample sends nothing new.
             ...(config.sampleRate < 1 ? { [SAMPLE_RATE_HEADER]: String(sampleRate) } : {}),
           },
-          body: JSON.stringify(await extractPayload(request, exclude)),
+          body: JSON.stringify(
+            await extractPayload(request, requestExclusions(request.headers, exclude, { forwardCookies }))
+          ),
           signal: AbortSignal.timeout(paying ? config.paymentTimeoutMs : config.timeoutMs),
         });
         if (!res.ok) throw new Error(`policy worker HTTP ${res.status}`);

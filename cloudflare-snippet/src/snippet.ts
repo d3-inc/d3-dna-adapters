@@ -23,6 +23,7 @@ import {
   exclusionOverflowWarning,
   forwardAll,
   parseExclusionList,
+  requestExclusions,
   withheldOf,
   type ForwardExclusions,
   type ForwardedRequest,
@@ -70,6 +71,8 @@ export interface SnippetConfig {
   alwaysSampleSigned: boolean;
   /** Comma-separated names DNA is never sent; it reads each as kept back rather than absent. */
   excludeHeaders?: string;
+  /** `true` sends DNA the site's cookies, less `excludeCookies`. Absent or anything else sends none. */
+  forwardCookies?: boolean;
   excludeCookies?: string;
 }
 
@@ -84,7 +87,7 @@ const DEFAULT_ENDPOINT = 'https://edge-api.d3.com/v1/decision';
 const ADAPTER_SET = 2;
 
 /** Our build of this file, by its own version. A copy you change sends a type of its own (PROTOCOL.md, Naming your adapter). */
-const DNA_ADAPTER = 'snippet:2.3.0';
+const DNA_ADAPTER = 'snippet:2.4.0';
 
 /** Snippets get 2 MB of memory, so only bodies up to this size are hashed. */
 const MAX_HASHED_BODY_BYTES = 1_000_000;
@@ -104,6 +107,7 @@ export function createSnippet(config: SnippetConfig): { fetch(request: Request):
   const apiKey = config.apiKey || config.adapterKey;
   const endpoint = dnaEndpoint(config);
   const exclude = exclusionsOf(config);
+  const forwardCookies = config.forwardCookies === true;
   return {
     // Unlike the Worker adapter there is no outcome report: Snippets have no
     // waitUntil, so the request is logged at decision time and nothing more.
@@ -132,7 +136,9 @@ export function createSnippet(config: SnippetConfig): { fetch(request: Request):
             // Absent reads as 1 at the endpoint, so a site that doesn't sample sends nothing new.
             ...(config.sampleRate < 1 ? { [SAMPLE_RATE_HEADER]: String(sampleRate) } : {}),
           },
-          body: JSON.stringify(await extractPayload(request, exclude)),
+          body: JSON.stringify(
+            await extractPayload(request, requestExclusions(request.headers, exclude, { forwardCookies }))
+          ),
           signal: AbortSignal.timeout(paying ? config.paymentTimeoutMs : config.timeoutMs),
         });
         if (!res.ok) throw new Error(`policy worker HTTP ${res.status}`);

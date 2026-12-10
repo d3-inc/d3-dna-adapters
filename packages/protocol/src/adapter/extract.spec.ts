@@ -334,16 +334,30 @@ describe('extractPayload by revision', () => {
   it('forwards every header and cookie at revision 2, minus the exclusions, which it echoes', async () => {
     const payload = await extractPayload(request(), {
       adapterSet: 2,
-      exclude: { headers: ['x-api-key'], cookies: ['sid'] },
+      exclude: { headers: ['x-partner'], cookies: ['sid'] },
+      forwardCookies: true,
     });
-    expect(payload.headers).toMatchObject({ 'user-agent': 'Bot/1', 'x-partner': 'acme' });
+    expect(payload.headers).toMatchObject({ 'user-agent': 'Bot/1' });
+    expect(payload.headers['x-partner']).toBeUndefined();
     expect(payload.headers['x-api-key']).toBeUndefined();
     expect(payload.headers.authorization).toBeUndefined();
     expect(payload.headers.cookie).toBeUndefined();
     // Our session cookie still rides its own header.
     expect(payload.headers['d3pay-session']).toBe('a'.repeat(43));
     expect(payload.cookies).toEqual({ plan: 'pro' });
-    expect(payload.excluded).toEqual({ headers: ['x-api-key'], cookies: ['sid'] });
+    expect(payload.excluded).toEqual({ headers: ['x-partner'], cookies: ['sid'] });
+  });
+
+  it('sends no cookie of the site unless it opts in, naming each so a rule on one reads as withheld', async () => {
+    const payload = await extractPayload(
+      request({ cookie: 'plan=pro; sid=s; __Host-d3visitor=v1; __Host-d3pay=' + 'a'.repeat(43) }),
+      { adapterSet: 2, exclude: { headers: [], cookies: ['cart', 'sid'] } }
+    );
+    expect(payload.cookies).toEqual({ '__Host-d3visitor': 'v1' });
+    expect(payload.headers['d3pay-session']).toBe('a'.repeat(43));
+    expect(payload.excluded).toEqual({ headers: [], cookies: ['cart', 'sid', 'plan'] });
+    expect(payload.droppedUnlisted).toBeUndefined();
+    expect(JSON.stringify(payload)).not.toContain('pro');
   });
 
   it('flags headers as unlisted when the exclusions outgrow the echo', async () => {
@@ -358,7 +372,8 @@ describe('extractPayload by revision', () => {
   });
 
   it('echoes nothing when the site excludes nothing', async () => {
-    expect((await extractPayload(request(), { adapterSet: 2 })).excluded).toBeUndefined();
+    const payload = await extractPayload(request(), { adapterSet: 2, forwardCookies: true });
+    expect(payload.excluded).toBeUndefined();
   });
 
   it('reads no MCP call below revision 3, and lifts its payment at 3', async () => {

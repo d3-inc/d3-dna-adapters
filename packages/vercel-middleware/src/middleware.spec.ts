@@ -104,12 +104,13 @@ describe('createD3Middleware', () => {
   it('forwards every header and cookie but what the config keeps back, and echoes it', async () => {
     const h = harness({ action: 'pass' });
     await createD3Middleware(
-      { ...BASE_CONFIG, excludeHeaders: ['X-Api-Key'], excludeCookies: 'sid' },
+      { ...BASE_CONFIG, excludeHeaders: ['X-Internal'], forwardCookies: true, excludeCookies: 'sid' },
       h.deps
     )(
       new Request('https://ai.d3.com/page', {
         headers: {
           'user-agent': 'GPTBot/1.0',
+          'x-internal': 'k',
           'x-api-key': 'k',
           'x-partner': 'acme',
           cookie: 'sid=s; plan=pro',
@@ -122,9 +123,26 @@ describe('createD3Middleware', () => {
       excluded: unknown;
     };
     expect(body.headers['x-partner']).toBe('acme');
+    expect(body.headers['x-internal']).toBeUndefined();
     expect(body.headers['x-api-key']).toBeUndefined();
     expect(body.cookies).toEqual({ plan: 'pro' });
-    expect(body.excluded).toEqual({ headers: ['x-api-key'], cookies: ['sid'] });
+    expect(body.excluded).toEqual({ headers: ['x-internal'], cookies: ['sid'] });
+  });
+
+  it('sends DNA no cookie of the site unless DNA_FORWARD_COOKIES is true', async () => {
+    const send = async (config: D3MiddlewareConfig) => {
+      const h = harness({ action: 'pass' });
+      await createD3Middleware(
+        config,
+        h.deps
+      )(new Request('https://ai.d3.com/page', { headers: { cookie: 'sid=s; plan=pro' } }));
+      return h.policyCalls[0].body as { cookies: unknown; excluded: unknown };
+    };
+
+    expect(await send(BASE_CONFIG)).toMatchObject({ cookies: {}, excluded: { cookies: ['sid', 'plan'] } });
+    expect(await send({ ...BASE_CONFIG, forwardCookies: true })).toMatchObject({
+      cookies: { sid: 's', plan: 'pro' },
+    });
   });
 
   it('forwards every header but the credentials as debugHeaders only when configured', async () => {
@@ -544,10 +562,7 @@ describe('the request the site receives', () => {
       );
 
       expect(res.headers.get('x-d3-edge')).toBe(mode);
-      expect((h.policyCalls[0].body as { cookies: unknown }).cookies).toEqual({
-        theme: 'dark',
-        '__Host-d3visitor': 'V1',
-      });
+      expect((h.policyCalls[0].body as { cookies: unknown }).cookies).toEqual({ '__Host-d3visitor': 'V1' });
       expect(h.nextCalls[0]?.request?.headers?.get('cookie')).toBe('theme=dark');
     }
   });

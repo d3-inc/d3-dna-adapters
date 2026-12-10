@@ -71,6 +71,9 @@ compose stop mock >/dev/null 2>&1
 phase dead; dead=$?
 compose start mock >/dev/null 2>&1; up 127.0.0.1:9020/__log
 
+restart_fpm DNA_FORWARD_COOKIES=true
+phase cookies; cookies=$?
+
 restart_fpm DNA_FAIL_MODE=closed
 phase closed; closed=$?
 
@@ -93,6 +96,6 @@ restart_fpm DNA_TEST_REST_PREFIX=wp-api
 compose run --rm -T -e DNA_TEST_REST_PREFIX=wp-api cli wp rewrite flush >>"$setup_log" 2>&1 || fail 'wp rewrite flush'
 phase prefix; prefix=$?
 
-failed=$(( live || dead || closed || off || mu || plugin || unloaded || prefix ))
+failed=$(( live || dead || cookies || closed || off || mu || plugin || unloaded || prefix ))
 [ "$failed" -eq 0 ] || { echo "--- fpm log"; compose logs --tail 40 fpm; }
 exit "$failed"

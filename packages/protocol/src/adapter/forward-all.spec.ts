@@ -7,9 +7,15 @@ import {
   forwardAll,
   NO_EXCLUSIONS,
   parseExclusionList,
+  requestExclusions,
   withheldOf,
 } from './forward-all';
-import { FORWARDED_MAX_NAMES, MCP_DNA_KEY_HEADER, NEVER_FORWARDED_HEADERS } from './forwarding.constants';
+import {
+  CREDENTIAL_HEADERS,
+  FORWARDED_MAX_NAMES,
+  MCP_DNA_KEY_HEADER,
+  NEVER_FORWARDED_HEADERS,
+} from './forwarding.constants';
 import { NAMESPACE_MAX_TOTAL_LENGTH, NAMESPACE_NAME_MAX_LENGTH } from '../namespace';
 
 const NO_CAPS = new Map<string, number>();
@@ -37,10 +43,33 @@ describe('forwardAll', () => {
     expect(out.headers).toEqual({});
   });
 
+  it('never sends a conventional credential header, in any case', () => {
+    const named = [
+      'x-api-key',
+      'api-key',
+      'x-auth-token',
+      'x-access-token',
+      'x-csrf-token',
+      'x-xsrf-token',
+      'x-amz-security-token',
+      'x-goog-api-key',
+      'x-session-token',
+    ];
+    for (const name of named) expect(CREDENTIAL_HEADERS).toContain(name);
+
+    const headers = new Headers([
+      ...CREDENTIAL_HEADERS.map((name): [string, string] => [name.toUpperCase(), 'secret']),
+      ['x-partner', 'acme'],
+    ]);
+    const out = forwardAll(headers, NO_EXCLUSIONS, NO_CAPS);
+    expect(out.headers).toEqual({ 'x-partner': 'acme' });
+    expect(out.droppedHeaders).toEqual([]);
+  });
+
   it('withholds an excluded header and an excluded cookie', () => {
     const out = forwardAll(
-      new Headers({ 'x-api-key': 'k', 'x-other': 'o', cookie: 'sid=1; cart=2' }),
-      { headers: ['x-api-key'], cookies: ['sid'] },
+      new Headers({ 'x-internal': 'k', 'x-other': 'o', cookie: 'sid=1; cart=2' }),
+      { headers: ['x-internal'], cookies: ['sid'] },
       NO_CAPS
     );
     expect(out.headers).toEqual({ 'x-other': 'o' });
@@ -289,5 +318,50 @@ describe('forwardAll and the names that are ours', () => {
       NO_CAPS
     );
     expect(out.cookies['__Secure-d3visitor']).toBeUndefined();
+  });
+});
+
+describe('requestExclusions', () => {
+  const jar = (cookie: string) => new Headers({ cookie });
+
+  it('keeps back every cookie of the site by default, after its own list, each name once', () => {
+    const out = requestExclusions(
+      jar('plan=pro; sid=s; plan=again; cart=c'),
+      { headers: ['x-internal'], cookies: ['cart', 'gone'] },
+      { forwardCookies: false }
+    );
+    expect(out).toEqual({ headers: ['x-internal'], cookies: ['cart', 'gone', 'plan', 'sid'] });
+  });
+
+  it('still lets ours through, so the visitor id and the pay session reach DNA', () => {
+    const out = requestExclusions(
+      jar('__Host-d3visitor=v; __Secure-d3visitor=z; __Host-d3pay=p; __Host-d3person=q; theme=dark'),
+      NO_EXCLUSIONS,
+      { forwardCookies: false }
+    );
+    expect(out.cookies).toEqual(['theme']);
+
+    const forwarded = forwardAll(
+      jar('__Host-d3visitor=v; theme=dark'),
+      requestExclusions(jar('__Host-d3visitor=v; theme=dark'), NO_EXCLUSIONS, { forwardCookies: false }),
+      NO_CAPS
+    );
+    expect(forwarded.cookies).toEqual({ '__Host-d3visitor': 'v' });
+  });
+
+  it('leaves the site list alone once the site opts in', () => {
+    const exclude = { headers: [], cookies: ['sid'] };
+    expect(requestExclusions(jar('plan=pro; sid=s'), exclude, { forwardCookies: true })).toBe(exclude);
+  });
+
+  it('flags cookies unlisted when a jar outgrows the echo, rather than reading the rest as absent', () => {
+    const many = Array.from({ length: FORWARDED_MAX_NAMES + 1 }, (_, i) => `c${i}=1`).join('; ');
+    const exclude = requestExclusions(jar(many), NO_EXCLUSIONS, { forwardCookies: false });
+    const forwarded = forwardAll(jar(many), exclude, NO_CAPS);
+    expect(forwarded.cookies).toEqual({});
+    expect(withheldOf(exclude, forwarded.droppedUnlisted).droppedUnlisted).toEqual({
+      headers: false,
+      cookies: true,
+    });
   });
 });

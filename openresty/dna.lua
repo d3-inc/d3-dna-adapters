@@ -82,6 +82,13 @@ M.NEVER_FORWARDED_HEADERS = {
   "connection", "transfer-encoding", "content-length", "host", "authorization", "proxy-authorization",
   "cookie", MCP_DNA_KEY_HEADER, "x-vercel-oidc-token",
   "cf-access-jwt-assertion", "cf-access-client-id", "cf-access-client-secret",
+  -- CREDENTIAL_HEADERS
+  "x-api-key", "api-key", "x-api-token", "x-auth-token", "x-access-token", "x-refresh-token", "x-id-token",
+  "x-session-token", "x-session-id", "x-csrf-token", "x-csrftoken", "x-xsrf-token",
+  "x-amz-security-token", "x-amzn-oidc-accesstoken", "x-amzn-oidc-data",
+  "x-goog-api-key", "x-goog-iap-jwt-assertion",
+  "x-ms-token-aad-access-token", "x-ms-token-aad-id-token", "x-ms-token-aad-refresh-token",
+  "x-forwarded-access-token",
 }
 
 -- Presenting one of these under its cap is a payment, and buys the payment budget.
@@ -260,6 +267,7 @@ M.SETTING_NAMES = {
   debug              = { "DNA_DEBUG_LOG_RAW_PAYLOAD", "DEBUG_LOG_RAW_PAYLOAD" },
   exclude_headers    = { "DNA_EXCLUDE_HEADERS" },
   exclude_cookies    = { "DNA_EXCLUDE_COOKIES" },
+  forward_cookies    = { "DNA_FORWARD_COOKIES" },
 }
 
 local function first_setting(getenv, names, counts_empty)
@@ -322,6 +330,8 @@ function M.settings(getenv)
       headers = M.parse_exclusion_list(read(names.exclude_headers), true),
       cookies = M.parse_exclusion_list(read(names.exclude_cookies), false),
     },
+    -- An opt-in: only "true" turns it on, so a typo leaves it off.
+    forward_cookies = string.lower(trim(read(names.forward_cookies) or "")) == "true",
   }
 end
 
@@ -591,6 +601,27 @@ function M.forward_all(entries, exclude, caps)
   end
 
   return with_listed_drops(out)
+end
+
+-- requestExclusions: unless the site opts in, every cookie of its own is kept
+-- back, named so the worker reads a rule on one as withheld. Ours still go.
+function M.request_exclusions(entries, exclude, forward_cookies)
+  if forward_cookies then return exclude end
+
+  local cookies, seen = array(), {}
+  local function add(name)
+    if not seen[name] then
+      seen[name] = true
+      cookies[#cookies + 1] = name
+    end
+  end
+  for _, name in ipairs(exclude.cookies) do add(name) end
+  for _, cookie in ipairs(M.cookies_of(entry_lookup(entries)["cookie"])) do
+    local name = cookie[1]
+    if not OWN_COOKIES[name] and not is_namespace_cookie(name) then add(name) end
+  end
+
+  return { headers = exclude.headers, cookies = cookies }
 end
 
 -- Below revision 2: the fixed list, each header under its cap.
@@ -911,10 +942,10 @@ local function content_digest(body)
   return "sha-256=:" .. ngx.encode_base64(digest:final()) .. ":"
 end
 
--- req: method, url (path and query), host, ip, secure, entries, body; opts: revision, exclude, debug.
+-- req: method, url (path and query), host, ip, secure, entries, body; opts: revision, exclude, forward_cookies, debug.
 function M.extract(req, opts)
   local revision = opts.revision
-  local exclude = opts.exclude
+  local exclude = M.request_exclusions(req.entries, opts.exclude, opts.forward_cookies)
   local by_name = entry_lookup(req.entries)
   local forwards_all = revision >= FORWARDS_ALL_SINCE
   local forwarded = forwards_all and M.forward_all(req.entries, exclude, M.HEADER_LENGTH_CAPS)
@@ -1349,7 +1380,7 @@ end
 
 -- Our build of this install, by its own version. A copy you change sends a type of its own (PROTOCOL.md, Naming your adapter).
 -- Only the full install sends it: web_bot_auth_verify.lua runs revision 1, a different build.
-local DNA_ADAPTER = "openresty:1.2.0"
+local DNA_ADAPTER = "openresty:1.3.0"
 
 local function post_decision(settings, payload, budget_ms)
   local httpc = http.new()
@@ -1431,7 +1462,12 @@ function M.access(revision)
     entries = entries,
     body = body.data,
     streamed = body.streamed,
-  }, { revision = revision, exclude = settings.exclude, debug = settings.debug_log_raw_payload })
+  }, {
+    revision = revision,
+    exclude = settings.exclude,
+    forward_cookies = settings.forward_cookies,
+    debug = settings.debug_log_raw_payload,
+  })
   payload.requestId = request_id
 
   local state = {

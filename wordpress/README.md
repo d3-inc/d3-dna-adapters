@@ -102,7 +102,8 @@ PHP's environment. A constant wins. Nothing is stored in the database.
 | `DNA_TIMEOUT_MS`            | `5000`                                | The limit on the whole call to DNA, connecting included.                                              |
 | `DNA_PAYMENT_TIMEOUT_MS`    | `15000`                               | The limit for a request that pays: settlement happens inside it.                                      |
 | `DNA_EXCLUDE_HEADERS`       | unset                                 | Comma-separated header names that never leave your server. Up to 128: past that, a log warning.       |
-| `DNA_EXCLUDE_COOKIES`       | unset                                 | Comma-separated cookie names that never leave your server. Up to 128, likewise.                       |
+| `DNA_FORWARD_COOKIES`       | unset                                 | `true` sends DNA your cookies, for rules that check one. Unset, only their names leave your server.   |
+| `DNA_EXCLUDE_COOKIES`       | unset                                 | With `DNA_FORWARD_COOKIES`, cookie names that still never leave your server. Up to 128, likewise.     |
 | `DNA_DEBUG_LOG_RAW_PAYLOAD` | unset                                 | `true` stores every request header on DNA's record, except excluded ones and credentials. Debug only. |
 | `DNA_HOSTS`                 | unset                                 | Comma-separated hosts your rules are for. A request naming another is decided as the first.           |
 | `DNA_ENDPOINT`              | `https://edge-api.d3.com/v1/decision` | Leave unset unless we give you another.                                                               |
@@ -119,11 +120,13 @@ it. On PHP 8.5 the connection is kept between requests.
 
 ## What leaves your server
 
-Every request header and cookie, except the names you exclude and these:
+Every request header, except the names you exclude and these:
 `Authorization`, `Proxy-Authorization`, the Cloudflare Access and Vercel OIDC
-headers, and `Mcp-Param-Dna-Key`, which goes as a payment header instead. Our
-own cookies travel on headers of their own. WordPress's login, post-password
-and WooCommerce session cookies are kept back too. DNA is told their names, so
+headers, the headers that usually carry your site's own credentials (`X-Api-Key`, `Api-Key`, `X-Auth-Token`, `X-Access-Token`, `X-CSRF-Token`, `X-XSRF-Token`, `X-Session-Token`, `X-Amz-Security-Token`, `X-Goog-Api-Key` and the like; the full list is `CREDENTIAL_HEADERS` in `packages/protocol`), and `Mcp-Param-Dna-Key`, which goes as a payment header
+instead. Your cookies go only with `DNA_FORWARD_COOKIES=true`; without it, DNA
+gets their names alone, so a rule that checks one is skipped. Our own cookies
+travel on headers of their own. Even with `DNA_FORWARD_COOKIES`, WordPress's
+login, post-password and WooCommerce session cookies are kept back. DNA is told their names, so
 a rule that checks one is skipped. A value past 2 KB, or past 16 KB in
 all, is dropped and named; a few headers have their own limit, such as 256
 bytes for `Accept`. A body is never sent: its SHA-256 digest is, and for an
