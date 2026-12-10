@@ -206,9 +206,9 @@ describe('fail-open (§8: enforcement failure must never take the site down)', (
     await run(request(), { DNA_DEBUG_LOG_RAW_PAYLOAD: 'true' });
     const sent = on.policyCalls[0].payload;
     expect(sent.debugHeaders).toEqual({ 'user-agent': 'GPTBot/1.0', 'x-custom': 'v' });
-    // Revision 2 forwards the rest either way, but never `authorization` nor the raw `Cookie`.
+    // Revision 2 forwards the rest either way, but never `authorization` nor a cookie the site has not opted in.
     expect(Object.keys(sent.headers).sort()).toEqual(['user-agent', 'x-custom']);
-    expect(sent.cookies).toEqual({ session: 'secret' });
+    expect(sent.cookies).toEqual({});
   });
 
   it('should pass traffic when the policy call exceeds its timeout budget', async () => {
@@ -967,19 +967,31 @@ describe('forwarding and MCP carriage (ADR 0081)', () => {
         headers: {
           'user-agent': 'GPTBot/1.0',
           'x-partner': 'acme',
+          'x-internal': 'k',
           'x-api-key': 'k',
           cookie: 'plan=pro; sid=s',
         },
       }),
-      { DNA_EXCLUDE_HEADERS: 'X-Api-Key', DNA_EXCLUDE_COOKIES: 'sid' }
+      { DNA_EXCLUDE_HEADERS: 'X-Internal', DNA_FORWARD_COOKIES: 'true', DNA_EXCLUDE_COOKIES: 'sid' }
     );
     const sent = log.policyCalls[0].payload;
     expect(sent.adapterSet).toBe(ADAPTER_SET);
     expect(ADAPTER_SET).toBe(3);
     expect(sent.headers['x-partner']).toBe('acme');
+    expect(sent.headers['x-internal']).toBeUndefined();
     expect(sent.headers['x-api-key']).toBeUndefined();
     expect(sent.cookies).toEqual({ plan: 'pro' });
-    expect(sent.excluded).toEqual({ headers: ['x-api-key'], cookies: ['sid'] });
+    expect(sent.excluded).toEqual({ headers: ['x-internal'], cookies: ['sid'] });
+  });
+
+  it('sends DNA no cookie of the site without DNA_FORWARD_COOKIES, naming each as kept back', async () => {
+    const log = stubOutbound({ action: 'pass' });
+    await run(siteRequest({ headers: { cookie: 'plan=pro; sid=s; __Host-d3visitor=V1' } }), {
+      DNA_EXCLUDE_COOKIES: 'sid',
+    });
+    const sent = log.policyCalls[0].payload;
+    expect(sent.cookies).toEqual({ '__Host-d3visitor': 'V1' });
+    expect(sent.excluded).toEqual({ headers: [], cookies: ['sid', 'plan'] });
   });
 
   it("lifts a call's payment for the decision and never lets it reach the origin", async () => {

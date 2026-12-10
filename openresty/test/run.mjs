@@ -86,6 +86,7 @@ async function live() {
       'user-agent': 'agent/1',
       'x-custom': 'c',
       'x-internal-token': 'keep-home',
+      'x-api-key': 'site-key',
       authorization: 'Bearer site-token',
       cookie: `sid=private; theme=dark; __Host-d3pay=${session}; __Host-d3person=pass1`,
       'dna-adapter': 'caddy:9.9.9',
@@ -107,17 +108,20 @@ async function live() {
   check('pass: the key as a bearer', s.decisions[0]?.auth === 'Bearer test-key');
   check(
     "pass: names this install, never the visitor's dna-adapter",
-    s.decisions[0]?.adapter === 'openresty:1.2.0',
+    s.decisions[0]?.adapter === 'openresty:1.3.0',
     s.decisions[0]?.adapter
   );
   check(
     'pass: every header but authorization and the excluded',
-    p.headers?.['x-custom'] === 'c' && !p.headers?.authorization && !p.headers?.['x-internal-token'],
+    p.headers?.['x-custom'] === 'c' &&
+      !p.headers?.authorization &&
+      !p.headers?.['x-api-key'] &&
+      !p.headers?.['x-internal-token'],
     p.headers
   );
   check(
-    'pass: the site cookies but sid and ours',
-    p.cookies?.theme === 'dark' && !p.cookies?.sid && !p.cookies?.['__Host-d3pay'],
+    'pass: no cookie of the site without DNA_FORWARD_COOKIES, nor ours in the map',
+    !p.cookies?.theme && !p.cookies?.sid && !p.cookies?.['__Host-d3pay'],
     p.cookies
   );
   check(
@@ -158,7 +162,7 @@ async function live() {
   check(
     'pass: the exclusions echoed',
     JSON.stringify(p.excluded?.headers) === '["x-internal-token"]' &&
-      JSON.stringify(p.excluded?.cookies) === '["sid"]',
+      JSON.stringify(p.excluded?.cookies) === '["sid","theme"]',
     p.excluded
   );
   check(
@@ -966,6 +970,24 @@ async function live() {
   );
 }
 
+async function forwardedCookies() {
+  const id = tag();
+  await send(SITES.include, `/page?t=${id}`, {
+    headers: { cookie: `sid=private; theme=dark; __Host-d3pay=${session}` },
+  });
+  const p = (await seen(id)).decisions[0]?.payload ?? {};
+  check(
+    'pass: the site cookies but sid and ours',
+    p.cookies?.theme === 'dark' && !p.cookies?.sid && !p.cookies?.['__Host-d3pay'],
+    p.cookies
+  );
+  check(
+    'DNA_FORWARD_COOKIES: only sid echoed',
+    JSON.stringify(p.excluded?.cookies) === '["sid"]',
+    p.excluded
+  );
+}
+
 async function disabled() {
   const res = await send(SITES.include, `/page?t=${tag()}&d3pay_handoff=${handoff}&keep=1`, {
     headers: {
@@ -1129,7 +1151,7 @@ async function unloaded() {
   check('no dna.lua: named once, at load', logCount(/cannot load dna\.lua/g) === 1);
 }
 
-const PHASES = { live, dead, disabled, nolib, unloaded };
+const PHASES = { live, cookies: forwardedCookies, dead, disabled, nolib, unloaded };
 await PHASES[mode]();
 console.log(`${mode}: ${passed} passed, ${failed} failed`);
 process.exit(failed === 0 ? 0 : 1);

@@ -15,9 +15,12 @@ const CONFIG = {
   sampleRate: 1,
   // Call on every request carrying signature headers, whatever sampleRate says.
   alwaysSampleSigned: false,
-  // Names DNA is never sent, comma-separated — your session cookie, an internal
-  // API key. DNA reads a name you list as kept back rather than absent, so an
-  // access rule that checks one is skipped instead of matching on nothing.
+  // Names DNA is never sent, comma-separated — an internal API key. DNA reads a
+  // name you list as kept back rather than absent, so an access rule that checks
+  // one is skipped instead of matching on nothing.
   excludeHeaders: '',
+  // true sends DNA your cookies, for access rules that check one. Off, DNA gets
+  // their names only and skips those rules. excludeCookies still keeps some back.
+  forwardCookies: false,
   excludeCookies: '',
 };

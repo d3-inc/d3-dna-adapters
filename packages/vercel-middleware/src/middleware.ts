@@ -86,6 +86,7 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
       // `withD3Mcp`'s on its own route; the forwarding is this one's.
       adapterSet: FORWARDS_ALL_SINCE,
       exclude: cfg.exclude,
+      forwardCookies: cfg.forwardCookies,
     });
     const requestId = crypto.randomUUID();
     payload.requestId = requestId;

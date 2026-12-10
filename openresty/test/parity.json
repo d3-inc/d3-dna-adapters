@@ -55,7 +55,28 @@
       "x-vercel-oidc-token",
       "cf-access-jwt-assertion",
       "cf-access-client-id",
-      "cf-access-client-secret"
+      "cf-access-client-secret",
+      "x-api-key",
+      "api-key",
+      "x-api-token",
+      "x-auth-token",
+      "x-access-token",
+      "x-refresh-token",
+      "x-id-token",
+      "x-session-token",
+      "x-session-id",
+      "x-csrf-token",
+      "x-csrftoken",
+      "x-xsrf-token",
+      "x-amz-security-token",
+      "x-amzn-oidc-accesstoken",
+      "x-amzn-oidc-data",
+      "x-goog-api-key",
+      "x-goog-iap-jwt-assertion",
+      "x-ms-token-aad-access-token",
+      "x-ms-token-aad-id-token",
+      "x-ms-token-aad-refresh-token",
+      "x-forwarded-access-token"
     ],
     "MCP_KEY_ARGUMENT_SCHEMA": {
       "type": "string",
@@ -2542,6 +2563,78 @@
           ],
           "cookies": []
         }
+      }
+    }
+  ],
+  "requestExclusions": [
+    {
+      "name": "no jar",
+      "cookie": null,
+      "exclude": {
+        "headers": [],
+        "cookies": []
+      },
+      "forwardCookies": false,
+      "out": {
+        "headers": [],
+        "cookies": []
+      }
+    },
+    {
+      "name": "every cookie of the site kept back, after its own list, each once",
+      "cookie": "plan=pro; sid=s; plan=again;  cart = c ; bare",
+      "exclude": {
+        "headers": [
+          "x-internal"
+        ],
+        "cookies": [
+          "cart",
+          "gone"
+        ]
+      },
+      "forwardCookies": false,
+      "out": {
+        "headers": [
+          "x-internal"
+        ],
+        "cookies": [
+          "cart",
+          "gone",
+          "plan",
+          "sid"
+        ]
+      }
+    },
+    {
+      "name": "ours still go",
+      "cookie": "__Host-d3visitor=v; __Secure-d3visitor=z; __Host-d3pay=p; __Host-d3person=q; __Host-d3x=1; theme=dark",
+      "exclude": {
+        "headers": [],
+        "cookies": []
+      },
+      "forwardCookies": false,
+      "out": {
+        "headers": [],
+        "cookies": [
+          "theme"
+        ]
+      }
+    },
+    {
+      "name": "opted in, the site list alone",
+      "cookie": "plan=pro; sid=s",
+      "exclude": {
+        "headers": [],
+        "cookies": [
+          "sid"
+        ]
+      },
+      "forwardCookies": true,
+      "out": {
+        "headers": [],
+        "cookies": [
+          "sid"
+        ]
       }
     }
   ],
@@ -5353,6 +5446,7 @@
           "headers": [],
           "cookies": []
         },
+        "forwardCookies": false,
         "sampleRate": 1
       }
     },
@@ -5372,6 +5466,7 @@
           "headers": [],
           "cookies": []
         },
+        "forwardCookies": false,
         "sampleRate": 1
       }
     },
@@ -5390,6 +5485,7 @@
           "headers": [],
           "cookies": []
         },
+        "forwardCookies": false,
         "sampleRate": 1
       }
     },
@@ -5409,6 +5505,7 @@
           "headers": [],
           "cookies": []
         },
+        "forwardCookies": false,
         "sampleRate": 1
       }
     },
@@ -5428,6 +5525,7 @@
           "headers": [],
           "cookies": []
         },
+        "forwardCookies": false,
         "sampleRate": 1
       }
     },
@@ -5441,7 +5539,8 @@
         "DNA_PAYMENT_TIMEOUT_MS": "9000",
         "DNA_DEBUG_LOG_RAW_PAYLOAD": "true",
         "DNA_EXCLUDE_HEADERS": " X-Internal , x-internal,,x-two ",
-        "DNA_EXCLUDE_COOKIES": "Sid, sid"
+        "DNA_EXCLUDE_COOKIES": "Sid, sid",
+        "DNA_FORWARD_COOKIES": " TRUE "
       },
       "out": {
         "endpoint": "http://127.0.0.1:9000/v1/decision",
@@ -5460,6 +5559,28 @@
             "sid"
           ]
         },
+        "forwardCookies": true,
+        "sampleRate": 1
+      }
+    },
+    {
+      "name": "cookies stay back on anything but true",
+      "env": {
+        "DNA_API_KEY": "k",
+        "DNA_FORWARD_COOKIES": "1"
+      },
+      "out": {
+        "endpoint": "https://edge-api.d3.com/v1/decision",
+        "apiKey": "k",
+        "failMode": "open",
+        "timeoutMs": 5000,
+        "paymentTimeoutMs": 15000,
+        "debugLogRawPayload": false,
+        "exclude": {
+          "headers": [],
+          "cookies": []
+        },
+        "forwardCookies": false,
         "sampleRate": 1
       }
     },
@@ -5481,6 +5602,7 @@
           "headers": [],
           "cookies": []
         },
+        "forwardCookies": false,
         "sampleRate": 1
       }
     },
@@ -5504,6 +5626,7 @@
           "headers": [],
           "cookies": []
         },
+        "forwardCookies": false,
         "sampleRate": 1
       }
     },
@@ -5524,6 +5647,7 @@
           "headers": [],
           "cookies": []
         },
+        "forwardCookies": false,
         "sampleRate": 1
       }
     },
@@ -5546,6 +5670,7 @@
           "headers": [],
           "cookies": []
         },
+        "forwardCookies": false,
         "sampleRate": 1
       }
     }

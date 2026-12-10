@@ -73,6 +73,13 @@ final class Protocol
         'connection', 'transfer-encoding', 'content-length', 'host', 'authorization', 'proxy-authorization',
         'cookie', 'mcp-param-dna-key', 'x-vercel-oidc-token',
         'cf-access-jwt-assertion', 'cf-access-client-id', 'cf-access-client-secret',
+        // CREDENTIAL_HEADERS
+        'x-api-key', 'api-key', 'x-api-token', 'x-auth-token', 'x-access-token', 'x-refresh-token', 'x-id-token',
+        'x-session-token', 'x-session-id', 'x-csrf-token', 'x-csrftoken', 'x-xsrf-token',
+        'x-amz-security-token', 'x-amzn-oidc-accesstoken', 'x-amzn-oidc-data',
+        'x-goog-api-key', 'x-goog-iap-jwt-assertion',
+        'x-ms-token-aad-access-token', 'x-ms-token-aad-id-token', 'x-ms-token-aad-refresh-token',
+        'x-forwarded-access-token',
     ];
 
     // Presenting one of these under its cap is a payment, and buys the payment budget.
@@ -103,6 +110,7 @@ final class Protocol
         'debug' => ['DNA_DEBUG_LOG_RAW_PAYLOAD', 'DEBUG_LOG_RAW_PAYLOAD'],
         'exclude_headers' => ['DNA_EXCLUDE_HEADERS'],
         'exclude_cookies' => ['DNA_EXCLUDE_COOKIES'],
+        'forward_cookies' => ['DNA_FORWARD_COOKIES'],
     ];
 
     public static function mcpKeyArgumentSchema()
@@ -247,6 +255,8 @@ final class Protocol
                 'headers' => self::parseExclusionList($read($names['exclude_headers']), true),
                 'cookies' => self::parseExclusionList($read($names['exclude_cookies']), false),
             ],
+            // An opt-in: only "true" turns it on, so a typo leaves it off.
+            'forward_cookies' => strtolower(trim((string) $read($names['forward_cookies']))) === 'true',
         ];
     }
 
@@ -516,6 +526,29 @@ final class Protocol
         $budget['count']++;
         $budget['length'] += $size;
         $out['cookies'][$name] = $value;
+    }
+
+    /**
+     * requestExclusions: unless the site opts in, every cookie of its own is kept
+     * back, named so the worker reads a rule on one as withheld. Ours still go.
+     */
+    public static function requestExclusions(array $entries, array $exclude, $forwardCookies)
+    {
+        if ($forwardCookies) return $exclude;
+
+        $cookies = array_values(array_unique($exclude['cookies']));
+        $seen = array_flip($cookies);
+        $cookieHeader = self::lookup($entries)['cookie'] ?? null;
+        foreach (self::cookiesOf($cookieHeader) as $cookie) {
+            $name = $cookie[0];
+            if ($name === self::PAY_SESSION_COOKIE || $name === self::PERSON_PASS_COOKIE) continue;
+            if (self::isNamespaceCookie($name) || isset($seen[$name])) continue;
+
+            $seen[$name] = true;
+            $cookies[] = $name;
+        }
+
+        return ['headers' => $exclude['headers'], 'cookies' => $cookies];
     }
 
     /**
@@ -1002,7 +1035,7 @@ final class Protocol
     public static function extract(array $req, array $opts)
     {
         $revision = $opts['revision'];
-        $exclude = $opts['exclude'];
+        $exclude = self::requestExclusions($req['entries'], $opts['exclude'], !empty($opts['forward_cookies']));
         $byName = self::lookup($req['entries']);
         $forwardsAll = $revision >= self::FORWARDS_ALL_SINCE;
         $forwarded = $forwardsAll

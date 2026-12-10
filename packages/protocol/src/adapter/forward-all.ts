@@ -31,6 +31,28 @@ export interface ForwardedRequest {
   droppedUnlisted: { headers: boolean; cookies: boolean };
 }
 
+/**
+ * What this request keeps back: the site's exclusions, plus, unless the site
+ * opts in with `DNA_FORWARD_COOKIES`, every cookie of its own. Those go by name
+ * alone, so the worker reads a rule on one as withheld, not as absent. Ours
+ * still go: they carry the visitor id and the pay session.
+ */
+export function requestExclusions(
+  headers: Headers,
+  exclude: ForwardExclusions,
+  { forwardCookies }: { forwardCookies: boolean }
+): ForwardExclusions {
+  if (forwardCookies) return exclude;
+
+  // The site's own list first, so a jar past the echo cap never pushes one of its names out.
+  const cookies = new Set(exclude.cookies);
+  for (const [name] of cookiesOf(headers.get('cookie'))) {
+    if (!OWN_COOKIES.includes(name) && !isNamespaceCookie(name)) cookies.add(name);
+  }
+
+  return { headers: exclude.headers, cookies: [...cookies] };
+}
+
 /** A comma-separated setting as names; blanks and repeats dropped. Never capped: a name cut here would be forwarded. */
 export function parseExclusionList(raw: string | undefined, { lowercase }: { lowercase: boolean }): string[] {
   const names = (raw ?? '')

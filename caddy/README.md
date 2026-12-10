@@ -44,10 +44,10 @@ old name, the key never reaches DNA and nothing is enforced.
 `dna-adapter`, and DNA answers only with what that build can
 show. To upgrade, replace `dna.caddy` and reload; your Caddyfile does not change.
 
-| Revision                                | Carries                                                                                                                        |
-| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| none (the earlier `forward_auth` block) | Let in and Block, on a fixed list of headers. **Charge** and **Require a human** pages are served as ordinary pages            |
-| 2                                       | Every header and cookie but your exclusions, and every rule: Let in, Block, Charge, Require a human, Charge or require a human |
+| Revision                                | Carries                                                                                                                                                |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| none (the earlier `forward_auth` block) | Let in and Block, on a fixed list of headers. **Charge** and **Require a human** pages are served as ordinary pages                                    |
+| 2                                       | Every header but credentials and your exclusions, cookies by opt-in, and every rule: Let in, Block, Charge, Require a human, Charge or require a human |
 
 An **MCP server** rule answers here as an **API** rule does. Charging per tool
 call is revision 3, which rewrites request and response bodies, and stock Caddy
@@ -108,9 +108,13 @@ A good key prints `malformed-tuple`: this check sends no request to judge.
 
 To DNA:
 
-- The visitor's headers and cookies, minus `Authorization` and
-  `Proxy-Authorization`. `__Host-d3pay` and `__Host-d3person` also travel as
-  `d3pay-session` and `d3pay-person`.
+- The visitor's headers, minus `Authorization`, `Proxy-Authorization` and
+  the headers that usually carry your site's own credentials (`X-Api-Key`, `Api-Key`, `X-Auth-Token`, `X-Access-Token`, `X-CSRF-Token`, `X-XSRF-Token`, `X-Session-Token`, `X-Amz-Security-Token`, `X-Goog-Api-Key` and the like; the full list is `CREDENTIAL_HEADERS` in `packages/protocol`). `__Host-d3pay` and `__Host-d3person` travel as `d3pay-session` and
+  `d3pay-person`.
+- The visitor's cookies only with `DNA_FORWARD_COOKIES=true` in Caddy's
+  environment. Without it, DNA gets the visitor id (`__Host-d3visitor`,
+  `__Secure-d3visitor`) and the names of the rest, no values, so a rule that
+  checks one is skipped.
 - Names in `DNA_EXCLUDE_HEADERS` and `DNA_EXCLUDE_COOKIES` (comma-separated, in
   Caddy's environment) still travel; DNA drops them on arrival and reads them as
   withheld. To keep a header on your server, add `header_up -Name` to the

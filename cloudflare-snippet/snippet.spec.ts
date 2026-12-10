@@ -101,7 +101,7 @@ describe('enforcement', () => {
 
     const call = log.policyCalls[0];
     expect(call.headers.get('authorization')).toBe(`Bearer ${KEY}`);
-    expect(call.headers.get('dna-adapter')).toBe('snippet:2.3.0');
+    expect(call.headers.get('dna-adapter')).toBe('snippet:2.4.0');
     expect(call.payload).toMatchObject({
       method: 'GET',
       url: '/page?x=1',
@@ -676,7 +676,7 @@ describe('revision 2 forwarding', () => {
 
   it('should send the site every header and cookie it did not keep back', async () => {
     const log = stubOutbound({ action: 'pass' });
-    await run(jarRequest('sid=abc; theme=dark', { 'x-tenant': 'acme' }));
+    await run(jarRequest('sid=abc; theme=dark', { 'x-tenant': 'acme' }), { forwardCookies: true });
 
     const { payload } = log.policyCalls[0];
     expect(payload.headers['x-tenant']).toBe('acme');
@@ -689,6 +689,7 @@ describe('revision 2 forwarding', () => {
     const log = stubOutbound({ action: 'pass' });
     await run(jarRequest('sid=abc; theme=dark', { 'x-tenant': 'acme' }), {
       excludeHeaders: 'X-Tenant',
+      forwardCookies: true,
       excludeCookies: 'sid',
     });
 
@@ -699,6 +700,31 @@ describe('revision 2 forwarding', () => {
     // Echoed, not silent: a rule on an excluded name is skipped rather than
     // matching on a value the site never sent.
     expect(payload.excluded).toEqual({ headers: ['x-tenant'], cookies: ['sid'] });
+  });
+
+  it('should send no cookie of the site unless CONFIG opts in, naming each as kept back', async () => {
+    const log = stubOutbound({ action: 'pass' });
+    await run(jarRequest(`sid=abc; theme=dark; __Host-d3visitor=${VISITOR_ID}`), { excludeCookies: 'sid' });
+
+    const { payload } = log.policyCalls[0];
+    expect(payload.cookies).toEqual({ '__Host-d3visitor': VISITOR_ID });
+    expect(payload.excluded).toEqual({ headers: [], cookies: ['sid', 'theme'] });
+  });
+
+  it('should never forward a conventional credential header', async () => {
+    const log = stubOutbound({ action: 'pass' });
+    await run(
+      jarRequest('', {
+        'x-api-key': 'k',
+        'x-csrf-token': 'c',
+        'x-amz-security-token': 'a',
+        'x-goog-api-key': 'g',
+        'x-tenant': 'acme',
+      })
+    );
+
+    expect(log.policyCalls[0].payload.headers).toMatchObject({ 'x-tenant': 'acme' });
+    expect(JSON.stringify(log.policyCalls[0].payload)).not.toMatch(/x-api-key|x-csrf|x-amz|x-goog/);
   });
 
   it('should never forward the credentials the platform owns', async () => {

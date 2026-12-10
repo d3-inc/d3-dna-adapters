@@ -25,7 +25,9 @@ export interface Env {
   DNA_DEBUG_LOG_RAW_PAYLOAD?: string;
   /** Request headers kept back from DNA, comma-separated; every other header is forwarded (ADR 0081). */
   DNA_EXCLUDE_HEADERS?: string;
-  /** Cookies kept back from DNA by name, comma-separated; every other cookie is forwarded. */
+  /** "true" sends DNA the site's cookies; unset, none go. Ours always go. */
+  DNA_FORWARD_COOKIES?: string;
+  /** With DNA_FORWARD_COOKIES, cookies still kept back from DNA by name, comma-separated. */
   DNA_EXCLUDE_COOKIES?: string;
   /** Share of requests sent for a decision, as 1/n (default 1); payments and signed requests are always sent. */
   DNA_SAMPLE_RATE?: string;

@@ -13,7 +13,13 @@ import { PURPOSE_HEADERS } from '../purpose';
 import type { HandshakeAttestation, NetworkFacts, RequestPayload } from '../types';
 import { PAYMENT_HEADER_CAPS, X402_PAYMENT_HEADERS } from '../x402/payment-header';
 import { debugHeadersOf } from './debug-headers';
-import { forwardAll, NO_EXCLUSIONS, withheldOf, type ForwardExclusions } from './forward-all';
+import {
+  forwardAll,
+  NO_EXCLUSIONS,
+  requestExclusions,
+  withheldOf,
+  type ForwardExclusions,
+} from './forward-all';
 import { CARRIES_MCP_SINCE, FORWARDS_ALL_SINCE } from './forwarding.constants';
 import { liftedPaymentToForward, mcpCarriageOf, type McpCarriage } from './mcp';
 
@@ -111,6 +117,8 @@ export interface ExtractOptions {
   adapterSet?: number;
   /** Names the site keeps back, from revision 2 on. */
   exclude?: ForwardExclusions;
+  /** From revision 2: send the site's cookies, less `exclude.cookies`. Off by default; ours always go. */
+  forwardCookies?: boolean;
 }
 
 export interface EdgeRequest {
@@ -128,7 +136,9 @@ export async function extractPayload(request: Request, opts: ExtractOptions = {}
 export async function extractEdgeRequest(request: Request, opts: ExtractOptions = {}): Promise<EdgeRequest> {
   const url = new URL(request.url);
   const revision = opts.adapterSet ?? 0;
-  const exclude = opts.exclude ?? NO_EXCLUSIONS;
+  const exclude = requestExclusions(request.headers, opts.exclude ?? NO_EXCLUSIONS, {
+    forwardCookies: opts.forwardCookies === true,
+  });
   const forwardsAll = revision >= FORWARDS_ALL_SINCE;
 
   const forwarded = forwardsAll

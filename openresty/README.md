@@ -84,16 +84,21 @@ Each needs its `env` line, which `dna.main.conf` already has:
 | `DNA_TIMEOUT_MS`            | `5000`                                | The limit on each step of asking DNA: connecting, sending, and each read.                                    |
 | `DNA_PAYMENT_TIMEOUT_MS`    | `15000`                               | The budget for a request that pays: settlement happens inside it.                                            |
 | `DNA_EXCLUDE_HEADERS`       | unset                                 | Comma-separated header names that never leave your server. Up to 128: past that, a warning in the error log. |
-| `DNA_EXCLUDE_COOKIES`       | unset                                 | Comma-separated cookie names that never leave your server. Up to 128, likewise.                              |
+| `DNA_FORWARD_COOKIES`       | unset                                 | `true` sends DNA your cookies, for rules that check one. Unset, only their names leave your server.          |
+| `DNA_EXCLUDE_COOKIES`       | unset                                 | With `DNA_FORWARD_COOKIES`, cookie names that still never leave your server. Up to 128, likewise.            |
 | `DNA_DEBUG_LOG_RAW_PAYLOAD` | unset                                 | `true` keeps every request header (but the excluded and the credentials below) on DNA's record. Debug only.  |
 | `DNA_ENDPOINT`              | `https://edge-api.d3.com/v1/decision` | Leave unset unless we give you another.                                                                      |
 
 ## What leaves your server
 
-Every request header and cookie, except the names you exclude and these:
+Every request header, except the names you exclude and these:
 `Authorization`, `Proxy-Authorization`, the Cloudflare Access and Vercel OIDC
-headers, and `Mcp-Param-Dna-Key`, which goes as a payment header instead. Our
-own two cookies travel on headers of their own. A value past 2 KB, or past
+headers, the headers that usually carry your site's own credentials (`X-Api-Key`, `Api-Key`, `X-Auth-Token`, `X-Access-Token`, `X-CSRF-Token`, `X-XSRF-Token`, `X-Session-Token`, `X-Amz-Security-Token`, `X-Goog-Api-Key` and the like; the full list is `CREDENTIAL_HEADERS` in `packages/protocol`), and `Mcp-Param-Dna-Key`, which goes as a payment header
+instead. Your cookies go only with `DNA_FORWARD_COOKIES=true`; without it, DNA
+gets their names alone, so a rule that checks one is skipped. Our own two
+cookies travel on headers of their own, and the visitor id in the cookie map.
+`dna.main.conf` lists `DNA_FORWARD_COOKIES`: an older copy hides it from Lua,
+so replace that file too when you upgrade. A value past 2 KB, or past
 16 KB in all, is dropped and named; a few headers have their own limit, such as
 256 bytes for `Accept`. A body is never sent: its SHA-256 digest is, and for an
 MCP call, the method and the tool it names.

@@ -80,6 +80,7 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
       // This adapter honours every revision: the forwarding, the MCP lift, strip and answer.
       adapterSet: ADAPTER_SET,
       exclude: settings.exclude,
+      forwardCookies: settings.forwardCookies,
     });
     // Presence of a credential is all the adapter needs to tell the two budgets
     // apart, and it never decodes one (ADR 0032 decision 1); one lifted from an

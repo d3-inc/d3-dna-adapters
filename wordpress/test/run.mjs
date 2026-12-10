@@ -92,6 +92,7 @@ async function core(label, { port, reports }) {
       'user-agent': 'agent/1',
       'x-custom': 'c',
       'x-internal-token': 'keep-home',
+      'x-api-key': 'site-key',
       authorization: 'Bearer site-token',
       cookie: `sid=private; theme=dark; __Host-d3pay=${session}; __Host-d3person=pass1`,
       'dna-adapter': 'caddy:9.9.9',
@@ -113,7 +114,7 @@ async function core(label, { port, reports }) {
   check(`${label}: pass: the key as a bearer`, s.decisions[0]?.auth === 'Bearer test-key');
   check(
     `${label}: pass: names this plugin, never the visitor's dna-adapter`,
-    s.decisions[0]?.adapter === 'wordpress:1.2.0',
+    s.decisions[0]?.adapter === 'wordpress:1.3.0',
     s.decisions[0]?.adapter
   );
   check(
@@ -121,12 +122,13 @@ async function core(label, { port, reports }) {
     p.headers?.['x-custom'] === 'c' &&
       p.headers?.['user-agent'] === 'agent/1' &&
       !p.headers?.authorization &&
+      !p.headers?.['x-api-key'] &&
       !p.headers?.['x-internal-token'],
     p.headers
   );
   check(
-    `${label}: pass: the site cookies but sid and ours`,
-    p.cookies?.theme === 'dark' && !p.cookies?.sid && !p.cookies?.['__Host-d3pay'],
+    `${label}: pass: no cookie of the site without DNA_FORWARD_COOKIES, nor ours in the map`,
+    !p.cookies?.theme && !p.cookies?.sid && !p.cookies?.['__Host-d3pay'],
     p.cookies
   );
   // One cookie a request: nginx and Apache refuse a header line past 8k, and both at the cap make one.
@@ -165,7 +167,7 @@ async function core(label, { port, reports }) {
   check(
     `${label}: pass: the exclusions echoed`,
     JSON.stringify(p.excluded?.headers) === '["x-internal-token"]' &&
-      JSON.stringify(p.excluded?.cookies) === '["sid"]',
+      JSON.stringify(p.excluded?.cookies) === '["sid","theme"]',
     p.excluded
   );
   check(
@@ -998,7 +1000,6 @@ async function core(label, { port, reports }) {
   check(
     `${label}: a WordPress login cookie stays on the server, named as kept back`,
     s.decisions[0]?.payload.cookies?.[`wordpress_logged_in_${hash}`] === undefined &&
-      s.decisions[0]?.payload.cookies?.theme === 'dark' &&
       s.decisions[0]?.payload.excluded?.cookies.includes(`wordpress_logged_in_${hash}`) &&
       res.json?.cookies[`wordpress_logged_in_${hash}`] !== undefined,
     s.decisions[0]?.payload
@@ -1099,6 +1100,28 @@ async function dead() {
     body: rpc('tools/call', { name: 'search', arguments: { dna_account_key: 'k' } }),
   });
   check('dead: a call carrying a key is a 502', call.status === 502, call.text);
+}
+
+async function forwardedCookies() {
+  const label = 'DNA_FORWARD_COOKIES';
+  const id = tag();
+  const hash = 'a'.repeat(32);
+  await send(SITES.fpm.port, `/page?t=${id}`, {
+    headers: {
+      cookie: `sid=private; theme=dark; __Host-d3pay=${session}; wordpress_logged_in_${hash}=admin%7Csecret`,
+    },
+  });
+  const p = (await seen(id)).decisions[0]?.payload ?? {};
+  check(
+    `${label}: pass: the site cookies but sid and ours`,
+    JSON.stringify(p.cookies) === '{"theme":"dark"}',
+    p.cookies
+  );
+  check(
+    `${label}: sid and the login echoed, nothing else`,
+    JSON.stringify(p.excluded?.cookies) === `["sid","wordpress_logged_in_${hash}"]`,
+    p.excluded
+  );
 }
 
 async function closed() {
@@ -1283,6 +1306,7 @@ async function unloaded() {
 const PHASES = {
   live,
   dead,
+  cookies: forwardedCookies,
   closed,
   disabled,
   'mu-plugin': () => fromPlugin('mu-plugin'),

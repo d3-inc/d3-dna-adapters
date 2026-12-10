@@ -9,7 +9,7 @@ namespace D3\Dna;
 final class Runtime
 {
     // Our build of this plugin. A copy you change sends a type of its own (PROTOCOL.md, Naming your adapter).
-    const DNA_ADAPTER = 'wordpress:1.2.0';
+    const DNA_ADAPTER = 'wordpress:1.3.0';
 
     const DECISION_MAX_BYTES = 4194304;
     const BODY_CHUNK = 65536;
@@ -110,7 +110,12 @@ final class Runtime
             'body' => $body['data'] ?? null,
             'streamed' => $body['streamed'] ?? null,
             'body_unavailable' => !empty($body['unavailable']),
-        ], ['revision' => Protocol::ADAPTER_SET, 'exclude' => $exclude, 'debug' => $settings['debug_log_raw_payload']]);
+        ], [
+            'revision' => Protocol::ADAPTER_SET,
+            'exclude' => $exclude,
+            'forward_cookies' => $settings['forward_cookies'],
+            'debug' => $settings['debug_log_raw_payload'],
+        ]);
         $payload['requestId'] = $requestId;
 
         self::$state = [

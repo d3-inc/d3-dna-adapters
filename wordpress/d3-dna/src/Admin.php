@@ -129,7 +129,9 @@ final class Admin
             'If DNA cannot answer' => $settings['fail_mode'] === 'closed' ? 'answer 403 (DNA_FAIL_MODE is closed)' : 'serve the page',
             'Time limit' => $settings['timeout_ms'] . ' ms, ' . $settings['payment_timeout_ms'] . ' ms for a request that pays',
             'Kept back' => ($named === [] ? '' : implode(', ', $named) . '; ')
-                . "always Authorization, Proxy-Authorization, and WordPress's login, post-password and WooCommerce session cookies",
+                . ($settings['forward_cookies']
+                    ? "always Authorization, Proxy-Authorization, API-key and session-token headers, and WordPress's login, post-password and WooCommerce session cookies"
+                    : 'always Authorization, Proxy-Authorization, API-key and session-token headers, and every cookie but DNA\'s own (set DNA_FORWARD_COOKIES to true to send them)'),
             'Outcome reports' => function_exists('fastcgi_finish_request') || function_exists('litespeed_finish_request')
                 ? 'sent after each response'
                 : 'not sent: needs PHP-FPM or LiteSpeed. Your rules still apply.',
