@@ -9,10 +9,10 @@ change must never change what an installed site runs without a reviewer seeing i
 
 | Tool                      | Version                            | Pinned in                                                                                                       |
 | ------------------------- | ---------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| pnpm                      | 10.34.9                            | `package.json` `packageManager` (CI `pnpm/action-setup` reads it; corepack locally)                             |
+| pnpm                      | 10.34.10                           | `package.json` `packageManager` (CI `pnpm/action-setup` reads it; corepack locally)                             |
 | Node (CI)                 | 22 (test, release-wordpress)       | `.github/workflows/*.yml` `node-version` — floating major, no `.nvmrc` / `engines`                              |
 | Node (CI)                 | 24 (publish, registry-check)       | same                                                                                                            |
-| `@types/node`             | ^26.6.11                           | root + `packages/vercel-middleware` (ahead of the CI Node majors; deliberate or not, it has not caused trouble) |
+| `@types/node`             | ^26.6.12                           | root + `packages/vercel-middleware` (ahead of the CI Node majors; deliberate or not, it has not caused trouble) |
 | TypeScript                | ^6.0.3                             | root + every package                                                                                            |
 | esbuild                   | 0.28.2 (exact)                     | root; builds `cloudflare-snippet/snippet.js` and `cloudflare-worker-bundle/worker.js`                           |
 | miniflare                 | 5.20260801.1-alpha (exact)         | root; same build `@cloudflare/vitest-pool-workers@0.20.3` ships                                                 |
@@ -38,7 +38,7 @@ pnpm audit
 
 All run offline-ish with no services (`pnpm test` boots workerd through miniflare). Not run by the upkeep agent:
 the `caddy`, `openresty`, `nginx` and `wordpress` CI jobs (Docker / Caddy binaries) — CI runs them on the PR.
-Baseline 2026-12-07: everything green; 187 root + 266 protocol + 65 vercel + 96 cloudflare tests.
+Baseline 2026-12-07 and 2026-12-14: everything green; 187 root + 266 protocol + 65 vercel + 96 cloudflare tests.
 
 ## Update policy
 
@@ -59,14 +59,15 @@ Baseline 2026-12-07: everything green; 187 root + 266 protocol + 65 vercel + 96 
 
 ## Pinned / blocked dependencies
 
-| Dependency                      | Held at            | Reason                                                                                                                                                                     | Since      | Unblock when                                              |
-| ------------------------------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- | --------------------------------------------------------- |
-| typescript                      | 6.0.3              | 7.0.2 out; `typescript-eslint@8.74` peers `typescript >=4.8.4 <6.1.0`                                                                                                      | 2026-12-07 | typescript-eslint supports TS 7                           |
-| vitest                          | 4.1.12             | 5.1.2 out; `@cloudflare/vitest-pool-workers@0.20.3` peers `vitest ^4.1.0`                                                                                                  | 2026-12-07 | migrate to `@cloudflare/vitest-plugin` (below), then bump |
-| @cloudflare/vitest-pool-workers | 0.20.3             | Deprecated: renamed `@cloudflare/vitest-plugin` (1.10.4, peers vitest ^4 or ^5). Swapping changes how the adapter suite boots workerd — own PR, not weekly upkeep          | 2026-12-07 | a human-reviewed migration PR                             |
-| miniflare                       | 5.20260801.1-alpha | Root pin matches the miniflare inside vitest-pool-workers 0.20.3 (`worker.spec.ts`); npm `latest` is 4.x, `beta` 5.20261203.0-beta                                         | 2026-12-04 | move with the vitest-plugin migration                     |
-| pnpm                            | 10.x               | 11.29 / 12.26 out. Major: `onlyBuiltDependencies` → `allowBuilds`, settings move to `pnpm-workspace.yaml`, lockfile changes; affects the publish workflow. Needs sign-off. | 2026-12-07 | a dedicated PR, checked against `publish.yml`             |
-| Node in CI                      | 22 / 24            | Node 26 is current LTS. 22 in `test.yml` may be the floor the SDKs promise; not raised without owner confirmation                                                          | 2026-12-07 | owners decide the supported Node floor                    |
+| Dependency                      | Held at            | Reason                                                                                                                                                                                                                                                                     | Since      | Unblock when                                              |
+| ------------------------------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- | --------------------------------------------------------- |
+| typescript                      | 6.0.3              | 7.0.2 out; `typescript-eslint@8.74` peers `typescript >=4.8.4 <6.1.0`                                                                                                                                                                                                      | 2026-12-07 | typescript-eslint supports TS 7                           |
+| vitest                          | 4.1.12             | 5.1.2 out; `@cloudflare/vitest-pool-workers@0.20.3` peers `vitest ^4.1.0`                                                                                                                                                                                                  | 2026-12-07 | migrate to `@cloudflare/vitest-plugin` (below), then bump |
+| @cloudflare/vitest-pool-workers | 0.20.3             | 0.23.0 out (0.x minor = breaking; bundles miniflare 5.20260815.0-alpha, so the root pin would move too). Deprecated: renamed `@cloudflare/vitest-plugin` (1.10.4, peers vitest ^4 or ^5). Swapping changes how the adapter suite boots workerd — own PR, not weekly upkeep | 2026-12-07 | a human-reviewed migration PR                             |
+| miniflare                       | 5.20260801.1-alpha | Root pin matches the miniflare inside vitest-pool-workers 0.20.3 (`worker.spec.ts`); npm `latest` is now 5.20261208.1 (2026-12-14), but the pin follows vitest-pool-workers, not `latest`                                                                                  | 2026-12-04 | move with the vitest-plugin migration                     |
+| pnpm                            | 10.x               | 11.29 / 12.26 out. Major: `onlyBuiltDependencies` → `allowBuilds`, settings move to `pnpm-workspace.yaml`, lockfile changes; affects the publish workflow. Needs sign-off.                                                                                                 | 2026-12-07 | a dedicated PR, checked against `publish.yml`             |
+| @vercel/functions (runtime)     | ^3.9.0 (3.12.2)    | 4.0.0 out (2026-12-11, engines node >= 22). Runtime dep of the published vercel-middleware: a major changes what customer installs resolve. Upstream CHANGELOG on `main` did not list 4.0.0 yet                                                                            | 2026-12-14 | an SDK PR that reads the 4.0 notes and owners approve     |
+| Node in CI                      | 22 / 24            | Node 26 is current LTS. 22 in `test.yml` may be the floor the SDKs promise; not raised without owner confirmation                                                                                                                                                          | 2026-12-07 | owners decide the supported Node floor                    |
 
 ## Removal candidates
 
@@ -75,6 +76,10 @@ Baseline 2026-12-07: everything green; 187 root + 266 protocol + 65 vercel + 96 
 | `wrangler` (packages/cloudflare-adapter) | No script calls it; `@cloudflare/vitest-pool-workers` brings its own `wrangler@4.120.0`. May be kept for running `wrangler` by hand | suggested |
 
 ## Gotchas
+
+- Owners (PR reviewers): yandrushchak, isingh, kaisung (same roster as d3-edge; set in the upkeep task from 2026-12-14).
+- An unmerged previous upkeep PR is superseded by cherry-picking its commit onto the new branch (main had not moved), then adding the week's bumps on top — keeps one PR with all pending work.
+- `pnpm update -r` reorders `dependencies` alphabetically in `packages/vercel-middleware/package.json`; restore the original order to keep the diff to versions only.
 
 - `pnpm update -r` raises the floor of **every** range, including published runtime deps — restore
   `@logtape/logtape ^2.3.0` and `@vercel/functions ^3.9.0` afterwards (see Update policy).
@@ -89,3 +94,6 @@ Baseline 2026-12-07: everything green; 187 root + 266 protocol + 65 vercel + 96 
 
 - 2026-12-07 — initial run; doc created. Patch/minor dev refresh, @stylistic/eslint-plugin 6, pnpm 10.34.9,
   `ws` override; audit 9 → 0. TS 7, vitest 5, pnpm 11/12 deferred.
+- 2026-12-14 — supersedes #74 (carried forward). Patch/minor: eslint 10.17, typescript-eslint 8.75, prettier
+  3.10.3, sigstore 5.0.2, workers-types 5.20261210.1, wrangler 4.173.1, @types/node 26.6.12, pnpm 10.34.10.
+  All gates green, audit 0. @vercel/functions 4 newly deferred (runtime major).
