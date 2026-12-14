@@ -7,8 +7,14 @@ export interface ApiAnswer {
   bytes: Uint8Array;
 }
 
+export interface CheckedOutcome {
+  kind: 'checked';
+  body: CheckBody;
+  bytes: Uint8Array;
+}
+
 export type CheckOutcome =
-  | { kind: 'checked'; body: CheckBody; bytes: Uint8Array }
+  | CheckedOutcome
   | { kind: 'rate_limited'; retryAfter: string | null; message: string }
   | { kind: 'failed'; message: string };
 

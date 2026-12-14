@@ -1,8 +1,13 @@
+import { isRecord, isString } from './guards';
+import { printable } from './printable';
+import { readSiteFacts, type SiteFacts } from './site-facts';
+
 export interface ReadinessCheck {
   id: string;
   state: string;
   reason: string | null;
   blockedAgents?: string[];
+  fixes?: string[];
 }
 
 export interface CheckBody {
@@ -14,15 +19,20 @@ export interface CheckBody {
     score: number | null;
     checks: ReadinessCheck[];
   };
+  facts: SiteFacts;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
-const isString = (value: unknown): value is string => typeof value === 'string';
 
 const isScore = (value: unknown): value is number | null =>
   value === null || (typeof value === 'number' && Number.isFinite(value));
+
+export function readFixes(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+
+  return value
+    .filter(isString)
+    .map(printable)
+    .filter((fix) => fix.trim() !== '');
+}
 
 function readCheck(value: unknown): ReadinessCheck | null {
   if (!isRecord(value) || !isString(value.id) || !isString(value.state)) return null;
@@ -33,6 +43,9 @@ function readCheck(value: unknown): ReadinessCheck | null {
     reason: isString(value.reason) ? value.reason : null,
   };
   if (Array.isArray(value.blockedAgents)) check.blockedAgents = value.blockedAgents.filter(isString);
+
+  const fixes = readFixes(value.fixes);
+  if (fixes !== undefined) check.fixes = fixes;
 
   return check;
 }
@@ -59,5 +72,6 @@ export function readCheckBody(value: unknown): CheckBody | null {
       score: readiness.score,
       checks: checks as ReadinessCheck[],
     },
+    facts: readSiteFacts(value.result),
   };
 }

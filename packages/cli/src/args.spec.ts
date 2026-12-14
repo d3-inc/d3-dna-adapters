@@ -9,6 +9,7 @@ describe('parseCliArgs', () => {
       minScore: 80,
       json: true,
       fresh: true,
+      fix: false,
     });
   });
 
@@ -19,6 +20,15 @@ describe('parseCliArgs', () => {
       minScore: null,
       json: false,
       fresh: false,
+      fix: false,
+    });
+  });
+
+  it('reads --fix', () => {
+    expect(parseCliArgs(['check', 'example.com', '--fix', '--min-score', '80'])).toMatchObject({
+      fix: true,
+      json: false,
+      minScore: 80,
     });
   });
 
@@ -43,6 +53,7 @@ describe('parseCliArgs', () => {
     [['check', 'example.com', '--min-score'], 'min-score'],
     [['check', 'example.com', '--min-score', '101'], '--min-score takes a whole number from 0 to 100'],
     [['check', 'example.com', '--json=yes'], 'json'],
+    [['check', 'example.com', '--json', '--fix'], 'Use --json or --fix, not both'],
   ])('refuses %j', (argv, message) => {
     const command = parseCliArgs(argv);
     expect(command.kind).toBe('usage_error');

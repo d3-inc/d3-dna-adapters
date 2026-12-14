@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { readCheckBody, type CheckBody } from './check-body';
 import { EXAMPLE_CHECK_BODY, exampleCheckBody } from './fixtures';
-import { reasonText, renderReport, reportUrl } from './render';
+import { fixLines, reasonText, renderReport, reportUrl } from './render';
 
 const bodyOf = (text: string) => readCheckBody(JSON.parse(text)) as CheckBody;
 
@@ -24,6 +24,29 @@ describe('renderReport', () => {
         '',
       ].join('\n')
     );
+  });
+
+  it('prints a Fix line for each fix, under the reason of the failing check', () => {
+    const body = exampleCheckBody((b) => {
+      b.readiness.checks[2].fixes = ['Publish a sitemap and name it in robots.txt', 'Publish /llms.txt'];
+    });
+    expect(renderReport(bodyOf(body), { colour: false })).toContain(
+      [
+        '  Can find    fail  No working sitemap that lists a page on the site',
+        '                    Fix: Publish a sitemap and name it in robots.txt',
+        '                    Fix: Publish /llms.txt',
+        '  Can read    pass',
+      ].join('\n')
+    );
+  });
+
+  it('prints a body with no fixes, as the API sent before them, the same as one with empty fixes', () => {
+    const withoutFixes = renderReport(bodyOf(EXAMPLE_CHECK_BODY), { colour: false });
+    const emptyFixes = exampleCheckBody((b) => {
+      for (const check of b.readiness.checks) check.fixes = [];
+    });
+    expect(withoutFixes).not.toContain('Fix:');
+    expect(renderReport(bodyOf(emptyFixes), { colour: false })).toBe(withoutFixes);
   });
 
   it('says a cached check is cached and how to get a fresh one', () => {
@@ -130,6 +153,29 @@ describe('reasonText', () => {
 
   it('prints nothing for a plain pass', () => {
     expect(reasonText({ id: 'read', state: 'pass', reason: null })).toBeNull();
+  });
+});
+
+describe('fixLines', () => {
+  it('prints each fix of a failing check', () => {
+    expect(
+      fixLines({
+        id: 'read',
+        state: 'fail',
+        reason: 'needs_javascript',
+        fixes: ['Serve the page text in the HTML'],
+      })
+    ).toEqual(['Fix: Serve the page text in the HTML']);
+  });
+
+  it.each(['pass', 'unknown'])('prints no fix for a check that is %s', (state) => {
+    expect(fixLines({ id: 'reach', state, reason: 'payment_required', fixes: ['Lower the price'] })).toEqual(
+      []
+    );
+  });
+
+  it('prints nothing for a check with no fixes', () => {
+    expect(fixLines({ id: 'find', state: 'fail', reason: 'no_sitemap' })).toEqual([]);
   });
 });
 

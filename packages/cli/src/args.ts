@@ -6,18 +6,20 @@ export interface CheckCommand {
   minScore: number | null;
   json: boolean;
   fresh: boolean;
+  fix: boolean;
 }
 
 export type CliCommand =
   CheckCommand | { kind: 'help' } | { kind: 'version' } | { kind: 'usage_error'; message: string };
 
-export const USAGE = `Usage: dna check <domain> [--min-score <0-100>] [--json] [--fresh]
+export const USAGE = `Usage: dna check <domain> [--min-score <0-100>] [--json | --fix] [--fresh]
 
 Prints the agent readiness score ai.d3.com/check shows for <domain>.
 
 Options:
   --min-score <0-100>  Exit 1 when the score is below this number
   --json               Print the API's answer as JSON
+  --fix                Print a prompt for a coding agent to fix the failing checks
   --fresh              Run a new check instead of one up to an hour old (needs D3_API_KEY)
   -h, --help           Show this help
   -v, --version        Show the version
@@ -29,6 +31,7 @@ const OPTIONS = {
   'min-score': { type: 'string' },
   json: { type: 'boolean' },
   fresh: { type: 'boolean' },
+  fix: { type: 'boolean' },
   help: { type: 'boolean', short: 'h' },
   version: { type: 'boolean', short: 'v' },
 } as const;
@@ -70,11 +73,14 @@ export function parseCliArgs(argv: readonly string[]): CliCommand {
     return usageError('--min-score takes a whole number from 0 to 100');
   }
 
+  if (values.json && values.fix) return usageError('Use --json or --fix, not both');
+
   return {
     kind: 'check',
     domain: domain.trim(),
     minScore,
     json: values.json ?? false,
     fresh: values.fresh ?? false,
+    fix: values.fix ?? false,
   };
 }

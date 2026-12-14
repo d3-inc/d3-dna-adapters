@@ -4,6 +4,7 @@ export { parseCliArgs, USAGE, type CheckCommand, type CliCommand } from './args'
 export { readCheckBody, type CheckBody, type ReadinessCheck } from './check-body';
 export { useColour } from './colour';
 export { EXIT_BELOW_MIN_SCORE, EXIT_COULD_NOT_JUDGE, EXIT_OK, exitCodeFor, type ExitCode } from './exit';
+export { renderFixPrompt } from './fix-prompt';
 export { renderReport } from './render';
 export { buildCheckRequest, CHECK_ENDPOINT, type CheckRequest } from './request';
 export { runCli, type CliDeps } from './run';

@@ -301,3 +301,49 @@ describe('runCli output', () => {
     expect(stdout.text).not.toContain('\u001b');
   });
 });
+
+describe('runCli --fix', () => {
+  it('prints the prompt instead of the report and exits 0', async () => {
+    const { run, stdout, stderr } = harness([ok()]);
+    expect(await run('check', 'example.com', '--fix')).toBe(0);
+    expect(stdout.text).toMatch(/^Make this site pass the DNA agent readiness check\.\n/);
+    expect(stdout.text).not.toContain('Ready:');
+    expect(stderr.text).toBe('');
+  });
+
+  it('prints no colour on a terminal', async () => {
+    const { run, stdout } = harness([ok()], { FORCE_COLOR: '1' });
+    stdout.isTTY = true;
+    await run('check', 'example.com', '--fix');
+    expect(stdout.text).not.toContain('\u001b');
+  });
+
+  it('still gates on the score', async () => {
+    const { run, stderr } = harness([ok()]);
+    expect(await run('check', 'example.com', '--fix', '--min-score', '81')).toBe(1);
+    expect(stderr.text).toBe('dna: score 80 is below --min-score 81\n');
+  });
+
+  it('asks for a fresh check to verify when D3_API_KEY is set', async () => {
+    const { run, stdout } = harness([ok()], { D3_API_KEY: 'd3_k_test' });
+    await run('check', 'example.com', '--fix');
+    expect(stdout.text).toContain('npx @d3-inc/dna check example.com --fresh\n');
+  });
+
+  it('prints one line when the site already passes', async () => {
+    const body = exampleCheckBody((b) => {
+      b.readiness.checks[2] = { id: 'find', state: 'pass', reason: null };
+    });
+    const { run, stdout } = harness([ok(body)]);
+    expect(await run('check', 'example.com', '--fix')).toBe(0);
+    expect(stdout.text).toBe('example.com already passes the DNA agent readiness check.\n');
+  });
+
+  it('exits 2 with --json, before any request', async () => {
+    const { run, calls, stdout, stderr } = harness([]);
+    expect(await run('check', 'example.com', '--json', '--fix')).toBe(2);
+    expect(stderr.text).toContain('dna: Use --json or --fix, not both\n');
+    expect(stdout.text).toBe('');
+    expect(calls).toHaveLength(0);
+  });
+});

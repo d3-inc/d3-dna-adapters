@@ -20,7 +20,37 @@ describe('readCheckBody', () => {
           { id: 'read', state: 'pass', reason: null },
         ],
       },
+      facts: {
+        sitemapUrl: 'https://example.com/sitemap.xml',
+        sitemapStatus: 404,
+        brokenLinks: [],
+        llmsTxtStatus: 404,
+      },
     });
+  });
+
+  it('keeps fixes, non-blank strings only, stripped of terminal control characters', () => {
+    const body = exampleCheckBody((b) => {
+      b.readiness.checks[2].fixes = ['Publish a sitemap\u001b[2J', 42, null, '', '\u0007 '] as string[];
+    });
+    expect(read(body)?.readiness.checks[2].fixes).toEqual(['Publish a sitemap[2J']);
+  });
+
+  it.each([
+    ['not a list', 'Publish a sitemap'],
+    ['an object', { 0: 'Publish a sitemap' }],
+    ['null', null],
+  ])('reads the body and drops fixes that are %s', (_, fixes) => {
+    const body = JSON.parse(EXAMPLE_CHECK_BODY);
+    body.readiness.checks[2].fixes = fixes;
+    const check = readCheckBody(body)?.readiness.checks[2];
+    expect(check).toEqual({ id: 'find', state: 'fail', reason: 'no_sitemap' });
+  });
+
+  it('reads a body with no result, with no facts', () => {
+    const body = JSON.parse(EXAMPLE_CHECK_BODY);
+    delete body.result;
+    expect(readCheckBody(body)?.facts).toEqual({ brokenLinks: [] });
   });
 
   it('keeps blockedAgents', () => {
