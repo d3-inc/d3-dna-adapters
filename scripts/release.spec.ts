@@ -183,6 +183,16 @@ describe('packedManifestProblems', () => {
       '@d3-inc/d3-dna-cloudflare-adapter points at ./src/index.ts, which the tarball does not contain',
     ]);
   });
+
+  it('passes a bin the tarball ships, and refuses one it does not', () => {
+    const cli = { name: '@d3-inc/dna', version: '0.10.0' };
+    const shipped = [...files, 'dist/cli.js'];
+    const manifest = adapter({ ...cli, dependencies: {}, bin: { dna: './dist/cli.js' } });
+    expect(packedManifestProblems(manifest, cli, shipped)).toEqual([]);
+    expect(packedManifestProblems(manifest, cli, files)).toEqual([
+      '@d3-inc/dna points at ./dist/cli.js, which the tarball does not contain',
+    ]);
+  });
 });
 
 describe('publishDecision', () => {

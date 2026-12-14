@@ -20,9 +20,9 @@ change must never change what an installed site runs without a reviewer seeing i
 | OpenResty, nginx, WP, PHP | Docker images by digest            | `openresty/test/run.sh`, `nginx-auth-request/test/run.sh`, `wordpress/test/run.sh`                              |
 | GitHub Actions            | pinned by SHA with version comment | `.github/workflows/*.yml`                                                                                       |
 
-Layout: pnpm workspace `packages/*` (`protocol`, `cloudflare-adapter`, `vercel-middleware`, all published to npm).
-`cloudflare-worker/` is a customer template with its own `package.json` and **no lockfile**; it is not in the
-workspace. No private registries.
+Layout: pnpm workspace `packages/*` (`protocol`, `cloudflare-adapter`, `vercel-middleware`, `cli`, all published to npm).
+`cloudflare-worker/` is a customer template with its own `package.json` and **no lockfile**;
+it is not in the workspace. No private registries.
 
 ## How to verify
 

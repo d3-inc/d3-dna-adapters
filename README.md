@@ -35,11 +35,12 @@ Cloudflare adapter it installs carries.
 
 The npm SDKs live in [`packages/`](./packages), beside the recipes:
 
-| Package                                                | npm                                                                                                    | What it is                                                |
-| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ | --------------------------------------------------------- |
-| [`cloudflare-adapter/`](./packages/cloudflare-adapter) | [`@d3-inc/d3-dna-cloudflare-adapter`](https://www.npmjs.com/package/@d3-inc/d3-dna-cloudflare-adapter) | Wrap an existing Worker, or deploy it standalone          |
-| [`vercel-middleware/`](./packages/vercel-middleware)   | [`@d3-inc/d3-dna-vercel-middleware`](https://www.npmjs.com/package/@d3-inc/d3-dna-vercel-middleware)   | Vercel Routing Middleware                                 |
-| [`protocol/`](./packages/protocol)                     | [`@d3-inc/d3-dna-protocol`](https://www.npmjs.com/package/@d3-inc/d3-dna-protocol)                     | The payload, decision and report types both SDKs build on |
+| Package                                                | npm                                                                                                    | What it is                                                                     |
+| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------ |
+| [`cloudflare-adapter/`](./packages/cloudflare-adapter) | [`@d3-inc/d3-dna-cloudflare-adapter`](https://www.npmjs.com/package/@d3-inc/d3-dna-cloudflare-adapter) | Wrap an existing Worker, or deploy it standalone                               |
+| [`vercel-middleware/`](./packages/vercel-middleware)   | [`@d3-inc/d3-dna-vercel-middleware`](https://www.npmjs.com/package/@d3-inc/d3-dna-vercel-middleware)   | Vercel Routing Middleware                                                      |
+| [`protocol/`](./packages/protocol)                     | [`@d3-inc/d3-dna-protocol`](https://www.npmjs.com/package/@d3-inc/d3-dna-protocol)                     | The payload, decision and report types both SDKs build on                      |
+| [`cli/`](./packages/cli)                               | [`@d3-inc/dna`](https://www.npmjs.com/package/@d3-inc/dna)                                             | `npx @d3-inc/dna check <domain>`: a site's agent readiness score, as a CI gate |
 
 The SDKs took these names at 0.10.0. Earlier versions are
 `@d3-inc/d3-edge-cloudflare-adapter` and `@d3-inc/d3-edge-vercel-middleware`, which
@@ -61,7 +62,7 @@ pnpm test
 
 ## Releases
 
-CI publishes all three packages at one version from a tag on `main`, with npm
+CI publishes every package at one version from a tag on `main`, with npm
 provenance naming this repo and `publish.yml`:
 
 - `vX.Y.Z-next.N` publishes a prerelease to `next`, which only
@@ -82,9 +83,10 @@ what that file proves, and CI fails a cited test that is missing or skipped, a
 build proving less than the one before it, or an entry a release already holds.
 
 Each run waits for a reviewer other than the person who tagged it. Each name's
-first version, 0.10.0, is published by hand from that tag's CI tarballs, because
-npm attaches a trusted publisher only to a package that already exists.
-Provenance starts at 0.10.1.
+first version is published by hand from that tag's CI tarballs, because npm
+attaches a trusted publisher only to a package that already exists: 0.10.0 for
+the SDKs and protocol, and the first release that carries `@d3-inc/dna` for the
+CLI. Provenance starts at the version after it.
 
 ## License
 

@@ -10,6 +10,7 @@ export const RELEASE_PACKAGES = [
     commonjs: false,
   },
   { dir: 'vercel-middleware', name: '@d3-inc/d3-dna-vercel-middleware', namesItself: true, commonjs: true },
+  { dir: 'cli', name: '@d3-inc/dna', namesItself: false, commonjs: false },
 ] as const;
 
 export const PROTOCOL_PACKAGE = RELEASE_PACKAGES[0].name;
@@ -114,6 +115,7 @@ export interface PackedManifest {
   main?: string;
   types?: string;
   exports?: unknown;
+  bin?: string | Record<string, string>;
   dependencies?: Record<string, string>;
   optionalDependencies?: Record<string, string>;
   peerDependencies?: Record<string, string>;
@@ -178,7 +180,7 @@ export function packedManifestProblems(
   }
 
   const shipped = new Set(files);
-  for (const entry of pathsIn([manifest.main, manifest.types, manifest.exports])) {
+  for (const entry of pathsIn([manifest.main, manifest.types, manifest.exports, manifest.bin])) {
     if (!shipped.has(tarballPath(entry))) {
       problems.push(`${label} points at ${entry}, which the tarball does not contain`);
     }

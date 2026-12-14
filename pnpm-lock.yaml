@@ -56,6 +56,21 @@ importers:
         specifier: ^4.1.12
         version: 4.1.12(@types/node@26.6.12)(vite@8.3.5(@types/node@26.6.12)(esbuild@0.28.2))
 
+  packages/cli:
+    devDependencies:
+      '@types/node':
+        specifier: ^26.6.12
+        version: 26.6.12
+      tsup:
+        specifier: ^9.0.0
+        version: 9.0.0(postcss@8.5.35)(typescript@6.0.3)
+      typescript:
+        specifier: ^6.0.3
+        version: 6.0.3
+      vitest:
+        specifier: ^4.1.12
+        version: 4.1.12(@types/node@26.6.12)(vite@8.3.5(@types/node@26.6.12)(esbuild@0.28.2))
+
   packages/cloudflare-adapter:
     dependencies:
       '@d3-inc/d3-dna-protocol':
@@ -3404,7 +3419,7 @@ snapshots:
 
   '@types/node-fetch@2.6.13':
     dependencies:
-      '@types/node': 18.19.130
+      '@types/node': 26.6.12
       form-data: 4.0.7
 
   '@types/node@18.19.130':
