@@ -1,8 +1,9 @@
-import { classifyAnswer, failed, type CheckOutcome } from './answer';
+import { classifyAnswer, failed, type CheckedOutcome, type CheckOutcome } from './answer';
 import { callCheckApi, type FetchLike } from './api';
 import { parseCliArgs, USAGE, type CheckCommand } from './args';
 import { useColour } from './colour';
 import { EXIT_COULD_NOT_JUDGE, EXIT_OK, exitCodeFor, minScoreMessage, type ExitCode } from './exit';
+import { renderFixPrompt } from './fix-prompt';
 import { renderReport } from './render';
 import { apiKeyFrom, buildCheckRequest, type CheckRequest } from './request';
 import { retryWaitSeconds } from './retry';
@@ -41,6 +42,18 @@ export async function fetchCheck(request: CheckRequest, deps: CliDeps): Promise<
   return second.kind === 'rate_limited' ? failed(second.message) : second;
 }
 
+export function checkOutput(
+  command: CheckCommand,
+  outcome: CheckedOutcome,
+  options: { colour: boolean; hasApiKey: boolean }
+): string | Uint8Array {
+  if (command.json) return outcome.bytes;
+
+  if (command.fix) return renderFixPrompt(outcome.body, { hasApiKey: options.hasApiKey });
+
+  return renderReport(outcome.body, { colour: options.colour });
+}
+
 async function runCheck(command: CheckCommand, deps: CliDeps): Promise<ExitCode> {
   const apiKey = apiKeyFrom(deps.env);
   if (command.fresh && apiKey === null) {
@@ -55,7 +68,7 @@ async function runCheck(command: CheckCommand, deps: CliDeps): Promise<ExitCode>
   }
 
   const colour = useColour(deps.stdout.isTTY === true, deps.env);
-  deps.stdout.write(command.json ? outcome.bytes : renderReport(outcome.body, { colour }));
+  deps.stdout.write(checkOutput(command, outcome, { colour, hasApiKey: apiKey !== null }));
 
   const { score } = outcome.body.readiness;
   const gateMessage = minScoreMessage(score, command.minScore);
