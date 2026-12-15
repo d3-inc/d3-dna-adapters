@@ -982,8 +982,7 @@ describe('same-site MCP', () => {
     vi.useRealTimers();
   });
 
-  it('sends only an authenticated tool call to the configured policy origin, even on a sampling miss', async () => {
-    vi.spyOn(Math, 'random').mockReturnValue(0.9);
+  it('sends only an authenticated tool call to the configured policy origin', async () => {
     const result = { jsonrpc: '2.0', id: 2, result: { content: [] } };
     const outbound = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
       Response.json(result, {
@@ -1018,7 +1017,6 @@ describe('same-site MCP', () => {
 
     const response = await run(request, {
       ...settings,
-      DNA_SAMPLE_RATE: '0.1',
       DNA_DEBUG_LOG_RAW_PAYLOAD: 'true',
     });
     expect(outbound).toHaveBeenCalledOnce();
@@ -1214,7 +1212,8 @@ describe('same-site MCP', () => {
     expect(await response.json()).toEqual(error);
   });
 
-  it('accepts a notification without invoking the wrapped handler', async () => {
+  it('relays a notification even when ordinary sampling would skip it', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.9);
     const { site, siteCalls } = wrappedSite();
     const outbound = vi.fn(async () => new Response(null, { status: 202 }));
     vi.stubGlobal('fetch', outbound);
@@ -1224,11 +1223,12 @@ describe('same-site MCP', () => {
       headers: { 'content-type': 'application/json', 'mcp-session-id': 'session' },
       body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
     });
-    const response = await site.fetch!(request, BASE_ENV, createExecutionContext());
+    const sampledEnv = { ...BASE_ENV, ...settings, DNA_SAMPLE_RATE: '0.1' };
+    const response = await site.fetch!(request, sampledEnv, createExecutionContext());
     expect(response.status).toBe(202);
     expect(response.body).toBeNull();
     expect(siteCalls).toHaveLength(0);
-    expect(outbound).toHaveBeenCalledOnce();
+    expect(outbound).toHaveBeenCalledExactlyOnceWith(relay, expect.anything());
   });
 
   it.each(['http://news.example/page', 'https://news.example:8443/page'])(
