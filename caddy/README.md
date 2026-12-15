@@ -155,6 +155,47 @@ Set such a site's caching on the origin, not with Caddy's `header` directive.
 DNA's answers carry `Cache-Control: no-store` and a paid page gets the origin's
 value narrowed; a `header` directive in the site can rewrite either.
 
+## Sampling
+
+To send DNA only a share of requests, set `d3_sample_rate` before `invoke dna`.
+DNA scales your counts back up from the rate each call states
+([protocol](../PROTOCOL.md#sampling)).
+
+```caddyfile
+example.com {
+	vars d3_sample_rate 0.1
+	invoke dna
+	reverse_proxy localhost:3000
+}
+```
+
+A matcher samples only some requests. Here, one noisy client is sent at 1 in 100
+and everyone else is checked in full:
+
+```caddyfile
+example.com {
+	@noisy header User-Agent "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+	vars @noisy d3_sample_rate 0.01
+	invoke dna
+	reverse_proxy localhost:3000
+}
+```
+
+| Rate                                                                  | Result                                                                                                       |
+| --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `0.5` `0.25` `0.2` `0.1` `0.05` `0.02` `0.01` `0.005` `0.002` `0.001` | That share asks DNA, with `?sample_rate=<rate>`. The rest reach your site unchecked and carry no `X-D3-Edge` |
+| Any other value                                                       | Ignored: every request is checked                                                                            |
+
+These always ask DNA, at rate `1`, whatever the rate:
+
+- a payment: a `Payment-Signature`, `X-Payment` or `Payment-Authorization` header, the `__Host-d3pay` cookie, or `d3pay_handoff`;
+- a signed agent: a `Signature` or `Signature-Input` header;
+- the browser check coming back: `d3pay_check` or `d3pay_browser`.
+
+A request that skips DNA is still stripped of our cookies and parameters before
+your origin sees it. On a page with **Charge** or **Require a human** rules, a
+skipped request is served free, as [Coverage](#coverage) says.
+
 ## Testing it
 
 [`test/run.sh`](./test/run.sh) runs `dna.caddy` in real Caddy against a mock

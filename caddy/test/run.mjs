@@ -5,6 +5,9 @@ import { connect } from 'node:net';
 
 const BARE = 'http://127.0.0.1:8080';
 const FLEET = 'http://127.0.0.1:8085';
+const HALF = 'http://127.0.0.1:8086';
+const RARE = 'http://127.0.0.1:8087';
+const UNLISTED = 'http://127.0.0.1:8088';
 const WORKER = 'http://127.0.0.1:9000';
 let pass = 0,
   fail = 0;
@@ -317,7 +320,7 @@ if (process.argv[2] === 'live') {
   );
   ok(
     "to DNA: names this file's build, never the visitor's dna-adapter",
-    sub.headers['dna-adapter'] === 'caddy:1.2.0',
+    sub.headers['dna-adapter'] === 'caddy:1.3.0',
     `dna-adapter=${sub.headers['dna-adapter']}`
   );
   await visit('/a', {
@@ -562,6 +565,84 @@ if (process.argv[2] === 'live') {
     r = await visit('/a', { scenario, headers: PAYING });
     ok(`${scenario}, paying: 502, never the page`, unavailable(r), `status=${r.res.status}`);
   }
+
+  console.log('\n=== Sampling');
+  const urls = (subs) => [...new Set(subs.map((s) => s.url))].join(', ');
+  await reset();
+  await visit('/a', { scenario: 'pass' });
+  let subs = await subrequests();
+  ok(
+    'no rate set: the call carries no sample_rate',
+    subs.length === 1 && subs[0].url === '/v1/forward-auth',
+    urls(subs)
+  );
+
+  await reset();
+  const half = [];
+  for (let i = 0; i < 200; i++) half.push(await visit('/a', { site: HALF, scenario: 'pass' }));
+  subs = await subrequests();
+  ok(
+    `rate 0.5: about half the requests ask DNA (${subs.length}/200)`,
+    subs.length >= 60 && subs.length <= 140
+  );
+  ok(
+    'rate 0.5: each call states the rate',
+    subs.every((s) => s.url === '/v1/forward-auth?sample_rate=0.5'),
+    urls(subs)
+  );
+  ok('rate 0.5: every request is served', half.every(served));
+  ok(
+    'rate 0.5: only a request DNA answered carries x-d3-edge',
+    half.filter((x) => h(x, 'x-d3-edge') === 'pass').length === subs.length
+  );
+
+  await reset();
+  const rare = [];
+  for (let i = 0; i < 50; i++) {
+    rare.push(
+      await visit('/a', {
+        site: RARE,
+        scenario: 'block',
+        headers: { cookie: '__Host-d3visitor=VISITOR; site=1' },
+      })
+    );
+  }
+
+  subs = await subrequests();
+  const skipped = rare.filter((x) => !x.res.headers.has('x-d3-edge'));
+  ok(`rate 0.001: almost no request asks DNA (${subs.length}/50)`, subs.length <= 3);
+  ok('rate 0.001: a request not drawn reaches the origin', skipped.length >= 47 && skipped.every(served));
+  ok(
+    "rate 0.001: a request not drawn still loses our cookies, never the site's",
+    skipped.every(
+      (x) => !/d3visitor/.test(x.json?.headers?.cookie ?? '') && /site=1/.test(x.json?.headers?.cookie ?? '')
+    )
+  );
+
+  const outsideDraw = [
+    ['a payment', PAYING, '/a'],
+    ['a signed agent', { 'signature-input': 'sig1=()', signature: 'sig1=:AA==:' }, '/a'],
+    ['the browser check coming back', {}, '/a?d3pay_check=c1'],
+  ];
+  for (const [name, headers, path] of outsideDraw) {
+    await reset();
+    for (let i = 0; i < 5; i++) await visit(path, { site: RARE, scenario: 'pass', headers });
+    subs = await subrequests();
+    ok(
+      `rate 0.001: ${name} always asks DNA, at rate 1`,
+      subs.length === 5 && subs.every((s) => s.url === '/v1/forward-auth?sample_rate=1'),
+      `${subs.length} calls: ${urls(subs)}`
+    );
+  }
+
+  await reset();
+  for (let i = 0; i < 10; i++) await visit('/a', { site: UNLISTED, scenario: 'pass' });
+  subs = await subrequests();
+  ok(
+    'an unlisted rate (0.3): every request asks DNA, with no sample_rate',
+    subs.length === 10 && subs.every((s) => s.url === '/v1/forward-auth'),
+    `${subs.length} calls: ${urls(subs)}`
+  );
 
   console.log('\n=== Budgets (test values: 500ms unpaid, 3s paying)');
   r = await visit('/a', { scenario: 'pass', headers: { 'x-test-delay-ms': '1000' } });

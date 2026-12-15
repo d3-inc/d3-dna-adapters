@@ -26,3 +26,24 @@ http://:8085 {
 		reverse_proxy http://127.0.0.1:3000
 	}
 }
+
+# Sampled at half: a rate the recipe draws at.
+http://:8086 {
+	vars d3_sample_rate 0.5
+	invoke dna
+	reverse_proxy http://127.0.0.1:3000
+}
+
+# Sampled at the lowest rate: nearly every request skips DNA.
+http://:8087 {
+	vars d3_sample_rate 0.001
+	invoke dna
+	reverse_proxy http://127.0.0.1:3000
+}
+
+# A rate the recipe has no draw for: every request is checked.
+http://:8088 {
+	vars d3_sample_rate 0.3
+	invoke dna
+	reverse_proxy http://127.0.0.1:3000
+}
