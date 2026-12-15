@@ -157,9 +157,8 @@ value narrowed; a `header` directive in the site can rewrite either.
 
 ## Sampling
 
-To send DNA only a share of requests, set `d3_sample_rate` before `invoke dna`.
-DNA scales your counts back up from the rate each call states
-([protocol](../PROTOCOL.md#sampling)).
+To send DNA only a share of requests, set `d3_sample_rate` in the site, beside
+`invoke dna`:
 
 ```caddyfile
 example.com {
@@ -169,37 +168,49 @@ example.com {
 }
 ```
 
-A matcher samples only some requests. Here, one noisy client is sent at 1 in 100
-and everyone else is checked in full:
+Put the `vars` line at the site's top level, once for each request. Inside a
+`handle` or `route` block it runs after `invoke`, too late, and every request is
+checked. Two lines that match one request set a different rate on different
+Caddy versions.
+
+The rate must be one of `0.5`, `0.25`, `0.2`, `0.1`, `0.05`, `0.02`, `0.01`,
+`0.005`, `0.002` or `0.001`. Any other value, such as `0.3` or `10%`, is ignored
+and every request is checked. Each call
+states its rate, so DNA scales the dashboard counts back up
+([protocol](../PROTOCOL.md#sampling)).
+
+These are always checked, whatever the rate:
+
+- a payment: a `Payment-Signature`, `X-Payment` or `Payment-Authorization`
+  header, the `__Host-d3pay` cookie, or `?d3pay_handoff=` on the URL;
+- a signed agent: a `Signature` or `Signature-Input` header;
+- a browser coming back from DNA's check: `?d3pay_check=` or `?d3pay_browser=`
+  on the URL.
+
+A request left out of the sample reaches your origin unchecked, and its
+response carries no `x-d3-edge`. DNA's cookies and URL parameters are still
+stripped from it. No rule applies to it: **Block** lets it in, a **Charge** page
+is served free, and a **Require a human** page is served with no check
+([Coverage](#coverage)). While testing, a response with no `x-d3-edge` was left
+out of the sample: send the request again.
+
+To keep your rules whole where they matter, sample only the rest of the site.
+The matcher must cover every path your priced rules cover. Here everything
+outside `/premium` is sent at 1 in 10, and `/premium` is checked in full:
 
 ```caddyfile
 example.com {
-	@noisy header User-Agent "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
-	vars @noisy d3_sample_rate 0.01
+	@unpriced not path /premium /premium/*
+	vars @unpriced d3_sample_rate 0.1
 	invoke dna
 	reverse_proxy localhost:3000
 }
 ```
-
-| Rate                                                                  | Result                                                                                                       |
-| --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `0.5` `0.25` `0.2` `0.1` `0.05` `0.02` `0.01` `0.005` `0.002` `0.001` | That share asks DNA, with `?sample_rate=<rate>`. The rest reach your site unchecked and carry no `X-D3-Edge` |
-| Any other value                                                       | Ignored: every request is checked                                                                            |
-
-These always ask DNA, at rate `1`, whatever the rate:
-
-- a payment: a `Payment-Signature`, `X-Payment` or `Payment-Authorization` header, the `__Host-d3pay` cookie, or `d3pay_handoff`;
-- a signed agent: a `Signature` or `Signature-Input` header;
-- the browser check coming back: `d3pay_check` or `d3pay_browser`.
-
-A request that skips DNA is still stripped of our cookies and parameters before
-your origin sees it. On a page with **Charge** or **Require a human** rules, a
-skipped request is served free, as [Coverage](#coverage) says.
 
 ## Testing it
 
 [`test/run.sh`](./test/run.sh) runs `dna.caddy` in real Caddy against a mock
 decision endpoint and origin: every answer above, what reaches DNA and the
 origin, a site built of `handle` blocks and `try_files`, DNA failing in each
-way, and both budgets. It needs `caddy` and `node` on `PATH`. The nginx
+way, both budgets, and sampling. It needs `caddy` and `node` on `PATH`. The nginx
 recipe's suite reuses its mock decision endpoint.

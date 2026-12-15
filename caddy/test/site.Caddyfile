@@ -30,6 +30,8 @@ http://:8085 {
 # Sampled at half: a rate the recipe draws at.
 http://:8086 {
 	vars d3_sample_rate 0.5
+	# So the suite can check each draw against the UUID it was made from.
+	header X-Test-Uuid {http.request.uuid}
 	invoke dna
 	reverse_proxy http://127.0.0.1:3000
 }

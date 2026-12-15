@@ -595,6 +595,13 @@ if (process.argv[2] === 'live') {
     'rate 0.5: only a request DNA answered carries x-d3-edge',
     half.filter((x) => h(x, 'x-d3-edge') === 'pass').length === subs.length
   );
+  ok(
+    'rate 0.5: a request is drawn exactly when its UUIDv4 sorts below 80000000-',
+    half.every((x) => {
+      const uuid = h(x, 'x-test-uuid') ?? '';
+      return uuid[14] === '4' && uuid < '80000000-' === (h(x, 'x-d3-edge') === 'pass');
+    })
+  );
 
   await reset();
   const rare = [];
@@ -644,6 +651,32 @@ if (process.argv[2] === 'live') {
     `${subs.length} calls: ${urls(subs)}`
   );
 
+  const forgedRate = '/a?sample_rate=0.001&x=1';
+  for (const [name, site] of [
+    ['no rate set', BARE],
+    ['an unlisted rate', UNLISTED],
+  ]) {
+    await reset();
+    await visit(forgedRate, { site, scenario: 'pass' });
+    subs = await subrequests();
+    ok(
+      `${name}: the visitor's query never reaches the call, only X-Forwarded-Uri`,
+      subs.length === 1 &&
+        subs[0].url === '/v1/forward-auth' &&
+        subs[0].headers['x-forwarded-uri'] === forgedRate,
+      `${urls(subs)} uri=${subs[0]?.headers['x-forwarded-uri']}`
+    );
+  }
+
+  await reset();
+  await visit(forgedRate, { site: RARE, scenario: 'pass', headers: { 'signature-input': 'sig1=()' } });
+  subs = await subrequests();
+  ok(
+    "rate 0.001: a visitor's sample_rate never replaces the recipe's",
+    subs.length === 1 && subs[0].url === '/v1/forward-auth?sample_rate=1',
+    urls(subs)
+  );
+
   console.log('\n=== Budgets (test values: 500ms unpaid, 3s paying)');
   r = await visit('/a', { scenario: 'pass', headers: { 'x-test-delay-ms': '1000' } });
   ok(
@@ -689,6 +722,20 @@ if (process.argv[2] === 'dead') {
   ok('paying: 502 payment_unavailable, never the page', unavailable(r));
   r = await visit('/a', { site: FLEET });
   ok('unpaid, handle-shaped site: fail-open', served(r));
+  const sampled = [];
+  for (let i = 0; i < 20; i++) sampled.push(await visit('/a', { site: HALF }));
+  ok(
+    'rate 0.5: every request is served, a drawn one fail-open, the rest unasked',
+    sampled.every(
+      (x) =>
+        served(x) &&
+        (h(x, 'x-test-uuid') < '80000000-'
+          ? h(x, 'x-d3-edge') === 'fail-open'
+          : !x.res.headers.has('x-d3-edge'))
+    )
+  );
+  r = await visit('/a', { site: RARE, headers: PAYING });
+  ok('rate 0.001, paying: 502, never the page', unavailable(r));
 }
 
 console.log(`\n  ${pass} passed, ${fail} failed`);
