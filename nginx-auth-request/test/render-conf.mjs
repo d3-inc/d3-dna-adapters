@@ -1,17 +1,35 @@
-// Usage: node render-conf.mjs <host> <out>. Each swap must match once, so the suite never drifts from the recipe.
+// Usage: node render-conf.mjs <host> <out> [ramp-up]. Each swap must match once, so the suite never drifts from the recipe.
 import { readFileSync, writeFileSync } from 'node:fs';
 
-const [host, out] = process.argv.slice(2);
+const [host, out, variant] = process.argv.slice(2);
+const rampUp = variant === 'ramp-up';
 const MOCK_PORT = 9020;
 const ORIGIN_PORT = 3020;
-const LISTEN_PORT = 8130;
+const LISTEN_PORT = rampUp ? 8131 : 8130;
+
+// The ramp-up switched on as d3-edge.conf says, with every request drawn so each call can be read.
+const RAMP_UP = [
+  [
+    '# split_clients "$request_id" $d3_sample_rate {\n#     25%  0.25;\n#     *    "";\n# }',
+    'split_clients "$request_id" $d3_sample_rate {\n    100%  0.25;\n    *    "";\n}',
+  ],
+  ['# if ($d3_sample_rate = "") { return 204; }', 'if ($d3_sample_rate = "") { return 204; }'],
+  [
+    '# proxy_pass https://d3_edge/v1/forward-auth?sample_rate=$d3_sample_rate;',
+    'proxy_pass http://d3_edge/v1/forward-auth?sample_rate=$d3_sample_rate;',
+  ],
+];
 
 const SWAPS = [
   ['server edge-api.d3.com:443;', `server ${host}:${MOCK_PORT};`],
-  ['proxy_pass https://d3_edge/v1/forward-auth;', 'proxy_pass http://d3_edge/v1/forward-auth;'],
+  [
+    'proxy_pass https://d3_edge/v1/forward-auth;',
+    rampUp ? '' : 'proxy_pass http://d3_edge/v1/forward-auth;',
+  ],
   ['listen 443 ssl;', `listen ${LISTEN_PORT};`],
   ['server_name example.com;', 'server_name _;'],
   ['proxy_set_header x-d3-adapter-key "d3_k_REPLACE_ME";', 'proxy_set_header x-d3-adapter-key "test-key";'],
+  ...(rampUp ? RAMP_UP : []),
 ];
 
 let conf = readFileSync(new URL('../d3-edge.conf', import.meta.url), 'utf8');

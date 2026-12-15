@@ -81,8 +81,8 @@ Worker's request as Cloudflare's own.
 
 [`test/run.sh`](./test/run.sh) runs `d3-edge.conf` in stock nginx
 (Docker) against a mock decision endpoint and origin: pass, block, what
-reaches DNA, the Cloudflare headers, and DNA slow or down. It needs
-`docker` and `node` on `PATH`.
+reaches DNA, the Cloudflare headers, the ramp-up's call, and DNA slow or
+down. It needs `docker` and `node` on `PATH`.
 
 No request body is ever sent — `auth_request` runs before nginx reads
 the client body, so there is nothing to forward. The one consequence:

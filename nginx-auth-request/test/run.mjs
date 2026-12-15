@@ -3,6 +3,8 @@
 import { connect } from 'node:net';
 
 const SITE = 'http://127.0.0.1:8130';
+// The same file with its ramp-up switched on (render-conf.mjs).
+const RAMP_UP_SITE = 'http://127.0.0.1:8131';
 const WORKER = 'http://127.0.0.1:9020';
 let pass = 0,
   fail = 0;
@@ -25,9 +27,9 @@ const parseJson = (text) => {
   }
 };
 
-const visit = async (path, { scenario, headers = {} } = {}) => {
+const visit = async (path, { scenario, headers = {}, site = SITE } = {}) => {
   const t0 = Date.now();
-  const res = await fetch(SITE + path, {
+  const res = await fetch(site + path, {
     redirect: 'manual',
     headers: { ...(scenario ? { 'x-test-scenario': scenario } : {}), ...headers },
   });
@@ -156,6 +158,24 @@ if (process.argv[2] === 'live') {
     'to DNA: an empty CF-Worker never hides a second one',
     twoWorkers.includes('attacker.example'),
     `worker=${JSON.stringify(twoWorkers)}`
+  );
+
+  // DNA reads the rate off the call's own query (PROTOCOL.md, Sampling), so a visitor's must never reach it.
+  await visit('/article?sample_rate=0.001', { scenario: 'pass' });
+  const unsampled = await lastSubrequest();
+  ok(
+    "to DNA: never the visitor's query, so never their sample_rate",
+    unsampled.url === '/v1/forward-auth',
+    `url=${unsampled.url}`
+  );
+  const drawn = await visit('/article?sample_rate=0.001', { scenario: 'pass', site: RAMP_UP_SITE });
+  const sampled = await lastSubrequest();
+  ok(
+    "ramp-up: the call states the recipe's rate, never the visitor's",
+    served(drawn) &&
+      sampled.url === '/v1/forward-auth?sample_rate=0.25' &&
+      sampled.headers['x-forwarded-uri'] === '/article?sample_rate=0.001',
+    `status=${drawn.res.status} url=${sampled.url}`
   );
 
   const slow = await visit('/article', { scenario: 'block', headers: { 'x-test-delay-ms': '7000' } });
