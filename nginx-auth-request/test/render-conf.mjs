@@ -22,10 +22,7 @@ const RAMP_UP = [
 
 const SWAPS = [
   ['server edge-api.d3.com:443;', `server ${host}:${MOCK_PORT};`],
-  [
-    'proxy_pass https://d3_edge/v1/forward-auth;',
-    rampUp ? '' : 'proxy_pass http://d3_edge/v1/forward-auth;',
-  ],
+  ['proxy_pass https://d3_edge/v1/forward-auth;', rampUp ? '' : 'proxy_pass http://d3_edge/v1/forward-auth;'],
   ['listen 443 ssl;', `listen ${LISTEN_PORT};`],
   ['server_name example.com;', 'server_name _;'],
   ['proxy_set_header x-d3-adapter-key "d3_k_REPLACE_ME";', 'proxy_set_header x-d3-adapter-key "test-key";'],
