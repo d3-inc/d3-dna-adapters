@@ -84,9 +84,50 @@ http://:8114 {
 		vars d3_gateway 127.0.0.1:8113
 		vars @paying d3_gateway 127.0.0.1:8114
 
-		reverse_proxy {vars.d3_gateway} {
+		# Sampling, off unless the site sets `vars d3_sample_rate <rate>` (README.md,
+		# Sampling). A rate missing from this table leaves every request checked.
+		# Each value is the rate × 2^32 in hex: a request is drawn when its random
+		# UUID sorts below it. The trailing dash keeps each value text: read as a
+		# number, it would lose its leading zeros.
+		map {vars.d3_sample_rate} {d3_sample_below} {
+			0.5 80000000-
+			0.25 40000000-
+			0.2 33333333-
+			0.1 1999999a-
+			0.05 0ccccccd-
+			0.02 051eb852-
+			0.01 028f5c29-
+			0.005 0147ae14-
+			0.002 0083126f-
+			0.001 00418937-
+			default ""
+		}
+
+		# By default DNA is asked. The `?` keeps the visitor's query off the call,
+		# so a visitor can't send DNA a `sample_rate` of their own.
+		vars d3_ask yes
+		vars d3_dna_uri "/v1/forward-auth?"
+
+		# Drawn: ask, and state the rate.
+		@drawn expression `{d3_sample_below} != "" && {http.request.uuid} < {d3_sample_below}`
+		vars @drawn d3_dna_uri "/v1/forward-auth?sample_rate={vars.d3_sample_rate}"
+
+		# Not drawn: skip DNA.
+		@not_drawn expression `{d3_sample_below} != "" && {http.request.uuid} >= {d3_sample_below}`
+		vars @not_drawn d3_ask no
+
+		# Always asked, at rate 1, whatever the draw: a payment, or a paid page is
+		# served free; a signed agent; a browser back from DNA's check.
+		@outside_draw expression `{d3_sample_below} != "" && ({vars.d3_gateway} == "127.0.0.1:8114" || {http.request.header.Signature} != "" || {http.request.header.Signature-Input} != "" || query({'d3pay_check': '*'}) || query({'d3pay_browser': '*'}))`
+		vars @outside_draw {
+			d3_ask yes
+			d3_dna_uri "/v1/forward-auth?sample_rate=1"
+		}
+		@asked vars d3_ask yes
+
+		reverse_proxy @asked {vars.d3_gateway} {
 			method GET
-			rewrite /v1/forward-auth
+			rewrite {vars.d3_dna_uri}
 			transport http {
 				compression off
 			}
@@ -98,7 +139,7 @@ http://:8114 {
 			header_up X-Forwarded-Proto {scheme}
 			header_up x-d3-adapter-set 2
 			# Our build of this file, by its own version. A copy you change sends a type of its own (PROTOCOL.md, Naming your adapter).
-			header_up dna-adapter caddy:1.2.0
+			header_up dna-adapter caddy:1.3.0
 			header_up x-d3-adapter-key {env.DNA_API_KEY}
 			# The pinned client IP: the endpoint never trusts X-Forwarded-For.
 			# Cloudflare's two headers ride this pinned one: the endpoint's own Cloudflare owns every cf-* name.
