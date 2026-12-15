@@ -84,11 +84,11 @@ http://:8114 {
 		vars d3_gateway 127.0.0.1:8113
 		vars @paying d3_gateway 127.0.0.1:8114
 
-		# Sampling is off unless the site sets `vars d3_sample_rate <rate>`, and a
-		# rate not listed here leaves every request checked. Each value is the rate
-		# × 2^32 as eight hex digits and a dash, the shape of a UUID's start, so the
-		# test stays a text comparison: a request is drawn when its random UUID
-		# sorts below it.
+		# Sampling, off unless the site sets `vars d3_sample_rate <rate>` (README.md,
+		# Sampling). A rate missing from this table leaves every request checked.
+		# Each value is the rate × 2^32 in hex: a request is drawn when its random
+		# UUID sorts below it. The trailing dash keeps each value text: read as a
+		# number, it would lose its leading zeros.
 		map {vars.d3_sample_rate} {d3_sample_below} {
 			0.5 80000000-
 			0.25 40000000-
@@ -102,15 +102,22 @@ http://:8114 {
 			0.001 00418937-
 			default ""
 		}
+
+		# By default DNA is asked. The `?` keeps the visitor's query off the call,
+		# so a visitor can't send DNA a `sample_rate` of their own.
 		vars d3_ask yes
-		# The `?` keeps the visitor's query off this call: DNA reads `sample_rate` there.
 		vars d3_dna_uri "/v1/forward-auth?"
+
+		# Drawn: ask, and state the rate.
 		@drawn expression `{d3_sample_below} != "" && {http.request.uuid} < {d3_sample_below}`
 		vars @drawn d3_dna_uri "/v1/forward-auth?sample_rate={vars.d3_sample_rate}"
+
+		# Not drawn: skip DNA.
 		@not_drawn expression `{d3_sample_below} != "" && {http.request.uuid} >= {d3_sample_below}`
 		vars @not_drawn d3_ask no
-		# Always asked, at rate 1: a payment, or a paid page is served free; a
-		# signed agent and a browser back from DNA's check, so they are always judged.
+
+		# Always asked, at rate 1, whatever the draw: a payment, or a paid page is
+		# served free; a signed agent; a browser back from DNA's check.
 		@outside_draw expression `{d3_sample_below} != "" && ({vars.d3_gateway} == "127.0.0.1:8114" || {http.request.header.Signature} != "" || {http.request.header.Signature-Input} != "" || query({'d3pay_check': '*'}) || query({'d3pay_browser': '*'}))`
 		vars @outside_draw {
 			d3_ask yes

@@ -157,29 +157,43 @@ value narrowed; a `header` directive in the site can rewrite either.
 
 ## Sampling
 
-To send DNA only a share of requests, set `d3_sample_rate` in the site, beside
-`invoke dna`:
+You can send DNA only a share of your requests, for example to cut volume
+during a scanner flood. The requests left out reach your site without a check.
 
 ```caddyfile
 example.com {
+	# Ask DNA about 1 request in 10.
 	vars d3_sample_rate 0.1
 	invoke dna
 	reverse_proxy localhost:3000
 }
 ```
 
-Put the `vars` line at the site's top level, once for each request. Inside a
-`handle` or `route` block it runs after `invoke`, too late, and every request is
-checked. Two lines that match one request set a different rate on different
-Caddy versions.
+**Where the line goes.** Put `vars d3_sample_rate` directly in the site block,
+once. Inside a `handle` or `route` block it runs after `invoke`, too late, so
+every request is checked. If two `vars` lines match one request, Caddy versions
+differ on which one wins.
 
-The rate must be one of `0.5`, `0.25`, `0.2`, `0.1`, `0.05`, `0.02`, `0.01`,
-`0.005`, `0.002` or `0.001`. Any other value, such as `0.3` or `10%`, is ignored
-and every request is checked. Each call
-states its rate, so DNA scales the dashboard counts back up
-([protocol](../PROTOCOL.md#sampling)).
+**Rates.** Use one of these values exactly. Any other value, such as `0.3` or
+`10%`, is ignored, and every request is checked.
 
-These are always checked, whatever the rate:
+| Rate    | DNA is asked about |
+| ------- | ------------------ |
+| `0.5`   | 1 request in 2     |
+| `0.25`  | 1 in 4             |
+| `0.2`   | 1 in 5             |
+| `0.1`   | 1 in 10            |
+| `0.05`  | 1 in 20            |
+| `0.02`  | 1 in 50            |
+| `0.01`  | 1 in 100           |
+| `0.005` | 1 in 200           |
+| `0.002` | 1 in 500           |
+| `0.001` | 1 in 1,000         |
+
+Each call tells DNA the rate, so the dashboard scales its counts back up to
+the full traffic ([protocol](../PROTOCOL.md#sampling)).
+
+**Always checked, whatever the rate:**
 
 - a payment: a `Payment-Signature`, `X-Payment` or `Payment-Authorization`
   header, the `__Host-d3pay` cookie, or `?d3pay_handoff=` on the URL;
@@ -187,20 +201,23 @@ These are always checked, whatever the rate:
 - a browser coming back from DNA's check: `?d3pay_check=` or `?d3pay_browser=`
   on the URL.
 
-A request left out of the sample reaches your origin unchecked, and its
-response carries no `x-d3-edge`. DNA's cookies and URL parameters are still
-stripped from it. No rule applies to it: **Block** lets it in, a **Charge** page
-is served free, and a **Require a human** page is served with no check
-([Coverage](#coverage)). While testing, a response with no `x-d3-edge` was left
-out of the sample: send the request again.
+**What a skipped request means.**
 
-To keep your rules whole where they matter, sample only the rest of the site.
-The matcher must cover every path your priced rules cover. Here everything
-outside `/premium` is sent at 1 in 10, and `/premium` is checked in full:
+- No rule applies to it: **Block** lets it in, a **Charge** page is served
+  free, and a **Require a human** page is served without the check
+  ([Coverage](#coverage)).
+- DNA's cookies and URL parameters are still removed before your origin sees it.
+- Its response has no `x-d3-edge` header. While testing, a response without one
+  was skipped: send the request again.
+
+**Keep priced pages fully checked.** Sample only the paths your **Charge** and
+**Require a human** rules don't cover:
 
 ```caddyfile
 example.com {
+	# Every path except /premium and the paths under it.
 	@unpriced not path /premium /premium/*
+	# Ask DNA about 1 in 10 of those. /premium is always checked.
 	vars @unpriced d3_sample_rate 0.1
 	invoke dna
 	reverse_proxy localhost:3000
