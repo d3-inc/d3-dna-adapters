@@ -463,9 +463,11 @@ Mcp-Session-Id: <session returned by initialize>
   and carries Cloudflare's `CF-Connecting-IP` as `X-D3-Real-IP`. Site header
   exclusions apply. Excluding content type, session ID or protocol version
   disables the relay. Cookies and visitor credentials stay off this call.
-- Before reading the body, authenticate the key, authorize the hostname for
-  that organization and check site enablement on every call. Return `404`
-  for an unknown or disabled site and `503` when the lookup fails.
+- Before reading the body, authenticate the adapter key to identify the
+  organization. Validate and normalize `X-D3-Site-Host` to select the site
+  within that organization. The key is organization-wide and does not prove
+  domain ownership. Check enablement on every call. Return `404` for an
+  invalid hostname or a disabled site and `503` when the lookup fails.
   Rebuild `https://<hostname>/.well-known/d3/mcp` for Pay with only the MCP
   headers above and the caller IP restored from `X-D3-Real-IP` for rate
   limiting. Pay enforces the message limit and handles sessions. Keep the
@@ -476,10 +478,11 @@ Mcp-Session-Id: <session returned by initialize>
   `Mcp-Protocol-Version` and `Retry-After` on JSON responses. It sets
   `Cache-Control: no-store` on every response and `nosniff` on JSON.
 - A rejected site origin gets `403`. A disabled or absent relay gets `404`.
-  The Worker allows 30 seconds for a response to cover a 25-second status
-  wait. Redirects, adapter authentication failures, unexpected responses
-  and transport failures get `503`. No request to this path falls through
-  to the site, even when the adapter is off.
+  The Worker allows 30 seconds for the entire response, including a
+  25-second status wait. It buffers up to 4 MiB of JSON before replying.
+  A timeout, oversized reply, redirect, adapter authentication failure,
+  unexpected response or transport failure gets `503`. No request to this
+  path falls through to the site, even when the adapter is off.
 
 ## Sampling
 

@@ -1,4 +1,4 @@
-import type { AdapterSettings } from '@d3-inc/d3-dna-protocol';
+import { readMcpRelayBody, type AdapterSettings } from '@d3-inc/d3-dna-protocol';
 
 export const SITE_MCP_PATH = '/.well-known/d3/mcp';
 
@@ -49,15 +49,18 @@ function empty(status: number): Response {
   return new Response(null, { status, headers });
 }
 
-function siteMcpResponse(response: Response): Response {
+async function siteMcpResponse(response: Response): Promise<Response> {
   const { status } = response;
   if (status === 202 || status === 204) return empty(status);
 
   // A redirect, login page or adapter auth error must never become a response on the site's origin.
   const type = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
-  if (type !== 'application/json' || ![200, 400, 404, 413, 415, 429].includes(status)) {
+  if (!response.body || type !== 'application/json' || ![200, 400, 404, 413, 415, 429].includes(status)) {
     return empty(status === 404 ? 404 : 503);
   }
+
+  const body = await readMcpRelayBody(response.body);
+  if (body === null) return empty(503);
 
   const headers = new Headers({
     'content-type': 'application/json',
@@ -69,7 +72,7 @@ function siteMcpResponse(response: Response): Response {
     if (value !== null) headers.set(name, value);
   }
 
-  return new Response(response.body, { status, headers });
+  return new Response(body, { status, headers });
 }
 
 export async function serveSiteMcp(
@@ -94,7 +97,7 @@ export async function serveSiteMcp(
       redirect: 'manual',
       signal: controller.signal,
     });
-    return siteMcpResponse(response);
+    return await siteMcpResponse(response);
   } catch {
     return empty(503);
   } finally {

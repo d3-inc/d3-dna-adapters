@@ -125,6 +125,7 @@ export type { McpCarriage, UnreadableReason } from './adapter/mcp';
 export {
   McpKeyArgumentMemory,
   MCP_KEY_ARGUMENT_MEMORY_MS,
+  readMcpRelayBody,
   unreadableCallResponse,
   withMcpResult,
 } from './adapter/mcp-response';

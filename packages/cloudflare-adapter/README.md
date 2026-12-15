@@ -98,7 +98,8 @@ This requires [relay support](../../PROTOCOL.md#same-site-mcp-relay) on your
 DNA policy endpoint. DNA decides when to advertise the URL. The Worker uses
 the existing key and sends the MCP message directly to the policy endpoint's
 relay, without site cookies, browser credentials, sampling or reporting.
-It allows 30 seconds for the relay to answer a status call.
+The Worker waits up to 30 seconds for the complete reply and buffers up to
+4 MiB. A timeout or a larger reply returns `503`.
 
 The reserved path returns `404` when DNA is off or the endpoint lacks the
 relay, and `503` on a relay outage. A tool call can contain a private

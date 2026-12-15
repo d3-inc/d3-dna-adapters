@@ -1111,6 +1111,11 @@ describe('same-site MCP', () => {
 
   it.each([
     ['missing route', () => new Response('Not Found', { status: 404 }), 404],
+    [
+      'disabled relay',
+      () => new Response(null, { status: 404, headers: { 'content-type': 'application/json' } }),
+      404,
+    ],
     ['older policy endpoint', () => Response.json({ error: 'not-found' }, { status: 404 }), 404],
     ['redirect', () => Response.redirect('https://other.example', 307), 503],
     ['key refusal', () => Response.json({ error: 'revoked' }, { status: 401 }), 503],
@@ -1146,6 +1151,54 @@ describe('same-site MCP', () => {
     await vi.advanceTimersByTimeAsync(5_000);
     expect(signal?.aborted).toBe(true);
     expect((await pending).status).toBe(503);
+  });
+
+  it('keeps the original deadline when the relay sends headers and then stalls mid-body', async () => {
+    vi.useFakeTimers();
+    const { site, siteCalls } = wrappedSite();
+    let signal: AbortSignal | undefined;
+    vi.stubGlobal('fetch', async (_input: RequestInfo | URL, init?: RequestInit) => {
+      signal = init?.signal ?? undefined;
+      await new Promise((resolve) => setTimeout(resolve, 25_000));
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('{"jsonrpc":'));
+          signal?.addEventListener('abort', () => controller.error(signal?.reason));
+        },
+      });
+      return new Response(body, {
+        headers: { 'content-type': 'application/json', 'mcp-session-id': 'partial' },
+      });
+    });
+
+    const pending = site.fetch!(post(), BASE_ENV, createExecutionContext());
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(signal?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(signal?.aborted).toBe(true);
+    const response = await pending;
+    expect(response.status).toBe(503);
+    expect(response.headers.has('mcp-session-id')).toBe(false);
+    expect(await response.text()).toBe('');
+    expect(siteCalls).toHaveLength(0);
+  });
+
+  it('refuses a relay result past the MCP buffering limit even without a declared length', async () => {
+    const cancel = vi.fn();
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array(4 * 1_048_576));
+        controller.enqueue(new Uint8Array(1));
+      },
+      cancel,
+    });
+    vi.stubGlobal(
+      'fetch',
+      async () => new Response(body, { headers: { 'content-type': 'application/json' } })
+    );
+    const response = await worker.fetch(post(), BASE_ENV, createExecutionContext());
+    expect(response.status).toBe(503);
+    expect(cancel).toHaveBeenCalledOnce();
   });
 
   it('preserves a JSON-RPC refusal and its retry delay', async () => {
