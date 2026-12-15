@@ -32,10 +32,10 @@ scopes every policy lookup. It is not host-scoped: one key may report any
 host you own.
 
 One call per request, on the request path, with a hard timeout you
-choose — each recipe in this repo documents its own default. It is the
-only blocking call an adapter makes. An adapter that enforces [paid
-routes](#paid-routes) keeps a second, much larger budget for the
-requests that present a payment.
+choose — each recipe in this repo documents its own default. The
+[same-site MCP relay](#same-site-mcp-relay) bypasses this call entirely.
+An adapter that enforces [paid routes](#paid-routes) keeps a second, much
+larger budget for the requests that present a payment.
 
 ### Naming your adapter
 
@@ -86,6 +86,7 @@ build can do, and that site's visitors pay for it.
 | `ip`                               | string                          | no       | The connection's address, never one from a header — see **Behind Cloudflare**. Used for fingerprint matching, then hashed or dropped. |
 | `timestamp`                        | ISO-8601 or epoch sec           | no       | When you observed the request. Informational.                                                                                         |
 | `adapterSet`                       | positive integer                | no       | What you do with the answer — see **Declaring what you can do**. Absent means nothing.                                                |
+| `supportsSiteMcp`                  | `true`                          | no       | This install can serve the [same-site MCP relay](#same-site-mcp-relay) on this origin.                                                |
 | `cookies`                          | object                          | no       | From revision 2: every cookie by name — see **Forwarding everything**.                                                                |
 | `droppedHeaders`, `droppedCookies` | string[]                        | no       | Names sent but dropped for length.                                                                                                    |
 | `droppedUnlisted`                  | `{ headers, cookies }` booleans | no       | More drops than a list holds: any unlisted name may have been sent.                                                                   |
@@ -428,6 +429,57 @@ set. Each `setCookies` value is appended too, as a `Set-Cookie` of its
 own. Replacing the origin's `Set-Cookie` would log the visitor out of
 the site to hand them ours, and replacing its CORS list would revoke a
 browser's access to headers the site deliberately exposed.
+
+## Same-site MCP relay
+
+This contract requires a companion policy endpoint. A customer-installed
+Cloudflare Worker sets the top-level `supportsSiteMcp: true` on ordinary
+decisions when the site uses HTTPS on the default port and the Worker has
+an API key and HTTPS policy endpoint. Older endpoints ignore the field. Its absence
+means no public relay support, regardless of `adapterSet`, build version or
+visitor headers. Service bindings keep their own capability checks.
+
+DNA controls discovery. Advertise the same-site URL only when the relay is
+available, the install declares support and the organization is enabled for
+this site. Otherwise keep the hosted URL.
+
+The Worker reserves exactly `/.well-known/d3/mcp`. It requires HTTPS on the
+default port and, if present, an `Origin` equal to the request URL's origin.
+It sends one request to `/v1/site-mcp` on the configured decision endpoint's
+origin, with no query, sampling, decision or outcome report.
+
+```http
+POST /v1/site-mcp HTTP/1.1
+Authorization: Bearer <adapter key>
+X-D3-Site-Host: www.example.com
+Content-Type: application/json
+Mcp-Session-Id: <session returned by initialize>
+```
+
+- `POST` streams the original JSON-RPC body. `DELETE` ends a session with no
+  body. Other methods get `405` with `Allow: POST, DELETE`.
+- The Worker sets the hostname from the site URL. It copies only `Accept`,
+  `Content-Type`, `Mcp-Session-Id`, `Mcp-Protocol-Version` and `User-Agent`,
+  and carries Cloudflare's `CF-Connecting-IP` as `X-D3-Real-IP`. Site header
+  exclusions apply. Excluding content type, session ID or protocol version
+  disables the relay. Cookies and visitor credentials stay off this call.
+- Before reading the body, authenticate the key, authorize the hostname for
+  that organization and check site enablement on every call. Return `404`
+  for an unknown or disabled site and `503` when the lookup fails.
+  Rebuild `https://<hostname>/.well-known/d3/mcp` for Pay with only the MCP
+  headers above and the caller IP restored from `X-D3-Real-IP` for rate
+  limiting. Pay enforces the message limit and handles sessions. Keep the
+  adapter key at the policy endpoint.
+- Return JSON as `application/json` with status `200`, `400`, `404`, `413`,
+  `415` or `429`. Notifications return an empty `202` and session deletion
+  an empty `204`. The Worker passes back only `Mcp-Session-Id`,
+  `Mcp-Protocol-Version` and `Retry-After` on JSON responses. It sets
+  `Cache-Control: no-store` on every response and `nosniff` on JSON.
+- A rejected site origin gets `403`. A disabled or absent relay gets `404`.
+  The Worker allows 30 seconds for a response to cover a 25-second status
+  wait. Redirects, adapter authentication failures, unexpected responses
+  and transport failures get `503`. No request to this path falls through
+  to the site, even when the adapter is off.
 
 ## Sampling
 

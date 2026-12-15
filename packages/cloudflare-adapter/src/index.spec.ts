@@ -114,6 +114,7 @@ describe('enforcement', () => {
       host: 'ai.d3.com',
       ip: '203.0.113.7',
       adapterSet: ADAPTER_SET,
+      supportsSiteMcp: true,
     });
     expect(call.payload.headers['user-agent']).toBe('GPTBot/1.0');
   });
@@ -433,7 +434,9 @@ describe('the fleet deployment: a service binding, no URL, no key (ADR 0029 deci
     expect(decision).toBeDefined();
     expect(decision!.headers.has('authorization')).toBe(false);
     expect(new URL(decision!.url).hostname).toBe('policy-worker.invalid');
-    expect(((await decision!.json()) as RequestPayload).host).toBe('ai.d3.com');
+    const payload = await decision!.json();
+    expect(payload).toHaveProperty('host', 'ai.d3.com');
+    expect(payload).not.toHaveProperty('supportsSiteMcp');
   });
 
   it('should report over the same binding, also without a bearer', async () => {
@@ -488,6 +491,7 @@ describe('a worker of our own: a service binding and its org key', () => {
     const decision = binding.calls.find((r) => pathOf(r) === '/v1/decision');
     const report = binding.calls.find((r) => pathOf(r) === '/v1/report');
     expect(decision?.headers.get('authorization')).toBe(`Bearer ${KEY}`);
+    expect(await decision!.json()).not.toHaveProperty('supportsSiteMcp');
     expect(report?.headers.get('authorization')).toBe(`Bearer ${KEY}`);
   });
 
@@ -649,19 +653,19 @@ describe('outcome reports', () => {
   });
 });
 
-describe('withD3Edge (wrapping an existing worker)', () => {
-  function wrappedSite() {
-    const siteCalls: Request[] = [];
-    const site = withD3Edge<Env>({
-      async fetch(request) {
-        siteCalls.push(request as Request);
-        return new Response('site says hi', { status: 201 });
-      },
-      async scheduled() {},
-    });
-    return { site, siteCalls };
-  }
+function wrappedSite() {
+  const siteCalls: Request[] = [];
+  const site = withD3Edge<Env>({
+    async fetch(request) {
+      siteCalls.push(request as Request);
+      return new Response('site says hi', { status: 201 });
+    },
+    async scheduled() {},
+  });
+  return { site, siteCalls };
+}
 
+describe('withD3Edge (wrapping an existing worker)', () => {
   async function runWrapped(site: ExportedHandler<Env>, envOverrides?: Partial<Env>): Promise<Response> {
     const ctx = createExecutionContext();
     const response = await site.fetch!(siteRequest(), { ...BASE_ENV, ...envOverrides }, ctx);
@@ -950,6 +954,259 @@ describe('DNA at the adapter', () => {
     expect(response.headers.get('x-d3-edge')).toBe('fail-open');
     expect(log.originCalls).toHaveLength(1);
   });
+});
+
+describe('same-site MCP', () => {
+  const endpoint = 'https://news.example/.well-known/d3/mcp';
+  const relay = 'https://policy.example/v1/site-mcp';
+  const settings = { DNA_ENDPOINT: 'https://policy.example/custom/decision?private=value' };
+  const call = JSON.stringify({
+    jsonrpc: '2.0',
+    id: 2,
+    method: 'tools/call',
+    params: {
+      name: 'get_fetch_url',
+      arguments: { url: 'https://news.example/page', handoff: 'secret', wait: true },
+    },
+  });
+  const post = (headers: Record<string, string> = {}, url = endpoint) =>
+    siteRequest({
+      url,
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...headers },
+      body: call,
+    });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  it('sends only an authenticated tool call to the configured policy origin, even on a sampling miss', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.9);
+    const result = { jsonrpc: '2.0', id: 2, result: { content: [] } };
+    const outbound = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
+      Response.json(result, {
+        headers: {
+          'set-cookie': 'session=private',
+          'cache-control': 'public',
+          'access-control-allow-origin': '*',
+          'x-d3-adapter-key': KEY,
+          location: 'https://other.example',
+        },
+      })
+    );
+    vi.stubGlobal('fetch', outbound);
+    const request = post(
+      {
+        origin: 'https://news.example',
+        accept: 'application/json, text/event-stream',
+        'mcp-session-id': 'session',
+        'mcp-protocol-version': '2025-06-18',
+        'cf-connecting-ip': '203.0.113.5',
+        'user-agent': 'Agent/1',
+        'x-d3-site-host': 'other.example',
+        'x-d3-real-ip': '192.0.2.2',
+        'x-forwarded-host': 'other.example',
+        authorization: 'Bearer browser',
+        cookie: 'sid=private; __Host-d3pay=token',
+        'cf-access-jwt-assertion': 'private',
+        'payment-authorization': 'Payment private',
+      },
+      endpoint + '?d3pay_handoff=private'
+    );
+
+    const response = await run(request, {
+      ...settings,
+      DNA_SAMPLE_RATE: '0.1',
+      DNA_DEBUG_LOG_RAW_PAYLOAD: 'true',
+    });
+    expect(outbound).toHaveBeenCalledOnce();
+    const sent = new Request(...outbound.mock.calls[0]);
+    expect(sent.url).toBe(relay);
+    expect(sent.redirect).toBe('manual');
+    expect(sent.method).toBe('POST');
+    expect(await sent.text()).toBe(call);
+    expect(Object.fromEntries(sent.headers)).toEqual({
+      authorization: `Bearer ${KEY}`,
+      'x-d3-site-host': 'news.example',
+      'x-d3-real-ip': '203.0.113.5',
+      'content-type': 'application/json',
+      accept: 'application/json, text/event-stream',
+      'mcp-session-id': 'session',
+      'mcp-protocol-version': '2025-06-18',
+      'user-agent': 'Agent/1',
+    });
+    expect(await response.json()).toEqual(result);
+    expect(Object.fromEntries(response.headers)).toEqual({
+      'content-type': 'application/json',
+      'cache-control': 'no-store',
+      'x-content-type-options': 'nosniff',
+    });
+  });
+
+  it('keeps the session on DELETE, with no body or excluded headers, and preserves an empty 204', async () => {
+    const outbound = vi.fn(
+      async (_input: RequestInfo | URL, _init?: RequestInit) => new Response(null, { status: 204 })
+    );
+    vi.stubGlobal('fetch', outbound);
+    const response = await run(
+      siteRequest({
+        url: endpoint,
+        method: 'DELETE',
+        headers: { 'mcp-session-id': 'session', 'user-agent': 'private' },
+        body: 'discard',
+      }),
+      { DNA_EXCLUDE_HEADERS: 'User-Agent' }
+    );
+    expect(response.status).toBe(204);
+    expect(response.body).toBeNull();
+    expect(outbound).toHaveBeenCalledOnce();
+    const sent = new Request(...outbound.mock.calls[0]);
+    expect(sent.url).toBe('https://edge-api.d3.com/v1/site-mcp');
+    expect(sent.method).toBe('DELETE');
+    expect(sent.body).toBeNull();
+    expect(sent.headers.get('mcp-session-id')).toBe('session');
+    expect(sent.headers.has('user-agent')).toBe(false);
+  });
+
+  it.each([
+    ['http://news.example/.well-known/d3/mcp', {}],
+    ['https://news.example:8443/.well-known/d3/mcp', {}],
+    [endpoint, { origin: 'https://other.example' }],
+    [endpoint, { origin: 'null' }],
+  ] as const)('refuses an unsafe origin on %s with %j before any fetch', async (url, headers) => {
+    const outbound = vi.fn();
+    vi.stubGlobal('fetch', outbound);
+    const response = await run(post(headers, url));
+    expect(response.status).toBe(403);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    expect(outbound).not.toHaveBeenCalled();
+  });
+
+  it('rejects other methods locally', async () => {
+    const outbound = vi.fn();
+    vi.stubGlobal('fetch', outbound);
+    const response = await run(siteRequest({ url: endpoint }));
+    expect(response.status).toBe(405);
+    expect(response.headers.get('allow')).toBe('POST, DELETE');
+    expect(outbound).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { DNA_ENABLED: 'false' },
+    { DNA_ENDPOINT: '' },
+    { DNA_API_KEY: undefined },
+    { DNA_ENDPOINT: 'https://name:pass@policy.example/v1/decision' },
+    { DNA_ENDPOINT: 'http://policy.example/v1/decision' },
+    { DNA_ENDPOINT: 'bad URL' },
+    { DNA_EXCLUDE_HEADERS: 'Mcp-Session-Id' },
+  ])('withholds the handoff from both DNA and the site without a secure relay (%j)', async (config) => {
+    const outbound = vi.fn();
+    vi.stubGlobal('fetch', outbound);
+    const response = await run(post(), config);
+    expect(response.status).toBe(404);
+    expect(outbound).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['missing route', () => new Response('Not Found', { status: 404 }), 404],
+    ['older policy endpoint', () => Response.json({ error: 'not-found' }, { status: 404 }), 404],
+    ['redirect', () => Response.redirect('https://other.example', 307), 503],
+    ['key refusal', () => Response.json({ error: 'revoked' }, { status: 401 }), 503],
+    ['backend error', () => new Response('private', { status: 500 }), 503],
+    ['unexpected HTML', () => new Response('<html>', { headers: { 'content-type': 'text/html' } }), 503],
+    ['network failure', () => Promise.reject(new Error('offline')), 503],
+  ] as const)('never falls through to a wrapped handler on %s', async (_, answer, status) => {
+    const { site, siteCalls } = wrappedSite();
+    const outbound = vi.fn(answer);
+    vi.stubGlobal('fetch', outbound);
+    const response = await site.fetch!(post(), BASE_ENV, createExecutionContext());
+    expect(response.status).toBe(status);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    expect(response.headers.has('location')).toBe(false);
+    if (status === 503) expect(await response.text()).toBe('');
+
+    expect(outbound).toHaveBeenCalledOnce();
+    expect(siteCalls).toHaveLength(0);
+  });
+
+  it('allows a 25 second status wait but aborts a stalled relay independently of both policy budgets', async () => {
+    vi.useFakeTimers();
+    let signal: AbortSignal | undefined;
+    vi.stubGlobal('fetch', (_input: RequestInfo | URL, init?: RequestInit) => {
+      signal = init?.signal ?? undefined;
+      return new Promise<Response>((_, reject) =>
+        signal?.addEventListener('abort', () => reject(new Error('timeout')))
+      );
+    });
+    const pending = run(post(), { DNA_TIMEOUT_MS: '1', DNA_PAYMENT_TIMEOUT_MS: '2' });
+    await vi.advanceTimersByTimeAsync(25_000);
+    expect(signal?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(signal?.aborted).toBe(true);
+    expect((await pending).status).toBe(503);
+  });
+
+  it('preserves a JSON-RPC refusal and its retry delay', async () => {
+    const error = { jsonrpc: '2.0', id: null, error: { code: -32000, message: 'Rate limited' } };
+    const outbound = vi.fn(async () =>
+      Response.json(error, { status: 429, headers: { 'retry-after': '60' } })
+    );
+    vi.stubGlobal('fetch', outbound);
+    const response = await run(post());
+    expect(outbound).toHaveBeenCalledOnce();
+    expect(response.status).toBe(429);
+    expect(response.headers.get('retry-after')).toBe('60');
+    expect(await response.json()).toEqual(error);
+  });
+
+  it('accepts a notification without invoking the wrapped handler', async () => {
+    const { site, siteCalls } = wrappedSite();
+    const outbound = vi.fn(async () => new Response(null, { status: 202 }));
+    vi.stubGlobal('fetch', outbound);
+    const request = siteRequest({
+      url: endpoint,
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'mcp-session-id': 'session' },
+      body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
+    });
+    const response = await site.fetch!(request, BASE_ENV, createExecutionContext());
+    expect(response.status).toBe(202);
+    expect(response.body).toBeNull();
+    expect(siteCalls).toHaveLength(0);
+    expect(outbound).toHaveBeenCalledOnce();
+  });
+
+  it.each(['http://news.example/page', 'https://news.example:8443/page'])(
+    'omits the capability for %s',
+    async (url) => {
+      const log = stubOutbound({ action: 'pass' });
+      await run(siteRequest({ url }));
+      expect(log.policyCalls[0].payload).not.toHaveProperty('supportsSiteMcp');
+    }
+  );
+
+  it('does not advertise an unauthenticated install even if the visitor claims support', async () => {
+    const log = stubOutbound({ action: 'pass' });
+    await run(siteRequest({ headers: { supportsSiteMcp: 'true' } }), { DNA_API_KEY: undefined });
+    expect(log.policyCalls[0].payload).not.toHaveProperty('supportsSiteMcp');
+  });
+
+  it.each(['/mcp', '/.well-known/d3/mcp/'])(
+    'keeps %s on the ordinary metadata-only decision path',
+    async (path) => {
+      const log = stubOutbound({ action: 'pass' });
+      await run(post({}, 'https://news.example' + path));
+      expect(log.policyCalls[0].payload.mcp).toEqual({
+        method: 'tools/call',
+        tool: 'get_fetch_url',
+        source: 'body',
+      });
+      expect(JSON.stringify(log.policyCalls[0].payload)).not.toContain('secret');
+      expect(await log.originCalls[0].text()).toBe(call);
+    }
+  );
 });
 
 describe('forwarding and MCP carriage (ADR 0081)', () => {

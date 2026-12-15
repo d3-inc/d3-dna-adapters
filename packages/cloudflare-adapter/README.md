@@ -30,7 +30,7 @@ export default withD3Edge({
 });
 ```
 
-Blocked requests get a `403` before your `fetch` runs; everything else
+Blocked requests get a `403` before your `fetch` runs. Allowed traffic
 reaches it as before. Non-fetch handlers (`scheduled`, `queue`, …) pass
 through untouched. `ORIGIN`/`ORIGIN_URL` are not needed; the wrapped
 handler is the origin.
@@ -72,7 +72,7 @@ DNA dashboard) as a secret. It is the only setting DNA needs:
 npx wrangler secret put DNA_API_KEY
 ```
 
-Without it the worker is a pure passthrough (no enforcement, no reporting);
+Without it the Worker passes site traffic through without enforcement or reporting.
 `DNA_ENABLED = "false"` does the same with the key in place. The exported
 `Env` type documents every variable, and the
 [docs](https://ai.d3.com/docs/sdks/cloudflare#earlier-variable-names) map the
@@ -88,6 +88,22 @@ file lives in
 [d3-dna-adapters](https://github.com/d3-inc/d3-dna-adapters/tree/main/cloudflare-snippet),
 tested there.
 
+## Same-site MCP
+
+Both Worker forms reserve `https://<your-host>/.well-known/d3/mcp` for
+DNA Pay. The Worker route must cover that path. Your own MCP endpoints,
+including `/mcp`, keep their usual handling.
+
+This requires [relay support](../../PROTOCOL.md#same-site-mcp-relay) on your
+DNA policy endpoint. DNA decides when to advertise the URL. The Worker uses
+the existing key and sends the MCP message directly to the policy endpoint's
+relay, without site cookies, browser credentials, sampling or reporting.
+It allows 30 seconds for the relay to answer a status call.
+
+The reserved path returns `404` when DNA is off or the endpoint lacks the
+relay, and `503` on a relay outage. A tool call can contain a private
+handoff, so it never goes to your origin or wrapped handler.
+
 ## Sampling
 
 `DNA_SAMPLE_RATE` sends only a share of requests for a decision, as 1/n
@@ -99,7 +115,7 @@ scales the dashboard counts back up ([protocol](../../PROTOCOL.md#sampling)).
 
 ## What reaches DNA, and the origin
 
-From 0.10.0 every request header and cookie reaches DNA so rules can read them,
+On ordinary decisions from 0.10.0 every request header and cookie reaches DNA so rules can read them,
 except `Authorization`, `Proxy-Authorization` and anything listed in
 `DNA_EXCLUDE_HEADERS` or `DNA_EXCLUDE_COOKIES`. DNA reads them
 for rules and doesn't store them. Our two cookies

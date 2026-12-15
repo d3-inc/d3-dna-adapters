@@ -32,6 +32,7 @@ import { ADAPTER_NAME } from './adapter-name';
 import type { Env } from './env';
 import { handshakeFromTlsClientAuth } from './handshake';
 import { networkFactsFromCf } from './network-facts';
+import { isSiteMcpOrigin, serveSiteMcp, SITE_MCP_PATH, siteMcpRelay } from './site-mcp';
 
 export type { Env } from './env';
 
@@ -52,6 +53,14 @@ type OriginFetch<E extends Env> = (request: Request, env: E, ctx: ExecutionConte
 function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchHandler<E> {
   return async (request: Request, env: E, ctx: ExecutionContext): Promise<Response> => {
     const settings = readAdapterSettings((name) => envSetting(env, name));
+    const url = new URL(request.url);
+    // The fleet owns this path outside the adapter. On a customer Worker even a disabled
+    // install must keep a handoff in a tool call out of the site's origin.
+    const relay = env.POLICY_WORKER ? null : siteMcpRelay(settings);
+    if (!env.POLICY_WORKER && url.pathname === SITE_MCP_PATH) {
+      return serveSiteMcp(request, url, relay);
+    }
+
     const policy = policyTransport(env, settings);
     // Stripped even here: a browser holding our cookies from before DNA was
     // turned off is no reason to hand them to the site's origin.
@@ -71,7 +80,7 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
     // cf-connecting-ip, and the client certificate and connection facts from the
     // handshake this zone terminated (never from a header — see ExtractOptions).
     const cf = (request as Request<unknown, IncomingRequestCfProperties>).cf;
-    const host = new URL(request.url).host;
+    const host = url.host;
     const { payload, mcp } = await extractEdgeRequest(request, {
       ip: request.headers.get('cf-connecting-ip') ?? undefined,
       handshake: handshakeFromTlsClientAuth(cf?.tlsClientAuth),
@@ -81,6 +90,8 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
       adapterSet: ADAPTER_SET,
       exclude: settings.exclude,
     });
+    if (relay && isSiteMcpOrigin(url)) payload.supportsSiteMcp = true;
+
     // Presence of a credential is all the adapter needs to tell the two budgets
     // apart, and it never decodes one (ADR 0032 decision 1); one lifted from an
     // MCP call's body counts when the payload carries it.
