@@ -90,9 +90,14 @@ tested there.
 
 ## Same-site MCP
 
-Both Worker forms reserve `https://<your-host>/.well-known/d3/mcp` for
-DNA Pay. The Worker route must cover that path. Your own MCP endpoints,
-including `/mcp`, keep their usual handling.
+Without a `POLICY_WORKER` service binding, both Worker forms reserve
+`https://<your-host>/.well-known/d3/mcp` for DNA Pay. The Worker route must
+cover that path. Your own MCP endpoints, including `/mcp`, keep their usual
+handling.
+
+A tool call can contain a private handoff, so the Worker never forwards
+requests on the reserved path to your origin or wrapped handler. It returns
+`404` when DNA is off or the endpoint lacks the relay, and `503` on a relay outage.
 
 This requires [relay support](../../PROTOCOL.md#same-site-mcp-relay) on your
 DNA policy endpoint. DNA decides when to advertise the URL. The Worker uses
@@ -101,9 +106,8 @@ relay, without site cookies, browser credentials, sampling or reporting.
 The Worker waits up to 30 seconds for the complete reply and buffers up to
 4 MiB. A timeout or a larger reply returns `503`.
 
-The reserved path returns `404` when DNA is off or the endpoint lacks the
-relay, and `503` on a relay outage. A tool call can contain a private
-handoff, so it never goes to your origin or wrapped handler.
+With `POLICY_WORKER`, the adapter leaves this path to the installation's
+existing routing. Requests can reach the origin or wrapped handler.
 
 ## Sampling
 

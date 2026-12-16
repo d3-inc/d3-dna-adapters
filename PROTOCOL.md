@@ -432,12 +432,13 @@ browser's access to headers the site deliberately exposed.
 
 ## Same-site MCP relay
 
-This contract requires a companion policy endpoint. A customer-installed
+This contract applies to Workers without a `POLICY_WORKER` service binding
+and requires a companion policy endpoint. A customer-installed
 Cloudflare Worker sets the top-level `supportsSiteMcp: true` on ordinary
 decisions when the site uses HTTPS on the default port and the Worker has
 an API key and HTTPS policy endpoint. Older endpoints ignore the field. Its absence
 means no public relay support, regardless of `adapterSet`, build version or
-visitor headers. Service bindings keep their own capability checks.
+visitor headers. Service bindings keep their own routing and capability checks.
 
 DNA controls discovery. Advertise the same-site URL only when the relay is
 available, the install declares support and the organization is enabled for

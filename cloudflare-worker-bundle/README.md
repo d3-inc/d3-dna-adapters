@@ -47,9 +47,13 @@ The Worker passes site traffic through and never calls DNA, unless
 template does the same, so a Worker uploaded before its secret is set serves
 your site as before.
 
-The [same-site MCP path](../packages/cloudflare-adapter#same-site-mcp)
-`/.well-known/d3/mcp` stays reserved even without a secret. It returns `404`
-until the Worker has a key and the policy endpoint supports the relay.
+Without a `POLICY_WORKER` service binding, the Worker reserves the
+[same-site MCP path](../packages/cloudflare-adapter#same-site-mcp)
+`/.well-known/d3/mcp` even without a secret. It returns `404` until the
+Worker has a key and the policy endpoint supports the relay.
+
+With `POLICY_WORKER`, the existing routing applies and requests to this
+path can reach the origin.
 
 ## Configuration
 

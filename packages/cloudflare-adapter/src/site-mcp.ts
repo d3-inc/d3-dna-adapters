@@ -49,14 +49,19 @@ function empty(status: number): Response {
   return new Response(null, { status, headers });
 }
 
+function discardRelayResponse(response: Response, status: number): Response {
+  void response.body?.cancel().catch(() => undefined);
+  return empty(status);
+}
+
 async function siteMcpResponse(response: Response): Promise<Response> {
   const { status } = response;
-  if (status === 202 || status === 204) return empty(status);
+  if (status === 202 || status === 204) return discardRelayResponse(response, status);
 
   // A redirect, login page or adapter auth error must never become a response on the site's origin.
   const type = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
   if (!response.body || type !== 'application/json' || ![200, 400, 404, 413, 415, 429].includes(status)) {
-    return empty(status === 404 ? 404 : 503);
+    return discardRelayResponse(response, status === 404 ? 404 : 503);
   }
 
   const body = await readMcpRelayBody(response.body);

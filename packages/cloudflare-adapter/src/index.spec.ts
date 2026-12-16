@@ -1134,6 +1134,22 @@ describe('same-site MCP', () => {
     expect(siteCalls).toHaveLength(0);
   });
 
+  it.each([
+    [202, 'application/json', 202],
+    [200, 'text/event-stream', 503],
+    [401, 'application/json', 503],
+    [404, 'text/html', 404],
+  ] as const)('cancels the discarded %i %s body even if cleanup fails', async (status, type, expected) => {
+    const cancel = vi.fn().mockRejectedValue(new Error('upstream disconnected'));
+    const body = new ReadableStream<Uint8Array>({ cancel });
+    vi.stubGlobal('fetch', async () => new Response(body, { status, headers: { 'content-type': type } }));
+
+    const response = await worker.fetch(post(), BASE_ENV, createExecutionContext());
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(response.status).toBe(expected);
+    expect(response.body).toBeNull();
+  });
+
   it('allows a 25 second status wait but aborts a stalled relay independently of both policy budgets', async () => {
     vi.useFakeTimers();
     let signal: AbortSignal | undefined;
