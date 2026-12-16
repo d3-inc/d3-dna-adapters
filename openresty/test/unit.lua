@@ -371,6 +371,12 @@ for _, names in pairs(dna.SETTING_NAMES) do
 end
 
 do
+  check("site MCP: cannot use the old TLS connect API", not dna.site_mcp_http_supported("0.15"))
+  check("site MCP: unknown HTTP library", not dna.site_mcp_http_supported(nil))
+  check("site MCP: table connect API", dna.site_mcp_http_supported("0.16"))
+  check("site MCP: call at the limit", dna.site_mcp_body({ data = string.rep("x", 65536) }) ~= nil)
+  check("site MCP: refuse a call past the limit", not dna.site_mcp_body({ data = string.rep("x", 65537) }))
+  check("site MCP: refuse an unread body", not dna.site_mcp_body({ streamed = {} }))
   local relay = { endpoint = "https://policy.example:8443/custom?private", api_key = "key", exclude = { headers = {} } }
   local function target(opts, host, origin)
     return dna.site_mcp_target(opts, "https", host or "News.example:443", origin)

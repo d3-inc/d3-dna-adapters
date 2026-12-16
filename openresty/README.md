@@ -76,7 +76,7 @@ location replaces the include's there. Your old `env` lines can stay.
 
 Upgrade `dna_access.lua` and `dna.lua` together. The full install can serve
 `/.well-known/d3/mcp` on HTTPS port 443 with a key, an HTTPS policy endpoint
-and `lua-resty-http`. Keep the access include active for `/.well-known/d3/*`
+and `lua-resty-http` 0.16 or later. Keep the access include active for `/.well-known/d3/*`
 and `/.well-known/poppy.json`. A location with its own access handler can
 bypass it. The MCP path stays closed on failure or when DNA is off.
 
