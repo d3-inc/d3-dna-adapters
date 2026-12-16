@@ -177,6 +177,13 @@ if (process.argv[2] === 'live') {
       !reply.headers['x-secret'] &&
       !reply.headers['retry-after']
   );
+  const explicitPort = await secureVisit(mcpPath, 'POST', { host: 'news.example:443' }, '{}');
+  ok('MCP: explicit HTTPS port', explicitPort.status === 200);
+  const charset = await secureVisit(mcpPath, 'POST', { 'mcp-session-id': 'charset' }, '{}');
+  ok(
+    'MCP: accepts JSON with a charset',
+    charset.status === 200 && charset.headers['content-type'] === 'application/json'
+  );
   for (const [method, headers, expected] of [
     ['GET', {}, 405],
     ['POST', { origin: 'https://other.example' }, 403],

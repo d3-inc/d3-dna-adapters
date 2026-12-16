@@ -3,6 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createServer as createSecureServer } from 'node:https';
+import { replySiteMcp } from '../../test/site-mcp.mjs';
 
 const seen = [];
 const json = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
@@ -165,26 +166,7 @@ server
     });
     req.on('end', () => {
       seen.push({ method: req.method, url: req.url, headers: req.headers, bodyBytes });
-      if (req.url === '/v1/site-mcp') {
-        if (req.method === 'DELETE') return res.writeHead(204).end();
-
-        if (req.headers['mcp-session-id'] === 'redirect') {
-          return res.writeHead(302, { location: '/login' }).end();
-        }
-
-        if (req.headers['mcp-session-id'] === 'html') {
-          return res.writeHead(200, { 'content-type': 'text/html' }).end('login');
-        }
-
-        return res
-          .writeHead(200, {
-            'content-type': 'application/json',
-            'mcp-session-id': 'session',
-            'set-cookie': 'private',
-            'x-secret': 'private',
-          })
-          .end('{"result":true}');
-      }
+      if (req.url === '/v1/site-mcp') return replySiteMcp(req, res);
 
       const scenario = req.headers['x-test-scenario'] ?? 'pass';
       const reply = () => {

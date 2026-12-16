@@ -94,7 +94,7 @@ http://:8114 {
 		vars d3_policy {$DNA_ENDPOINT:https://edge-api.d3.com}
 		vars d3_excluded "{env.DNA_EXCLUDE_HEADERS}"
 		@relay {
-			expression `{scheme} == "https" && ({http.request.port} == "" || {http.request.port} == "443") && {env.DNA_API_KEY} != "" && {vars.d3_policy}.startsWith("https://")`
+			expression `{scheme} == "https" && ({http.request.port} == "" || {http.request.port} == 443) && {env.DNA_API_KEY} != "" && {vars.d3_policy}.startsWith("https://")`
 			not vars_regexp {vars.d3_excluded} "(?i)(^|,)\s*(content-type|mcp-session-id|mcp-protocol-version)\s*(,|$)"
 		}
 		vars @relay d3_site_mcp 1
@@ -103,7 +103,7 @@ http://:8114 {
 		@mcp vars {http.request.orig_uri.path} /.well-known/d3/mcp
 		route @mcp {
 			header Cache-Control no-store
-			@insecure not expression `{scheme} == "https" && ({http.request.port} == "" || {http.request.port} == "443")`
+			@insecure not expression `{scheme} == "https" && ({http.request.port} == "" || {http.request.port} == 443)`
 			respond @insecure 403
 			@cross_origin {
 				header Origin *
@@ -165,6 +165,7 @@ http://:8114 {
 				@json {
 					status 200 400 404 413 415 429
 					header Content-Type application/json
+					header Content-Type "application/json;*"
 				}
 				handle_response @json {
 					route {
