@@ -72,6 +72,17 @@ aren't charged, and nothing is reported. To upgrade, save the new files, add
 both includes, and delete every old `access_by_lua_file` line: one left in a
 location replaces the include's there. Your old `env` lines can stay.
 
+## DNA Pay MCP
+
+Upgrade `dna_access.lua` and `dna.lua` together. The full install can serve
+`/.well-known/d3/mcp` on HTTPS port 443 with a key, an HTTPS policy endpoint
+and `lua-resty-http`. Keep the access include active for `/.well-known/d3/*`
+and `/.well-known/poppy.json`. A location with its own access handler can
+bypass it. The MCP path stays closed on failure or when DNA is off.
+
+The relay waits up to 30 seconds for DNA Pay. Your own MCP routes still use
+the ordinary decision and payment timeouts.
+
 ## Configuration
 
 Each needs its `env` line, which `dna.main.conf` already has:

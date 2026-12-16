@@ -370,5 +370,45 @@ for _, names in pairs(dna.SETTING_NAMES) do
   end
 end
 
+do
+  local relay = { endpoint = "https://policy.example:8443/custom?private", api_key = "key", exclude = { headers = {} } }
+  local function target(opts, host, origin)
+    return dna.site_mcp_target(opts, "https", host or "News.example:443", origin)
+  end
+  local site = target(relay, nil, "https://news.example")
+  same("site MCP: the configured policy origin and the site's hostname", site,
+    { host = "policy.example", port = 8443, site = "news.example" })
+  for _, endpoint in ipairs({ "http://policy.example", "https://user@policy.example", "https://", "bad" }) do
+    check("site MCP: refuse " .. endpoint, not target({ endpoint = endpoint, api_key = "key", exclude = relay.exclude }))
+  end
+  check("site MCP: no key", not target({ endpoint = relay.endpoint, exclude = relay.exclude }))
+  check("site MCP: HTTPS only", not dna.site_mcp_target(relay, "http", "news.example"))
+  check("site MCP: no alternate port", not target(relay, "news.example:8443"))
+  check("site MCP: refuse cross-origin", not target(relay, nil, "https://other.example"))
+  check("site MCP: refuse a withheld session", not target({
+    endpoint = relay.endpoint, api_key = "key", exclude = { headers = { "mcp-session-id" } }
+  }))
+  local incoming = { ["user-agent"] = "secret", authorization = "spoof", cookie = "secret",
+    ["x-d3-real-ip"] = "spoof", ["x-d3-site-host"] = "spoof", ["mcp-session-id"] = "session" }
+  relay.exclude.headers = { "user-agent" }
+  same("site MCP: credentials and address come only from the install",
+    dna.site_mcp_headers(relay, site, incoming, "192.0.2.1"),
+    { authorization = "Bearer key", ["x-d3-real-ip"] = "192.0.2.1", ["x-d3-site-host"] = "news.example",
+      ["mcp-session-id"] = "session" })
+  local function reply(status, kind, body)
+    local res = { status = status, headers = { ["content-type"] = kind, ["set-cookie"] = "private",
+      ["mcp-session-id"] = "session" }, body_reader = function() local chunk = body body = nil return chunk end }
+    return { dna.site_mcp_response(res) }
+  end
+  same("site MCP: JSON only with the session", reply(200, "application/json; charset=utf-8", "{}"),
+    { 200, { ["content-type"] = "application/json", ["x-content-type-options"] = "nosniff", ["mcp-session-id"] = "session" }, "{}" })
+  same("site MCP: no body on session close", reply(204, nil, "secret"), { 204 })
+  same("site MCP: hidden when disabled", reply(404), { 404 })
+  same("site MCP: suppress adapter errors", reply(401, "application/json", "secret"), { 503 })
+  same("site MCP: suppress redirects", reply(302, "application/json", "secret"), { 503 })
+  same("site MCP: suppress HTML", reply(200, "text/html", "secret"), { 503 })
+  same("site MCP: bound replies", reply(200, "application/json", string.rep("x", dna.MCP_RESULT_MAX_BYTES + 1)), { 503 })
+end
+
 print(string.format("%d passed, %d failed", passed, failed))
 os.exit(failed == 0 and 0 or 1)

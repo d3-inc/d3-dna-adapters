@@ -19,8 +19,26 @@ local function refuse()
   return ngx.exit(ngx.HTTP_OK)
 end
 
+-- Keep the handoff off the origin even if dna.lua is missing or the two files were upgraded separately.
+local site_mcp = "/.well-known/d3/mcp"
+if ngx.var.uri == site_mcp or ngx.var.request_uri:match("^[^?]*") == site_mcp then
+  ngx.ctx.dna_asked = true
+  local ok, status, headers, body = pcall(dna and dna.site_mcp)
+  if not ok or not status then status, headers, body = 503, nil, nil end
+  ngx.status = status
+  ngx.header["Cache-Control"] = "no-store"
+  for name, value in pairs(headers or {}) do ngx.header[name] = value end
+  if body then
+    ngx.print(body)
+  else
+    ngx.header["Content-Length"] = 0
+    ngx.send_headers()
+  end
+  return ngx.exit(ngx.HTTP_OK)
+end
+
 if dna then
-  local ok, err = pcall(dna.access, ngx.ctx.dna_revision or dna.ADAPTER_SET)
+  local ok, err = pcall(dna.access, ngx.ctx.dna_revision or dna.ADAPTER_SET, true)
   if ok then return end
   dna.log_every("access error", 10, ngx.ERR, "dna: the access phase failed, so this request fails open unless it pays: ", err)
 

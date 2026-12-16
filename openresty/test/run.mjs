@@ -104,10 +104,11 @@ async function live() {
     s.decisions.length === 1 && p.adapterSet === 3 && p.headerSet === 2,
     s.decisions.length
   );
+  check('pass: no relay on HTTP', p.supportsSiteMcp === undefined);
   check('pass: the key as a bearer', s.decisions[0]?.auth === 'Bearer test-key');
   check(
     "pass: names this install, never the visitor's dna-adapter",
-    s.decisions[0]?.adapter === 'openresty:1.2.0',
+    s.decisions[0]?.adapter === 'openresty:1.3.0',
     s.decisions[0]?.adapter
   );
   check(
@@ -1130,6 +1131,18 @@ async function unloaded() {
 }
 
 const PHASES = { live, dead, disabled, nolib, unloaded };
+const denied = await send(SITES.include, '/.well-known/d3/mcp?private', {
+  method: 'POST',
+  headers: JSON_TYPE,
+  body: rpc('tools/call', { handoff: 'private' }),
+});
+check(
+  `${mode}: the site MCP path stays closed even without Lua or a decision`,
+  denied.status === (mode === 'unloaded' ? 503 : 403) &&
+    denied.headers['cache-control'] === 'no-store' &&
+    !denied.text,
+  denied
+);
 await PHASES[mode]();
 console.log(`${mode}: ${passed} passed, ${failed} failed`);
 process.exit(failed === 0 ? 0 : 1);
