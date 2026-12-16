@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { Miniflare, Response as WorkerdResponse } from 'miniflare';
+import { Miniflare, type Request as WorkerdRequest, Response as WorkerdResponse } from 'miniflare';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { DEFAULT_POLICY_TIMEOUT_MS } from '../packages/protocol/src/adapter/http-policy-client.ts';
 import { WORKER_RELEASE } from '../scripts/worker-bundle.ts';
@@ -32,7 +32,10 @@ let decide: () => WorkerdResponse | Promise<WorkerdResponse>;
 
 // The file alone, as an upload holds it: one ES module, loaded by workerd, with
 // every fetch it makes answered here in place of DNA and the site's origin.
-function uploaded(bindings: Record<string, string>): Miniflare {
+function uploaded(
+  bindings: Record<string, string>,
+  relay?: (request: WorkerdRequest) => Promise<WorkerdResponse>
+): Miniflare {
   return new Miniflare({
     modules: [{ type: 'ESModule', path: 'worker.js', contents: WORKER }],
     compatibilityDate: '2025-06-01',
@@ -45,6 +48,8 @@ function uploaded(bindings: Record<string, string>): Miniflare {
         adapter: request.headers.get('dna-adapter'),
       });
       if (!DNA_HOSTS.includes(url.host)) return new WorkerdResponse('the origin page');
+
+      if (url.pathname === '/v1/site-mcp' && relay) return relay(request);
 
       return url.pathname === '/v1/decision' ? decide() : new WorkerdResponse(null, { status: 204 });
     },
@@ -201,7 +206,28 @@ describe('worker.js with DNA_ENDPOINT set', () => {
   let worker: Miniflare;
 
   beforeAll(() => {
-    worker = uploaded({ DNA_API_KEY: KEY, DNA_ENDPOINT: `https://${OVERRIDE_HOST}/v1/decision` });
+    worker = uploaded(
+      { DNA_API_KEY: KEY, DNA_ENDPOINT: `https://${OVERRIDE_HOST}/v1/decision` },
+      async (request) => {
+        const { method, id } = (await request.json()) as { method: string; id: number };
+        if (method === 'initialize') {
+          return WorkerdResponse.json(
+            { jsonrpc: '2.0', id, result: { capabilities: { tools: {} } } },
+            { headers: { 'mcp-session-id': 'session-1' } }
+          );
+        }
+
+        if (request.headers.get('mcp-session-id') !== 'session-1') {
+          return new WorkerdResponse(null, { status: 404 });
+        }
+
+        return WorkerdResponse.json({
+          jsonrpc: '2.0',
+          id,
+          result: { host: request.headers.get('x-d3-site-host'), method },
+        });
+      }
+    );
   });
 
   afterAll(() => worker.dispose());
@@ -216,6 +242,31 @@ describe('worker.js with DNA_ENDPOINT set', () => {
     expect(to(DNA_HOST)).toEqual([]);
     expect(response.headers.get('x-d3-edge')).toBe('pass');
   });
+
+  it('initializes a same-site MCP session and sends the next call to the same authenticated relay', async () => {
+    const rpc = (id: number, method: string, session?: string) =>
+      worker.dispatchFetch('https://www.example.com/.well-known/d3/mcp', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...(session ? { 'mcp-session-id': session } : {}) },
+        body: JSON.stringify({ jsonrpc: '2.0', id, method }),
+      });
+    const initialized = await rpc(1, 'initialize');
+    const session = initialized.headers.get('mcp-session-id');
+    expect(session).toBe('session-1');
+    expect(await initialized.json()).toMatchObject({ id: 1, result: { capabilities: { tools: {} } } });
+    const tools = await rpc(2, 'tools/list', session!);
+    expect(await tools.json()).toEqual({
+      jsonrpc: '2.0',
+      id: 2,
+      result: { host: 'www.example.com', method: 'tools/list' },
+    });
+    const call = {
+      url: `https://${OVERRIDE_HOST}/v1/site-mcp`,
+      authorization: `Bearer ${KEY}`,
+      adapter: null,
+    };
+    expect(outbound).toEqual([call, call]);
+  });
 });
 
 describe('worker.js with no secret', () => {
@@ -227,7 +278,7 @@ describe('worker.js with no secret', () => {
 
   afterAll(() => worker.dispose());
 
-  it('should pass every request to the origin without calling DNA, as the adapter does unconfigured', async () => {
+  it('should pass site traffic to the origin without calling DNA, as the adapter does unconfigured', async () => {
     const response = await worker.dispatchFetch(SITE);
 
     expect(to(DNA_HOST)).toEqual([]);

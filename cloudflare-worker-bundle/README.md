@@ -42,10 +42,18 @@ always passes without a decision, so certificate renewals never break.
 
 ## Without the secret
 
-The Worker passes every request to your site and never calls DNA, unless
-`DNA_ENDPOINT` is set. Each response carries `x-d3-edge: disabled`. The worker
+The Worker passes site traffic through and never calls DNA, unless
+`DNA_ENDPOINT` is set. These responses carry `x-d3-edge: disabled`. The worker
 template does the same, so a Worker uploaded before its secret is set serves
 your site as before.
+
+Without a `POLICY_WORKER` service binding, the Worker reserves the
+[same-site MCP path](../packages/cloudflare-adapter#same-site-mcp)
+`/.well-known/d3/mcp` even without a secret. It returns `404` until the
+Worker has a key and the policy endpoint supports the relay.
+
+With `POLICY_WORKER`, the existing routing applies and requests to this
+path can reach the origin.
 
 ## Configuration
 

@@ -5,6 +5,7 @@ import {
   MCP_KEY_ARGUMENT_SCHEMA,
   MCP_RESULT_MAX_BYTES,
   McpKeyArgumentMemory,
+  readMcpRelayBody,
   unreadableCallResponse,
   withMcpResult,
 } from './mcp-response';
@@ -27,6 +28,22 @@ const jsonRpc = (result: unknown, init: ResponseInit = {}) =>
   });
 
 const RECEIPT = { 'dna.d3.com/receipt': { status: 'success', charged: 1000 } };
+
+describe('readMcpRelayBody', () => {
+  it('keeps every byte of a result exactly at the limit across chunks', async () => {
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array(MCP_RESULT_MAX_BYTES - 1).fill(0x20));
+        controller.enqueue(Uint8Array.of(0x31));
+        controller.close();
+      },
+    });
+    const result = await readMcpRelayBody(body);
+    expect(result?.byteLength).toBe(MCP_RESULT_MAX_BYTES);
+    expect(result?.at(0)).toBe(0x20);
+    expect(result?.at(-1)).toBe(0x31);
+  });
+});
 
 describe('withMcpResult', () => {
   it("adds the receipt to a JSON result's _meta, keeping the origin's own entries", async () => {

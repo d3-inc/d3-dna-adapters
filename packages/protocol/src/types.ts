@@ -92,6 +92,8 @@ export interface RequestPayload {
   headerSet?: number;
   /** `ADAPTER_SET` of the adapter that built this: what it does with our answer, so the worker knows a browser check can complete (ADR 0068). */
   adapterSet?: number;
+  /** This install can relay /.well-known/d3/mcp on this origin. Absent on older builds and service bindings. */
+  supportsSiteMcp?: true;
   /** Whether the visitor reached the site over HTTPS. Chrome sends client hints and `Sec-Fetch-*` only to a secure origin, so their absence means nothing without this. */
   secure?: boolean;
   /** Forwarded headers the adapter dropped for length: present on the wire, so their absence is the cap's, not the visitor's. */

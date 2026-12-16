@@ -1,0 +1,111 @@
+import { readMcpRelayBody, type AdapterSettings } from '@d3-inc/d3-dna-protocol';
+
+export const SITE_MCP_PATH = '/.well-known/d3/mcp';
+
+// A status call can spend 25 seconds waiting for the reader.
+const RELAY_TIMEOUT_MS = 30_000;
+
+const MCP_HEADERS = ['content-type', 'mcp-session-id', 'mcp-protocol-version'];
+
+interface SiteMcpRelay {
+  url: string;
+  bearer: string;
+  excluded: readonly string[];
+}
+
+export function siteMcpRelay({ endpoint, apiKey, exclude }: AdapterSettings): SiteMcpRelay | null {
+  if (!endpoint || !apiKey || MCP_HEADERS.some((name) => exclude.headers.includes(name))) return null;
+
+  try {
+    const url = new URL('/v1/site-mcp', endpoint);
+    if (url.protocol !== 'https:' || url.username || url.password) return null;
+
+    return { url: url.href, bearer: apiKey, excluded: exclude.headers };
+  } catch {
+    return null;
+  }
+}
+
+export function isSiteMcpOrigin(url: URL): boolean {
+  return url.protocol === 'https:' && url.port === '';
+}
+
+function relayHeaders(request: Request, host: string, relay: SiteMcpRelay): Headers {
+  const headers = new Headers({ authorization: `Bearer ${relay.bearer}`, 'x-d3-site-host': host });
+  for (const name of [...MCP_HEADERS, 'accept', 'user-agent', 'cf-connecting-ip']) {
+    const value = request.headers.get(name);
+    if (value === null || relay.excluded.includes(name)) continue;
+
+    // The policy endpoint's CDN sets its own CF-Connecting-IP.
+    headers.set(name === 'cf-connecting-ip' ? 'x-d3-real-ip' : name, value);
+  }
+
+  return headers;
+}
+
+function empty(status: number): Response {
+  const headers = new Headers({ 'cache-control': 'no-store' });
+  if (status === 405) headers.set('allow', 'POST, DELETE');
+  return new Response(null, { status, headers });
+}
+
+function discardRelayResponse(response: Response, status: number): Response {
+  void response.body?.cancel().catch(() => undefined);
+  return empty(status);
+}
+
+async function siteMcpResponse(response: Response): Promise<Response> {
+  const { status } = response;
+  if (status === 202 || status === 204) return discardRelayResponse(response, status);
+
+  // A redirect, login page or adapter auth error must never become a response on the site's origin.
+  const type = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+  if (!response.body || type !== 'application/json' || ![200, 400, 404, 413, 415, 429].includes(status)) {
+    return discardRelayResponse(response, status === 404 ? 404 : 503);
+  }
+
+  const body = await readMcpRelayBody(response.body);
+  if (body === null) return empty(503);
+
+  const headers = new Headers({
+    'content-type': 'application/json',
+    'cache-control': 'no-store',
+    'x-content-type-options': 'nosniff',
+  });
+  for (const name of ['mcp-session-id', 'mcp-protocol-version', 'retry-after']) {
+    const value = response.headers.get(name);
+    if (value !== null) headers.set(name, value);
+  }
+
+  return new Response(body, { status, headers });
+}
+
+export async function serveSiteMcp(
+  request: Request,
+  url: URL,
+  relay: SiteMcpRelay | null
+): Promise<Response> {
+  const origin = request.headers.get('origin');
+  if (!isSiteMcpOrigin(url) || (origin !== null && origin !== url.origin)) return empty(403);
+
+  if (!relay) return empty(404);
+
+  if (request.method !== 'POST' && request.method !== 'DELETE') return empty(405);
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), RELAY_TIMEOUT_MS);
+  try {
+    const response = await fetch(relay.url, {
+      method: request.method,
+      headers: relayHeaders(request, url.hostname, relay),
+      body: request.method === 'POST' ? request.body : null,
+      redirect: 'manual',
+      signal: controller.signal,
+    });
+    return await siteMcpResponse(response);
+  } catch {
+    return empty(503);
+  } finally {
+    clearTimeout(timer);
+  }
+}
