@@ -27,10 +27,17 @@ export { config };
 Set one project environment variable, `DNA_API_KEY`, to your org's API key
 (`d3_k_…`, from the API keys page of your DNA dashboard).
 
-Without it the middleware is a pure passthrough (no enforcement, no
-reporting); `DNA_ENABLED=false` does the same with the key in place. The
+Without it ordinary requests pass through without enforcement or reporting. `DNA_ENABLED=false` does the same with the key in place. The
 [docs](https://ai.d3.com/docs/sdks/vercel#configuration) list every setting and
 map the earlier `POLICY_*` names, which are still read.
+
+## DNA Pay MCP
+
+Keep `/.well-known/d3/*` and `/.well-known/poppy.json` in your matcher, as
+the default does. On HTTPS sites using the default port, DNA can advertise
+`https://<site>/.well-known/d3/mcp` for paid page access. The middleware
+reserves this path even when disabled. It never forwards these calls to your
+app. Your own MCP server can still use `withD3Mcp` on a separate route.
 
 ## Sampling
 
