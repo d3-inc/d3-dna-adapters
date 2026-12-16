@@ -1277,7 +1277,7 @@ end
 -- The body as the payload needs it. In memory, or a JSON call small enough to
 -- read, it comes back whole. Anything else nginx spilled to disk is streamed for
 -- its digest and, for JSON, searched for our credential keys, never held whole.
-function M.read_body(method, content_type)
+function M.read_body(method, content_type, max_bytes)
   ngx.req.read_body()
   local data = ngx.req.get_body_data()
   if data ~= nil then return { data = data } end
@@ -1288,6 +1288,7 @@ function M.read_body(method, content_type)
 
   local json_call = method == "POST" and is_json_type(content_type)
   local size = f:seek("end")
+  if max_bytes and size > max_bytes then f:close() return {} end
   f:seek("set")
   local first = f:read(BODY_CHUNK) or ""
   local looks_json = file_starts_as_json(f, first)
@@ -1382,14 +1383,26 @@ local function with_deadline(budget_ms, fn, ...)
 end
 
 local MCP_RELAY_TIMEOUT_MS = 30000
+local SITE_MCP_BODY_MAX_BYTES = 65536
 local MCP_JSON_STATUS = set_of({ 200, 400, 404, 413, 415, 429 })
+
+-- The TLS options table in connect() arrived with lua-resty-http 0.16.
+function M.site_mcp_http_supported(version)
+  local major, minor = (version or ""):match("^(%d+)%.(%d+)")
+  return major ~= nil and (tonumber(major) > 0 or tonumber(minor) >= 16)
+end
+
+function M.site_mcp_body(body)
+  if body.data and #body.data <= SITE_MCP_BODY_MAX_BYTES then return body.data end
+end
 
 function M.site_mcp_target(settings, scheme, authority, origin)
   local site = string.lower((string.gsub(authority or "", ":443$", "")))
   if scheme ~= "https" or not site:match("^[a-z0-9.%-]+$") or (origin and origin ~= "https://" .. site) then
     return nil, 403
   end
-  if not http or not settings.api_key or not settings.endpoint then return nil, 404 end
+  if not http or not M.site_mcp_http_supported(http._VERSION) then return nil, 404 end
+  if not settings.api_key or not settings.endpoint then return nil, 404 end
   for _, name in ipairs({ "content-type", "mcp-session-id", "mcp-protocol-version" }) do
     if contains(settings.exclude.headers, name) then return nil, 404 end
   end
@@ -1424,7 +1437,7 @@ function M.site_mcp_response(res)
 
   local chunks, size = {}, 0
   while true do
-    local chunk, err = res.body_reader(65536)
+    local chunk, err = res.body_reader(BODY_CHUNK)
     if err then return 503 end
     if not chunk then break end
     size = size + #chunk
@@ -1463,9 +1476,8 @@ function M.site_mcp()
     headers = M.site_mcp_headers(settings, target, incoming, ngx.var.remote_addr),
   }
   if method == "POST" then
-    local body = M.read_body(method, "application/json")
-    if not body.data or #body.data > 65536 then return 413 end
-    request.body = body.data
+    request.body = M.site_mcp_body(M.read_body(method, "application/json", SITE_MCP_BODY_MAX_BYTES))
+    if not request.body then return 413 end
   end
   return with_deadline(MCP_RELAY_TIMEOUT_MS, relay_site_mcp, target, request)
 end

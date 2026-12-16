@@ -1,10 +1,13 @@
 // Answers /v1/decision the way the worker would, one scenario per request
 // (picked by `scenario=` in the request's query), and records every decision
 // payload and outcome report it receives. GET /__log reads them back.
-import { createServer } from 'node:http';
+import { readFileSync } from 'node:fs';
+import { createServer } from 'node:https';
+import { replySiteMcp } from '../../test/site-mcp.mjs';
 
 const decisions = [];
 const reports = [];
+const relays = [];
 const PORT = Number(process.env.MOCK_PORT ?? 9010);
 
 const verdict = { tier: 'claimed', identity: 'test-bot' };
@@ -100,14 +103,20 @@ const SCENARIOS = {
   badjson: () => [200, 'not json'],
 };
 
-createServer((req, res) => {
+const tls = { key: readFileSync(process.env.TEST_KEY), cert: readFileSync(process.env.SSL_CERT_FILE) };
+createServer(tls, (req, res) => {
   const chunks = [];
   req.on('data', (c) => chunks.push(c));
   req.on('end', async () => {
     const text = Buffer.concat(chunks).toString('utf8');
     if (req.method === 'GET' && req.url === '/__log') {
       res.writeHead(200, { 'content-type': 'application/json' });
-      return res.end(JSON.stringify({ decisions, reports }));
+      return res.end(JSON.stringify({ decisions, reports, relays }));
+    }
+
+    if (req.url === '/v1/site-mcp') {
+      relays.push({ method: req.method, headers: req.headers, text });
+      return replySiteMcp(req, res);
     }
 
     if (req.url === '/v1/report') {
