@@ -1246,6 +1246,42 @@ describe('same-site MCP', () => {
     expect(log.policyCalls[0].payload).not.toHaveProperty('supportsSiteMcp');
   });
 
+  it('passes the reserved path to the origin after a keyless binding decision', async () => {
+    const outbound = stubOutbound({ action: 'block' });
+    const fleet = policyWorkerBinding({ action: 'pass' });
+
+    const response = await run(post(), fleet.env);
+
+    expect(response.headers.get('x-d3-edge')).toBe('pass');
+    expect(outbound.policyCalls).toHaveLength(0);
+    const decision = fleet.calls.find((r) => pathOf(r) === '/v1/decision');
+    expect(decision?.headers.has('authorization')).toBe(false);
+    expect(await decision!.json()).not.toHaveProperty('supportsSiteMcp');
+    expect(outbound.originCalls).toHaveLength(1);
+    expect(outbound.originCalls[0].url).toBe(endpoint);
+  });
+
+  it('keeps the reserved path on the binding and wrapped site despite a key and stale endpoint', async () => {
+    const outbound = vi.fn();
+    vi.stubGlobal('fetch', outbound);
+    const binding = policyWorkerBinding({ action: 'pass' });
+    const { site, siteCalls } = wrappedSite();
+    const ctx = createExecutionContext();
+    const config = { ...BASE_ENV, ...binding.env, ...settings, DNA_API_KEY: KEY };
+
+    const response = await site.fetch!(post(), config, ctx);
+    expect(await response.text()).toBe('site says hi');
+    await waitOnExecutionContext(ctx);
+
+    expect(outbound).not.toHaveBeenCalled();
+    const decision = binding.calls.find((r) => pathOf(r) === '/v1/decision');
+    expect(decision?.headers.get('authorization')).toBe(`Bearer ${KEY}`);
+    expect(await decision!.json()).not.toHaveProperty('supportsSiteMcp');
+    expect(siteCalls).toHaveLength(1);
+    expect(siteCalls[0].url).toBe(endpoint);
+    expect(siteCalls[0].headers.has('authorization')).toBe(false);
+  });
+
   it.each(['/mcp', '/.well-known/d3/mcp/'])(
     'keeps %s on the ordinary metadata-only decision path',
     async (path) => {

@@ -54,11 +54,15 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
   return async (request: Request, env: E, ctx: ExecutionContext): Promise<Response> => {
     const settings = readAdapterSettings((name) => envSetting(env, name));
     const url = new URL(request.url);
-    // The fleet owns this path outside the adapter. On a customer Worker even a disabled
-    // install must keep a handoff in a tool call out of the site's origin.
-    const relay = env.POLICY_WORKER ? null : siteMcpRelay(settings);
-    if (!env.POLICY_WORKER && url.pathname === SITE_MCP_PATH) {
-      return serveSiteMcp(request, url, relay);
+    let supportsSiteMcp = false;
+    if (!env.POLICY_WORKER) {
+      const relay = siteMcpRelay(settings);
+      // Reserve this path even when DNA is off so payment handoffs never reach the origin.
+      if (url.pathname === SITE_MCP_PATH) {
+        return serveSiteMcp(request, url, relay);
+      }
+
+      supportsSiteMcp = relay !== null && isSiteMcpOrigin(url);
     }
 
     const policy = policyTransport(env, settings);
@@ -90,7 +94,7 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
       adapterSet: ADAPTER_SET,
       exclude: settings.exclude,
     });
-    if (relay && isSiteMcpOrigin(url)) payload.supportsSiteMcp = true;
+    if (supportsSiteMcp) payload.supportsSiteMcp = true;
 
     // Presence of a credential is all the adapter needs to tell the two budgets
     // apart, and it never decodes one (ADR 0032 decision 1); one lifted from an
