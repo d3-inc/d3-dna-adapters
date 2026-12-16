@@ -55,6 +55,16 @@ http://:8113 {
 # free page.
 http://:8114 {
 	bind 127.0.0.1
+	@relay path /v1/site-mcp
+	reverse_proxy @relay {$DNA_ENDPOINT:https://edge-api.d3.com} {
+		header_up Host {$DNA_ENDPOINT_HOST:edge-api.d3.com}
+		header_up -X-Forwarded-*
+		transport http {
+			response_header_timeout 30s
+			read_timeout 30s
+			compression off
+		}
+	}
 	reverse_proxy {$DNA_ENDPOINT:https://edge-api.d3.com} {
 		header_up Host {$DNA_ENDPOINT_HOST:edge-api.d3.com}
 		transport http {
@@ -63,6 +73,7 @@ http://:8114 {
 		}
 	}
 	handle_errors {
+		respond @relay 503
 		import dna_payment_unavailable
 	}
 }
@@ -78,6 +89,110 @@ http://:8114 {
 		# request, and failing open on it would serve the page unchecked.
 		@no_host vars_regexp {http.request.host} ^\.*$
 		respond @no_host 400
+
+		vars d3_site_mcp 0
+		vars d3_policy {$DNA_ENDPOINT:https://edge-api.d3.com}
+		vars d3_excluded "{env.DNA_EXCLUDE_HEADERS}"
+		@relay {
+			expression `{scheme} == "https" && ({http.request.port} == "" || {http.request.port} == "443") && {env.DNA_API_KEY} != "" && {vars.d3_policy}.startsWith("https://")`
+			not vars_regexp {vars.d3_excluded} "(?i)(^|,)\s*(content-type|mcp-session-id|mcp-protocol-version)\s*(,|$)"
+		}
+		vars @relay d3_site_mcp 1
+
+		# try_files may already have changed the path when invoke runs.
+		@mcp vars {http.request.orig_uri.path} /.well-known/d3/mcp
+		route @mcp {
+			header Cache-Control no-store
+			@insecure not expression `{scheme} == "https" && ({http.request.port} == "" || {http.request.port} == "443")`
+			respond @insecure 403
+			@cross_origin {
+				header Origin *
+				expression `{http.request.header.Origin} != "https://" + {http.request.host}`
+			}
+			respond @cross_origin 403
+			@no_relay vars {vars.d3_site_mcp} 0
+			respond @no_relay 404
+			@unsupported not method POST DELETE
+			route @unsupported {
+				header Allow "POST, DELETE"
+				respond 405
+			}
+
+			# A nonempty placeholder expands to an empty body, even on a chunked DELETE.
+			vars d3_empty_body ""
+			@delete method DELETE
+			request_body @delete {
+				set "{vars.d3_empty_body}"
+			}
+			vars {
+				d3_host {http.request.host}
+				d3_type {http.request.header.Content-Type}
+				d3_session {http.request.header.Mcp-Session-Id}
+				d3_version {http.request.header.Mcp-Protocol-Version}
+				d3_accept {http.request.header.Accept}
+				d3_agent {http.request.header.User-Agent}
+			}
+			@hide_agent vars_regexp {vars.d3_excluded} "(?i)(^|,)\s*user-agent\s*(,|$)"
+			@hide_accept vars_regexp {vars.d3_excluded} "(?i)(^|,)\s*accept\s*(,|$)"
+			vars @hide_agent d3_agent ""
+			vars @hide_accept d3_accept ""
+			request_header -*
+			@session not vars {vars.d3_session} ""
+			request_header @session Mcp-Session-Id {vars.d3_session}
+			@version not vars {vars.d3_version} ""
+			request_header @version Mcp-Protocol-Version {vars.d3_version}
+			reverse_proxy 127.0.0.1:8114 {
+				rewrite /v1/site-mcp?
+				header_up Host 127.0.0.1
+				header_up Authorization "Bearer {env.DNA_API_KEY}"
+				header_up X-D3-Site-Host {vars.d3_host}
+				header_up X-D3-Real-IP {client_ip}
+				header_up Content-Type {vars.d3_type}
+				header_up Accept {vars.d3_accept}
+				header_up User-Agent {vars.d3_agent}
+				transport http {
+					compression off
+				}
+
+				@accepted status 202
+				handle_response @accepted {
+					respond 202
+				}
+				@closed status 204
+				handle_response @closed {
+					respond 204
+				}
+				@json {
+					status 200 400 404 413 415 429
+					header Content-Type application/json
+				}
+				handle_response @json {
+					route {
+						header {
+							Content-Type application/json
+							Cache-Control no-store
+							X-Content-Type-Options nosniff
+							defer
+						}
+						@mcp_session_id not vars {rp.header.Mcp-Session-Id} ""
+						header @mcp_session_id >Mcp-Session-Id {rp.header.Mcp-Session-Id}
+						@mcp_protocol_version not vars {rp.header.Mcp-Protocol-Version} ""
+						header @mcp_protocol_version >Mcp-Protocol-Version {rp.header.Mcp-Protocol-Version}
+						@retry_after not vars {rp.header.Retry-After} ""
+						header @retry_after >Retry-After {rp.header.Retry-After}
+						header -*
+						copy_response
+					}
+				}
+				@off status 404
+				handle_response @off {
+					respond 404
+				}
+				handle_response {
+					respond 503
+				}
+			}
+		}
 
 		# The browser-check pass is not a payment, so it never buys this budget.
 		@paying expression `{http.request.header.Payment-Signature} != "" || {http.request.header.X-Payment} != "" || {http.request.header.Payment-Authorization} != "" || {http.request.cookie.__Host-d3pay} != "" || query({'d3pay_handoff': '*'})`
@@ -123,6 +238,8 @@ http://:8114 {
 			d3_ask yes
 			d3_dna_uri "/v1/forward-auth?sample_rate=1"
 		}
+		@sampled not vars {d3_sample_below} ""
+		vars @sampled d3_site_mcp 0
 		@asked vars d3_ask yes
 
 		reverse_proxy @asked {vars.d3_gateway} {
@@ -139,11 +256,11 @@ http://:8114 {
 			header_up X-Forwarded-Proto {scheme}
 			header_up x-d3-adapter-set 2
 			# Our build of this file, by its own version. A copy you change sends a type of its own (PROTOCOL.md, Naming your adapter).
-			header_up dna-adapter caddy:1.3.0
+			header_up dna-adapter caddy:1.4.0
 			header_up x-d3-adapter-key {env.DNA_API_KEY}
 			# The pinned client IP: the endpoint never trusts X-Forwarded-For.
-			# Cloudflare's two headers ride this pinned one: the endpoint's own Cloudflare owns every cf-* name.
-			header_up x-d3-real-ip "{client_ip}; cf-connecting-ip={http.request.header.CF-Connecting-IP}; cf-worker={http.request.header.CF-Worker}"
+			# The relay bit must precede both visitor fields. Older recipes copy arbitrary headers and queries.
+			header_up x-d3-real-ip "{client_ip}; site-mcp={vars.d3_site_mcp}; cf-connecting-ip={http.request.header.CF-Connecting-IP}; cf-worker={http.request.header.CF-Worker}"
 			# Our two cookies by name. The rest of the jar goes too: revision 2
 			# forwards every header and cookie but the site's exclusions. Ours leave
 			# the jar, so an oversized one never crosses twice.
@@ -242,11 +359,12 @@ http://:8114 {
 		# Only when ours are present: `uri query` re-encodes and reorders the query.
 		# By name, not by prefix: a Caddyfile cannot match `d3pay_*`, so a new
 		# parameter of ours needs a line in both this list and the matcher above.
-		@ours expression `query({'d3pay_handoff': '*'}) || query({'d3pay_check': '*'}) || query({'d3pay_browser': '*'})`
+		@ours expression `query({'d3pay_handoff': '*'}) || query({'d3pay_check': '*'}) || query({'d3pay_browser': '*'}) || query({'d3pay_answer': '*'})`
 		uri @ours query {
 			-d3pay_handoff
 			-d3pay_check
 			-d3pay_browser
+			-d3pay_answer
 		}
 
 		# Set-Cookie and the CORS list are appended, so the site keeps its own.

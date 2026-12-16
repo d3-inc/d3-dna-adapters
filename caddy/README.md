@@ -53,6 +53,19 @@ An **MCP server** rule answers here as an **API** rule does. Charging per tool
 call is revision 3, which rewrites request and response bodies, and stock Caddy
 cannot.
 
+## DNA Pay MCP
+
+Starting with `caddy:1.4.0`, the recipe reserves `/.well-known/d3/mcp` before
+sampling or forwarding to your site. On HTTPS port 443, DNA can advertise
+that URL for paid page access. Use an HTTPS policy endpoint and leave
+`Content-Type`, `Mcp-Session-Id` and `Mcp-Protocol-Version` available.
+Keep `invoke dna` on the site, including `/.well-known/d3/*` and
+`/.well-known/poppy.json`. Sampled routes keep hosted discovery.
+
+Caddy relays calls to DNA Pay through the local payment gateway. It returns
+an error if the relay fails. The recipe still cannot charge for individual
+tools on your own MCP server.
+
 ## What each answer looks like
 
 | DNA answers                                          | The visitor gets                                                                      |
