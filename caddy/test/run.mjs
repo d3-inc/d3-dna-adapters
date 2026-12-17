@@ -1,6 +1,7 @@
 // Revision-2 checks against real Caddy. `node run.mjs live` with the mock worker
 // up, `node run.mjs dead` with it stopped.
 import { request as httpRequest } from 'node:http';
+import { request as httpsRequest } from 'node:https';
 import { connect } from 'node:net';
 
 const BARE = 'http://127.0.0.1:8080';
@@ -8,7 +9,7 @@ const FLEET = 'http://127.0.0.1:8085';
 const HALF = 'http://127.0.0.1:8086';
 const RARE = 'http://127.0.0.1:8087';
 const UNLISTED = 'http://127.0.0.1:8088';
-const WORKER = 'http://127.0.0.1:9000';
+const WORKER = process.env.DNA_ENDPOINT;
 let pass = 0,
   fail = 0;
 const ok = (name, cond, detail = '') => {
@@ -86,7 +87,7 @@ const withRepeatedHeaders = (path, lines) =>
     socket.on('error', reject);
   });
 
-// The pinned x-d3-real-ip as the recipe writes it: `<address>; cf-connecting-ip=<v>; cf-worker=<v>`.
+// The pinned x-d3-real-ip as the recipe writes it: `<address>; site-mcp=<bit>; cf-connecting-ip=<v>; cf-worker=<v>`.
 const pinnedOf = (sub) => {
   const [address, ...fields] = (sub.headers['x-d3-real-ip'] ?? '').split(';');
   return {
@@ -107,7 +108,103 @@ const firstByte = async (path, scenario) => {
   return { res, ms };
 };
 
+const mcpPath = '/.well-known/d3/mcp';
+function secureVisit(path, method, headers = {}, body) {
+  return new Promise((resolve, reject) => {
+    const req = httpsRequest(
+      'https://127.0.0.1:8089' + path,
+      {
+        method,
+        headers: { host: 'news.example', ...headers },
+      },
+      async (res) => {
+        let text = '';
+        for await (const chunk of res) text += chunk;
+        resolve({ status: res.statusCode, headers: res.headers, text });
+      }
+    );
+    req.on('error', reject);
+    req.end(body);
+  });
+}
+
+const insecure = await visit(mcpPath, { site: RARE, method: 'POST', body: 'secret' });
+ok('MCP: reserved before sampling on HTTP', insecure.res.status === 403 && !insecure.text);
 if (process.argv[2] === 'live') {
+  await secureVisit('/premium', 'GET', { 'x-d3-real-ip': 'spoof; site-mcp=0' });
+  ok(
+    'MCP: pins support before visitor fields',
+    (await lastSubrequest()).headers['x-d3-real-ip'].split(';')[1] === ' site-mcp=1'
+  );
+  await secureVisit('/premium', 'GET', { host: 'news.example:8443' });
+  ok('MCP: no relay advertised on port 8443', pinnedOf(await lastSubrequest()).fields['site-mcp'] === '0');
+  await rawGet('/premium', { host: 'news.example' });
+  ok('MCP: no relay advertised over HTTP', pinnedOf(await lastSubrequest()).fields['site-mcp'] === '0');
+  await reset();
+  const reply = await secureVisit(
+    mcpPath + '?private',
+    'POST',
+    {
+      origin: 'https://news.example',
+      authorization: 'spoof',
+      cookie: 'private',
+      'x-secret': 'secret',
+      'x-d3-site-host': 'spoof',
+      'x-d3-real-ip': 'spoof',
+      'content-type': 'application/json',
+      'mcp-protocol-version': '2025-06-18',
+    },
+    '{}'
+  );
+  const calls = await subrequests();
+  const call = calls[0];
+  ok(
+    'MCP: one authenticated call despite try_files',
+    calls.length === 1 &&
+      call.url === '/v1/site-mcp' &&
+      call.method === 'POST' &&
+      call.headers.authorization === 'Bearer test-key' &&
+      call.bodyBytes === 2 &&
+      call.headers['x-d3-site-host'] === 'news.example' &&
+      call.headers['x-d3-real-ip'] === '127.0.0.1' &&
+      call.headers['mcp-protocol-version'] === '2025-06-18' &&
+      !call.headers.cookie &&
+      !call.headers['x-secret']
+  );
+  ok(
+    'MCP: JSON, session and no upstream cookies or private headers',
+    reply.status === 200 &&
+      reply.text === '{"result":true}' &&
+      reply.headers['mcp-session-id'] === 'session' &&
+      reply.headers['cache-control'] === 'no-store' &&
+      !reply.headers['set-cookie'] &&
+      !reply.headers['x-secret'] &&
+      !reply.headers['retry-after']
+  );
+  const explicitPort = await secureVisit(mcpPath, 'POST', { host: 'news.example:443' }, '{}');
+  ok('MCP: explicit HTTPS port', explicitPort.status === 200);
+  const charset = await secureVisit(mcpPath, 'POST', { 'mcp-session-id': 'charset' }, '{}');
+  ok(
+    'MCP: accepts JSON with a charset',
+    charset.status === 200 && charset.headers['content-type'] === 'application/json'
+  );
+  for (const [method, headers, expected] of [
+    ['GET', {}, 405],
+    ['POST', { origin: 'https://other.example' }, 403],
+    ['POST', { host: 'news.example:8443' }, 403],
+    ['POST', { 'mcp-session-id': 'redirect' }, 503],
+    ['POST', { 'mcp-session-id': 'html' }, 503],
+    ['DELETE', { 'mcp-session-id': 'session' }, 204],
+  ]) {
+    const r = await secureVisit(mcpPath, method, headers, method === 'GET' ? undefined : 'private');
+    ok(
+      `MCP: ${method} ${JSON.stringify(headers)} returns ${expected}`,
+      r.status === expected && !r.text && r.headers['cache-control'] === 'no-store'
+    );
+  }
+
+  ok('MCP: DELETE drops the body', (await lastSubrequest()).bodyBytes === 0);
+  await reset();
   console.log('\n=== Answers the visitor sees');
   let r = await visit('/a', { scenario: 'pass' });
   ok('pass: origin served, x-d3-edge: pass', served(r) && h(r, 'x-d3-edge') === 'pass');
@@ -265,28 +362,31 @@ if (process.argv[2] === 'live') {
 
   console.log('\n=== What leaves Caddy, in each direction');
   await reset();
-  r = await visit('/article?a=1&d3pay_handoff=H123&d3pay_check=C1&d3pay_browser=B1&b=2', {
-    scenario: 'pass',
-    headers: {
-      cookie: '__Host-d3pay=SESS42; site=1; __Host-d3person=PASS7; theme=dark',
-      'payment-signature': 'sig',
-      'x-payment': 'xp',
-      'payment-authorization': 'Payment abc',
-      'd3pay-session': 'SPOOF',
-      'd3pay-person': 'SPOOF',
-      'x-d3-adapter-set': '99',
-      'dna-adapter': 'cloudflare:99.0.0',
-      'x-d3-adapter-key': 'forged',
-      'x-forwarded-host': 'other.example',
-      authorization: 'Bearer site-token',
-      'x-partner-id': 'acme',
-      'x-d3-excluded-headers': 'x-bot-token',
-      'x-d3-excluded-cookies': 'gate',
-      'x-original-url': 'http://127.0.0.1:8080/free',
-      'x-original-method': 'GET',
-      'mcp-param-dna-key': 'dna_k_1',
-    },
-  });
+  r = await visit(
+    '/article?a=1&d3pay_handoff=H123&d3pay_check=C1&d3pay_browser=B1&d3pay_answer=private&b=2',
+    {
+      scenario: 'pass',
+      headers: {
+        cookie: '__Host-d3pay=SESS42; site=1; __Host-d3person=PASS7; theme=dark',
+        'payment-signature': 'sig',
+        'x-payment': 'xp',
+        'payment-authorization': 'Payment abc',
+        'd3pay-session': 'SPOOF',
+        'd3pay-person': 'SPOOF',
+        'x-d3-adapter-set': '99',
+        'dna-adapter': 'cloudflare:99.0.0',
+        'x-d3-adapter-key': 'forged',
+        'x-forwarded-host': 'other.example',
+        authorization: 'Bearer site-token',
+        'x-partner-id': 'acme',
+        'x-d3-excluded-headers': 'x-bot-token',
+        'x-d3-excluded-cookies': 'gate',
+        'x-original-url': 'http://127.0.0.1:8080/free',
+        'x-original-method': 'GET',
+        'mcp-param-dna-key': 'dna_k_1',
+      },
+    }
+  );
   let sub = await lastSubrequest();
   ok(
     'to DNA: our cookies only by name, never in the jar',
@@ -320,7 +420,7 @@ if (process.argv[2] === 'live') {
   );
   ok(
     "to DNA: names this file's build, never the visitor's dna-adapter",
-    sub.headers['dna-adapter'] === 'caddy:1.3.0',
+    sub.headers['dna-adapter'] === 'caddy:1.4.0',
     `dna-adapter=${sub.headers['dna-adapter']}`
   );
   await visit('/a', {
@@ -567,6 +667,21 @@ if (process.argv[2] === 'live') {
   }
 
   console.log('\n=== Sampling');
+  for (const [path, headers, support] of [
+    ['/.well-known/d3/check/script.js', {}, '1'],
+    ['/.well-known/d3/pay?d3pay_handoff=h1', {}, '1'],
+    ['/.well-known/poppy.json', {}, '1'],
+    ['/article', { 'signature-input': 'sig1=()' }, '0'],
+  ]) {
+    await reset();
+    await secureVisit(path, 'GET', headers);
+    sub = await lastSubrequest();
+    ok(
+      `scoped sampling: ${path} sends site-mcp=${support} at rate 1`,
+      sub?.url === '/v1/forward-auth?sample_rate=1' && pinnedOf(sub).fields['site-mcp'] === support
+    );
+  }
+
   const urls = (subs) => [...new Set(subs.map((s) => s.url))].join(', ');
   await reset();
   await visit('/a', { scenario: 'pass' });
@@ -736,6 +851,12 @@ if (process.argv[2] === 'dead') {
   );
   r = await visit('/a', { site: RARE, headers: PAYING });
   ok('rate 0.001, paying: 502, never the page', unavailable(r));
+
+  const dead = await secureVisit(mcpPath, 'POST', {}, 'private');
+  ok(
+    'MCP: dead endpoint stays closed',
+    dead.status === 503 && !dead.text && dead.headers['cache-control'] === 'no-store'
+  );
 }
 
 console.log(`\n  ${pass} passed, ${fail} failed`);

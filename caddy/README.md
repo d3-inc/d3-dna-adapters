@@ -53,6 +53,20 @@ An **MCP server** rule answers here as an **API** rule does. Charging per tool
 call is revision 3, which rewrites request and response bodies, and stock Caddy
 cannot.
 
+## DNA Pay MCP
+
+Starting with `caddy:1.4.0`, the recipe reserves `/.well-known/d3/mcp` before
+sampling or forwarding to your site. On HTTPS port 443, DNA can advertise
+that URL for paid page access. Use an HTTPS policy endpoint and leave
+`Content-Type`, `Mcp-Session-Id` and `Mcp-Protocol-Version` available.
+Keep `invoke dna` on the site, including `/.well-known/d3/*` and
+`/.well-known/poppy.json`. Sampled pages keep hosted discovery. The recipe
+always checks DNA's own paths so links from fully checked pages work.
+
+Caddy relays calls to DNA Pay through the local payment gateway. It returns
+an error if the relay fails. The recipe still cannot charge for individual
+tools on your own MCP server.
+
 ## What each answer looks like
 
 | DNA answers                                          | The visitor gets                                                                      |
@@ -131,14 +145,12 @@ To DNA:
 - No request body, so a signed `POST` or `PUT` gets a capped verdict
   (`claimed`, reason `body-unattested`); `GET` and `HEAD` are unaffected.
 
-To your origin: nothing of DNA's. No payment header, neither cookie, and no
-`d3pay_handoff`, `d3pay_check` or `d3pay_browser` on the URL. The receipt and
-DNA's `Set-Cookie` are added to your response, never to the request your
-origin sees.
+Caddy removes DNA's payment headers and cookies before forwarding the request
+to your origin. It adds the receipt and DNA's `Set-Cookie` to the response.
 
-A URL without those three reaches your origin byte for byte. One that carries
-them, which only happens on the way back from DNA, has the rest of its query
-rewritten in Caddy's encoding, sorted by name.
+If the URL contains `d3pay_handoff`, `d3pay_check`, `d3pay_browser` or
+`d3pay_answer`, Caddy removes those parameters and re-encodes the remaining
+query sorted by name. Otherwise it leaves the query unchanged.
 
 ## Coverage
 
@@ -193,13 +205,15 @@ differ on which one wins.
 Each call tells DNA the rate, so the dashboard scales its counts back up to
 the full traffic ([protocol](../PROTOCOL.md#sampling)).
 
-**Always checked, whatever the rate:**
+**These requests always bypass sampling**
 
-- a payment: a `Payment-Signature`, `X-Payment` or `Payment-Authorization`
-  header, the `__Host-d3pay` cookie, or `?d3pay_handoff=` on the URL;
-- a signed agent: a `Signature` or `Signature-Input` header;
-- a browser coming back from DNA's check: `?d3pay_check=` or `?d3pay_browser=`
-  on the URL.
+- DNA's own paths under `/.well-known/d3/` and the discovery document at
+  `/.well-known/poppy.json`
+- Payments carrying a `Payment-Signature`, `X-Payment` or `Payment-Authorization`
+  header, the `__Host-d3pay` cookie, or `?d3pay_handoff=` on the URL
+- Signed requests with a `Signature` or `Signature-Input` header
+- Browsers returning from DNA's check with `?d3pay_check=` or `?d3pay_browser=`
+  on the URL
 
 **What a skipped request means.**
 
@@ -226,8 +240,8 @@ example.com {
 
 ## Testing it
 
-[`test/run.sh`](./test/run.sh) runs `dna.caddy` in real Caddy against a mock
-decision endpoint and origin: every answer above, what reaches DNA and the
-origin, a site built of `handle` blocks and `try_files`, DNA failing in each
-way, both budgets, and sampling. It needs `caddy` and `node` on `PATH`. The nginx
-recipe's suite reuses its mock decision endpoint.
+[`test/run.sh`](./test/run.sh) needs `caddy`, `node`, `curl` and `openssl` on
+`PATH`. It runs `dna.caddy` in real Caddy against a mock decision endpoint
+and origin. It checks the MCP relay, what reaches DNA and the origin,
+`handle` blocks and `try_files`, failure responses, timeouts and sampling.
+The nginx recipe's suite reuses the mock decision endpoint.

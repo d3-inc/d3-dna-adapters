@@ -440,6 +440,11 @@ an API key and HTTPS policy endpoint. Older endpoints ignore the field. Its abse
 means no public relay support, regardless of `adapterSet`, build version or
 visitor headers. Service bindings keep their own routing and capability checks.
 
+Caddy uses the same relay with its [forward-auth signal](#revision-2).
+It streams JSON responses through its payment gateway with a 30-second
+upstream read timeout. The gateway accepts only the response statuses and
+headers listed below. Pay enforces the message size.
+
 DNA controls discovery. Advertise the same-site URL only when the relay is
 available, the install declares support and the organization is enabled for
 this site. Otherwise keep the hosted URL.
@@ -484,7 +489,7 @@ Mcp-Session-Id: <session returned by initialize>
   `Cache-Control: no-store` on every response and `nosniff` on JSON.
 - A rejected site origin gets `403`. A disabled or absent relay gets `404`.
   Cloudflare and OpenResty allow 30 seconds for the entire response. Vercel allows 23
-  seconds and requires Pay to finish its status wait earlier. All buffer
+  seconds and requires Pay to finish its status wait earlier. These three buffer
   up to 4 MiB of JSON before replying.
   A timeout, oversized reply, redirect, adapter authentication failure,
   unexpected response or transport failure gets `503`. No request to this
@@ -621,6 +626,19 @@ Cloudflare's.
 there is no adapter code to send one.
 
 ### Revision 2
+
+Starting with `caddy:1.4.0`, the recipe adds `site-mcp=1` as **the first
+field after the address** in `x-d3-real-ip` on eligible HTTPS sites.
+Sampled pages send zero. DNA's own paths keep the signal even when a
+sampling rule matches them. A zero or a missing field makes no claim.
+
+Older recipes pass through arbitrary visitor headers and queries, and a
+Cloudflare field can contain a semicolon. Never take the signal from
+those values or the version alone.
+
+With that signal and matching build and revision, DNA can serve the browser
+check, payment link and discovery document through forward-auth. A 200
+with `x-d3-edge: payment-stub` carries the whole answer, as for a pay stub.
 
 A proxy declares its revision in `x-d3-adapter-set`, the header form of
 [`adapterSet`](#declaring-what-you-can-do). Declare at most `2`: revision 3

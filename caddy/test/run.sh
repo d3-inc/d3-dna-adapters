@@ -1,20 +1,31 @@
 #!/usr/bin/env bash
 # Runs dna.caddy in real Caddy against a mock DNA endpoint and origin.
-# Needs caddy and node on PATH. Usage: caddy/test/run.sh
+# Needs caddy, openssl and node on PATH. Usage: caddy/test/run.sh
 set -u
 cd "$(dirname "$0")"
-export DNA_API_KEY=test-key DNA_ENDPOINT=http://127.0.0.1:9000 DNA_ENDPOINT_HOST=mock
+export MOCK_PORT=${MOCK_PORT:-9000} ORIGIN_PORT=${ORIGIN_PORT:-3000}
+export DNA_API_KEY=test-key DNA_ENDPOINT=https://127.0.0.1:$MOCK_PORT DNA_ENDPOINT_HOST=mock
+certs=$(mktemp -d)
+export SSL_CERT_FILE="$certs/cert.pem" TEST_KEY="$certs/key.pem"
+export NODE_EXTRA_CA_CERTS="$SSL_CERT_FILE"
 # Short budgets keep the timeout checks quick; production defaults are 5s and 15s.
 export DNA_TIMEOUT=500ms DNA_PAYMENT_TIMEOUT=3s
 export DNA_EXCLUDE_HEADERS=x-internal-token DNA_EXCLUDE_COOKIES=sid
 pids=()
-stop() { for p in "${pids[@]}"; do kill "$p" 2>/dev/null; done; wait 2>/dev/null; }
+stop() {
+  for p in "${pids[@]}"; do kill "$p" 2>/dev/null; done
+  wait 2>/dev/null
+  rm -- "$SSL_CERT_FILE" "$TEST_KEY"
+  rmdir "$certs"
+}
 trap stop EXIT
-up() { for _ in $(seq 1 40); do curl -s -o /dev/null "$1" && return 0; sleep 0.25; done; echo "never came up: $1" >&2; exit 1; }
+up() { for _ in $(seq 1 40); do curl --cacert "$SSL_CERT_FILE" -s -o /dev/null "$1" && return 0; sleep 0.25; done; echo "never came up: $1" >&2; exit 1; }
 
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost -addext subjectAltName=IP:127.0.0.1,DNS:news.example \
+  -keyout "$TEST_KEY" -out "$SSL_CERT_FILE" 2>/dev/null || exit 1
 node ../../test/origin.mjs & pids+=($!)
 node mock-worker.mjs & worker=$!; pids+=($worker)
-up 127.0.0.1:3000; up 127.0.0.1:9000/__log
+up "127.0.0.1:$ORIGIN_PORT"; up "$DNA_ENDPOINT/__log"
 caddy run --config site.Caddyfile --adapter caddyfile >caddy.log 2>&1 & pids+=($!)
 up 127.0.0.1:8080; up 127.0.0.1:8085
 
