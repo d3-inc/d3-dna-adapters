@@ -1,6 +1,6 @@
 name: publish
 
-# A v* tag on main publishes the three packages to npm through trusted publishing: no npm token exists.
+# A v* tag on main publishes every package to npm through trusted publishing: no npm token exists.
 on:
   push:
     tags: ['v*']
