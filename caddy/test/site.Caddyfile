@@ -50,9 +50,12 @@ http://:8088 {
 	reverse_proxy http://127.0.0.1:{$ORIGIN_PORT:3000}
 }
 
+# The README's sampling example, with try_files rewriting the check and payment paths.
 https://:8089 {
 	bind 127.0.0.1
 	tls {$SSL_CERT_FILE} {$TEST_KEY}
+	@unpriced not path /premium /premium/*
+	vars @unpriced d3_sample_rate 0.1
 	root * www
 	try_files {path} /index.html
 	invoke dna

@@ -626,10 +626,13 @@ there is no adapter code to send one.
 ### Revision 2
 
 Starting with `caddy:1.4.0`, the recipe adds `site-mcp=1` as **the first
-field after the address** in `x-d3-real-ip` on eligible, unsampled HTTPS
-sites. A zero or a missing field makes no claim. Older recipes pass through
-arbitrary visitor headers and queries, and a Cloudflare field can contain
-a semicolon. Never take the signal from those values or the version alone.
+field after the address** in `x-d3-real-ip` on eligible HTTPS sites.
+Sampled pages send zero. DNA's own paths keep the signal even when a
+sampling rule matches them. A zero or a missing field makes no claim.
+
+Older recipes pass through arbitrary visitor headers and queries, and a
+Cloudflare field can contain a semicolon. Never take the signal from
+those values or the version alone.
 
 With that signal and matching build and revision, DNA can serve the browser
 check, payment link and discovery document through forward-auth. A 200

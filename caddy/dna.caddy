@@ -232,15 +232,18 @@ http://:8114 {
 		@not_drawn expression `{d3_sample_below} != "" && {http.request.uuid} >= {d3_sample_below}`
 		vars @not_drawn d3_ask no
 
-		# Always asked, at rate 1, whatever the draw: a payment, or a paid page is
-		# served free; a signed agent; a browser back from DNA's check.
-		@outside_draw expression `{d3_sample_below} != "" && ({vars.d3_gateway} == "127.0.0.1:8114" || {http.request.header.Signature} != "" || {http.request.header.Signature-Input} != "" || query({'d3pay_check': '*'}) || query({'d3pay_browser': '*'}))`
+		# A fully checked page can link to DNA paths covered by a different sampling rule.
+		@dna_endpoint expression `{http.request.orig_uri.path}.startsWith("/.well-known/d3/") || {http.request.orig_uri.path} == "/.well-known/poppy.json"`
+		vars @dna_endpoint d3_reserved yes
+
+		# Always ask at rate 1 for DNA endpoints, payments, signed agents and browsers returning from a check.
+		@outside_draw expression `{d3_sample_below} != "" && ({vars.d3_reserved} == "yes" || {vars.d3_gateway} == "127.0.0.1:8114" || {http.request.header.Signature} != "" || {http.request.header.Signature-Input} != "" || query({'d3pay_check': '*'}) || query({'d3pay_browser': '*'}))`
 		vars @outside_draw {
 			d3_ask yes
 			d3_dna_uri "/v1/forward-auth?sample_rate=1"
 		}
-		@sampled not vars {d3_sample_below} ""
-		vars @sampled d3_site_mcp 0
+		@sampled_page expression `{d3_sample_below} != "" && {vars.d3_reserved} != "yes"`
+		vars @sampled_page d3_site_mcp 0
 		@asked vars d3_ask yes
 
 		reverse_proxy @asked {vars.d3_gateway} {

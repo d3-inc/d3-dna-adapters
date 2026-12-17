@@ -60,7 +60,8 @@ sampling or forwarding to your site. On HTTPS port 443, DNA can advertise
 that URL for paid page access. Use an HTTPS policy endpoint and leave
 `Content-Type`, `Mcp-Session-Id` and `Mcp-Protocol-Version` available.
 Keep `invoke dna` on the site, including `/.well-known/d3/*` and
-`/.well-known/poppy.json`. Sampled routes keep hosted discovery.
+`/.well-known/poppy.json`. Sampled pages keep hosted discovery. The recipe
+always checks DNA's own paths so links from fully checked pages work.
 
 Caddy relays calls to DNA Pay through the local payment gateway. It returns
 an error if the relay fails. The recipe still cannot charge for individual
@@ -206,13 +207,15 @@ differ on which one wins.
 Each call tells DNA the rate, so the dashboard scales its counts back up to
 the full traffic ([protocol](../PROTOCOL.md#sampling)).
 
-**Always checked, whatever the rate:**
+**These requests always bypass sampling**
 
-- a payment: a `Payment-Signature`, `X-Payment` or `Payment-Authorization`
-  header, the `__Host-d3pay` cookie, or `?d3pay_handoff=` on the URL;
-- a signed agent: a `Signature` or `Signature-Input` header;
-- a browser coming back from DNA's check: `?d3pay_check=` or `?d3pay_browser=`
-  on the URL.
+- DNA's own paths under `/.well-known/d3/` and the discovery document at
+  `/.well-known/poppy.json`
+- Payments carrying a `Payment-Signature`, `X-Payment` or `Payment-Authorization`
+  header, the `__Host-d3pay` cookie, or `?d3pay_handoff=` on the URL
+- Signed requests with a `Signature` or `Signature-Input` header
+- Browsers returning from DNA's check with `?d3pay_check=` or `?d3pay_browser=`
+  on the URL
 
 **What a skipped request means.**
 

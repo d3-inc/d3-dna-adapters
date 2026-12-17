@@ -131,7 +131,7 @@ function secureVisit(path, method, headers = {}, body) {
 const insecure = await visit(mcpPath, { site: RARE, method: 'POST', body: 'secret' });
 ok('MCP: reserved before sampling on HTTP', insecure.res.status === 403 && !insecure.text);
 if (process.argv[2] === 'live') {
-  await secureVisit('/page', 'GET', { 'x-d3-real-ip': 'spoof; site-mcp=0' });
+  await secureVisit('/premium', 'GET', { 'x-d3-real-ip': 'spoof; site-mcp=0' });
   ok(
     'MCP: pins support before visitor fields',
     (await lastSubrequest()).headers['x-d3-real-ip'].split(';')[1] === ' site-mcp=1'
@@ -663,6 +663,21 @@ if (process.argv[2] === 'live') {
   }
 
   console.log('\n=== Sampling');
+  for (const [path, headers, support] of [
+    ['/.well-known/d3/check/script.js', {}, '1'],
+    ['/.well-known/d3/pay?d3pay_handoff=h1', {}, '1'],
+    ['/.well-known/poppy.json', {}, '1'],
+    ['/article', { 'signature-input': 'sig1=()' }, '0'],
+  ]) {
+    await reset();
+    await secureVisit(path, 'GET', headers);
+    sub = await lastSubrequest();
+    ok(
+      `scoped sampling: ${path} sends site-mcp=${support} at rate 1`,
+      sub?.url === '/v1/forward-auth?sample_rate=1' && pinnedOf(sub).fields['site-mcp'] === support
+    );
+  }
+
   const urls = (subs) => [...new Set(subs.map((s) => s.url))].join(', ');
   await reset();
   await visit('/a', { scenario: 'pass' });
