@@ -1,4 +1,8 @@
+import { isNamespaceCookie, isNamespaceParam } from '../namespace';
+import { RESERVED_COOKIES } from '../pay-session';
 import type { PathTest, Profile, ProfileRule, RequestMatch, ValueTest } from '../types';
+import { DNA_CREDENTIAL_HEADERS } from '../x402/payment-header';
+import { MCP_METHOD_HEADER, MCP_NAME_HEADER, NEVER_FORWARDED_HEADERS } from './forwarding.constants';
 
 export const PROFILE_LIMITS = {
   /** Serialized size, so one profile never costs a host more than this in memory. */
@@ -15,11 +19,32 @@ export const PROFILE_LIMITS = {
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9a-z-]+$/;
+const COOKIE_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
+const QUERY_NAME = /^[\x21-\x7e]+$/;
+
+// Names the worker never reads, or reads with a value the adapter put there: a rule on one could match locally only.
+const UNREADABLE_HEADERS: ReadonlySet<string> = new Set([
+  ...NEVER_FORWARDED_HEADERS,
+  ...DNA_CREDENTIAL_HEADERS,
+  'content-digest',
+  MCP_METHOD_HEADER,
+  MCP_NAME_HEADER,
+  'd3-visitor',
+]);
 const METHOD = /^[A-Z]{1,16}$/;
 const VALUE_OPS = ['is', 'starts-with', 'ends-with', 'contains'] as const;
 const PATH_OPS = ['exact', 'prefix', 'ends-with', 'contains'] as const;
 
 type Raw = Record<string, unknown>;
+
+type NameCheck = (name: string) => boolean;
+
+/** Each kind's names as the worker can read them. A header name in capitals would never match, so it is refused. */
+const NAME_CHECKS: Record<'header' | 'query' | 'cookie', NameCheck> = {
+  header: (name) => HEADER_NAME.test(name) && !UNREADABLE_HEADERS.has(name),
+  query: (name) => QUERY_NAME.test(name) && !/[%+&=;#]/.test(name) && !isNamespaceParam(name),
+  cookie: (name) => COOKIE_NAME.test(name) && !RESERVED_COOKIES.includes(name) && !isNamespaceCookie(name),
+};
 
 /**
  * The profile a decision carried, or null when any part of it is not exactly what this build understands. A
@@ -55,7 +80,7 @@ export function parseProfile(raw: unknown): Profile | null {
 
 function fitsProfileSize(raw: Raw): boolean {
   try {
-    return JSON.stringify(raw).length <= PROFILE_LIMITS.bytes;
+    return new TextEncoder().encode(JSON.stringify(raw)).length <= PROFILE_LIMITS.bytes;
   } catch {
     return false;
   }
@@ -68,7 +93,7 @@ function parseRule(raw: unknown): ProfileRule | null {
   if (match === null) return null;
 
   if (raw.then === 'block') {
-    if (!hasOnly(raw, ['id', 'then', 'match']) || isEmptyMatch(match)) return null;
+    if (!hasOnly(raw, ['id', 'then', 'match']) || !namesPaths(match)) return null;
 
     return { id: raw.id, then: 'block', match };
   }
@@ -83,9 +108,11 @@ function parseRule(raw: unknown): ProfileRule | null {
   return null;
 }
 
-/** A block that matches everything would take the site down; a sample rule with no tests is the default rate. */
-function isEmptyMatch(match: RequestMatch): boolean {
-  return Object.keys(match).length === 0;
+/** A block on every path would take the site down, and would stop the calls that could correct it. */
+function namesPaths({ path }: RequestMatch): boolean {
+  if (path === undefined) return false;
+
+  return path.op === 'prefix' ? path.value !== '/' : path.op === 'exact' || path.value !== '/';
 }
 
 /** 1/n from 1/1 to 1/1000, as `DNA_SAMPLE_RATE` reads, because the worker counts each call a whole number of times. */
@@ -93,7 +120,7 @@ export function sampleRateOf(raw: unknown): number | null {
   if (typeof raw !== 'number' || !Number.isFinite(raw) || raw <= 0 || raw > 1) return null;
 
   const n = Math.round(1 / raw);
-  return n >= 1 && n <= 1000 ? 1 / n : null;
+  return n >= 1 && n <= 1000 && 1 / n === raw ? raw : null;
 }
 
 function parseMatch(raw: unknown): RequestMatch | null {
@@ -117,7 +144,7 @@ function parseMatch(raw: unknown): RequestMatch | null {
   for (const kind of ['header', 'query', 'cookie'] as const) {
     if (raw[kind] === undefined) continue;
 
-    const tests = parseNamedTests(raw[kind], kind === 'header' ? HEADER_NAME : null);
+    const tests = parseNamedTests(raw[kind], NAME_CHECKS[kind]);
     if (tests === null) return null;
 
     match[kind] = tests;
@@ -143,8 +170,7 @@ function parseMethods(raw: unknown): string[] | null {
   return raw.every((method) => typeof method === 'string' && METHOD.test(method)) ? (raw as string[]) : null;
 }
 
-/** Header names arrive lowercase or the profile is refused: a rule on `User-Agent` would otherwise never match. */
-function parseNamedTests(raw: unknown, namePattern: RegExp | null): Record<string, ValueTest> | null {
+function parseNamedTests(raw: unknown, nameIsReadable: NameCheck): Record<string, ValueTest> | null {
   if (!isRecord(raw)) return null;
 
   const names = Object.keys(raw);
@@ -152,9 +178,7 @@ function parseNamedTests(raw: unknown, namePattern: RegExp | null): Record<strin
 
   const tests: Record<string, ValueTest> = {};
   for (const name of names) {
-    if (name.length === 0 || name.length > PROFILE_LIMITS.nameLength) return null;
-
-    if (namePattern !== null && !namePattern.test(name)) return null;
+    if (name.length > PROFILE_LIMITS.nameLength || !nameIsReadable(name)) return null;
 
     const test = parseValueTest(raw[name]);
     if (test === null) return null;

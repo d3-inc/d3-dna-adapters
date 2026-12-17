@@ -639,6 +639,53 @@ describe('profile', () => {
     expect(h.policyCalls[1].body).toMatchObject({ profileId: 'p1', localBlocks: { env: 1 } });
   });
 
+  it("draws at a sample rule's rate and states it on the call", async () => {
+    const sampled = { id: 'p3', rules: [{ id: 'half', then: 'sample', rate: 0.5, match: {} }] };
+    const h = harness({ action: 'pass', profile: sampled });
+    const middleware = createD3Middleware(BASE_CONFIG, h.deps);
+    await middleware(siteRequest('https://ai.d3.com/'));
+    const draw = vi.spyOn(Math, 'random');
+    try {
+      draw.mockReturnValue(0.9);
+      const skipped = await middleware(siteRequest('https://ai.d3.com/a'));
+      draw.mockReturnValue(0.1);
+      await middleware(siteRequest('https://ai.d3.com/b'));
+
+      expect(skipped.headers.get('x-d3-edge')).toBe('unsampled');
+      expect(h.policyCalls).toHaveLength(2);
+      expect(h.policyCalls[1].headers['x-d3-sample-rate']).toBe('0.5');
+    } finally {
+      draw.mockRestore();
+    }
+  });
+
+  it('drops the profile it holds when a decision carries one it cannot read', async () => {
+    const h = harness({ action: 'pass', profile: { id: 'p2', rules: 'not rules' } });
+    const middleware = createD3Middleware(BASE_CONFIG, h.deps);
+    const learn = harness({ action: 'pass', profile });
+    const first = createD3Middleware(BASE_CONFIG, { ...h.deps, fetchImpl: learn.deps.fetchImpl });
+    await first(siteRequest('https://ai.d3.com/'));
+    await middleware(siteRequest('https://ai.d3.com/'));
+    const res = await middleware(siteRequest('https://ai.d3.com/.env'));
+
+    expect(res.headers.get('x-d3-edge')).toBe('pass');
+    expect(h.policyCalls[1].body).not.toHaveProperty('profileId');
+  });
+
+  it('never answers a well-known path locally', async () => {
+    const wellKnown = {
+      id: 'p5',
+      rules: [{ id: 'known', then: 'block', match: { path: { op: 'contains', value: '.well-known' } } }],
+    };
+    const h = harness({ action: 'pass', profile: wellKnown });
+    const middleware = createD3Middleware(BASE_CONFIG, h.deps);
+    await middleware(siteRequest('https://ai.d3.com/'));
+    const res = await middleware(siteRequest('https://ai.d3.com/.well-known/acme-challenge/x'));
+
+    expect(res.headers.get('x-d3-edge')).toBe('pass');
+    expect(h.policyCalls).toHaveLength(2);
+  });
+
   it('ignores block rules when localRules is false', async () => {
     const h = harness({ action: 'pass', profile });
     const middleware = createD3Middleware({ ...BASE_CONFIG, localRules: false }, h.deps);

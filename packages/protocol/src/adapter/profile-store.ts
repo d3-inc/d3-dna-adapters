@@ -4,9 +4,13 @@ import { parseProfile } from './profile';
 /** One key may serve many hosts; past this many, the host held longest is dropped and takes the call again. */
 export const PROFILE_STORE_MAX_HOSTS = 256;
 
+/** How often a host's block rules give way to one call, so a rule that matches everything can still be corrected. */
+export const PROFILE_REFRESH_MS = 60_000;
+
 interface HeldProfile {
   profile: Profile;
   expiresAt: number;
+  lastCallAt: number;
 }
 
 /**
@@ -33,7 +37,7 @@ export class ProfileStore {
 
   remember(host: string, profile: Profile, now: number): void {
     this.held.delete(host);
-    this.held.set(host, { profile, expiresAt: now + profile.ttlSeconds * 1000 });
+    this.held.set(host, { profile, expiresAt: now + profile.ttlSeconds * 1000, lastCallAt: now });
     this.trim(this.held);
   }
 
@@ -54,6 +58,15 @@ export class ProfileStore {
     return 'taken';
   }
 
+  /** True once a minute per host: that request takes the call instead of the local block, and claims the turn. */
+  claimRefresh(host: string, now: number): boolean {
+    const entry = this.held.get(host);
+    if (entry === undefined || now - entry.lastCallAt < PROFILE_REFRESH_MS) return false;
+
+    entry.lastCallAt = now;
+    return true;
+  }
+
   countBlock(host: string, ruleId: string): void {
     let counts = this.blocks.get(host);
     if (counts === undefined) {
@@ -65,8 +78,11 @@ export class ProfileStore {
     counts.set(ruleId, (counts.get(ruleId) ?? 0) + 1);
   }
 
-  /** The counts to send with this host's next call, cleared as they are taken. Lost if that call fails. */
-  takeBlocks(host: string): Record<string, number> | undefined {
+  /** Notes the call, and gives the counts to send with it, cleared as they are taken. Lost if that call fails. */
+  beginCall(host: string, now: number): Record<string, number> | undefined {
+    const entry = this.held.get(host);
+    if (entry !== undefined) entry.lastCallAt = now;
+
     const counts = this.blocks.get(host);
     if (counts === undefined) return undefined;
 

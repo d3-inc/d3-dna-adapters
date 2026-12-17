@@ -43,8 +43,12 @@ describe('parseProfile', () => {
 });
 
 describe('sampleRateOf', () => {
-  it('reads a rate as one request in a whole number', () => {
-    expect(sampleRateOf(0.3)).toBe(1 / 3);
+  it('takes a rate that is exactly one request in a whole number', () => {
+    expect(sampleRateOf(1 / 3)).toBe(1 / 3);
+  });
+
+  it('refuses a rate it would have to round, rather than sample more out than asked', () => {
+    expect(sampleRateOf(0.3)).toBeNull();
   });
 
   it.each([0, -1, 1.5, 0.0004, Number.NaN, '0.5'])('refuses %j', (raw) => {

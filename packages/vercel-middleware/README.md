@@ -47,7 +47,7 @@ From 0.15.0 the middleware keeps the [profile](../../PROTOCOL.md#the-profile)
 DNA sends for each host. Its block rules answer `403` with no call, tagged
 `x-d3-edge: local-block`, and its sample rules set the rate per path or
 header. `DNA_LOCAL_RULES=false` (`localRules: false`) ignores the block rules.
-A `DNA_SAMPLE_RATE` you set wins over every sample rule, and a timeout you set
+A `DNA_SAMPLE_RATE` you set wins over every sample rule that would lower it, and a timeout you set
 wins over the profile's budgets.
 
 ## What reaches DNA, and the origin

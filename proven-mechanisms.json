@@ -155,12 +155,15 @@
           "packages/cloudflare-adapter/src/index.spec.ts: draws at a sample rule's rate and states it on the call",
           "packages/cloudflare-adapter/src/index.spec.ts: lets the site's own DNA_SAMPLE_RATE win over every sample rule",
           "packages/cloudflare-adapter/src/index.spec.ts: drops the profile it holds when a decision carries one it cannot read",
-          "packages/protocol/src/adapter/budgets.spec.ts: never moves a budget the site set itself"
+          "packages/protocol/src/adapter/budgets.spec.ts: never moves a budget the site set itself",
+          "packages/cloudflare-adapter/src/index.spec.ts: keeps a priced path out of the draw under the site's own rate"
         ],
         "local-rules": [
           "packages/cloudflare-adapter/src/index.spec.ts: blocks a request a profile rule matches, with no decision call, once a decision brought the profile",
           "packages/cloudflare-adapter/src/index.spec.ts: ignores block rules under DNA_LOCAL_RULES=false, so the request takes the call",
-          "packages/protocol/src/adapter/local-rules.spec.ts: never matches a cookie of ours, which the worker reads elsewhere"
+          "packages/protocol/src/adapter/local-rules.spec.ts: never matches a cookie of ours, even on a profile built without the parser",
+          "packages/cloudflare-adapter/src/index.spec.ts: gives one blocked request a minute the call, so a corrected profile can arrive",
+          "packages/cloudflare-adapter/src/index.spec.ts: never answers a well-known path locally"
         ]
       }
     }
@@ -283,12 +286,14 @@
           "packages/protocol/src/x402/payment-header.spec.ts: counts a session at its cap, as our cookie and as the forwarded header"
         ],
         "profile": [
-          "packages/vercel-middleware/src/middleware.spec.ts: blocks a request a profile rule matches, with no decision call, and counts it on the next call",
+          "packages/vercel-middleware/src/middleware.spec.ts: draws at a sample rule's rate and states it on the call",
+          "packages/vercel-middleware/src/middleware.spec.ts: drops the profile it holds when a decision carries one it cannot read",
           "packages/protocol/src/adapter/budgets.spec.ts: never moves a budget the site set itself"
         ],
         "local-rules": [
           "packages/vercel-middleware/src/middleware.spec.ts: blocks a request a profile rule matches, with no decision call, and counts it on the next call",
-          "packages/vercel-middleware/src/middleware.spec.ts: ignores block rules when localRules is false"
+          "packages/vercel-middleware/src/middleware.spec.ts: ignores block rules when localRules is false",
+          "packages/vercel-middleware/src/middleware.spec.ts: never answers a well-known path locally"
         ]
       }
     }

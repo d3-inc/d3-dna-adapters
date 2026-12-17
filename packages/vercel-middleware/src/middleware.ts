@@ -74,16 +74,17 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
     const local = profile
       ? localOutcome(profile, requestFacts(request, cfg.exclude), {
           blocks: cfg.localRules,
-          sampling: !cfg.chosenBySite.sampleRate,
+          siteSampleRate: cfg.chosenBySite.sampleRate ? cfg.sampleRate : null,
         })
       : ({ kind: 'none' } as const);
-    if (local.kind === 'block') {
+    const refresh = local.kind === 'block' && profiles.claimRefresh(host, Date.now());
+    if (local.kind === 'block' && !refresh) {
       profiles.countBlock(host, local.ruleId);
       return localBlockResponse(local.ruleId);
     }
 
     const paying = requestPresentsPayment(request);
-    const rate = sampleRateFor(local, cfg.sampleRate);
+    const rate = refresh ? 1 : sampleRateFor(local, cfg.sampleRate);
     const sampleRate = drawSampleRate(request, rate, paying);
     if (sampleRate === null) return continueStripped(request, 'unsampled');
 
@@ -146,7 +147,7 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
         answer: builtAnswerOf(response).catch(() => undefined),
       });
 
-    const localBlocks = profiles.takeBlocks(host);
+    const localBlocks = profiles.beginCall(host, Date.now());
     if (localBlocks) payload.localBlocks = localBlocks;
     let decision: ClientDecision;
     try {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Profile } from '../types';
-import { ProfileStore } from './profile-store';
+import { PROFILE_REFRESH_MS, ProfileStore } from './profile-store';
 
 const profile = (id: string, ttlSeconds = 60): Profile => ({ id, ttlSeconds, rules: [] });
 
@@ -46,7 +46,25 @@ describe('ProfileStore', () => {
     store.countBlock('a.example', 'env');
     store.countBlock('a.example', 'git');
 
-    expect(store.takeBlocks('a.example')).toEqual({ env: 2, git: 1 });
-    expect(store.takeBlocks('a.example')).toBeUndefined();
+    expect(store.beginCall('a.example', 0)).toEqual({ env: 2, git: 1 });
+    expect(store.beginCall('a.example', 0)).toBeUndefined();
+  });
+
+  it('gives one request a minute per host the call, so a profile that blocks everything can be corrected', () => {
+    const store = new ProfileStore();
+    store.remember('a.example', profile('p', 3600), 0);
+
+    expect(store.claimRefresh('a.example', PROFILE_REFRESH_MS - 1)).toBe(false);
+    expect(store.claimRefresh('a.example', PROFILE_REFRESH_MS)).toBe(true);
+    expect(store.claimRefresh('a.example', PROFILE_REFRESH_MS)).toBe(false);
+    expect(store.claimRefresh('b.example', PROFILE_REFRESH_MS)).toBe(false);
+  });
+
+  it('starts the minute again at every call', () => {
+    const store = new ProfileStore();
+    store.remember('a.example', profile('p', 3600), 0);
+    store.beginCall('a.example', 50_000);
+
+    expect(store.claimRefresh('a.example', PROFILE_REFRESH_MS)).toBe(false);
   });
 });

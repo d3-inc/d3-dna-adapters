@@ -1,86 +1,212 @@
 {
   "about": "Profiles every adapter must accept or refuse whole. Run by packages/protocol and by each recipe's tests.",
   "cases": [
-    { "name": "the smallest profile", "profile": { "id": "a", "rules": [] }, "valid": true },
+    {
+      "name": "the smallest profile",
+      "profile": {
+        "id": "a",
+        "rules": []
+      },
+      "valid": true
+    },
     {
       "name": "every test kind",
       "valid": true,
       "profile": {
         "id": "a",
         "ttlSeconds": 3600,
-        "budgets": { "decisionMs": 3000, "payingMs": 20000 },
+        "budgets": {
+          "decisionMs": 3000,
+          "payingMs": 20000
+        },
         "rules": [
           {
             "id": "r1",
             "then": "block",
             "match": {
-              "path": { "op": "ends-with", "value": ".php" },
+              "path": {
+                "op": "ends-with",
+                "value": ".php"
+              },
               "method": ["GET"],
-              "header": { "x-a": { "op": "exists" } },
-              "query": { "q": { "op": "in", "values": ["1", "2"] } },
-              "cookie": { "c": { "op": "starts-with", "value": "x" } }
+              "header": {
+                "x-a": {
+                  "op": "exists"
+                }
+              },
+              "query": {
+                "q": {
+                  "op": "in",
+                  "values": ["1", "2"]
+                }
+              },
+              "cookie": {
+                "c": {
+                  "op": "starts-with",
+                  "value": "x"
+                }
+              }
             }
           },
-          { "id": "r2", "then": "sample", "rate": 0.5, "match": {} }
+          {
+            "id": "r2",
+            "then": "sample",
+            "rate": 0.5,
+            "match": {}
+          }
         ]
       }
     },
     {
       "name": "an unknown top-level field",
-      "profile": { "id": "a", "rules": [], "extra": 1 },
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "extra": 1
+      },
       "valid": false
     },
-    { "name": "an id with a space", "profile": { "id": "a b", "rules": [] }, "valid": false },
+    {
+      "name": "an id with a space",
+      "profile": {
+        "id": "a b",
+        "rules": []
+      },
+      "valid": false
+    },
     {
       "name": "a life past one hour",
-      "profile": { "id": "a", "ttlSeconds": 3601, "rules": [] },
+      "profile": {
+        "id": "a",
+        "ttlSeconds": 3601,
+        "rules": []
+      },
       "valid": false
     },
-    { "name": "a life of zero", "profile": { "id": "a", "ttlSeconds": 0, "rules": [] }, "valid": false },
+    {
+      "name": "a life of zero",
+      "profile": {
+        "id": "a",
+        "ttlSeconds": 0,
+        "rules": []
+      },
+      "valid": false
+    },
     {
       "name": "two rules with one id",
       "profile": {
         "id": "a",
         "rules": [
-          { "id": "r", "then": "sample", "rate": 1, "match": {} },
-          { "id": "r", "then": "sample", "rate": 1, "match": {} }
+          {
+            "id": "r",
+            "then": "sample",
+            "rate": 1,
+            "match": {}
+          },
+          {
+            "id": "r",
+            "then": "sample",
+            "rate": 1,
+            "match": {}
+          }
         ]
       },
       "valid": false
     },
     {
       "name": "a block that matches everything",
-      "profile": { "id": "a", "rules": [{ "id": "r", "then": "block", "match": {} }] },
+      "profile": {
+        "id": "a",
+        "rules": [
+          {
+            "id": "r",
+            "then": "block",
+            "match": {}
+          }
+        ]
+      },
       "valid": false
     },
     {
       "name": "an action this build does not know",
       "profile": {
         "id": "a",
-        "rules": [{ "id": "r", "then": "allow", "match": { "path": { "op": "exact", "value": "/" } } }]
+        "rules": [
+          {
+            "id": "r",
+            "then": "allow",
+            "match": {
+              "path": {
+                "op": "exact",
+                "value": "/"
+              }
+            }
+          }
+        ]
       },
       "valid": false
     },
     {
       "name": "a rate of 0",
-      "profile": { "id": "a", "rules": [{ "id": "r", "then": "sample", "rate": 0, "match": {} }] },
+      "profile": {
+        "id": "a",
+        "rules": [
+          {
+            "id": "r",
+            "then": "sample",
+            "rate": 0,
+            "match": {}
+          }
+        ]
+      },
       "valid": false
     },
     {
       "name": "a rate below 1 in 1000",
-      "profile": { "id": "a", "rules": [{ "id": "r", "then": "sample", "rate": 0.0001, "match": {} }] },
+      "profile": {
+        "id": "a",
+        "rules": [
+          {
+            "id": "r",
+            "then": "sample",
+            "rate": 0.0001,
+            "match": {}
+          }
+        ]
+      },
       "valid": false
     },
     {
       "name": "a rate above 1",
-      "profile": { "id": "a", "rules": [{ "id": "r", "then": "sample", "rate": 2, "match": {} }] },
+      "profile": {
+        "id": "a",
+        "rules": [
+          {
+            "id": "r",
+            "then": "sample",
+            "rate": 2,
+            "match": {}
+          }
+        ]
+      },
       "valid": false
     },
     {
       "name": "an exact path that is not a path",
       "profile": {
         "id": "a",
-        "rules": [{ "id": "r", "then": "block", "match": { "path": { "op": "exact", "value": ".env" } } }]
+        "rules": [
+          {
+            "id": "r",
+            "then": "block",
+            "match": {
+              "path": {
+                "op": "exact",
+                "value": ".env"
+              }
+            }
+          }
+        ]
       },
       "valid": false
     },
@@ -88,7 +214,18 @@
       "name": "an unknown test",
       "profile": {
         "id": "a",
-        "rules": [{ "id": "r", "then": "block", "match": { "path": { "op": "matches", "value": "/.*" } } }]
+        "rules": [
+          {
+            "id": "r",
+            "then": "block",
+            "match": {
+              "path": {
+                "op": "matches",
+                "value": "/.*"
+              }
+            }
+          }
+        ]
       },
       "valid": false
     },
@@ -96,13 +233,36 @@
       "name": "a header name in capitals",
       "profile": {
         "id": "a",
-        "rules": [{ "id": "r", "then": "block", "match": { "header": { "User-Agent": { "op": "exists" } } } }]
+        "rules": [
+          {
+            "id": "r",
+            "then": "block",
+            "match": {
+              "header": {
+                "User-Agent": {
+                  "op": "exists"
+                }
+              }
+            }
+          }
+        ]
       },
       "valid": false
     },
     {
       "name": "a method in lowercase",
-      "profile": { "id": "a", "rules": [{ "id": "r", "then": "block", "match": { "method": ["get"] } }] },
+      "profile": {
+        "id": "a",
+        "rules": [
+          {
+            "id": "r",
+            "then": "block",
+            "match": {
+              "method": ["get"]
+            }
+          }
+        ]
+      },
       "valid": false
     },
     {
@@ -110,7 +270,18 @@
       "profile": {
         "id": "a",
         "rules": [
-          { "id": "r", "then": "block", "match": { "header": { "x-a": { "op": "is", "value": "a\nb" } } } }
+          {
+            "id": "r",
+            "then": "block",
+            "match": {
+              "header": {
+                "x-a": {
+                  "op": "is",
+                  "value": "a\nb"
+                }
+              }
+            }
+          }
         ]
       },
       "valid": false
@@ -120,14 +291,215 @@
       "profile": {
         "id": "a",
         "rules": [
-          { "id": "r", "then": "block", "match": { "header": { "x-a": { "op": "is", "value": "" } } } }
+          {
+            "id": "r",
+            "then": "block",
+            "match": {
+              "header": {
+                "x-a": {
+                  "op": "is",
+                  "value": ""
+                }
+              }
+            }
+          }
         ]
       },
       "valid": false
     },
     {
       "name": "a budget that is not whole",
-      "profile": { "id": "a", "rules": [], "budgets": { "decisionMs": 1.5 } },
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "budgets": {
+          "decisionMs": 1.5
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "a rate of exactly one in three",
+      "profile": {
+        "id": "a",
+        "rules": [
+          {
+            "id": "r",
+            "then": "sample",
+            "rate": 0.3333333333333333,
+            "match": {}
+          }
+        ]
+      },
+      "valid": true
+    },
+    {
+      "name": "a rate that is not one in a whole number",
+      "profile": {
+        "id": "a",
+        "rules": [
+          {
+            "id": "r",
+            "then": "sample",
+            "rate": 0.6,
+            "match": {}
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "a block on no path",
+      "profile": {
+        "id": "a",
+        "rules": [
+          {
+            "id": "r",
+            "then": "block",
+            "match": {
+              "header": {
+                "user-agent": {
+                  "op": "exists"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "a block on every path by prefix",
+      "profile": {
+        "id": "a",
+        "rules": [
+          {
+            "id": "r",
+            "then": "block",
+            "match": {
+              "path": {
+                "op": "prefix",
+                "value": "/"
+              }
+            }
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "a block on every path by contains",
+      "profile": {
+        "id": "a",
+        "rules": [
+          {
+            "id": "r",
+            "then": "block",
+            "match": {
+              "path": {
+                "op": "contains",
+                "value": "/"
+              }
+            }
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "a header the worker is never sent",
+      "profile": {
+        "id": "a",
+        "rules": [
+          {
+            "id": "r",
+            "then": "block",
+            "match": {
+              "path": {
+                "op": "exact",
+                "value": "/a"
+              },
+              "header": {
+                "cookie": {
+                  "op": "exists"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "a header the adapter writes itself",
+      "profile": {
+        "id": "a",
+        "rules": [
+          {
+            "id": "r",
+            "then": "block",
+            "match": {
+              "path": {
+                "op": "exact",
+                "value": "/a"
+              },
+              "header": {
+                "content-digest": {
+                  "op": "exists"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "a cookie of ours",
+      "profile": {
+        "id": "a",
+        "rules": [
+          {
+            "id": "r",
+            "then": "block",
+            "match": {
+              "path": {
+                "op": "exact",
+                "value": "/a"
+              },
+              "cookie": {
+                "__Host-d3pay": {
+                  "op": "exists"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "a query name the worker reads decoded",
+      "profile": {
+        "id": "a",
+        "rules": [
+          {
+            "id": "r",
+            "then": "block",
+            "match": {
+              "path": {
+                "op": "exact",
+                "value": "/a"
+              },
+              "query": {
+                "a%20b": {
+                  "op": "exists"
+                }
+              }
+            }
+          }
+        ]
+      },
       "valid": false
     }
   ]

@@ -1680,6 +1680,64 @@ describe('profile', () => {
     }
   });
 
+  it('gives one blocked request a minute the call, so a corrected profile can arrive', async () => {
+    stubOutbound({ action: 'pass', profile: blocksEnv });
+    const clock = vi.spyOn(Date, 'now');
+    try {
+      clock.mockReturnValue(1_000_000);
+      await run(at('refresh.example', '/'));
+      const fixed = stubOutbound({ action: 'pass', profile: { id: 'p9', rules: [] } });
+      clock.mockReturnValue(1_030_000);
+      const blocked = await run(at('refresh.example', '/.env'));
+      clock.mockReturnValue(1_060_000);
+      const asked = await run(at('refresh.example', '/.env'));
+      const after = await run(at('refresh.example', '/.env'));
+
+      expect(blocked.headers.get('x-d3-edge')).toBe('local-block');
+      expect(asked.headers.get('x-d3-edge')).toBe('pass');
+      expect(after.headers.get('x-d3-edge')).toBe('pass');
+      expect(fixed.policyCalls).toHaveLength(2);
+      expect(fixed.policyCalls[0].payload.localBlocks).toEqual({ env: 1 });
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('never answers a well-known path locally', async () => {
+    const wellKnown = {
+      id: 'p5',
+      rules: [{ id: 'known', then: 'block', match: { path: { op: 'contains', value: '.well-known' } } }],
+    };
+    const log = stubOutbound({ action: 'pass', profile: wellKnown });
+    await run(at('well-known.example', '/'));
+    const res = await run(at('well-known.example', '/.well-known/security.txt'));
+
+    expect(res.headers.get('x-d3-edge')).toBe('pass');
+    expect(log.policyCalls).toHaveLength(2);
+  });
+
+  it("keeps a priced path out of the draw under the site's own rate", async () => {
+    const priced = {
+      id: 'p6',
+      rules: [
+        { id: 'priced', then: 'sample', rate: 1, match: { path: { op: 'prefix', value: '/premium' } } },
+      ],
+    };
+    const log = stubOutbound({ action: 'pass', profile: priced });
+    const draw = vi.spyOn(Math, 'random');
+    try {
+      draw.mockReturnValue(0.1);
+      await run(at('priced.example', '/'), { DNA_SAMPLE_RATE: '0.25' });
+      draw.mockReturnValue(0.9);
+      await run(at('priced.example', '/premium/a'), { DNA_SAMPLE_RATE: '0.25' });
+
+      expect(log.policyCalls.at(-1)?.payload.url).toBe('/premium/a');
+      expect(log.policyCalls.at(-1)?.headers.get('x-d3-sample-rate')).toBe('1');
+    } finally {
+      draw.mockRestore();
+    }
+  });
+
   it("lets the site's own DNA_SAMPLE_RATE win over every sample rule", async () => {
     const sampled = { id: 'p4', rules: [{ id: 'few', then: 'sample', rate: 0.001, match: {} }] };
     const log = stubOutbound({ action: 'pass', profile: sampled });

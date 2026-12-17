@@ -93,10 +93,11 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
     const local = profile
       ? localOutcome(profile, requestFacts(request, settings.exclude), {
           blocks: settings.localRules,
-          sampling: !settings.chosenBySite.sampleRate,
+          siteSampleRate: settings.chosenBySite.sampleRate ? settings.sampleRate : null,
         })
       : ({ kind: 'none' } as const);
-    if (local.kind === 'block') {
+    const refresh = local.kind === 'block' && profiles.claimRefresh(host, Date.now());
+    if (local.kind === 'block' && !refresh) {
       profiles.countBlock(host, local.ruleId);
       return localBlockResponse(local.ruleId);
     }
@@ -122,7 +123,7 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
     // apart, and it never decodes one (ADR 0032 decision 1); one lifted from an
     // MCP call's body counts when the payload carries it.
     const paying = edgeRequestPresentsPayment(request, payload);
-    const rate = sampleRateFor(local, settings.sampleRate);
+    const rate = refresh ? 1 : sampleRateFor(local, settings.sampleRate);
     const sampleRate = drawSampleRate(request, rate, paying);
     const budgets = decisionBudgets(settings, profile);
     const client = createHttpPolicyClient(
@@ -188,7 +189,7 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
     let decision: ClientDecision;
     // I/O unfreezes the Workers clock, so Date.now() advances across the fetch.
     const policyStart = Date.now();
-    const localBlocks = profiles.takeBlocks(host);
+    const localBlocks = profiles.beginCall(host, Date.now());
     if (localBlocks) payload.localBlocks = localBlocks;
     try {
       decision = await client.getDecision(payload);

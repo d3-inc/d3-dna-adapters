@@ -8,9 +8,10 @@ import {
   type LocalOutcome,
   type LocalRuleSwitches,
 } from './local-rules';
+import type { Profile, ValueTest } from '../types';
 import { parseProfile } from './profile';
 
-const ON: LocalRuleSwitches = { blocks: true, sampling: true };
+const ON: LocalRuleSwitches = { blocks: true, siteSampleRate: null };
 
 interface VectorRequest {
   method?: string;
@@ -64,37 +65,65 @@ describe('canonicalLocalPath', () => {
 });
 
 describe('localOutcome: a request the worker might read another way', () => {
-  const profile = parseProfile({
+  const blockOnCookie = (name: string, test: ValueTest): Profile => ({
     id: 'p',
-    rules: [{ id: 'cookie', then: 'block', match: { cookie: { __Host_d3x: { op: 'exists' } } } }],
-  })!;
+    ttlSeconds: 60,
+    rules: [
+      {
+        id: 'cookie',
+        then: 'block',
+        match: { path: { op: 'exact', value: '/a' }, cookie: { [name]: test } },
+      },
+    ],
+  });
+  const facts = (cookie: string) =>
+    requestFacts(new Request('https://example.com/a', { headers: { cookie } }), NO_EXCLUSIONS);
 
-  it('never matches a cookie of ours, which the worker reads elsewhere', () => {
-    const ours = parseProfile({
-      id: 'p',
-      rules: [{ id: 'ours', then: 'block', match: { cookie: { '__Host-d3pay': { op: 'exists' } } } }],
-    })!;
-    const request = new Request('https://example.com/', { headers: { cookie: '__Host-d3pay=x' } });
-
-    expect(localOutcome(ours, requestFacts(request, NO_EXCLUSIONS), ON)).toEqual({ kind: 'none' });
+  it('never matches a cookie of ours, even on a profile built without the parser', () => {
+    expect(
+      localOutcome(blockOnCookie('__Host-d3pay', { op: 'exists' }), facts('__Host-d3pay=x'), ON)
+    ).toEqual({
+      kind: 'none',
+    });
   });
 
   it('reads the first of a repeated cookie, as forwarding does', () => {
-    const first = parseProfile({
-      id: 'p',
-      rules: [{ id: 'first', then: 'block', match: { cookie: { role: { op: 'is', value: 'admin' } } } }],
-    })!;
-    const request = new Request('https://example.com/', { headers: { cookie: 'role=user; role=admin' } });
-
-    expect(localOutcome(first, requestFacts(request, NO_EXCLUSIONS), ON)).toEqual({ kind: 'none' });
+    const profile = blockOnCookie('role', { op: 'is', value: 'admin' });
+    expect(localOutcome(profile, facts('role=user; role=admin'), ON)).toEqual({ kind: 'none' });
   });
 
   it('matches a cookie by its exact name', () => {
-    const request = new Request('https://example.com/', { headers: { cookie: '__Host_d3x=1' } });
-
-    expect(localOutcome(profile, requestFacts(request, NO_EXCLUSIONS), ON)).toEqual({
+    expect(localOutcome(blockOnCookie('__Host_d3x', { op: 'exists' }), facts('__Host_d3x=1'), ON)).toEqual({
       kind: 'block',
       ruleId: 'cookie',
     });
+  });
+});
+
+describe('localOutcome: an absent name the worker may not know is absent', () => {
+  const profile = parseProfile({
+    id: 'p',
+    rules: [
+      {
+        id: 'no-auth',
+        then: 'block',
+        match: { path: { op: 'prefix', value: '/admin' }, header: { 'x-token': { op: 'not-exists' } } },
+      },
+    ],
+  })!;
+
+  it('holds not-exists on a request with few headers', () => {
+    const request = new Request('https://example.com/admin');
+    expect(localOutcome(profile, requestFacts(request, NO_EXCLUSIONS), ON)).toEqual({
+      kind: 'block',
+      ruleId: 'no-auth',
+    });
+  });
+
+  it('never holds not-exists where forwarding could have dropped the name unnamed', () => {
+    const headers = new Headers();
+    for (let i = 0; i < 200; i++) headers.set(`x-pad-${i}`, '1');
+    const request = new Request('https://example.com/admin', { headers });
+    expect(localOutcome(profile, requestFacts(request, NO_EXCLUSIONS), ON)).toEqual({ kind: 'none' });
   });
 });

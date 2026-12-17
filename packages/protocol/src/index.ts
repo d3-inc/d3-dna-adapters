@@ -100,7 +100,7 @@ export {
   requestFacts,
 } from './adapter/local-rules';
 export type { LocalOutcome, LocalRuleSwitches, RequestFacts } from './adapter/local-rules';
-export { PROFILE_STORE_MAX_HOSTS, ProfileStore } from './adapter/profile-store';
+export { PROFILE_REFRESH_MS, PROFILE_STORE_MAX_HOSTS, ProfileStore } from './adapter/profile-store';
 export { BUDGET_BOUNDS, decisionBudgets } from './adapter/budgets';
 export type { DecisionBudgets, SiteBudgets } from './adapter/budgets';
 export {

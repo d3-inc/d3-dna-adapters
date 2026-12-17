@@ -2,6 +2,7 @@ import { isNamespaceCookie, isNamespaceParam } from '../namespace';
 import { cookiesOf } from '../pay-session';
 import type { PathTest, Profile, ProfileRule, RequestMatch, ValueTest } from '../types';
 import type { ForwardExclusions } from './forward-all';
+import { FORWARDED_MAX_NAMES } from './forwarding.constants';
 
 /** What a profile rule can read of a request. `path` is null when the worker might read it another way. */
 export interface RequestFacts {
@@ -11,6 +12,8 @@ export interface RequestFacts {
   query: URLSearchParams;
   cookies: ReadonlyMap<string, string>;
   exclude: ForwardExclusions;
+  /** Few enough names that forwarding drops none unnamed, so an absent one is known to be absent. */
+  absenceKnown: { headers: boolean; cookies: boolean };
 }
 
 export type LocalOutcome =
@@ -19,22 +22,40 @@ export type LocalOutcome =
 export interface LocalRuleSwitches {
   /** False under `DNA_LOCAL_RULES=false`: block rules are skipped and every such request takes the call. */
   blocks: boolean;
-  /** False when the site set its own sample rate, which then wins over every sample rule. */
-  sampling: boolean;
+  /** The rate the site set itself, or null. A sample rule then applies only where it raises that rate. */
+  siteSampleRate: number | null;
 }
 
-// DNA must always reach its own paths, and a certificate renewal must always reach the origin.
-const EXEMPT_PREFIXES = ['/.well-known/d3', '/.well-known/acme-challenge', '/.well-known/pki-validation'];
+// The worker's own well-known pages, which its rules can exempt: no local rule may answer for them.
+const EXEMPT_PATHS = [
+  '/robots.txt',
+  '/llms.txt',
+  '/llms-full.txt',
+  '/favicon.ico',
+  '/manifest.json',
+  '/site.webmanifest',
+  '/ads.txt',
+  '/app-ads.txt',
+  '/security.txt',
+  '/humans.txt',
+];
+const EXEMPT_PATTERNS = [/^\/sitemap[^/]*\.xml$/, /^\/apple-touch-icon[^/]*\.png$/];
 
 export function requestFacts(request: Request, exclude: ForwardExclusions): RequestFacts {
   const url = new URL(request.url);
+  const cookies = firstOfEachCookie(request.headers.get('cookie'));
+  const headerCount = Array.from(request.headers.keys()).length;
   return {
     path: canonicalLocalPath(url.pathname),
-    method: request.method.toUpperCase(),
+    method: request.method,
     headers: request.headers,
     query: url.searchParams,
-    cookies: firstOfEachCookie(request.headers.get('cookie')),
+    cookies,
     exclude,
+    absenceKnown: {
+      headers: headerCount <= FORWARDED_MAX_NAMES && exclude.headers.length <= FORWARDED_MAX_NAMES,
+      cookies: cookies.size <= FORWARDED_MAX_NAMES && exclude.cookies.length <= FORWARDED_MAX_NAMES,
+    },
   };
 }
 
@@ -74,12 +95,17 @@ export function localOutcome(
   return { kind: 'none' };
 }
 
+/** DNA's paths, certificate renewals and every other well-known page always reach the call. */
 export function isExemptPath(path: string): boolean {
-  return EXEMPT_PREFIXES.some((prefix) => path === prefix || path.startsWith(prefix + '/'));
+  if (path === '/.well-known' || path.startsWith('/.well-known/')) return true;
+
+  return EXEMPT_PATHS.includes(path) || EXEMPT_PATTERNS.some((pattern) => pattern.test(path));
 }
 
 function isSwitchedOn(rule: ProfileRule, switches: LocalRuleSwitches): boolean {
-  return rule.then === 'block' ? switches.blocks : switches.sampling;
+  if (rule.then === 'block') return switches.blocks;
+
+  return switches.siteSampleRate === null || rule.rate > switches.siteSampleRate;
 }
 
 export function matchesRequest(match: RequestMatch, facts: RequestFacts): boolean {
@@ -89,6 +115,8 @@ export function matchesRequest(match: RequestMatch, facts: RequestFacts): boolea
 
   for (const [name, test] of Object.entries(match.header ?? {})) {
     if (facts.exclude.headers.includes(name)) return false;
+
+    if (test.op === 'not-exists' && !facts.absenceKnown.headers) return false;
 
     const value = facts.headers.get(name);
     if (!valueHolds(test, value === null ? [] : [value])) return false;
@@ -103,7 +131,12 @@ export function matchesRequest(match: RequestMatch, facts: RequestFacts): boolea
   for (const [name, test] of Object.entries(match.cookie ?? {})) {
     if (isNamespaceCookie(name) || facts.exclude.cookies.includes(name)) return false;
 
+    if (test.op === 'not-exists' && !facts.absenceKnown.cookies) return false;
+
     const value = facts.cookies.get(name);
+    // The worker compares the decoded value, so an escape could make the two disagree.
+    if (value?.includes('%')) return false;
+
     if (!valueHolds(test, value === undefined ? [] : [value])) return false;
   }
 
