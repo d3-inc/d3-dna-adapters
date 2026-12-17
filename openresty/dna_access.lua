@@ -19,9 +19,15 @@ local function refuse()
   return ngx.exit(ngx.HTTP_OK)
 end
 
+local function is_site_mcp_request()
+  local path = "/.well-known/d3/mcp"
+  if ngx.var.uri == path or ngx.var.dna_original_uri == path then return true end
+  -- Older includes and access-only installs have no saved path.
+  return ngx.unescape_uri(ngx.var.request_uri:match("^[^?]*")) == path
+end
+
 -- Keep the handoff off the origin even if dna.lua is missing or the two files were upgraded separately.
-local site_mcp = "/.well-known/d3/mcp"
-if ngx.var.uri == site_mcp or ngx.var.request_uri:match("^[^?]*") == site_mcp then
+if is_site_mcp_request() then
   ngx.ctx.dna_asked = true
   local ok, status, headers, body = pcall(dna and dna.site_mcp)
   if not ok or not status then status, headers, body = 503, nil, nil end

@@ -1274,11 +1274,19 @@ local function file_starts_as_json(f, first)
   return opens_json(byte)
 end
 
+-- Rewrites and older installs can skip the relay location's client_max_body_size.
+local function body_exceeds_limit(max_bytes)
+  return max_bytes and (tonumber(ngx.var.content_length) or 0) > max_bytes
+end
+
 -- The body as the payload needs it. In memory, or a JSON call small enough to
 -- read, it comes back whole. Anything else nginx spilled to disk is streamed for
 -- its digest and, for JSON, searched for our credential keys, never held whole.
 function M.read_body(method, content_type, max_bytes)
+  if body_exceeds_limit(max_bytes) then return {} end
   ngx.req.read_body()
+  -- nginx knows a chunked body's length only after reading it. Check before copying it into Lua.
+  if body_exceeds_limit(max_bytes) then return {} end
   local data = ngx.req.get_body_data()
   if data ~= nil then return { data = data } end
 

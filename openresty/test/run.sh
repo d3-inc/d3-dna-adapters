@@ -15,7 +15,7 @@ stop() {
   rm -rf "$work"
 }
 trap stop EXIT
-up() { for _ in $(seq 1 60); do curl -s -o /dev/null "$1" && return 0; sleep 0.25; done; echo "never came up: $1" >&2; exit 1; }
+up() { for _ in $(seq 1 60); do curl --cacert "$SSL_CERT_FILE" -s -o /dev/null "$1" && return 0; sleep 0.25; done; echo "never came up: $1" >&2; exit 1; }
 
 docker run --rm -v "$PWD/..":/etc/nginx/lua:ro "$IMAGE" \
   sh -c 'opm get ledgetech/lua-resty-http >/dev/null 2>&1 && resty /etc/nginx/lua/test/unit.lua' || exit 1
