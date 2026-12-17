@@ -646,7 +646,7 @@ not a dry run. It covers every agent, so it never offers the browser
 check. It has no exceptions, and only exact or prefix paths. No rule above
 it could answer the same request another way.
 
-The rules in `packages/protocol/vectors/` are the cases an adapter must
+The rules in `packages/protocol/src/vectors/` are the cases an adapter must
 answer the same way: `local-rules.json` for matching, `profile-parse.json`
 for what to accept.
 

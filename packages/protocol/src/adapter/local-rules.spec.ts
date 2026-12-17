@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import vectorFile from '../../vectors/local-rules.json';
+import vectorFile from '../vectors/local-rules.json';
 import { NO_EXCLUSIONS, type ForwardExclusions } from './forward-all';
 import {
   canonicalLocalPath,

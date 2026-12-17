@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import vectors from '../../vectors/profile-parse.json';
+import vectors from '../vectors/profile-parse.json';
 import { parseProfile, PROFILE_LIMITS, sampleRateOf } from './profile';
 
 describe('parseProfile: the shared vectors', () => {
