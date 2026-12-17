@@ -43,10 +43,11 @@ app. Your own MCP server can still use `withD3Mcp` on a separate route.
 
 `DNA_SAMPLE_RATE` (`sampleRate`) sends only a share of requests for a
 decision, as 1/n (`0.25` sends 1 in 4; `0.3` is read as 1 in 3). The rest
-continue to the site, credentials stripped, tagged `x-d3-edge: unsampled`. A
-request presenting a payment and a signed one are always sent. Each call
-states its rate in `x-d3-sample-rate`, so DNA scales the dashboard counts back
-up ([protocol](../../PROTOCOL.md#sampling)).
+continue to the site, credentials stripped, tagged `x-d3-edge: unsampled`.
+Signed requests, payments, `/.well-known/d3/*` and `/.well-known/poppy.json`
+always bypass sampling. Each decision call states its rate in
+`x-d3-sample-rate`, so DNA scales the dashboard counts back up
+([protocol](../../PROTOCOL.md#sampling)).
 
 ## What reaches DNA, and the origin
 
