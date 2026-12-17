@@ -1627,17 +1627,15 @@ describe('profile', () => {
     expect(log.policyCalls[0].payload.profileId).toBeUndefined();
   });
 
-  it('sends the id of the profile it holds, and the blocks it counted, on the next call', async () => {
+  it('sends the id of the profile it holds on the next call', async () => {
     const log = stubOutbound({ action: 'pass', profile: blocksEnv });
-    await run(at('counts.example', '/'));
-    await run(at('counts.example', '/.env'));
-    await run(at('counts.example', '/.env'));
-    await run(at('counts.example', '/page'));
-    await run(at('counts.example', '/page'));
+    await run(at('profile-id.example', '/'));
+    await run(at('profile-id.example', '/.env'));
+    await run(at('profile-id.example', '/page'));
 
+    expect(log.policyCalls).toHaveLength(2);
+    expect(log.policyCalls[0].payload.profileId).toBeUndefined();
     expect(log.policyCalls[1].payload.profileId).toBe('p1');
-    expect(log.policyCalls[1].payload.localBlocks).toEqual({ env: 2 });
-    expect(log.policyCalls[2].payload.localBlocks).toBeUndefined();
   });
 
   it('ignores block rules under DNA_LOCAL_RULES=false, so the request takes the call', async () => {
@@ -1697,7 +1695,6 @@ describe('profile', () => {
       expect(asked.headers.get('x-d3-edge')).toBe('pass');
       expect(after.headers.get('x-d3-edge')).toBe('pass');
       expect(fixed.policyCalls).toHaveLength(2);
-      expect(fixed.policyCalls[0].payload.localBlocks).toEqual({ env: 1 });
     } finally {
       clock.mockRestore();
     }

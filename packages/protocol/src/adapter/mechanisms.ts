@@ -17,7 +17,7 @@ export const ADAPTER_MECHANISMS = [
   'long-credentials',
   // Holds a profile per host, sends its id, and applies its sample rules and budgets.
   'profile',
-  // Answers 403 itself for a request a profile block rule matches, and counts it.
+  // Answers 403 itself for a request a profile block rule matches.
   'local-rules',
 ] as const;
 

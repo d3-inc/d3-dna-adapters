@@ -14,12 +14,11 @@ interface HeldProfile {
 }
 
 /**
- * The profiles one running adapter holds, per host, and the blocks it has not reported yet. Lost with the process:
- * a new one holds nothing, so its first request on each host takes the call.
+ * The profiles one running adapter holds, per host. Lost with the process: a new one holds nothing, so its first
+ * request on each host takes the call.
  */
 export class ProfileStore {
   private readonly held = new Map<string, HeldProfile>();
-  private readonly blocks = new Map<string, Map<string, number>>();
 
   constructor(private readonly maxHosts = PROFILE_STORE_MAX_HOSTS) {}
 
@@ -67,27 +66,10 @@ export class ProfileStore {
     return true;
   }
 
-  countBlock(host: string, ruleId: string): void {
-    let counts = this.blocks.get(host);
-    if (counts === undefined) {
-      counts = new Map();
-      this.blocks.set(host, counts);
-      this.trim(this.blocks);
-    }
-
-    counts.set(ruleId, (counts.get(ruleId) ?? 0) + 1);
-  }
-
-  /** Notes the call, and gives the counts to send with it, cleared as they are taken. Lost if that call fails. */
-  beginCall(host: string, now: number): Record<string, number> | undefined {
+  /** A call is being made, so the host's next refresh turn is a minute from now. */
+  noteCall(host: string, now: number): void {
     const entry = this.held.get(host);
     if (entry !== undefined) entry.lastCallAt = now;
-
-    const counts = this.blocks.get(host);
-    if (counts === undefined) return undefined;
-
-    this.blocks.delete(host);
-    return Object.fromEntries(counts);
   }
 
   private trim(map: Map<string, unknown>): void {

@@ -79,7 +79,6 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
       : ({ kind: 'none' } as const);
     const refresh = local.kind === 'block' && profiles.claimRefresh(host, Date.now());
     if (local.kind === 'block' && !refresh) {
-      profiles.countBlock(host, local.ruleId);
       return localBlockResponse(local.ruleId);
     }
 
@@ -147,8 +146,7 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
         answer: builtAnswerOf(response).catch(() => undefined),
       });
 
-    const localBlocks = profiles.beginCall(host, Date.now());
-    if (localBlocks) payload.localBlocks = localBlocks;
+    profiles.noteCall(host, Date.now());
     let decision: ClientDecision;
     try {
       decision = await client.getDecision(payload);

@@ -625,7 +625,7 @@ describe('profile', () => {
     rules: [{ id: 'env', then: 'block', match: { path: { op: 'exact', value: '/.env' } } }],
   };
 
-  it('blocks a request a profile rule matches, with no decision call, and counts it on the next call', async () => {
+  it('blocks a request a profile rule matches, with no decision call, and sends its profile id on the next', async () => {
     const h = harness({ action: 'pass', profile });
     const middleware = createD3Middleware(BASE_CONFIG, h.deps);
     await middleware(siteRequest('https://ai.d3.com/'));
@@ -636,7 +636,7 @@ describe('profile', () => {
     expect(blocked.headers.get('x-d3-edge')).toBe('local-block');
     expect(await blocked.json()).toEqual({ blocked: true, ruleId: 'env' });
     expect(h.policyCalls).toHaveLength(2);
-    expect(h.policyCalls[1].body).toMatchObject({ profileId: 'p1', localBlocks: { env: 1 } });
+    expect(h.policyCalls[1].body).toMatchObject({ profileId: 'p1' });
   });
 
   it("draws at a sample rule's rate and states it on the call", async () => {

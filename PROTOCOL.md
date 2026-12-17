@@ -88,7 +88,6 @@ build can do, and that site's visitors pay for it.
 | `adapterSet`                       | positive integer                | no       | What you do with the answer — see **Declaring what you can do**. Absent means nothing.                                                |
 | `supportsSiteMcp`                  | `true`                          | no       | This install can serve the [same-site MCP relay](#same-site-mcp-relay) on this origin.                                                |
 | `profileId`                        | string                          | no       | The id of the [profile](#the-profile) you hold for this host. Absent when you hold none.                                              |
-| `localBlocks`                      | object                          | no       | Requests a profile rule blocked since your last call for this host, by rule id: `{ "env": 3 }`.                                       |
 | `cookies`                          | object                          | no       | From revision 2: every cookie by name — see **Forwarding everything**.                                                                |
 | `droppedHeaders`, `droppedCookies` | string[]                        | no       | Names sent but dropped for length.                                                                                                    |
 | `droppedUnlisted`                  | `{ headers, cookies }` booleans | no       | More drops than a list holds: any unlisted name may have been sent.                                                                   |
@@ -562,12 +561,12 @@ being served free.
 
 | `then`   | Also carries | You                                                                                                                               |
 | -------- | ------------ | --------------------------------------------------------------------------------------------------------------------------------- |
-| `block`  | —            | Answer the [`403`](#what-an-adapter-must-do) yourself with `ruleId`, tag it `local-block`, never call, and count it.              |
+| `block`  | —            | Answer the [`403`](#what-an-adapter-must-do) yourself with `ruleId`, tag it `local-block`, and never call.                        |
 | `sample` | `rate`       | Draw the request at `rate`, exactly 1/n from `1` to `0.001`, in place of your own setting. Refuse a rate you would have to round. |
 
-Send the counts as `localBlocks` on the host's next call, then clear
-them. A sample rule with an empty `match` sets the rate for every
-request that no rule before it matched.
+A sample rule with an empty `match` sets the rate for every request that
+no rule before it matched. Local blocks are not reported to the
+endpoint.
 
 **A block rule must name paths.** It needs a `path` test, and one that
 covers every path makes the profile invalid: a `prefix` of `/`, or an

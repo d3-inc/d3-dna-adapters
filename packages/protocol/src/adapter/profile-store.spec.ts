@@ -40,16 +40,6 @@ describe('ProfileStore', () => {
     expect(store.current('c.example', 0)?.id).toBe('c');
   });
 
-  it('counts blocks per host and rule, and clears them as they are taken', () => {
-    const store = new ProfileStore();
-    store.countBlock('a.example', 'env');
-    store.countBlock('a.example', 'env');
-    store.countBlock('a.example', 'git');
-
-    expect(store.beginCall('a.example', 0)).toEqual({ env: 2, git: 1 });
-    expect(store.beginCall('a.example', 0)).toBeUndefined();
-  });
-
   it('gives one request a minute per host the call, so a profile that blocks everything can be corrected', () => {
     const store = new ProfileStore();
     store.remember('a.example', profile('p', 3600), 0);
@@ -63,7 +53,7 @@ describe('ProfileStore', () => {
   it('starts the minute again at every call', () => {
     const store = new ProfileStore();
     store.remember('a.example', profile('p', 3600), 0);
-    store.beginCall('a.example', 50_000);
+    store.noteCall('a.example', 50_000);
 
     expect(store.claimRefresh('a.example', PROFILE_REFRESH_MS)).toBe(false);
   });

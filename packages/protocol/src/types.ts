@@ -96,8 +96,6 @@ export interface RequestPayload {
   supportsSiteMcp?: true;
   /** The id of the profile this build holds for the host; absent when it holds none. */
   profileId?: string;
-  /** Requests a profile rule blocked since the last call for this host, by rule id. */
-  localBlocks?: Record<string, number>;
   /** Whether the visitor reached the site over HTTPS. Chrome sends client hints and `Sec-Fetch-*` only to a secure origin, so their absence means nothing without this. */
   secure?: boolean;
   /** Forwarded headers the adapter dropped for length: present on the wire, so their absence is the cap's, not the visitor's. */

@@ -98,7 +98,6 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
       : ({ kind: 'none' } as const);
     const refresh = local.kind === 'block' && profiles.claimRefresh(host, Date.now());
     if (local.kind === 'block' && !refresh) {
-      profiles.countBlock(host, local.ruleId);
       return localBlockResponse(local.ruleId);
     }
 
@@ -189,8 +188,7 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
     let decision: ClientDecision;
     // I/O unfreezes the Workers clock, so Date.now() advances across the fetch.
     const policyStart = Date.now();
-    const localBlocks = profiles.beginCall(host, Date.now());
-    if (localBlocks) payload.localBlocks = localBlocks;
+    profiles.noteCall(host, Date.now());
     try {
       decision = await client.getDecision(payload);
     } catch (err) {
