@@ -462,9 +462,11 @@ Content-Type: application/json
 Mcp-Session-Id: <session returned by initialize>
 ```
 
-- `POST` sends the original JSON-RPC body. OpenResty buffers at most the
-  64 KiB message limit for the relay. `DELETE` ends a session with no
-  body. Other methods get `405` with `Allow: POST, DELETE`.
+- `POST` sends the original JSON-RPC body. The OpenResty relay rejects
+  messages over 64 KiB before copying the body into Lua. For chunked
+  requests nginx buffers the body under the site's existing limits first.
+  `DELETE` ends a session with no body. Other methods get `405` with
+  `Allow: POST, DELETE`.
 - The adapter sets the hostname from the site URL. It copies only `Accept`,
   `Content-Type`, `Mcp-Session-Id`, `Mcp-Protocol-Version` and `User-Agent`,
   and carries the platform IP (Cloudflare's `CF-Connecting-IP`, Vercel's

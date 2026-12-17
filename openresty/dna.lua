@@ -1274,7 +1274,7 @@ local function file_starts_as_json(f, first)
   return opens_json(byte)
 end
 
--- Rewrites and older installs can skip the relay location's client_max_body_size.
+-- The site's own body buffer can be larger than the relay's message limit.
 local function body_exceeds_limit(max_bytes)
   return max_bytes and (tonumber(ngx.var.content_length) or 0) > max_bytes
 end
@@ -1433,6 +1433,10 @@ function M.site_mcp_headers(settings, target, incoming, ip)
   return headers
 end
 
+local function site_mcp_json_headers()
+  return { ["content-type"] = "application/json", ["x-content-type-options"] = "nosniff" }
+end
+
 function M.site_mcp_response(res)
   if not res then return 503 end
   local status = res.status
@@ -1453,7 +1457,7 @@ function M.site_mcp_response(res)
     chunks[#chunks + 1] = chunk
   end
   if size == 0 then return 503 end
-  local headers = { ["content-type"] = "application/json", ["x-content-type-options"] = "nosniff" }
+  local headers = site_mcp_json_headers()
   for _, name in ipairs({ "mcp-session-id", "mcp-protocol-version", "retry-after" }) do
     if type(res.headers[name]) == "string" then headers[name] = res.headers[name] end
   end
@@ -1485,7 +1489,10 @@ function M.site_mcp()
   }
   if method == "POST" then
     request.body = M.site_mcp_body(M.read_body(method, "application/json", SITE_MCP_BODY_MAX_BYTES))
-    if not request.body then return 413 end
+    if not request.body then
+      return 413, site_mcp_json_headers(),
+        '{"jsonrpc":"2.0","id":null,"error":{"code":-32000,"message":"The message is larger than 64 KB."}}'
+    end
   end
   return with_deadline(MCP_RELAY_TIMEOUT_MS, relay_site_mcp, target, request)
 end
