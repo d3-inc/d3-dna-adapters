@@ -2,7 +2,8 @@
 // (picked by `scenario=` in the request's query), and records every decision
 // payload and outcome report it receives. GET /__log reads them back.
 import { readFileSync } from 'node:fs';
-import { createServer } from 'node:https';
+import { createServer as createHttpServer } from 'node:http';
+import { createServer as createHttpsServer } from 'node:https';
 import { replySiteMcp } from '../../test/site-mcp.mjs';
 
 const decisions = [];
@@ -103,8 +104,14 @@ const SCENARIOS = {
   badjson: () => [200, 'not json'],
 };
 
-const tls = { key: readFileSync(process.env.TEST_KEY), cert: readFileSync(process.env.SSL_CERT_FILE) };
-createServer(tls, (req, res) => {
+const server = process.env.TEST_KEY
+  ? createHttpsServer({
+      key: readFileSync(process.env.TEST_KEY),
+      cert: readFileSync(process.env.SSL_CERT_FILE),
+    })
+  : createHttpServer();
+
+server.on('request', (req, res) => {
   const chunks = [];
   req.on('data', (c) => chunks.push(c));
   req.on('end', async () => {
@@ -148,4 +155,5 @@ createServer(tls, (req, res) => {
     res.writeHead(status, { 'content-type': 'application/json' });
     res.end(typeof body === 'string' ? body : JSON.stringify(body));
   });
-}).listen(PORT, process.env.MOCK_HOST ?? '127.0.0.1');
+});
+server.listen(PORT, process.env.MOCK_HOST ?? '127.0.0.1');
