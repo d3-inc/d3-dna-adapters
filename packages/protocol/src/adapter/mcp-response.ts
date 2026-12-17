@@ -97,7 +97,9 @@ export async function withMcpResult(response: Response, edits: McpResultEdits): 
 }
 
 /** A relay must finish reading before committing a status, so oversized results cannot stream through. */
-export async function readMcpRelayBody(body: ReadableStream<Uint8Array>): Promise<Uint8Array | null> {
+export async function readMcpRelayBody(
+  body: ReadableStream<Uint8Array>
+): Promise<Uint8Array<ArrayBuffer> | null> {
   const read = await readUpTo(body, MCP_RESULT_MAX_BYTES);
   if (read.rest === null) return concat(read.chunks, read.bytes);
 
@@ -148,7 +150,7 @@ function passThrough({ chunks, rest }: BoundedRead): ReadableStream<Uint8Array> 
   });
 }
 
-function concat(chunks: Uint8Array[], size: number): Uint8Array {
+function concat(chunks: Uint8Array[], size: number): Uint8Array<ArrayBuffer> {
   const out = new Uint8Array(size);
   let at = 0;
   for (const chunk of chunks) {

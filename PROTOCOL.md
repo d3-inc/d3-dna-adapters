@@ -432,10 +432,9 @@ browser's access to headers the site deliberately exposed.
 
 ## Same-site MCP relay
 
-This contract applies to Workers without a `POLICY_WORKER` service binding
-and requires a companion policy endpoint. A customer-installed
-Cloudflare Worker sets the top-level `supportsSiteMcp: true` on ordinary
-decisions when the site uses HTTPS on the default port and the Worker has
+Vercel middleware and customer Cloudflare Workers without a `POLICY_WORKER`
+service binding require a companion policy endpoint. Each sets the top-level `supportsSiteMcp: true` on ordinary
+decisions when the site uses HTTPS on the default port and the adapter has
 an API key and HTTPS policy endpoint. Older endpoints ignore the field. Its absence
 means no public relay support, regardless of `adapterSet`, build version or
 visitor headers. Service bindings keep their own routing and capability checks.
@@ -444,7 +443,7 @@ DNA controls discovery. Advertise the same-site URL only when the relay is
 available, the install declares support and the organization is enabled for
 this site. Otherwise keep the hosted URL.
 
-The Worker reserves exactly `/.well-known/d3/mcp`. It requires HTTPS on the
+The adapter reserves exactly `/.well-known/d3/mcp`. It requires HTTPS on the
 default port and, if present, an `Origin` equal to the request URL's origin.
 It sends one request to `/v1/site-mcp` on the configured decision endpoint's
 origin, with no query, sampling, decision or outcome report.
@@ -459,9 +458,10 @@ Mcp-Session-Id: <session returned by initialize>
 
 - `POST` streams the original JSON-RPC body. `DELETE` ends a session with no
   body. Other methods get `405` with `Allow: POST, DELETE`.
-- The Worker sets the hostname from the site URL. It copies only `Accept`,
+- The adapter sets the hostname from the site URL. It copies only `Accept`,
   `Content-Type`, `Mcp-Session-Id`, `Mcp-Protocol-Version` and `User-Agent`,
-  and carries Cloudflare's `CF-Connecting-IP` as `X-D3-Real-IP`. Site header
+  and carries the platform IP (Cloudflare’s `CF-Connecting-IP` or Vercel’s
+  `X-Real-IP`) as `X-D3-Real-IP`. Site header
   exclusions apply. Excluding content type, session ID or protocol version
   disables the relay. Cookies and visitor credentials stay off this call.
 - Before reading the body, authenticate the adapter key to identify the
@@ -475,12 +475,13 @@ Mcp-Session-Id: <session returned by initialize>
   adapter key at the policy endpoint.
 - Return JSON as `application/json` with status `200`, `400`, `404`, `413`,
   `415` or `429`. Notifications return an empty `202` and session deletion
-  an empty `204`. The Worker passes back only `Mcp-Session-Id`,
+  an empty `204`. The adapter passes back only `Mcp-Session-Id`,
   `Mcp-Protocol-Version` and `Retry-After` on JSON responses. It sets
   `Cache-Control: no-store` on every response and `nosniff` on JSON.
 - A rejected site origin gets `403`. A disabled or absent relay gets `404`.
-  The Worker allows 30 seconds for the entire response, including a
-  25-second status wait. It buffers up to 4 MiB of JSON before replying.
+  Cloudflare allows 30 seconds for the entire response. Vercel allows 23
+  seconds and requires Pay to finish its status wait earlier. Both buffer
+  up to 4 MiB of JSON before replying.
   A timeout, oversized reply, redirect, adapter authentication failure,
   unexpected response or transport failure gets `503`. No request to this
   path falls through to the site, even when the adapter is off.
@@ -508,6 +509,13 @@ Which requests skip the draw:
 | ---------------------------------------- | --------------- | ------------------------------------------------------------ |
 | Presenting a payment                     | Always — a must | Unsampled, someone paid for a page served to everybody free. |
 | Carrying `Signature` / `Signature-Input` | Recommended     | The traffic D3 Edge exists for, at tiny volume.              |
+
+Adapters serving DNA's site endpoints always handle `/.well-known/d3/*`
+and `/.well-known/poppy.json` outside the draw. Use the original request
+path before rewrites. A check or payment link issued on a fully covered
+page must keep working even when the site samples other paths.
+Send rate `1` on these decisions when sampling is configured. The MCP
+relay still runs directly, without a decision.
 
 Sampling still costs a site with prices: an unsampled request on a
 priced route is served free. That is inherent to ramping, and it argues
