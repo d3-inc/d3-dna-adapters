@@ -432,8 +432,9 @@ browser's access to headers the site deliberately exposed.
 
 ## Same-site MCP relay
 
-Vercel middleware and customer Cloudflare Workers without a `POLICY_WORKER`
-service binding require a companion policy endpoint. Each sets the top-level `supportsSiteMcp: true` on ordinary
+Vercel middleware, the full OpenResty install and customer Cloudflare Workers
+without a `POLICY_WORKER` service binding require a companion policy endpoint.
+Each sets the top-level `supportsSiteMcp: true` on ordinary
 decisions when the site uses HTTPS on the default port and the adapter has
 an API key and HTTPS policy endpoint. Older endpoints ignore the field. Its absence
 means no public relay support, regardless of `adapterSet`, build version or
@@ -456,12 +457,15 @@ Content-Type: application/json
 Mcp-Session-Id: <session returned by initialize>
 ```
 
-- `POST` streams the original JSON-RPC body. `DELETE` ends a session with no
-  body. Other methods get `405` with `Allow: POST, DELETE`.
+- `POST` sends the original JSON-RPC body. The OpenResty relay rejects
+  messages over 64 KiB before copying the body into Lua. For chunked
+  requests nginx buffers the body under the site's existing limits first.
+  `DELETE` ends a session with no body. Other methods get `405` with
+  `Allow: POST, DELETE`.
 - The adapter sets the hostname from the site URL. It copies only `Accept`,
   `Content-Type`, `Mcp-Session-Id`, `Mcp-Protocol-Version` and `User-Agent`,
-  and carries the platform IP (Cloudflare’s `CF-Connecting-IP` or Vercel’s
-  `X-Real-IP`) as `X-D3-Real-IP`. Site header
+  and carries the platform IP (Cloudflare's `CF-Connecting-IP`, Vercel's
+  `X-Real-IP` or OpenResty's `remote_addr`) as `X-D3-Real-IP`. Site header
   exclusions apply. Excluding content type, session ID or protocol version
   disables the relay. Cookies and visitor credentials stay off this call.
 - Before reading the body, authenticate the adapter key to identify the
@@ -479,8 +483,8 @@ Mcp-Session-Id: <session returned by initialize>
   `Mcp-Protocol-Version` and `Retry-After` on JSON responses. It sets
   `Cache-Control: no-store` on every response and `nosniff` on JSON.
 - A rejected site origin gets `403`. A disabled or absent relay gets `404`.
-  Cloudflare allows 30 seconds for the entire response. Vercel allows 23
-  seconds and requires Pay to finish its status wait earlier. Both buffer
+  Cloudflare and OpenResty allow 30 seconds for the entire response. Vercel allows 23
+  seconds and requires Pay to finish its status wait earlier. All buffer
   up to 4 MiB of JSON before replying.
   A timeout, oversized reply, redirect, adapter authentication failure,
   unexpected response or transport failure gets `503`. No request to this

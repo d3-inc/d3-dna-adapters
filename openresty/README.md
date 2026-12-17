@@ -72,6 +72,21 @@ aren't charged, and nothing is reported. To upgrade, save the new files, add
 both includes, and delete every old `access_by_lua_file` line: one left in a
 location replaces the include's there. Your old `env` lines can stay.
 
+## DNA Pay MCP
+
+If you already use both includes, replace only `dna_access.lua` and `dna.lua`
+and reload OpenResty. Keep your existing nginx configuration. The relay serves
+`/.well-known/d3/mcp` on HTTPS port 443 with a key, an HTTPS policy endpoint
+and `lua-resty-http` 0.16 or later.
+
+Keep DNA's access handler active for `/.well-known/d3/*` and
+`/.well-known/poppy.json`. A location with its own access handler can bypass
+it. The MCP path stays closed on failure or when DNA is off.
+
+The relay rejects messages over 64 KiB and waits up to 30 seconds for DNA
+Pay. nginx buffers chunked uploads under your existing settings before Lua
+checks their size. Your own MCP routes keep their usual limits and timeouts.
+
 ## Configuration
 
 Each needs its `env` line, which `dna.main.conf` already has:

@@ -1274,11 +1274,19 @@ local function file_starts_as_json(f, first)
   return opens_json(byte)
 end
 
+-- The site's own body buffer can be larger than the relay's message limit.
+local function body_exceeds_limit(max_bytes)
+  return max_bytes and (tonumber(ngx.var.content_length) or 0) > max_bytes
+end
+
 -- The body as the payload needs it. In memory, or a JSON call small enough to
 -- read, it comes back whole. Anything else nginx spilled to disk is streamed for
 -- its digest and, for JSON, searched for our credential keys, never held whole.
-function M.read_body(method, content_type)
+function M.read_body(method, content_type, max_bytes)
+  if body_exceeds_limit(max_bytes) then return {} end
   ngx.req.read_body()
+  -- nginx knows a chunked body's length only after reading it. Check before copying it into Lua.
+  if body_exceeds_limit(max_bytes) then return {} end
   local data = ngx.req.get_body_data()
   if data ~= nil then return { data = data } end
 
@@ -1288,6 +1296,7 @@ function M.read_body(method, content_type)
 
   local json_call = method == "POST" and is_json_type(content_type)
   local size = f:seek("end")
+  if max_bytes and size > max_bytes then f:close() return {} end
   f:seek("set")
   local first = f:read(BODY_CHUNK) or ""
   local looks_json = file_starts_as_json(f, first)
@@ -1349,7 +1358,7 @@ end
 
 -- Our build of this install, by its own version. A copy you change sends a type of its own (PROTOCOL.md, Naming your adapter).
 -- Only the full install sends it: web_bot_auth_verify.lua runs revision 1, a different build.
-local DNA_ADAPTER = "openresty:1.2.0"
+local DNA_ADAPTER = "openresty:1.3.0"
 
 local function post_decision(settings, payload, budget_ms)
   local httpc = http.new()
@@ -1369,24 +1378,130 @@ end
 -- set_timeout bounds each socket step, not the call: a resolver that never
 -- answers, or a decision trickled a byte at a time, would hold the request far
 -- past the budget. The call races a sleep, and the loser is killed.
-local function decide(settings, payload, budget_ms)
-  -- Before spawning: a thread that raises is logged by nginx on every request, past log_every.
+local function with_deadline(budget_ms, fn, ...)
   if http == nil then return nil, "lua-resty-http did not load" end
-  local call = ngx.thread.spawn(post_decision, settings, payload, budget_ms)
+  local call = ngx.thread.spawn(fn, ...)
   local clock = ngx.thread.spawn(function() ngx.sleep(budget_ms / 1000) end)
-  local ok, res, err = ngx.thread.wait(call, clock)
+  local ok, res, err, body = ngx.thread.wait(call, clock)
   ngx.thread.kill(call)
   ngx.thread.kill(clock)
   if not ok then return nil, tostring(res) end
   if res == nil and err == nil then return nil, "deadline" end
-  return res, err
+  return res, err, body
+end
+
+local MCP_RELAY_TIMEOUT_MS = 30000
+local SITE_MCP_BODY_MAX_BYTES = 65536
+local MCP_JSON_STATUS = set_of({ 200, 400, 404, 413, 415, 429 })
+
+-- The TLS options table in connect() arrived with lua-resty-http 0.16.
+function M.site_mcp_http_supported(version)
+  local major, minor = (version or ""):match("^(%d+)%.(%d+)")
+  return major ~= nil and (tonumber(major) > 0 or tonumber(minor) >= 16)
+end
+
+function M.site_mcp_body(body)
+  if body.data and #body.data <= SITE_MCP_BODY_MAX_BYTES then return body.data end
+end
+
+function M.site_mcp_target(settings, scheme, authority, origin)
+  local site = string.lower((string.gsub(authority or "", ":443$", "")))
+  if scheme ~= "https" or not site:match("^[a-z0-9.%-]+$") or (origin and origin ~= "https://" .. site) then
+    return nil, 403
+  end
+  if not http or not M.site_mcp_http_supported(http._VERSION) then return nil, 404 end
+  if not settings.api_key or not settings.endpoint then return nil, 404 end
+  for _, name in ipairs({ "content-type", "mcp-session-id", "mcp-protocol-version" }) do
+    if contains(settings.exclude.headers, name) then return nil, 404 end
+  end
+  local endpoint = settings.endpoint
+  if not endpoint:match("^https://") or endpoint:match("^https://[^/?#]*@") then return nil, 404 end
+  local parts = http:parse_uri(endpoint)
+  if not parts or not parts[2]:match("^[%w.%-]+$") or not parts[4]:match("^/") then return nil, 404 end
+  return { host = parts[2], port = parts[3], site = site }
+end
+
+function M.site_mcp_headers(settings, target, incoming, ip)
+  local headers = {
+    authorization = "Bearer " .. settings.api_key,
+    ["x-d3-site-host"] = target.site,
+    ["x-d3-real-ip"] = ip,
+  }
+  for _, name in ipairs({ "content-type", "mcp-session-id", "mcp-protocol-version", "accept", "user-agent" }) do
+    if not contains(settings.exclude.headers, name) then headers[name] = incoming[name] end
+  end
+  return headers
+end
+
+local function site_mcp_json_headers()
+  return { ["content-type"] = "application/json", ["x-content-type-options"] = "nosniff" }
+end
+
+function M.site_mcp_response(res)
+  if not res then return 503 end
+  local status = res.status
+  if status == 202 or status == 204 then return status end
+  local kind = res.headers["content-type"]
+  if not MCP_JSON_STATUS[status] or type(kind) ~= "string" or
+      string.lower(trim(kind:match("^[^;]*"))) ~= "application/json" then
+    return status == 404 and 404 or 503
+  end
+
+  local chunks, size = {}, 0
+  while true do
+    local chunk, err = res.body_reader(BODY_CHUNK)
+    if err then return 503 end
+    if not chunk then break end
+    size = size + #chunk
+    if size > M.MCP_RESULT_MAX_BYTES then return 503 end
+    chunks[#chunks + 1] = chunk
+  end
+  if size == 0 then return 503 end
+  local headers = site_mcp_json_headers()
+  for _, name in ipairs({ "mcp-session-id", "mcp-protocol-version", "retry-after" }) do
+    if type(res.headers[name]) == "string" then headers[name] = res.headers[name] end
+  end
+  return status, headers, table.concat(chunks)
+end
+
+local function relay_site_mcp(target, request)
+  local client = http.new()
+  client:set_timeout(MCP_RELAY_TIMEOUT_MS)
+  local ok = client:connect({
+    scheme = "https", host = target.host, port = target.port, ssl_server_name = target.host, ssl_verify = true,
+  })
+  if not ok then return 503 end
+  local status, headers, body = M.site_mcp_response(client:request(request))
+  client:close()
+  return status, headers, body
+end
+
+function M.site_mcp()
+  local settings = M.cached_settings(os.getenv)
+  local incoming = M.lookup(M.header_entries(ngx.req.get_headers(0)))
+  local target, denied = M.site_mcp_target(settings, ngx.var.scheme, ngx.var.http_host, incoming.origin)
+  if not target then return denied end
+  local method = ngx.req.get_method()
+  if method ~= "POST" and method ~= "DELETE" then return 405, { Allow = "POST, DELETE" } end
+  local request = {
+    method = method, path = "/v1/site-mcp",
+    headers = M.site_mcp_headers(settings, target, incoming, ngx.var.remote_addr),
+  }
+  if method == "POST" then
+    request.body = M.site_mcp_body(M.read_body(method, "application/json", SITE_MCP_BODY_MAX_BYTES))
+    if not request.body then
+      return 413, site_mcp_json_headers(),
+        '{"jsonrpc":"2.0","id":null,"error":{"code":-32000,"message":"The message is larger than 64 KB."}}'
+    end
+  end
+  return with_deadline(MCP_RELAY_TIMEOUT_MS, relay_site_mcp, target, request)
 end
 
 -- Asks DNA about one request and answers as it says: the page, a block, or a
 -- gate's own answer. Fails open, except for a request that pays. `revision` is
 -- what the install honours: 3 from dna.server.conf, which also installs the
 -- response half, 1 from an access line alone.
-function M.access(revision)
+function M.access(revision, has_relay)
   -- M.log reads this: a location whose own access_by_lua replaced DNA's never sets it.
   ngx.ctx.dna_asked = true
 
@@ -1433,6 +1548,9 @@ function M.access(revision)
     streamed = body.streamed,
   }, { revision = revision, exclude = settings.exclude, debug = settings.debug_log_raw_payload })
   payload.requestId = request_id
+  if has_relay and revision == M.ADAPTER_SET and M.site_mcp_target(settings, ngx.var.scheme, ngx.var.http_host) then
+    payload.supportsSiteMcp = true
+  end
 
   local state = {
     ref = request_id,
@@ -1481,7 +1599,8 @@ function M.access(revision)
 
   if mcp and mcp.unreadable_credential then return send(M.unreadable_call_answer(mcp.unreadable_reason)) end
 
-  local res, err = decide(settings, payload, paying and settings.payment_timeout_ms or settings.timeout_ms)
+  local budget = paying and settings.payment_timeout_ms or settings.timeout_ms
+  local res, err = with_deadline(budget, post_decision, settings, payload, budget)
   local decision = res and res.status >= 200 and res.status < 300 and M.json_decode(res.body) or nil
   if not M.is_record(decision) or (decision.action ~= "pass" and decision.action ~= "block") then
     local reason = err or (res and ("HTTP " .. res.status)) or "invalid decision"
