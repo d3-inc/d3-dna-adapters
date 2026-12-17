@@ -19,7 +19,7 @@ stop() {
   rmdir "$certs"
 }
 trap stop EXIT
-up() { for _ in $(seq 1 40); do curl -s -o /dev/null "$1" && return 0; sleep 0.25; done; echo "never came up: $1" >&2; exit 1; }
+up() { for _ in $(seq 1 40); do curl --cacert "$SSL_CERT_FILE" -s -o /dev/null "$1" && return 0; sleep 0.25; done; echo "never came up: $1" >&2; exit 1; }
 
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost -addext subjectAltName=IP:127.0.0.1,DNS:news.example \
   -keyout "$TEST_KEY" -out "$SSL_CERT_FILE" 2>/dev/null || exit 1
