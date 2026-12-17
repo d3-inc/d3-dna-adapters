@@ -21,9 +21,23 @@ end
 
 local function is_site_mcp_request()
   local path = "/.well-known/d3/mcp"
-  if ngx.var.uri == path or ngx.var.dna_original_uri == path then return true end
-  -- Older includes and access-only installs have no saved path.
-  return ngx.unescape_uri(ngx.var.request_uri:match("^[^?]*")) == path
+  if ngx.var.uri == path then return true end
+
+  -- A rewrite can replace $uri before access. Decode the original path once, without the query.
+  local decoded = ngx.unescape_uri(ngx.var.request_uri:match("^[^?#]*"))
+  if decoded == path then return true end
+  if decoded:sub(-4) ~= "/mcp" then return false end
+
+  -- Match nginx's dot-segment resolution and merging of adjacent slashes.
+  local parts = {}
+  for part in decoded:gmatch("[^/]+") do
+    if part == ".." then
+      parts[#parts] = nil
+    elseif part ~= "." then
+      parts[#parts + 1] = part
+    end
+  end
+  return "/" .. table.concat(parts, "/") == path
 end
 
 -- Keep the handoff off the origin even if dna.lua is missing or the two files were upgraded separately.

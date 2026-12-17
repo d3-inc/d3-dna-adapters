@@ -119,25 +119,23 @@ async function siteMcp() {
       !reply.headers['set-cookie'] &&
       !reply.headers['x-secret']
   );
-  for (const framing of [{}, { 'transfer-encoding': 'chunked' }]) {
-    const large = await send(SITES.tls, '/.well-known/d3/mcp', {
-      method: 'POST',
-      headers: { ...headers, ...framing },
-      body: body + ' ',
-    });
-    check(
-      `site MCP: nginx rejects over 64 KiB with ${framing['transfer-encoding'] ?? 'content-length'}`,
-      large.status === 413 &&
-        large.headers['cache-control'] === 'no-store' &&
-        large.json?.error?.code === -32000,
-      large
-    );
-    const rewritten = await send(SITES.tls, '/.well-known/d3/%6dcp?rewrite=1', {
-      method: 'POST',
-      headers: { ...headers, ...framing },
-      body: body + ' ',
-    });
-    check('site MCP: the cap survives a rewrite to a larger buffer', rewritten.status === 413, rewritten);
+  const rewritten = '/.well-known/d3/sub/../%6dcp?rewrite=1';
+  for (const path of ['/.well-known/d3/mcp', rewritten]) {
+    for (const framing of [{}, { 'transfer-encoding': 'chunked' }]) {
+      const large = await send(SITES.tls, path, {
+        method: 'POST',
+        headers: { ...headers, ...framing },
+        body: body + ' ',
+      });
+      check(
+        `site MCP: refuse over 64 KiB on ${path} with ${framing['transfer-encoding'] ?? 'content-length'}`,
+        large.status === 413 &&
+          large.headers['cache-control'] === 'no-store' &&
+          large.headers['content-type'] === 'application/json' &&
+          large.json?.error?.code === -32000,
+        large
+      );
+    }
   }
 
   check('site MCP: oversized requests stay local', (await log()).relays.length === 1);
@@ -145,6 +143,16 @@ async function siteMcp() {
   check(
     'site MCP: empty session close',
     closed.status === 204 && !closed.text && (await log()).relays[1]?.text === ''
+  );
+  const chunked = await send(SITES.tls, rewritten, {
+    method: 'POST',
+    headers: { ...headers, 'transfer-encoding': 'chunked' },
+    body,
+  });
+  check(
+    'site MCP: an at-limit chunked call survives a rewrite and reaches the relay intact',
+    chunked.status === 200 && (await log()).relays[2]?.text === body,
+    chunked.status
   );
   for (const scenario of ['redirect', 'html', 'hang']) {
     const refusal = await call(scenario);
@@ -1056,6 +1064,7 @@ async function disabled() {
     '/.well-known/d3/mcp?rewrite=1',
     '/.well-known/d3/%6dcp?rewrite=1',
     '/.well-known/d3/sub/../%6dcp?rewrite=1',
+    '/other/%2e%2e//.well-known/./d3%2Fmcp?rewrite=1',
   ]) {
     const denied = await send(SITES.tls, path, {
       method: 'POST',
@@ -1067,6 +1076,11 @@ async function disabled() {
       denied.status === 404 && denied.headers['cache-control'] === 'no-store' && !denied.text,
       denied.status
     );
+  }
+
+  for (const path of ['/.well-known/d3/mcp/', '/.well-known/d3/%256dcp', '/other/d3/mcp']) {
+    const page = await send(SITES.tls, `${path}?rewrite=1`);
+    check(`disabled: ${path} stays with the site`, page.json?.origin, page.status);
   }
 
   const res = await send(SITES.include, `/page?t=${tag()}&d3pay_handoff=${handoff}&keep=1`, {
@@ -1178,6 +1192,17 @@ async function nolib() {
 }
 
 async function unloaded() {
+  const rewritten = await send(SITES.tls, '/.well-known/d3/sub/../%6dcp?rewrite=1', {
+    method: 'POST',
+    headers: { ...JSON_TYPE, host: 'news.example' },
+    body: rpc('tools/call', { handoff: 'private' }),
+  });
+  check(
+    'no dna.lua: the access file alone protects the original MCP path',
+    rewritten.status === 503 && rewritten.headers['cache-control'] === 'no-store' && !rewritten.text,
+    rewritten.status
+  );
+
   let res = await send(SITES.include, `/page?t=${tag()}`, {
     headers: { X_D3_Tier: 'proven', 'x-d3-identity': 'googlebot', cookie: 'site=1' },
   });
