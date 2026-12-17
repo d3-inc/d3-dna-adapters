@@ -43,7 +43,7 @@ still served, but a request carrying a payment, one of DNA's cookies or a
    - a `resolver`, `resolver_timeout` and `lua_ssl_trusted_certificate` in
      `http {}`;
    - `include /etc/nginx/lua/dna.server.conf;` in each `server` you want
-     covered. Every location in it inherits DNA.
+     covered, before any server-level rewrites.
 3. Set `DNA_API_KEY` in nginx's environment, with your key from
    [dashboard.d3.com/keys](https://dashboard.d3.com/keys): for systemd, an
    `Environment=` line under `[Service]` in `sudo systemctl edit openresty`,
@@ -74,11 +74,17 @@ location replaces the include's there. Your old `env` lines can stay.
 
 ## DNA Pay MCP
 
-Upgrade `dna_access.lua` and `dna.lua` together. The full install can serve
-`/.well-known/d3/mcp` on HTTPS port 443 with a key, an HTTPS policy endpoint
-and `lua-resty-http` 0.16 or later. Keep the access include active for `/.well-known/d3/*`
-and `/.well-known/poppy.json`. A location with its own access handler can
-bypass it. The MCP path stays closed on failure or when DNA is off.
+Upgrade `dna.server.conf`, `dna_access.lua` and `dna.lua` together. The full
+install can serve `/.well-known/d3/mcp` on HTTPS port 443 with a key, an HTTPS
+policy endpoint and `lua-resty-http` 0.16 or later.
+
+The server include saves the normalized path before rewrites and defines
+`location = /.well-known/d3/mcp` with a 64 KiB request limit. Keep that path
+out of catch-all rewrites so nginx can enforce the limit as it reads. Other
+uploads keep your site's limits. Keep DNA's access handler active for
+`/.well-known/d3/*` and `/.well-known/poppy.json`. A location with its own
+access handler can bypass it. The MCP path stays closed on failure or when
+DNA is off.
 
 The relay waits up to 30 seconds for DNA Pay. Your own MCP routes still use
 the ordinary decision and payment timeouts.

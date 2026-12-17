@@ -371,6 +371,23 @@ for _, names in pairs(dna.SETTING_NAMES) do
 end
 
 do
+  -- A rewrite can select a location with a body buffer larger than the relay limit.
+  local var, req = ngx.var, ngx.req
+  local reads, copies = 0, 0
+  ngx.var = { content_length = "65537" }
+  ngx.req = {
+    read_body = function() reads = reads + 1 ngx.var.content_length = "65537" end,
+    get_body_data = function() copies = copies + 1 return "oversized" end,
+  }
+  local declared = dna.read_body("POST", "application/json", 65536)
+  check("site MCP: refuse a declared excess before reading", not declared.data and reads == 0)
+  ngx.var.content_length = nil
+  local chunked = dna.read_body("POST", "application/json", 65536)
+  check("site MCP: refuse a chunked excess before copying into Lua", not chunked.data and reads == 1 and copies == 0)
+  ngx.var, ngx.req = var, req
+end
+
+do
   check("site MCP: cannot use the old TLS connect API", not dna.site_mcp_http_supported("0.15"))
   check("site MCP: unknown HTTP library", not dna.site_mcp_http_supported(nil))
   check("site MCP: table connect API", dna.site_mcp_http_supported("0.16"))

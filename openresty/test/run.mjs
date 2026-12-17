@@ -26,7 +26,10 @@ function check(name, ok, detail) {
 function send(port, path, { method = 'GET', headers = {}, body } = {}) {
   return new Promise((resolve, reject) => {
     // Framed explicitly: node sends a GET's body without a length, which nginx then never reads.
-    const framed = body === undefined ? headers : { 'content-length': Buffer.byteLength(body), ...headers };
+    const framed =
+      body === undefined || headers['transfer-encoding']
+        ? headers
+        : { 'content-length': Buffer.byteLength(body), ...headers };
     const transport = port === SITES.tls ? httpsRequest : request;
     const req = transport({ host: '127.0.0.1', port, path, method, headers: framed }, (res) => {
       const chunks = [];
@@ -116,10 +119,28 @@ async function siteMcp() {
       !reply.headers['set-cookie'] &&
       !reply.headers['x-secret']
   );
-  check(
-    'site MCP: over 64 KiB stays local',
-    (await call('session', body + ' ')).status === 413 && (await log()).relays.length === 1
-  );
+  for (const framing of [{}, { 'transfer-encoding': 'chunked' }]) {
+    const large = await send(SITES.tls, '/.well-known/d3/mcp', {
+      method: 'POST',
+      headers: { ...headers, ...framing },
+      body: body + ' ',
+    });
+    check(
+      `site MCP: nginx rejects over 64 KiB with ${framing['transfer-encoding'] ?? 'content-length'}`,
+      large.status === 413 &&
+        large.headers['cache-control'] === 'no-store' &&
+        large.json?.error?.code === -32000,
+      large
+    );
+    const rewritten = await send(SITES.tls, '/.well-known/d3/%6dcp?rewrite=1', {
+      method: 'POST',
+      headers: { ...headers, ...framing },
+      body: body + ' ',
+    });
+    check('site MCP: the cap survives a rewrite to a larger buffer', rewritten.status === 413, rewritten);
+  }
+
+  check('site MCP: oversized requests stay local', (await log()).relays.length === 1);
   const closed = await call('session', 'private', 'DELETE');
   check(
     'site MCP: empty session close',
@@ -1024,6 +1045,30 @@ async function live() {
 }
 
 async function disabled() {
+  const upload = await send(SITES.tls, '/upload?rewrite=1&next=/.well-known/d3/mcp', {
+    method: 'POST',
+    body: 'x'.repeat(96 * 1024),
+  });
+  check('disabled: a site upload keeps its own limit after a rewrite', upload.json?.origin, upload.status);
+
+  for (const path of [
+    '/.well-known/d3/%6dcp',
+    '/.well-known/d3/mcp?rewrite=1',
+    '/.well-known/d3/%6dcp?rewrite=1',
+    '/.well-known/d3/sub/../%6dcp?rewrite=1',
+  ]) {
+    const denied = await send(SITES.tls, path, {
+      method: 'POST',
+      headers: { ...JSON_TYPE, host: 'news.example' },
+      body: rpc('tools/call', { handoff: 'private' }),
+    });
+    check(
+      `disabled: ${path} keeps the handoff off the origin`,
+      denied.status === 404 && denied.headers['cache-control'] === 'no-store' && !denied.text,
+      denied.status
+    );
+  }
+
   const res = await send(SITES.include, `/page?t=${tag()}&d3pay_handoff=${handoff}&keep=1`, {
     headers: {
       'x-d3-tier': 'proven',
