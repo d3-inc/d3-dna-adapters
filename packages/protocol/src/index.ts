@@ -90,7 +90,19 @@ export type { AdapterEndpoint, AdapterName, AdapterType } from './adapter/adapte
 export { ADAPTER_MECHANISMS, isAdapterMechanism } from './adapter/mechanisms';
 export type { AdapterMechanism } from './adapter/mechanisms';
 export { DEFAULT_DNA_ENDPOINT, isSwitchedOff, readAdapterSettings } from './adapter/adapter-settings';
-export { drawSampleRate, SAMPLE_RATE_HEADER } from './adapter/sampling';
+export { drawSampleRate, SAMPLE_RATE_HEADER, sampleRateFor } from './adapter/sampling';
+export { parseProfile, PROFILE_LIMITS, sampleRateOf } from './adapter/profile';
+export {
+  canonicalLocalPath,
+  isExemptPath,
+  localOutcome,
+  matchesRequest,
+  requestFacts,
+} from './adapter/local-rules';
+export type { LocalOutcome, LocalRuleSwitches, RequestFacts } from './adapter/local-rules';
+export { PROFILE_STORE_MAX_HOSTS, ProfileStore } from './adapter/profile-store';
+export { BUDGET_BOUNDS, decisionBudgets } from './adapter/budgets';
+export type { DecisionBudgets, SiteBudgets } from './adapter/budgets';
 export {
   FORWARDED_MAX_TOTAL_LENGTH,
   FORWARDED_VALUE_MAX_LENGTH,
@@ -138,7 +150,12 @@ export {
   sendReport,
 } from './adapter/http-policy-client';
 export type { HttpPolicyClientOptions } from './adapter/http-policy-client';
-export { blockResponse, paymentUnavailableResponse, withEdgeHeader } from './adapter/edge-response';
+export {
+  blockResponse,
+  localBlockResponse,
+  paymentUnavailableResponse,
+  withEdgeHeader,
+} from './adapter/edge-response';
 export {
   buildPaymentResponse,
   FORWARD_AUTH_SET_COOKIE_HEADERS,

@@ -105,7 +105,7 @@ and readable:
 
 The generator refuses a bundle that reaches `node_modules`, one that still
 imports a module, one that calls its logger in a way the stand-in does not
-answer, and one over 64 KB.
+answer, and one over 80 KB.
 
 The file names itself `cloudflare:<release>+bundle.<hash>` in `dna-adapter`,
 for example `cloudflare:0.12.0+bundle.2f4a102ac6b9`. The hash changes with

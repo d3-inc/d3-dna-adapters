@@ -94,6 +94,10 @@ export interface RequestPayload {
   adapterSet?: number;
   /** This install can relay /.well-known/d3/mcp on this origin. Absent on older builds and service bindings. */
   supportsSiteMcp?: true;
+  /** The id of the profile this build holds for the host; absent when it holds none. */
+  profileId?: string;
+  /** Requests a profile rule blocked since the last call for this host, by rule id. */
+  localBlocks?: Record<string, number>;
   /** Whether the visitor reached the site over HTTPS. Chrome sends client hints and `Sec-Fetch-*` only to a secure origin, so their absence means nothing without this. */
   secure?: boolean;
   /** Forwarded headers the adapter dropped for length: present on the wire, so their absence is the cap's, not the visitor's. */
@@ -333,6 +337,42 @@ export interface ClientDecision {
   payment?: PaymentInstruction;
   /** The site offers the DNA key as a tool argument: a revision 3 adapter adds it to `tools/list` and lifts it from calls. */
   mcpKeyArgument?: boolean;
+  /** Replaces the profile the build holds for this host. Unchecked: `parseProfile` reads it. */
+  profile?: unknown;
+}
+
+/** One test on a header, query parameter or cookie value. Names and meanings match the worker's access rules. */
+export type ValueTest =
+  | { op: 'is' | 'starts-with' | 'ends-with' | 'contains'; value: string }
+  | { op: 'in'; values: string[] }
+  | { op: 'exists' | 'not-exists' };
+
+/** One test on the canonical path. `prefix` covers whole segments, so `/a` never covers `/ab`. */
+export interface PathTest {
+  op: 'exact' | 'prefix' | 'ends-with' | 'contains';
+  value: string;
+}
+
+/** Every test present must hold. Header names are lowercase; query and cookie names are exact. */
+export interface RequestMatch {
+  path?: PathTest;
+  method?: string[];
+  header?: Record<string, ValueTest>;
+  query?: Record<string, ValueTest>;
+  cookie?: Record<string, ValueTest>;
+}
+
+export type ProfileRule =
+  | { id: string; then: 'block'; match: RequestMatch }
+  | { id: string; then: 'sample'; rate: number; match: RequestMatch };
+
+/** What a build applies before it calls, remembered per host until `ttlSeconds` pass. */
+export interface Profile {
+  id: string;
+  ttlSeconds: number;
+  /** First match wins. */
+  rules: ProfileRule[];
+  budgets?: { decisionMs?: number; payingMs?: number };
 }
 
 /**

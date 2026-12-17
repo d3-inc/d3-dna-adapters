@@ -1,0 +1,134 @@
+{
+  "about": "Profiles every adapter must accept or refuse whole. Run by packages/protocol and by each recipe's tests.",
+  "cases": [
+    { "name": "the smallest profile", "profile": { "id": "a", "rules": [] }, "valid": true },
+    {
+      "name": "every test kind",
+      "valid": true,
+      "profile": {
+        "id": "a",
+        "ttlSeconds": 3600,
+        "budgets": { "decisionMs": 3000, "payingMs": 20000 },
+        "rules": [
+          {
+            "id": "r1",
+            "then": "block",
+            "match": {
+              "path": { "op": "ends-with", "value": ".php" },
+              "method": ["GET"],
+              "header": { "x-a": { "op": "exists" } },
+              "query": { "q": { "op": "in", "values": ["1", "2"] } },
+              "cookie": { "c": { "op": "starts-with", "value": "x" } }
+            }
+          },
+          { "id": "r2", "then": "sample", "rate": 0.5, "match": {} }
+        ]
+      }
+    },
+    {
+      "name": "an unknown top-level field",
+      "profile": { "id": "a", "rules": [], "extra": 1 },
+      "valid": false
+    },
+    { "name": "an id with a space", "profile": { "id": "a b", "rules": [] }, "valid": false },
+    {
+      "name": "a life past one hour",
+      "profile": { "id": "a", "ttlSeconds": 3601, "rules": [] },
+      "valid": false
+    },
+    { "name": "a life of zero", "profile": { "id": "a", "ttlSeconds": 0, "rules": [] }, "valid": false },
+    {
+      "name": "two rules with one id",
+      "profile": {
+        "id": "a",
+        "rules": [
+          { "id": "r", "then": "sample", "rate": 1, "match": {} },
+          { "id": "r", "then": "sample", "rate": 1, "match": {} }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "a block that matches everything",
+      "profile": { "id": "a", "rules": [{ "id": "r", "then": "block", "match": {} }] },
+      "valid": false
+    },
+    {
+      "name": "an action this build does not know",
+      "profile": {
+        "id": "a",
+        "rules": [{ "id": "r", "then": "allow", "match": { "path": { "op": "exact", "value": "/" } } }]
+      },
+      "valid": false
+    },
+    {
+      "name": "a rate of 0",
+      "profile": { "id": "a", "rules": [{ "id": "r", "then": "sample", "rate": 0, "match": {} }] },
+      "valid": false
+    },
+    {
+      "name": "a rate below 1 in 1000",
+      "profile": { "id": "a", "rules": [{ "id": "r", "then": "sample", "rate": 0.0001, "match": {} }] },
+      "valid": false
+    },
+    {
+      "name": "a rate above 1",
+      "profile": { "id": "a", "rules": [{ "id": "r", "then": "sample", "rate": 2, "match": {} }] },
+      "valid": false
+    },
+    {
+      "name": "an exact path that is not a path",
+      "profile": {
+        "id": "a",
+        "rules": [{ "id": "r", "then": "block", "match": { "path": { "op": "exact", "value": ".env" } } }]
+      },
+      "valid": false
+    },
+    {
+      "name": "an unknown test",
+      "profile": {
+        "id": "a",
+        "rules": [{ "id": "r", "then": "block", "match": { "path": { "op": "matches", "value": "/.*" } } }]
+      },
+      "valid": false
+    },
+    {
+      "name": "a header name in capitals",
+      "profile": {
+        "id": "a",
+        "rules": [{ "id": "r", "then": "block", "match": { "header": { "User-Agent": { "op": "exists" } } } }]
+      },
+      "valid": false
+    },
+    {
+      "name": "a method in lowercase",
+      "profile": { "id": "a", "rules": [{ "id": "r", "then": "block", "match": { "method": ["get"] } }] },
+      "valid": false
+    },
+    {
+      "name": "a value with a control character",
+      "profile": {
+        "id": "a",
+        "rules": [
+          { "id": "r", "then": "block", "match": { "header": { "x-a": { "op": "is", "value": "a\nb" } } } }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "an empty value",
+      "profile": {
+        "id": "a",
+        "rules": [
+          { "id": "r", "then": "block", "match": { "header": { "x-a": { "op": "is", "value": "" } } } }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "a budget that is not whole",
+      "profile": { "id": "a", "rules": [], "budgets": { "decisionMs": 1.5 } },
+      "valid": false
+    }
+  ]
+}

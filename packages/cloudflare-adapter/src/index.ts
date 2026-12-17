@@ -5,6 +5,7 @@ import {
   builtAnswerOf,
   configureEdgeLogging,
   createHttpPolicyClient,
+  decisionBudgets,
   drawSampleRate,
   edgeLogger,
   edgeRequestPresentsPayment,
@@ -12,7 +13,12 @@ import {
   McpKeyArgumentMemory,
   mcpOriginRequest,
   isSwitchedOff,
+  localBlockResponse,
+  localOutcome,
+  ProfileStore,
   readAdapterSettings,
+  requestFacts,
+  sampleRateFor,
   pathOf,
   paymentEdgeMode,
   paymentUnavailableResponse,
@@ -40,6 +46,8 @@ configureEdgeLogging();
 const log = edgeLogger('cloudflare-adapter');
 
 const keyArgument = new McpKeyArgumentMemory();
+
+const profiles = new ProfileStore();
 
 type FetchHandler<E extends Env> = NonNullable<ExportedHandler<E>['fetch']>;
 
@@ -80,11 +88,23 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
       return withEdgeHeader(response, 'pass');
     }
 
+    const host = url.host;
+    const profile = profiles.current(host, Date.now());
+    const local = profile
+      ? localOutcome(profile, requestFacts(request, settings.exclude), {
+          blocks: settings.localRules,
+          sampling: !settings.chosenBySite.sampleRate,
+        })
+      : ({ kind: 'none' } as const);
+    if (local.kind === 'block') {
+      profiles.countBlock(host, local.ruleId);
+      return localBlockResponse(local.ruleId);
+    }
+
     // Cloudflare-specific, so core stays platform-free: the client IP comes from
     // cf-connecting-ip, and the client certificate and connection facts from the
     // handshake this zone terminated (never from a header — see ExtractOptions).
     const cf = (request as Request<unknown, IncomingRequestCfProperties>).cf;
-    const host = url.host;
     const { payload, mcp } = await extractEdgeRequest(request, {
       ip: request.headers.get('cf-connecting-ip') ?? undefined,
       handshake: handshakeFromTlsClientAuth(cf?.tlsClientAuth),
@@ -96,18 +116,22 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
     });
     if (supportsSiteMcp) payload.supportsSiteMcp = true;
 
+    if (profile) payload.profileId = profile.id;
+
     // Presence of a credential is all the adapter needs to tell the two budgets
     // apart, and it never decodes one (ADR 0032 decision 1); one lifted from an
     // MCP call's body counts when the payload carries it.
     const paying = edgeRequestPresentsPayment(request, payload);
-    const sampleRate = drawSampleRate(request, settings.sampleRate, paying);
+    const rate = sampleRateFor(local, settings.sampleRate);
+    const sampleRate = drawSampleRate(request, rate, paying);
+    const budgets = decisionBudgets(settings, profile);
     const client = createHttpPolicyClient(
       {
         url: policy.url,
         bearer: policy.bearer,
-        timeoutMs: paying ? settings.paymentTimeoutMs : settings.timeoutMs,
+        timeoutMs: paying ? budgets.paymentTimeoutMs : budgets.timeoutMs,
         adapterName: ADAPTER_NAME,
-        sampleRate: settings.sampleRate < 1 && sampleRate !== null ? sampleRate : undefined,
+        sampleRate: (settings.sampleRate < 1 || rate < 1) && sampleRate !== null ? sampleRate : undefined,
       },
       policy.fetch
     );
@@ -164,6 +188,8 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
     let decision: ClientDecision;
     // I/O unfreezes the Workers clock, so Date.now() advances across the fetch.
     const policyStart = Date.now();
+    const localBlocks = profiles.takeBlocks(host);
+    if (localBlocks) payload.localBlocks = localBlocks;
     try {
       decision = await client.getDecision(payload);
     } catch (err) {
@@ -186,6 +212,10 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
     }
 
     log.info('policy-call', { elapsedMs: Date.now() - policyStart, action: decision.action });
+    if (profiles.takeFromDecision(host, decision.profile, Date.now()) === 'refused') {
+      log.warn('profile refused', { host });
+    }
+
     if (decision.mcpKeyArgument !== undefined) keyArgument.remember(host, decision.mcpKeyArgument);
 
     if (decision.action === 'block') {

@@ -617,3 +617,35 @@ describe('sampling', () => {
     expect(h.policyCalls[0].headers).not.toHaveProperty('x-d3-sample-rate');
   });
 });
+
+describe('profile', () => {
+  const profile = {
+    id: 'p1',
+    ttlSeconds: 300,
+    rules: [{ id: 'env', then: 'block', match: { path: { op: 'exact', value: '/.env' } } }],
+  };
+
+  it('blocks a request a profile rule matches, with no decision call, and counts it on the next call', async () => {
+    const h = harness({ action: 'pass', profile });
+    const middleware = createD3Middleware(BASE_CONFIG, h.deps);
+    await middleware(siteRequest('https://ai.d3.com/'));
+    const blocked = await middleware(siteRequest('https://ai.d3.com/.env'));
+    await middleware(siteRequest('https://ai.d3.com/page'));
+
+    expect(blocked.status).toBe(403);
+    expect(blocked.headers.get('x-d3-edge')).toBe('local-block');
+    expect(await blocked.json()).toEqual({ blocked: true, ruleId: 'env' });
+    expect(h.policyCalls).toHaveLength(2);
+    expect(h.policyCalls[1].body).toMatchObject({ profileId: 'p1', localBlocks: { env: 1 } });
+  });
+
+  it('ignores block rules when localRules is false', async () => {
+    const h = harness({ action: 'pass', profile });
+    const middleware = createD3Middleware({ ...BASE_CONFIG, localRules: false }, h.deps);
+    await middleware(siteRequest('https://ai.d3.com/'));
+    const res = await middleware(siteRequest('https://ai.d3.com/.env'));
+
+    expect(res.headers.get('x-d3-edge')).toBe('pass');
+    expect(h.policyCalls).toHaveLength(2);
+  });
+});

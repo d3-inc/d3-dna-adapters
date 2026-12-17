@@ -118,6 +118,15 @@ presenting a payment, in a header or an MCP call's `_meta`, and a signed one
 are always sent. Each call states its rate in `x-d3-sample-rate`, so DNA
 scales the dashboard counts back up ([protocol](../../PROTOCOL.md#sampling)).
 
+## Rules DNA sends ahead
+
+From 0.15.0 the adapter keeps the [profile](../../PROTOCOL.md#the-profile) DNA
+sends for each host. Its block rules answer `403` with no call, tagged
+`x-d3-edge: local-block`, and its sample rules set the rate per path or
+header. `DNA_LOCAL_RULES=false` ignores the block rules. A `DNA_SAMPLE_RATE`
+you set wins over every sample rule, and a `DNA_TIMEOUT_MS` or
+`DNA_PAYMENT_TIMEOUT_MS` you set wins over the profile's budgets.
+
 ## What reaches DNA, and the origin
 
 On ordinary decisions from 0.10.0 every request header and cookie reaches DNA so rules can read them,

@@ -1,0 +1,53 @@
+import { describe, expect, it } from 'vitest';
+import vectors from '../../vectors/profile-parse.json';
+import { parseProfile, PROFILE_LIMITS, sampleRateOf } from './profile';
+
+describe('parseProfile: the shared vectors', () => {
+  for (const vector of vectors.cases) {
+    it(`${vector.valid ? 'accepts' : 'refuses'} ${vector.name}`, () => {
+      expect(parseProfile(vector.profile) !== null).toBe(vector.valid);
+    });
+  }
+});
+
+describe('parseProfile', () => {
+  it('gives a profile without a life the default one', () => {
+    expect(parseProfile({ id: 'a', rules: [] })?.ttlSeconds).toBe(PROFILE_LIMITS.defaultTtlSeconds);
+  });
+
+  it('refuses more rules than the limit', () => {
+    const rules = Array.from({ length: PROFILE_LIMITS.rules + 1 }, (_, i) => ({
+      id: `r${i}`,
+      then: 'sample',
+      rate: 1,
+      match: {},
+    }));
+
+    expect(parseProfile({ id: 'a', rules })).toBeNull();
+  });
+
+  it('refuses a profile past its size limit, however it is made up', () => {
+    const value = `/${'a'.repeat(PROFILE_LIMITS.valueLength - 1)}`;
+    const rules = Array.from({ length: 20 }, (_, i) => ({
+      id: `r${i}`,
+      then: 'block',
+      match: { path: { op: 'exact', value } },
+    }));
+
+    expect(parseProfile({ id: 'a', rules })).toBeNull();
+  });
+
+  it.each([null, 'a', [], 1])('refuses %j', (raw) => {
+    expect(parseProfile(raw)).toBeNull();
+  });
+});
+
+describe('sampleRateOf', () => {
+  it('reads a rate as one request in a whole number', () => {
+    expect(sampleRateOf(0.3)).toBe(1 / 3);
+  });
+
+  it.each([0, -1, 1.5, 0.0004, Number.NaN, '0.5'])('refuses %j', (raw) => {
+    expect(sampleRateOf(raw)).toBeNull();
+  });
+});

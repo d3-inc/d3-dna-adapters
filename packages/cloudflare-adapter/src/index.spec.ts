@@ -1595,3 +1595,103 @@ describe('sampling', () => {
     expect(log.policyCalls[0].headers.has('x-d3-sample-rate')).toBe(false);
   });
 });
+
+describe('profile', () => {
+  const blocksEnv = {
+    id: 'p1',
+    ttlSeconds: 300,
+    rules: [{ id: 'env', then: 'block', match: { path: { op: 'exact', value: '/.env' } } }],
+  };
+
+  // One host per test: the adapter keeps profiles per host for the life of the process.
+  const at = (host: string, path: string): IncomingRequest => siteRequest({ url: `https://${host}${path}` });
+
+  it('blocks a request a profile rule matches, with no decision call, once a decision brought the profile', async () => {
+    const log = stubOutbound({ action: 'pass', profile: blocksEnv });
+    await run(at('local-block.example', '/'));
+    const res = await run(at('local-block.example', '/.env'));
+
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ blocked: true, ruleId: 'env' });
+    expect(res.headers.get('x-d3-edge')).toBe('local-block');
+    expect(log.policyCalls).toHaveLength(1);
+    expect(log.originCalls).toHaveLength(1);
+  });
+
+  it('asks as before on a host it holds no profile for', async () => {
+    const log = stubOutbound({ action: 'pass' });
+    const res = await run(at('no-profile.example', '/.env'));
+
+    expect(res.headers.get('x-d3-edge')).toBe('pass');
+    expect(log.policyCalls).toHaveLength(1);
+    expect(log.policyCalls[0].payload.profileId).toBeUndefined();
+  });
+
+  it('sends the id of the profile it holds, and the blocks it counted, on the next call', async () => {
+    const log = stubOutbound({ action: 'pass', profile: blocksEnv });
+    await run(at('counts.example', '/'));
+    await run(at('counts.example', '/.env'));
+    await run(at('counts.example', '/.env'));
+    await run(at('counts.example', '/page'));
+    await run(at('counts.example', '/page'));
+
+    expect(log.policyCalls[1].payload.profileId).toBe('p1');
+    expect(log.policyCalls[1].payload.localBlocks).toEqual({ env: 2 });
+    expect(log.policyCalls[2].payload.localBlocks).toBeUndefined();
+  });
+
+  it('ignores block rules under DNA_LOCAL_RULES=false, so the request takes the call', async () => {
+    const log = stubOutbound({ action: 'pass', profile: blocksEnv });
+    await run(at('rules-off.example', '/'), { DNA_LOCAL_RULES: 'false' });
+    const res = await run(at('rules-off.example', '/.env'), { DNA_LOCAL_RULES: 'false' });
+
+    expect(res.headers.get('x-d3-edge')).toBe('pass');
+    expect(log.policyCalls).toHaveLength(2);
+  });
+
+  it('drops the profile it holds when a decision carries one it cannot read', async () => {
+    stubOutbound({ action: 'pass', profile: blocksEnv });
+    await run(at('refused.example', '/'));
+    stubOutbound({ action: 'pass', profile: { id: 'p2', rules: 'not rules' } });
+    await run(at('refused.example', '/'));
+    const after = stubOutbound({ action: 'pass' });
+    const res = await run(at('refused.example', '/.env'));
+
+    expect(res.headers.get('x-d3-edge')).toBe('pass');
+    expect(after.policyCalls[0].payload.profileId).toBeUndefined();
+  });
+
+  it("draws at a sample rule's rate and states it on the call", async () => {
+    const sampled = { id: 'p3', rules: [{ id: 'half', then: 'sample', rate: 0.5, match: {} }] };
+    const log = stubOutbound({ action: 'pass', profile: sampled });
+    await run(at('sampled.example', '/'));
+    const draw = vi.spyOn(Math, 'random');
+    try {
+      draw.mockReturnValue(0.9);
+      const skipped = await run(at('sampled.example', '/a'));
+      draw.mockReturnValue(0.1);
+      await run(at('sampled.example', '/b'));
+
+      expect(skipped.headers.get('x-d3-edge')).toBe('unsampled');
+      expect(log.policyCalls).toHaveLength(2);
+      expect(log.policyCalls[1].headers.get('x-d3-sample-rate')).toBe('0.5');
+    } finally {
+      draw.mockRestore();
+    }
+  });
+
+  it("lets the site's own DNA_SAMPLE_RATE win over every sample rule", async () => {
+    const sampled = { id: 'p4', rules: [{ id: 'few', then: 'sample', rate: 0.001, match: {} }] };
+    const log = stubOutbound({ action: 'pass', profile: sampled });
+    await run(at('pinned.example', '/'), { DNA_SAMPLE_RATE: '1' });
+    const draw = vi.spyOn(Math, 'random');
+    try {
+      draw.mockReturnValue(0.9);
+      await run(at('pinned.example', '/a'), { DNA_SAMPLE_RATE: '1' });
+
+      expect(log.policyCalls).toHaveLength(2);
+    } finally {
+      draw.mockRestore();
+    }
+  });
+});

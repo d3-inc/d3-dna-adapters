@@ -1,0 +1,225 @@
+{
+  "about": "What every adapter must answer for a request under a profile. Run by packages/protocol and by each recipe's tests. expect.kind is block, sample or none.",
+  "groups": [
+    {
+      "name": "block rules",
+      "profile": {
+        "id": "p1",
+        "ttlSeconds": 300,
+        "rules": [
+          { "id": "env", "then": "block", "match": { "path": { "op": "exact", "value": "/.env" } } },
+          {
+            "id": "git",
+            "then": "block",
+            "match": { "path": { "op": "prefix", "value": "/.git" }, "method": ["GET", "HEAD"] }
+          },
+          {
+            "id": "sqlmap",
+            "then": "block",
+            "match": { "header": { "user-agent": { "op": "contains", "value": "sqlmap" } } }
+          },
+          { "id": "debug", "then": "block", "match": { "query": { "debug": { "op": "is", "value": "1" } } } },
+          {
+            "id": "beta",
+            "then": "block",
+            "match": {
+              "path": { "op": "prefix", "value": "/beta" },
+              "cookie": { "tester": { "op": "not-exists" } }
+            }
+          }
+        ]
+      },
+      "cases": [
+        {
+          "name": "an exact path",
+          "request": { "url": "https://example.com/.env" },
+          "expect": { "kind": "block", "ruleId": "env" }
+        },
+        {
+          "name": "an exact path never covers a deeper one",
+          "request": { "url": "https://example.com/.env/x" },
+          "expect": { "kind": "none" }
+        },
+        {
+          "name": "an exact path is case-sensitive, as in the worker",
+          "request": { "url": "https://example.com/.ENV" },
+          "expect": { "kind": "none" }
+        },
+        {
+          "name": "dot segments resolve first",
+          "request": { "url": "https://example.com/a/../.env" },
+          "expect": { "kind": "block", "ruleId": "env" }
+        },
+        {
+          "name": "doubled slashes resolve first",
+          "request": { "url": "https://example.com//.env" },
+          "expect": { "kind": "block", "ruleId": "env" }
+        },
+        {
+          "name": "an encoded path is left to the worker",
+          "request": { "url": "https://example.com/%2Eenv" },
+          "expect": { "kind": "none" }
+        },
+        {
+          "name": "a path parameter is left to the worker",
+          "request": { "url": "https://example.com/.env;x=1" },
+          "expect": { "kind": "none" }
+        },
+        {
+          "name": "a prefix covers the path itself",
+          "request": { "url": "https://example.com/.git" },
+          "expect": { "kind": "block", "ruleId": "git" }
+        },
+        {
+          "name": "a prefix covers deeper segments",
+          "request": { "url": "https://example.com/.git/config" },
+          "expect": { "kind": "block", "ruleId": "git" }
+        },
+        {
+          "name": "a prefix covers whole segments only",
+          "request": { "url": "https://example.com/.github" },
+          "expect": { "kind": "none" }
+        },
+        {
+          "name": "every test in a match must hold",
+          "request": { "method": "POST", "url": "https://example.com/.git/config" },
+          "expect": { "kind": "none" }
+        },
+        {
+          "name": "a header value test",
+          "request": { "url": "https://example.com/", "headers": { "user-agent": "sqlmap/1.7" } },
+          "expect": { "kind": "block", "ruleId": "sqlmap" }
+        },
+        {
+          "name": "a header value test is case-sensitive",
+          "request": { "url": "https://example.com/", "headers": { "user-agent": "SQLMAP/1.7" } },
+          "expect": { "kind": "none" }
+        },
+        {
+          "name": "a header the site excluded never matches",
+          "request": { "url": "https://example.com/", "headers": { "user-agent": "sqlmap/1.7" } },
+          "exclude": { "headers": ["user-agent"], "cookies": [] },
+          "expect": { "kind": "none" }
+        },
+        {
+          "name": "any value of a repeated query parameter",
+          "request": { "url": "https://example.com/?debug=0&debug=1" },
+          "expect": { "kind": "block", "ruleId": "debug" }
+        },
+        {
+          "name": "not-exists holds when the cookie is absent",
+          "request": { "url": "https://example.com/beta/x" },
+          "expect": { "kind": "block", "ruleId": "beta" }
+        },
+        {
+          "name": "not-exists fails when the cookie is present",
+          "request": { "url": "https://example.com/beta/x", "headers": { "cookie": "tester=1" } },
+          "expect": { "kind": "none" }
+        },
+        {
+          "name": "a cookie the site excluded never matches",
+          "request": { "url": "https://example.com/beta/x" },
+          "exclude": { "headers": [], "cookies": ["tester"] },
+          "expect": { "kind": "none" }
+        },
+        {
+          "name": "local block rules switched off",
+          "request": { "url": "https://example.com/.env" },
+          "switches": { "blocks": false, "sampling": true },
+          "expect": { "kind": "none" }
+        }
+      ]
+    },
+    {
+      "name": "exempt paths",
+      "profile": {
+        "id": "p2",
+        "ttlSeconds": 300,
+        "rules": [{ "id": "all", "then": "block", "match": { "path": { "op": "prefix", "value": "/" } } }]
+      },
+      "cases": [
+        {
+          "name": "an ordinary path",
+          "request": { "url": "https://example.com/x" },
+          "expect": { "kind": "block", "ruleId": "all" }
+        },
+        {
+          "name": "DNA's own prefix",
+          "request": { "url": "https://example.com/.well-known/d3/mcp" },
+          "expect": { "kind": "none" }
+        },
+        {
+          "name": "DNA's own prefix after dot segments",
+          "request": { "url": "https://example.com/x/../.well-known/d3/pay" },
+          "expect": { "kind": "none" }
+        },
+        {
+          "name": "a certificate challenge",
+          "request": { "url": "https://example.com/.well-known/acme-challenge/abc" },
+          "expect": { "kind": "none" }
+        },
+        {
+          "name": "a certificate validation file",
+          "request": { "url": "https://example.com/.well-known/pki-validation/abc.txt" },
+          "expect": { "kind": "none" }
+        }
+      ]
+    },
+    {
+      "name": "sample rules",
+      "profile": {
+        "id": "p3",
+        "ttlSeconds": 300,
+        "rules": [
+          { "id": "env", "then": "block", "match": { "path": { "op": "exact", "value": "/.env" } } },
+          {
+            "id": "priced",
+            "then": "sample",
+            "rate": 1,
+            "match": { "path": { "op": "prefix", "value": "/premium" } }
+          },
+          {
+            "id": "assets",
+            "then": "sample",
+            "rate": 0.01,
+            "match": { "path": { "op": "prefix", "value": "/assets" } }
+          },
+          { "id": "default", "then": "sample", "rate": 0.25, "match": {} }
+        ]
+      },
+      "cases": [
+        {
+          "name": "a block listed first still blocks",
+          "request": { "url": "https://example.com/.env" },
+          "expect": { "kind": "block", "ruleId": "env" }
+        },
+        {
+          "name": "a rate of 1 for a priced path",
+          "request": { "url": "https://example.com/premium/a" },
+          "expect": { "kind": "sample", "ruleId": "priced", "rate": 1 }
+        },
+        {
+          "name": "a low rate for assets",
+          "request": { "url": "https://example.com/assets/a.css" },
+          "expect": { "kind": "sample", "ruleId": "assets", "rate": 0.01 }
+        },
+        {
+          "name": "the empty match is the default",
+          "request": { "url": "https://example.com/blog" },
+          "expect": { "kind": "sample", "ruleId": "default", "rate": 0.25 }
+        },
+        {
+          "name": "the site's own rate pins sampling",
+          "request": { "url": "https://example.com/premium/a" },
+          "switches": { "blocks": true, "sampling": false },
+          "expect": { "kind": "none" }
+        },
+        {
+          "name": "an encoded path takes no rule at all",
+          "request": { "url": "https://example.com/blog%2Fx" },
+          "expect": { "kind": "none" }
+        }
+      ]
+    }
+  ]
+}
