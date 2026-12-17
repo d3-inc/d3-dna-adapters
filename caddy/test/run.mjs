@@ -136,6 +136,10 @@ if (process.argv[2] === 'live') {
     'MCP: pins support before visitor fields',
     (await lastSubrequest()).headers['x-d3-real-ip'].split(';')[1] === ' site-mcp=1'
   );
+  await secureVisit('/premium', 'GET', { host: 'news.example:8443' });
+  ok('MCP: no relay advertised on port 8443', pinnedOf(await lastSubrequest()).fields['site-mcp'] === '0');
+  await rawGet('/premium', { host: 'news.example' });
+  ok('MCP: no relay advertised over HTTP', pinnedOf(await lastSubrequest()).fields['site-mcp'] === '0');
   await reset();
   const reply = await secureVisit(
     mcpPath + '?private',
@@ -847,9 +851,7 @@ if (process.argv[2] === 'dead') {
   );
   r = await visit('/a', { site: RARE, headers: PAYING });
   ok('rate 0.001, paying: 502, never the page', unavailable(r));
-}
 
-if (process.argv[2] === 'dead') {
   const dead = await secureVisit(mcpPath, 'POST', {}, 'private');
   ok(
     'MCP: dead endpoint stays closed',

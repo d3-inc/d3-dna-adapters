@@ -145,14 +145,12 @@ To DNA:
 - No request body, so a signed `POST` or `PUT` gets a capped verdict
   (`claimed`, reason `body-unattested`); `GET` and `HEAD` are unaffected.
 
-To your origin: nothing of DNA's. No payment header, neither cookie, and no
-`d3pay_handoff`, `d3pay_check` or `d3pay_browser` on the URL. The receipt and
-DNA's `Set-Cookie` are added to your response, never to the request your
-origin sees.
+Caddy removes DNA's payment headers and cookies before forwarding the request
+to your origin. It adds the receipt and DNA's `Set-Cookie` to the response.
 
-A URL without those three reaches your origin byte for byte. One that carries
-them, which only happens on the way back from DNA, has the rest of its query
-rewritten in Caddy's encoding, sorted by name.
+If the URL contains `d3pay_handoff`, `d3pay_check`, `d3pay_browser` or
+`d3pay_answer`, Caddy removes those parameters and re-encodes the remaining
+query sorted by name. Otherwise it leaves the query unchanged.
 
 ## Coverage
 
@@ -242,8 +240,8 @@ example.com {
 
 ## Testing it
 
-[`test/run.sh`](./test/run.sh) runs `dna.caddy` in real Caddy against a mock
-decision endpoint and origin: every answer above, what reaches DNA and the
-origin, a site built of `handle` blocks and `try_files`, DNA failing in each
-way, both budgets, and sampling. It needs `caddy` and `node` on `PATH`. The nginx
-recipe's suite reuses its mock decision endpoint.
+[`test/run.sh`](./test/run.sh) needs `caddy`, `node`, `curl` and `openssl` on
+`PATH`. It runs `dna.caddy` in real Caddy against a mock decision endpoint
+and origin. It checks the MCP relay, what reaches DNA and the origin,
+`handle` blocks and `try_files`, failure responses, timeouts and sampling.
+The nginx recipe's suite reuses the mock decision endpoint.
