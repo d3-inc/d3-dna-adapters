@@ -543,12 +543,12 @@ gets one; any other build is never sent one.
 }
 ```
 
-| Field        | Meaning                                                                                |
-| ------------ | -------------------------------------------------------------------------------------- |
-| `id`         | 1 to 64 of `A-Z a-z 0-9 _ -`. Send it back as `profileId` on every call for the host.  |
-| `ttlSeconds` | 1 to 3600, default 300. Drop the profile once it has passed.                           |
-| `rules`      | Up to 64, ids unique. The first rule that matches decides; with none, nothing changes. |
-| `budgets`    | Your decision budgets in ms, for an ordinary request and a paying one. Optional.       |
+| Field        | Meaning                                                                                                                                                  |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`         | 1 to 64 of `A-Z a-z 0-9 _ -`. Send it back as `profileId` on every call for the host.                                                                    |
+| `ttlSeconds` | 1 to 3600, default 300. Drop the profile once it has passed.                                                                                             |
+| `rules`      | Up to 64. Several may share an id: the site rule they come from, which the `403` names. The first rule that matches decides; with none, nothing changes. |
+| `budgets`    | Your decision budgets in ms, for an ordinary request and a paying one. Optional.                                                                         |
 
 **All or nothing.** Refuse the whole profile, and drop the one you held,
 when any part of it is not exactly as this section says: an unknown

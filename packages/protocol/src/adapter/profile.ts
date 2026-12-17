@@ -63,12 +63,10 @@ export function parseProfile(raw: unknown): Profile | null {
   if (!Array.isArray(raw.rules) || raw.rules.length > PROFILE_LIMITS.rules) return null;
 
   const rules: ProfileRule[] = [];
-  const ids = new Set<string>();
   for (const entry of raw.rules) {
     const rule = parseRule(entry);
-    if (rule === null || ids.has(rule.id)) return null;
+    if (rule === null) return null;
 
-    ids.add(rule.id);
     rules.push(rule);
   }
 
