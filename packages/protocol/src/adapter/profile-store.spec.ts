@@ -22,6 +22,14 @@ describe('ProfileStore', () => {
     expect(store.current('a.example', 0)?.id).toBe('p');
   });
 
+  it('drops the profile held when a decision says null, the endpoint having none to send', () => {
+    const store = new ProfileStore();
+    store.remember('a.example', profile('p'), 0);
+
+    expect(store.takeFromDecision('a.example', null, 0)).toBe('dropped');
+    expect(store.current('a.example', 0)).toBeNull();
+  });
+
   it('drops the profile held when a decision carries one this build cannot read', () => {
     const store = new ProfileStore();
     store.remember('a.example', profile('p'), 0);

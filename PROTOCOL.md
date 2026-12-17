@@ -228,7 +228,7 @@ says.
 | `verdict`      | object                           | How the agent was classified — see below.                                       |
 | `failOpen`     | boolean                          | Set when the endpoint itself fell back rather than evaluating.                  |
 | `payment`      | object                           | An answer to send instead of reaching the origin — [paid routes](#paid-routes). |
-| `profile`      | object                           | Replaces the [profile](#the-profile) you hold for this host.                    |
+| `profile`      | object \| `null`                 | Replaces the [profile](#the-profile) you hold for this host. `null` drops it.   |
 
 Treat any `action` that is neither `pass` nor `block` as a failure and
 apply your fail mode. Do not invent a default.

@@ -335,7 +335,7 @@ export interface ClientDecision {
   payment?: PaymentInstruction;
   /** The site offers the DNA key as a tool argument: a revision 3 adapter adds it to `tools/list` and lifts it from calls. */
   mcpKeyArgument?: boolean;
-  /** Replaces the profile the build holds for this host. Unchecked: `parseProfile` reads it. */
+  /** Replaces the profile the build holds for this host; `null` drops it. Unchecked: `parseProfile` reads it. */
   profile?: unknown;
 }
 

@@ -44,8 +44,13 @@ export class ProfileStore {
    * Takes the profile a decision carried, if any. One this build cannot read is refused, and the old one goes too,
    * because the worker sent a new one only since the old one is out of date.
    */
-  takeFromDecision(host: string, raw: unknown, now: number): 'none' | 'taken' | 'refused' {
+  takeFromDecision(host: string, raw: unknown, now: number): 'none' | 'taken' | 'dropped' | 'refused' {
     if (raw === undefined) return 'none';
+
+    if (raw === null) {
+      this.held.delete(host);
+      return 'dropped';
+    }
 
     const profile = parseProfile(raw);
     if (profile === null) {
