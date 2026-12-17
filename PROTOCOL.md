@@ -512,6 +512,13 @@ Which requests skip the draw:
 | Presenting a payment                     | Always — a must | Unsampled, someone paid for a page served to everybody free. |
 | Carrying `Signature` / `Signature-Input` | Recommended     | The traffic D3 Edge exists for, at tiny volume.              |
 
+Adapters serving DNA's site endpoints always handle `/.well-known/d3/*`
+and `/.well-known/poppy.json` outside the draw. Use the original request
+path before rewrites. A check or payment link issued on a fully covered
+page must keep working even when the site samples other paths.
+Send rate `1` on these decisions when sampling is configured. The MCP
+relay still runs directly, without a decision.
+
 Sampling still costs a site with prices: an unsampled request on a
 priced route is served free. That is inherent to ramping, and it argues
 for full coverage once you price anything.
