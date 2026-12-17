@@ -435,19 +435,24 @@ browser's access to headers the site deliberately exposed.
 
 ## Same-site MCP relay
 
-This contract applies to Workers without a `POLICY_WORKER` service binding
-and requires a companion policy endpoint. A customer-installed
-Cloudflare Worker sets the top-level `supportsSiteMcp: true` on ordinary
-decisions when the site uses HTTPS on the default port and the Worker has
+Vercel middleware, the full OpenResty install and customer Cloudflare Workers
+without a `POLICY_WORKER` service binding require a companion policy endpoint.
+Each sets the top-level `supportsSiteMcp: true` on ordinary
+decisions when the site uses HTTPS on the default port and the adapter has
 an API key and HTTPS policy endpoint. Older endpoints ignore the field. Its absence
 means no public relay support, regardless of `adapterSet`, build version or
 visitor headers. Service bindings keep their own routing and capability checks.
+
+Caddy uses the same relay with its [forward-auth signal](#revision-2).
+It streams JSON responses through its payment gateway with a 30-second
+upstream read timeout. The gateway accepts only the response statuses and
+headers listed below. Pay enforces the message size.
 
 DNA controls discovery. Advertise the same-site URL only when the relay is
 available, the install declares support and the organization is enabled for
 this site. Otherwise keep the hosted URL.
 
-The Worker reserves exactly `/.well-known/d3/mcp`. It requires HTTPS on the
+The adapter reserves exactly `/.well-known/d3/mcp`. It requires HTTPS on the
 default port and, if present, an `Origin` equal to the request URL's origin.
 It sends one request to `/v1/site-mcp` on the configured decision endpoint's
 origin, with no query, sampling, decision or outcome report.
@@ -460,11 +465,15 @@ Content-Type: application/json
 Mcp-Session-Id: <session returned by initialize>
 ```
 
-- `POST` streams the original JSON-RPC body. `DELETE` ends a session with no
-  body. Other methods get `405` with `Allow: POST, DELETE`.
-- The Worker sets the hostname from the site URL. It copies only `Accept`,
+- `POST` sends the original JSON-RPC body. The OpenResty relay rejects
+  messages over 64 KiB before copying the body into Lua. For chunked
+  requests nginx buffers the body under the site's existing limits first.
+  `DELETE` ends a session with no body. Other methods get `405` with
+  `Allow: POST, DELETE`.
+- The adapter sets the hostname from the site URL. It copies only `Accept`,
   `Content-Type`, `Mcp-Session-Id`, `Mcp-Protocol-Version` and `User-Agent`,
-  and carries Cloudflare's `CF-Connecting-IP` as `X-D3-Real-IP`. Site header
+  and carries the platform IP (Cloudflare's `CF-Connecting-IP`, Vercel's
+  `X-Real-IP` or OpenResty's `remote_addr`) as `X-D3-Real-IP`. Site header
   exclusions apply. Excluding content type, session ID or protocol version
   disables the relay. Cookies and visitor credentials stay off this call.
 - Before reading the body, authenticate the adapter key to identify the
@@ -478,12 +487,13 @@ Mcp-Session-Id: <session returned by initialize>
   adapter key at the policy endpoint.
 - Return JSON as `application/json` with status `200`, `400`, `404`, `413`,
   `415` or `429`. Notifications return an empty `202` and session deletion
-  an empty `204`. The Worker passes back only `Mcp-Session-Id`,
+  an empty `204`. The adapter passes back only `Mcp-Session-Id`,
   `Mcp-Protocol-Version` and `Retry-After` on JSON responses. It sets
   `Cache-Control: no-store` on every response and `nosniff` on JSON.
 - A rejected site origin gets `403`. A disabled or absent relay gets `404`.
-  The Worker allows 30 seconds for the entire response, including a
-  25-second status wait. It buffers up to 4 MiB of JSON before replying.
+  Cloudflare and OpenResty allow 30 seconds for the entire response. Vercel allows 23
+  seconds and requires Pay to finish its status wait earlier. These three buffer
+  up to 4 MiB of JSON before replying.
   A timeout, oversized reply, redirect, adapter authentication failure,
   unexpected response or transport failure gets `503`. No request to this
   path falls through to the site, even when the adapter is off.
@@ -511,6 +521,13 @@ Which requests skip the draw:
 | ---------------------------------------- | --------------- | ------------------------------------------------------------ |
 | Presenting a payment                     | Always — a must | Unsampled, someone paid for a page served to everybody free. |
 | Carrying `Signature` / `Signature-Input` | Recommended     | The traffic D3 Edge exists for, at tiny volume.              |
+
+Adapters serving DNA's site endpoints always handle `/.well-known/d3/*`
+and `/.well-known/poppy.json` outside the draw. Use the original request
+path before rewrites. A check or payment link issued on a fully covered
+page must keep working even when the site samples other paths.
+Send rate `1` on these decisions when sampling is configured. The MCP
+relay still runs directly, without a decision.
 
 Sampling still costs a site with prices: an unsampled request on a
 priced route is served free. That is inherent to ramping, and it argues
@@ -746,6 +763,19 @@ Cloudflare's.
 there is no adapter code to send one.
 
 ### Revision 2
+
+Starting with `caddy:1.4.0`, the recipe adds `site-mcp=1` as **the first
+field after the address** in `x-d3-real-ip` on eligible HTTPS sites.
+Sampled pages send zero. DNA's own paths keep the signal even when a
+sampling rule matches them. A zero or a missing field makes no claim.
+
+Older recipes pass through arbitrary visitor headers and queries, and a
+Cloudflare field can contain a semicolon. Never take the signal from
+those values or the version alone.
+
+With that signal and matching build and revision, DNA can serve the browser
+check, payment link and discovery document through forward-auth. A 200
+with `x-d3-edge: payment-stub` carries the whole answer, as for a pay stub.
 
 A proxy declares its revision in `x-d3-adapter-set`, the header form of
 [`adapterSet`](#declaring-what-you-can-do). Declare at most `2`: revision 3

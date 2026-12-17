@@ -3,9 +3,10 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { request } from 'node:http';
+import { request as httpsRequest } from 'node:https';
 
-const SITES = { include: 8120, tryFiles: 8121, legacy: 8122 };
-const MOCK = 'http://127.0.0.1:9010';
+const SITES = { include: 8120, tryFiles: 8121, legacy: 8122, tls: 8123 };
+const MOCK = 'https://127.0.0.1:9010';
 const mode = process.argv[2] ?? 'live';
 let failed = 0;
 let passed = 0;
@@ -25,8 +26,12 @@ function check(name, ok, detail) {
 function send(port, path, { method = 'GET', headers = {}, body } = {}) {
   return new Promise((resolve, reject) => {
     // Framed explicitly: node sends a GET's body without a length, which nginx then never reads.
-    const framed = body === undefined ? headers : { 'content-length': Buffer.byteLength(body), ...headers };
-    const req = request({ host: '127.0.0.1', port, path, method, headers: framed }, (res) => {
+    const framed =
+      body === undefined || headers['transfer-encoding']
+        ? headers
+        : { 'content-length': Buffer.byteLength(body), ...headers };
+    const transport = port === SITES.tls ? httpsRequest : request;
+    const req = transport({ host: '127.0.0.1', port, path, method, headers: framed }, (res) => {
       const chunks = [];
       res.on('data', (c) => chunks.push(c));
       res.on('end', () => {
@@ -78,6 +83,86 @@ const digestOf = (body) => `sha-256=:${createHash('sha256').update(body).digest(
 const JSON_TYPE = { 'content-type': 'application/json' };
 const rpc = (method, params, id = 7) => JSON.stringify({ jsonrpc: '2.0', id, method, params });
 
+async function siteMcp() {
+  const headers = { ...JSON_TYPE, host: 'news.example:443', origin: 'https://news.example' };
+  const call = (sessionId, body = '{}', method = 'POST') =>
+    send(SITES.tls, '/.well-known/d3/mcp?private', {
+      method,
+      headers: { ...headers, 'mcp-session-id': sessionId, authorization: 'spoof', cookie: 'private' },
+      body,
+    });
+  const id = tag();
+  await send(SITES.tls, `/page?t=${id}`, { headers });
+  check(
+    'site MCP: the HTTPS install declares the relay',
+    (await seen(id)).decisions[0]?.payload.supportsSiteMcp === true
+  );
+
+  const body = rpc('initialize', {}).padEnd(65536);
+  const reply = await call('charset', body);
+  const { relays } = await log();
+  const first = relays[0];
+  check(
+    'site MCP: one authenticated call at the size limit',
+    relays.length === 1 &&
+      first.text === body &&
+      first.headers.authorization === 'Bearer test-key' &&
+      first.headers['x-d3-site-host'] === 'news.example' &&
+      !first.headers.cookie
+  );
+  check(
+    'site MCP: JSON and session, no private headers',
+    reply.status === 200 &&
+      reply.json?.result &&
+      reply.headers['mcp-session-id'] === 'session' &&
+      reply.headers['cache-control'] === 'no-store' &&
+      !reply.headers['set-cookie'] &&
+      !reply.headers['x-secret']
+  );
+  const rewritten = '/.well-known/d3/sub/../%6dcp?rewrite=1';
+  for (const path of ['/.well-known/d3/mcp', rewritten]) {
+    for (const framing of [{}, { 'transfer-encoding': 'chunked' }]) {
+      const large = await send(SITES.tls, path, {
+        method: 'POST',
+        headers: { ...headers, ...framing },
+        body: body + ' ',
+      });
+      check(
+        `site MCP: refuse over 64 KiB on ${path} with ${framing['transfer-encoding'] ?? 'content-length'}`,
+        large.status === 413 &&
+          large.headers['cache-control'] === 'no-store' &&
+          large.headers['content-type'] === 'application/json' &&
+          large.json?.error?.code === -32000,
+        large
+      );
+    }
+  }
+
+  check('site MCP: oversized requests stay local', (await log()).relays.length === 1);
+  const closed = await call('session', 'private', 'DELETE');
+  check(
+    'site MCP: empty session close',
+    closed.status === 204 && !closed.text && (await log()).relays[1]?.text === ''
+  );
+  const chunked = await send(SITES.tls, rewritten, {
+    method: 'POST',
+    headers: { ...headers, 'transfer-encoding': 'chunked' },
+    body,
+  });
+  check(
+    'site MCP: an at-limit chunked call survives a rewrite and reaches the relay intact',
+    chunked.status === 200 && (await log()).relays[2]?.text === body,
+    chunked.status
+  );
+  for (const scenario of ['redirect', 'html', 'hang']) {
+    const refusal = await call(scenario);
+    check(
+      `site MCP: ${scenario} stays closed`,
+      refusal.status === 503 && !refusal.text && refusal.headers['cache-control'] === 'no-store'
+    );
+  }
+}
+
 async function live() {
   // ── A pass, and what crossed to DNA ────────────────────────────────────────
   let id = tag();
@@ -104,10 +189,11 @@ async function live() {
     s.decisions.length === 1 && p.adapterSet === 3 && p.headerSet === 2,
     s.decisions.length
   );
+  check('pass: no relay on HTTP', p.supportsSiteMcp === undefined);
   check('pass: the key as a bearer', s.decisions[0]?.auth === 'Bearer test-key');
   check(
     "pass: names this install, never the visitor's dna-adapter",
-    s.decisions[0]?.adapter === 'openresty:1.2.0',
+    s.decisions[0]?.adapter === 'openresty:1.3.0',
     s.decisions[0]?.adapter
   );
   check(
@@ -967,6 +1053,36 @@ async function live() {
 }
 
 async function disabled() {
+  const upload = await send(SITES.tls, '/upload?rewrite=1&next=/.well-known/d3/mcp', {
+    method: 'POST',
+    body: 'x'.repeat(96 * 1024),
+  });
+  check('disabled: a site upload keeps its own limit after a rewrite', upload.json?.origin, upload.status);
+
+  for (const path of [
+    '/.well-known/d3/%6dcp',
+    '/.well-known/d3/mcp?rewrite=1',
+    '/.well-known/d3/%6dcp?rewrite=1',
+    '/.well-known/d3/sub/../%6dcp?rewrite=1',
+    '/other/%2e%2e//.well-known/./d3%2Fmcp?rewrite=1',
+  ]) {
+    const denied = await send(SITES.tls, path, {
+      method: 'POST',
+      headers: { ...JSON_TYPE, host: 'news.example' },
+      body: rpc('tools/call', { handoff: 'private' }),
+    });
+    check(
+      `disabled: ${path} keeps the handoff off the origin`,
+      denied.status === 404 && denied.headers['cache-control'] === 'no-store' && !denied.text,
+      denied.status
+    );
+  }
+
+  for (const path of ['/.well-known/d3/mcp/', '/.well-known/d3/%256dcp', '/other/d3/mcp']) {
+    const page = await send(SITES.tls, `${path}?rewrite=1`);
+    check(`disabled: ${path} stays with the site`, page.json?.origin, page.status);
+  }
+
   const res = await send(SITES.include, `/page?t=${tag()}&d3pay_handoff=${handoff}&keep=1`, {
     headers: {
       'x-d3-tier': 'proven',
@@ -1076,6 +1192,17 @@ async function nolib() {
 }
 
 async function unloaded() {
+  const rewritten = await send(SITES.tls, '/.well-known/d3/sub/../%6dcp?rewrite=1', {
+    method: 'POST',
+    headers: { ...JSON_TYPE, host: 'news.example' },
+    body: rpc('tools/call', { handoff: 'private' }),
+  });
+  check(
+    'no dna.lua: the access file alone protects the original MCP path',
+    rewritten.status === 503 && rewritten.headers['cache-control'] === 'no-store' && !rewritten.text,
+    rewritten.status
+  );
+
   let res = await send(SITES.include, `/page?t=${tag()}`, {
     headers: { X_D3_Tier: 'proven', 'x-d3-identity': 'googlebot', cookie: 'site=1' },
   });
@@ -1130,6 +1257,18 @@ async function unloaded() {
 }
 
 const PHASES = { live, dead, disabled, nolib, unloaded };
-await PHASES[mode]();
+const denied = await send(SITES.include, '/.well-known/d3/mcp?private', {
+  method: 'POST',
+  headers: JSON_TYPE,
+  body: rpc('tools/call', { handoff: 'private' }),
+});
+check(
+  `${mode}: the site MCP path stays closed even without Lua or a decision`,
+  denied.status === (mode === 'unloaded' ? 503 : 403) &&
+    denied.headers['cache-control'] === 'no-store' &&
+    !denied.text,
+  denied
+);
+await Promise.all([PHASES[mode](), mode === 'live' ? siteMcp() : undefined]);
 console.log(`${mode}: ${passed} passed, ${failed} failed`);
 process.exit(failed === 0 ? 0 : 1);

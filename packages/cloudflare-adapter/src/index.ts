@@ -23,6 +23,10 @@ import {
   paymentEdgeMode,
   paymentUnavailableResponse,
   sendReport,
+  isSiteMcpOrigin,
+  serveSiteMcp,
+  SITE_MCP_PATH,
+  siteMcpRelay,
   stripPaymentHeaders,
   unreadableCallResponse,
   withEdgeHeader,
@@ -38,7 +42,6 @@ import { ADAPTER_NAME } from './adapter-name';
 import type { Env } from './env';
 import { handshakeFromTlsClientAuth } from './handshake';
 import { networkFactsFromCf } from './network-facts';
-import { isSiteMcpOrigin, serveSiteMcp, SITE_MCP_PATH, siteMcpRelay } from './site-mcp';
 
 export type { Env } from './env';
 
@@ -67,7 +70,10 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
       const relay = siteMcpRelay(settings);
       // Reserve this path even when DNA is off so payment handoffs never reach the origin.
       if (url.pathname === SITE_MCP_PATH) {
-        return serveSiteMcp(request, url, relay);
+        return serveSiteMcp(request, url, relay, {
+          ipHeader: 'cf-connecting-ip',
+          ip: request.headers.get('cf-connecting-ip') ?? undefined,
+        });
       }
 
       supportsSiteMcp = relay !== null && isSiteMcpOrigin(url);

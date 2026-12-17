@@ -1,4 +1,5 @@
-import { readMcpRelayBody, type AdapterSettings } from '@d3-inc/d3-dna-protocol';
+import type { AdapterSettings } from './adapter-settings';
+import { readMcpRelayBody } from './mcp-response';
 
 export const SITE_MCP_PATH = '/.well-known/d3/mcp';
 
@@ -30,16 +31,28 @@ export function isSiteMcpOrigin(url: URL): boolean {
   return url.protocol === 'https:' && url.port === '';
 }
 
-function relayHeaders(request: Request, host: string, relay: SiteMcpRelay): Headers {
+interface RelayOptions {
+  ip?: string;
+  ipHeader: 'cf-connecting-ip' | 'x-real-ip';
+  timeoutMs?: number;
+  fetchImpl?: typeof fetch;
+}
+
+function relayHeaders(
+  request: Request,
+  host: string,
+  relay: SiteMcpRelay,
+  { ip, ipHeader }: RelayOptions
+): Headers {
   const headers = new Headers({ authorization: `Bearer ${relay.bearer}`, 'x-d3-site-host': host });
-  for (const name of [...MCP_HEADERS, 'accept', 'user-agent', 'cf-connecting-ip']) {
+  for (const name of [...MCP_HEADERS, 'accept', 'user-agent']) {
     const value = request.headers.get(name);
     if (value === null || relay.excluded.includes(name)) continue;
 
-    // The policy endpoint's CDN sets its own CF-Connecting-IP.
-    headers.set(name === 'cf-connecting-ip' ? 'x-d3-real-ip' : name, value);
+    headers.set(name, value);
   }
 
+  if (ip && !relay.excluded.includes(ipHeader)) headers.set('x-d3-real-ip', ip);
   return headers;
 }
 
@@ -83,7 +96,8 @@ async function siteMcpResponse(response: Response): Promise<Response> {
 export async function serveSiteMcp(
   request: Request,
   url: URL,
-  relay: SiteMcpRelay | null
+  relay: SiteMcpRelay | null,
+  options: RelayOptions
 ): Promise<Response> {
   const origin = request.headers.get('origin');
   if (!isSiteMcpOrigin(url) || (origin !== null && origin !== url.origin)) return empty(403);
@@ -93,15 +107,17 @@ export async function serveSiteMcp(
   if (request.method !== 'POST' && request.method !== 'DELETE') return empty(405);
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), RELAY_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? RELAY_TIMEOUT_MS);
   try {
-    const response = await fetch(relay.url, {
+    const init = {
       method: request.method,
-      headers: relayHeaders(request, url.hostname, relay),
+      headers: relayHeaders(request, url.hostname, relay, options),
       body: request.method === 'POST' ? request.body : null,
+      duplex: 'half',
       redirect: 'manual',
       signal: controller.signal,
-    });
+    } as const;
+    const response = await (options.fetchImpl ?? fetch)(relay.url, init);
     return await siteMcpResponse(response);
   } catch {
     return empty(503);

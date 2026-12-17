@@ -373,5 +373,68 @@ for _, names in pairs(dna.SETTING_NAMES) do
   end
 end
 
+do
+  -- A rewrite can select a location with a body buffer larger than the relay limit.
+  local var, req = ngx.var, ngx.req
+  local reads, copies = 0, 0
+  ngx.var = { content_length = "65537" }
+  ngx.req = {
+    read_body = function() reads = reads + 1 ngx.var.content_length = "65537" end,
+    get_body_data = function() copies = copies + 1 return "oversized" end,
+  }
+  local declared = dna.read_body("POST", "application/json", 65536)
+  check("site MCP: refuse a declared excess before reading", not declared.data and reads == 0)
+  ngx.var.content_length = nil
+  local chunked = dna.read_body("POST", "application/json", 65536)
+  check("site MCP: refuse a chunked excess before copying into Lua", not chunked.data and reads == 1 and copies == 0)
+  ngx.var, ngx.req = var, req
+end
+
+do
+  check("site MCP: cannot use the old TLS connect API", not dna.site_mcp_http_supported("0.15"))
+  check("site MCP: unknown HTTP library", not dna.site_mcp_http_supported(nil))
+  check("site MCP: table connect API", dna.site_mcp_http_supported("0.16"))
+  check("site MCP: call at the limit", dna.site_mcp_body({ data = string.rep("x", 65536) }) ~= nil)
+  check("site MCP: refuse a call past the limit", not dna.site_mcp_body({ data = string.rep("x", 65537) }))
+  check("site MCP: refuse an unread body", not dna.site_mcp_body({ streamed = {} }))
+  local relay = { endpoint = "https://policy.example:8443/custom?private", api_key = "key", exclude = { headers = {} } }
+  local function target(opts, host, origin)
+    return dna.site_mcp_target(opts, "https", host or "News.example:443", origin)
+  end
+  local site = target(relay, nil, "https://news.example")
+  same("site MCP: the configured policy origin and the site's hostname", site,
+    { host = "policy.example", port = 8443, site = "news.example" })
+  for _, endpoint in ipairs({ "http://policy.example", "https://user@policy.example", "https://", "bad" }) do
+    check("site MCP: refuse " .. endpoint, not target({ endpoint = endpoint, api_key = "key", exclude = relay.exclude }))
+  end
+  check("site MCP: no key", not target({ endpoint = relay.endpoint, exclude = relay.exclude }))
+  check("site MCP: HTTPS only", not dna.site_mcp_target(relay, "http", "news.example"))
+  check("site MCP: no alternate port", not target(relay, "news.example:8443"))
+  check("site MCP: refuse cross-origin", not target(relay, nil, "https://other.example"))
+  check("site MCP: refuse a withheld session", not target({
+    endpoint = relay.endpoint, api_key = "key", exclude = { headers = { "mcp-session-id" } }
+  }))
+  local incoming = { ["user-agent"] = "secret", authorization = "spoof", cookie = "secret",
+    ["x-d3-real-ip"] = "spoof", ["x-d3-site-host"] = "spoof", ["mcp-session-id"] = "session" }
+  relay.exclude.headers = { "user-agent" }
+  same("site MCP: credentials and address come only from the install",
+    dna.site_mcp_headers(relay, site, incoming, "192.0.2.1"),
+    { authorization = "Bearer key", ["x-d3-real-ip"] = "192.0.2.1", ["x-d3-site-host"] = "news.example",
+      ["mcp-session-id"] = "session" })
+  local function reply(status, kind, body)
+    local res = { status = status, headers = { ["content-type"] = kind, ["set-cookie"] = "private",
+      ["mcp-session-id"] = "session" }, body_reader = function() local chunk = body body = nil return chunk end }
+    return { dna.site_mcp_response(res) }
+  end
+  same("site MCP: JSON only with the session", reply(200, "application/json; charset=utf-8", "{}"),
+    { 200, { ["content-type"] = "application/json", ["x-content-type-options"] = "nosniff", ["mcp-session-id"] = "session" }, "{}" })
+  same("site MCP: no body on session close", reply(204, nil, "secret"), { 204 })
+  same("site MCP: hidden when disabled", reply(404), { 404 })
+  same("site MCP: suppress adapter errors", reply(401, "application/json", "secret"), { 503 })
+  same("site MCP: suppress redirects", reply(302, "application/json", "secret"), { 503 })
+  same("site MCP: suppress HTML", reply(200, "text/html", "secret"), { 503 })
+  same("site MCP: bound replies", reply(200, "application/json", string.rep("x", dna.MCP_RESULT_MAX_BYTES + 1)), { 503 })
+end
+
 print(string.format("%d passed, %d failed", passed, failed))
 os.exit(failed == 0 and 0 or 1)

@@ -180,3 +180,4 @@ export {
 } from './adapter/extract';
 export type { EdgeRequest, ExtractOptions } from './adapter/extract';
 export { debugHeadersOf } from './adapter/debug-headers';
+export { isSiteMcpOrigin, serveSiteMcp, SITE_MCP_PATH, siteMcpRelay } from './adapter/site-mcp';

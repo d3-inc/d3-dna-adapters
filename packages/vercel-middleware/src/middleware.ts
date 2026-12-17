@@ -16,6 +16,10 @@ import {
   pathOf,
   paymentEdgeMode,
   sendReport,
+  isSiteMcpOrigin,
+  serveSiteMcp,
+  SITE_MCP_PATH,
+  siteMcpRelay,
   stripPaymentHeaders,
   withPaymentHeaders,
   type BuiltAnswer,
@@ -57,6 +61,7 @@ export interface MiddlewareDeps {
  */
 export function createD3Middleware(config?: D3MiddlewareConfig, deps: MiddlewareDeps = {}) {
   const cfg = resolveConfig(config);
+  const relay = siteMcpRelay(cfg);
   const nextFn: NextFn = deps.next ?? ((init) => vercelNext(init));
   const rewriteFn: RewriteFn = deps.rewrite ?? ((destination, init) => vercelRewrite(destination, init));
   const ipFn: IpFn = deps.ipAddress ?? ((request) => vercelIpAddress(request));
@@ -64,6 +69,17 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
   const profiles = new ProfileStore();
 
   return async function d3Middleware(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    if (url.pathname === SITE_MCP_PATH) {
+      return serveSiteMcp(request, url, relay, {
+        ipHeader: 'x-real-ip',
+        ip: ipFn(request),
+        fetchImpl: deps.fetchImpl,
+        // Leave time to respond before Edge middleware's 25s deadline.
+        timeoutMs: 23_000,
+      });
+    }
+
     // Stripped even here: a browser holding our cookies from before DNA was
     // turned off is no reason to hand them to the site's origin.
     if (!cfg.endpoint) return continueStripped(request, 'disabled');
@@ -107,6 +123,7 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
       adapterSet: FORWARDS_ALL_SINCE,
       exclude: cfg.exclude,
     });
+    if (relay && isSiteMcpOrigin(url)) payload.supportsSiteMcp = true;
     const requestId = crypto.randomUUID();
     payload.requestId = requestId;
     if (profile) payload.profileId = profile.id;

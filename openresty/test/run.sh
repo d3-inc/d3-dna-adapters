@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs the OpenResty install in real OpenResty (Docker) against a mock DNA
-# endpoint and the shared echo origin. Needs docker and node on PATH.
+# endpoint and the shared echo origin. Needs docker, openssl and node on PATH.
 # Usage: openresty/test/run.sh
 set -u
 cd "$(dirname "$0")"
@@ -15,7 +15,7 @@ stop() {
   rm -rf "$work"
 }
 trap stop EXIT
-up() { for _ in $(seq 1 60); do curl -s -o /dev/null "$1" && return 0; sleep 0.25; done; echo "never came up: $1" >&2; exit 1; }
+up() { for _ in $(seq 1 60); do curl --cacert "$SSL_CERT_FILE" -s -o /dev/null "$1" && return 0; sleep 0.25; done; echo "never came up: $1" >&2; exit 1; }
 
 docker run --rm -v "$PWD/..":/etc/nginx/lua:ro "$IMAGE" \
   sh -c 'opm get ledgetech/lua-resty-http >/dev/null 2>&1 && resty /etc/nginx/lua/test/unit.lua' || exit 1
@@ -25,14 +25,19 @@ if [ "$(uname)" = Linux ]; then
 else
   # Its IPv4: nginx and lua-resty-http take an address, and the IPv6 one is unreachable.
   host=$(docker run --rm "$IMAGE" getent ahostsv4 host.docker.internal | awk 'NR==1{print $1}')
-  net=(-p 8120:8120 -p 8121:8121 -p 8122:8122)
+  net=(-p 8120:8120 -p 8121:8121 -p 8122:8122 -p 8123:8123)
 fi
 sed "s/@HOST@/$host/g" site.conf > "$work/nginx.conf"
 mkdir -p "$work/logs" && chmod 777 "$work/logs"
 
+mkdir "$work/certs"
+export SSL_CERT_FILE="$work/certs/cert.pem" TEST_KEY="$work/certs/key.pem"
+export NODE_EXTRA_CA_CERTS="$SSL_CERT_FILE"
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost -addext "subjectAltName=DNS:$host,IP:127.0.0.1,DNS:news.example" \
+  -keyout "$TEST_KEY" -out "$SSL_CERT_FILE" 2>/dev/null || exit 1
 ORIGIN_PORT=3010 node ../../test/origin.mjs & pids+=($!)
 MOCK_PORT=9010 node mock-decision.mjs & mock=$!; pids+=($mock)
-up 127.0.0.1:3010; up 127.0.0.1:9010/__log
+up 127.0.0.1:3010; up https://127.0.0.1:9010/__log
 
 # Short budgets keep the timeout checks quick; production defaults are 5 s and 15 s.
 # LUA_DIR swaps the install's files, and HTTP_LIB=0 leaves lua-resty-http out.
@@ -40,11 +45,11 @@ start() {
   local lib='opm get ledgetech/lua-resty-http >/dev/null 2>&1 && '
   [ "${HTTP_LIB:-1}" = 0 ] && lib=''
   docker run -d --name "$NAME" "${net[@]}" \
-    -e DNA_API_KEY=test-key -e DNA_ENDPOINT="http://$host:9010/v1/decision" \
+    -e DNA_API_KEY=test-key -e DNA_ENDPOINT="https://$host:9010/v1/decision" \
     -e DNA_TIMEOUT_MS=500 -e DNA_PAYMENT_TIMEOUT_MS=3000 \
     -e DNA_EXCLUDE_HEADERS=x-internal-token -e DNA_EXCLUDE_COOKIES=sid "$@" \
     -v "${LUA_DIR:-$PWD/..}":/etc/nginx/lua:ro -v "$work/nginx.conf":/usr/local/openresty/nginx/conf/nginx.conf:ro \
-    -v "$work/logs":/logs "$IMAGE" \
+    -v "$work/certs":/certs:ro -v "$work/logs":/logs "$IMAGE" \
     sh -c "${lib}exec openresty -g 'daemon off;'" >/dev/null || exit 1
   up 127.0.0.1:8120; up 127.0.0.1:8121; up 127.0.0.1:8122
 }

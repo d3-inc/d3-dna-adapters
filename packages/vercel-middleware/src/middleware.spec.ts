@@ -696,3 +696,88 @@ describe('profile', () => {
     expect(h.policyCalls).toHaveLength(2);
   });
 });
+
+describe('same-site MCP', () => {
+  const path = '/.well-known/d3/mcp';
+  const url = 'https://news.example' + path;
+
+  it('matches the reserved path and advertises the relay on ordinary decisions', async () => {
+    const { config } = await import('./index');
+    expect(new RegExp('^' + config.matcher + '$').test(path)).toBe(true);
+    const h = harness({ action: 'pass' });
+    await createD3Middleware(BASE_CONFIG, h.deps)(siteRequest());
+    expect(h.policyCalls[0].body).toMatchObject({ supportsSiteMcp: true });
+  });
+
+  it('relays a tool call before sampling with the Vercel address and no visitor credentials', async () => {
+    const h = harness('throw');
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const sent = new Request(input, init);
+      expect(sent.url).toBe('https://edge-api.d3.com/v1/site-mcp');
+      expect(sent.redirect).toBe('manual');
+      expect(Object.fromEntries(sent.headers)).toEqual({
+        authorization: 'Bearer ' + KEY,
+        'content-type': 'application/json',
+        'mcp-session-id': 'session',
+        'x-d3-site-host': 'news.example',
+        'x-d3-real-ip': '203.0.113.7',
+      });
+      expect(await sent.text()).toBe('{"method":"tools/call"}');
+      return Response.json({ result: 'pending' }, { headers: { 'set-cookie': 'no' } });
+    });
+    const mw = createD3Middleware({ ...BASE_CONFIG, sampleRate: 0.001 }, { ...h.deps, fetchImpl });
+    const res = await mw(
+      new Request(url + '?private', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'mcp-session-id': 'session',
+          'cf-connecting-ip': 'spoof',
+          'x-d3-real-ip': 'spoof',
+          cookie: 'sid=secret',
+          authorization: 'secret',
+        },
+        body: '{"method":"tools/call"}',
+      })
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ result: 'pending' });
+    expect(res.headers.has('set-cookie')).toBe(false);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(h.nextCalls).toHaveLength(0);
+  });
+
+  it.each([
+    [{ enabled: false }, 404],
+    [{ excludeHeaders: 'Mcp-Session-Id' }, 404],
+    [{ endpoint: 'http://policy.example' }, 404],
+    [{}, 503],
+  ] as const)('never continues the reserved path on failure with %j', async (options, status) => {
+    const h = harness('throw');
+    const mw = createD3Middleware({ ...BASE_CONFIG, ...options }, h.deps);
+    expect((await mw(new Request(url, { method: 'DELETE' }))).status).toBe(status);
+    expect(h.nextCalls).toHaveLength(0);
+    expect(h.rewriteCalls).toHaveLength(0);
+    expect(h.reportCalls).toHaveLength(0);
+  });
+
+  it('does not advertise a relay for an unsupported origin or excluded session header', async () => {
+    const h = harness({ action: 'pass' });
+    await createD3Middleware(BASE_CONFIG, h.deps)(siteRequest('https://news.example:8443/'));
+    await createD3Middleware({ ...BASE_CONFIG, excludeHeaders: 'Mcp-Session-Id' }, h.deps)(siteRequest());
+    for (const { body } of h.policyCalls) expect(body).not.toHaveProperty('supportsSiteMcp');
+  });
+
+  it('leaves time to return a response within the Edge deadline', async () => {
+    vi.useFakeTimers();
+    try {
+      const h = harness('hang');
+      const res = createD3Middleware(BASE_CONFIG, h.deps)(new Request(url, { method: 'DELETE' }));
+      await vi.advanceTimersByTimeAsync(23_000);
+      expect((await res).status).toBe(503);
+      expect(h.nextCalls).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

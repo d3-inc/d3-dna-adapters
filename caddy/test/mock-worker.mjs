@@ -1,6 +1,9 @@
 // Answers the way /v1/forward-auth would for revision 2, one scenario per
 // request (picked by X-Test-Scenario), and records what each subrequest carried.
+import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { createServer as createSecureServer } from 'node:https';
+import { replySiteMcp } from '../../test/site-mcp.mjs';
 
 const seen = [];
 const json = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
@@ -140,31 +143,41 @@ const SCENARIOS = {
   ],
 };
 
-createServer((req, res) => {
-  if (req.url === '/__log') {
-    return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(seen));
-  }
+const server = process.env.TEST_KEY
+  ? createSecureServer({
+      key: readFileSync(process.env.TEST_KEY),
+      cert: readFileSync(process.env.SSL_CERT_FILE),
+    })
+  : createServer();
+server
+  .on('request', (req, res) => {
+    if (req.url === '/__log') {
+      return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(seen));
+    }
 
-  if (req.url === '/__reset') {
-    seen.length = 0;
-    return res.writeHead(200).end('ok');
-  }
+    if (req.url === '/__reset') {
+      seen.length = 0;
+      return res.writeHead(200).end('ok');
+    }
 
-  let bodyBytes = 0;
-  req.on('data', (c) => {
-    bodyBytes += c.length;
-  });
-  req.on('end', () => {
-    seen.push({ method: req.method, url: req.url, headers: req.headers, bodyBytes });
-    const scenario = req.headers['x-test-scenario'] ?? 'pass';
-    const reply = () => {
-      const [status, headers, body] = (SCENARIOS[scenario] ?? SCENARIOS.pass)();
-      res.writeHead(status, headers).end(body);
-    };
+    let bodyBytes = 0;
+    req.on('data', (c) => {
+      bodyBytes += c.length;
+    });
+    req.on('end', () => {
+      seen.push({ method: req.method, url: req.url, headers: req.headers, bodyBytes });
+      if (req.url === '/v1/site-mcp') return replySiteMcp(req, res);
 
-    const delay = Number(req.headers['x-test-delay-ms'] ?? 0);
-    if (delay > 0) setTimeout(reply, delay);
-    else reply();
-  });
-  // MOCK_PORT moves it: the nginx suite runs its own copy.
-}).listen(Number(process.env.MOCK_PORT ?? 9000), '127.0.0.1');
+      const scenario = req.headers['x-test-scenario'] ?? 'pass';
+      const reply = () => {
+        const [status, headers, body] = (SCENARIOS[scenario] ?? SCENARIOS.pass)();
+        res.writeHead(status, headers).end(body);
+      };
+
+      const delay = Number(req.headers['x-test-delay-ms'] ?? 0);
+      if (delay > 0) setTimeout(reply, delay);
+      else reply();
+    });
+    // MOCK_PORT moves it: the nginx suite runs its own copy.
+  })
+  .listen(Number(process.env.MOCK_PORT ?? 9000), '127.0.0.1');
