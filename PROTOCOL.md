@@ -87,6 +87,7 @@ build can do, and that site's visitors pay for it.
 | `timestamp`                        | ISO-8601 or epoch sec           | no       | When you observed the request. Informational.                                                                                         |
 | `adapterSet`                       | positive integer                | no       | What you do with the answer — see **Declaring what you can do**. Absent means nothing.                                                |
 | `supportsSiteMcp`                  | `true`                          | no       | This install can serve the [same-site MCP relay](#same-site-mcp-relay) on this origin.                                                |
+| `profileId`                        | string                          | no       | The id of the [profile](#the-profile) you hold for this host. Absent when you hold none.                                              |
 | `cookies`                          | object                          | no       | From revision 2: every cookie by name — see **Forwarding everything**.                                                                |
 | `droppedHeaders`, `droppedCookies` | string[]                        | no       | Names sent but dropped for length.                                                                                                    |
 | `droppedUnlisted`                  | `{ headers, cookies }` booleans | no       | More drops than a list holds: any unlisted name may have been sent.                                                                   |
@@ -227,6 +228,7 @@ says.
 | `verdict`      | object                           | How the agent was classified — see below.                                       |
 | `failOpen`     | boolean                          | Set when the endpoint itself fell back rather than evaluating.                  |
 | `payment`      | object                           | An answer to send instead of reaching the origin — [paid routes](#paid-routes). |
+| `profile`      | object \| `null`                 | Replaces the [profile](#the-profile) you hold for this host. `null` drops it.   |
 
 Treat any `action` that is neither `pass` nor `block` as a failure and
 apply your fail mode. Do not invent a default.
@@ -283,7 +285,8 @@ this repo implements identically.
 5. **Tag every response** with `x-d3-edge`: `pass`, `block`, `fail-open`,
    `fail-closed`, or `disabled` — plus `payment-required`,
    `payment-redirect` and `payment-stub` on an adapter that enforces
-   [paid routes](#paid-routes).
+   [paid routes](#paid-routes), and `local-block` on one that holds a
+   [profile](#the-profile).
 
 Passed traffic then flows to the origin without touching our
 infrastructure.
@@ -528,7 +531,141 @@ relay still runs directly, without a decision.
 
 Sampling still costs a site with prices: an unsampled request on a
 priced route is served free. That is inherent to ramping, and it argues
-for full coverage once you price anything.
+for full coverage once you price anything. A [profile](#the-profile)'s
+sample rules can keep priced paths out of the draw.
+
+## The profile
+
+A profile tells an adapter what to do before it calls: which requests to
+block itself, and at what rate to draw each request. It rides on a
+decision, and you keep it for the host until its life runs out. Only a
+build whose `dna-adapter` names a version with the `profile` mechanism
+gets one; any other build is never sent one.
+
+```json
+{
+  "id": "7f3a",
+  "ttlSeconds": 300,
+  "rules": [
+    { "id": "env", "then": "block", "match": { "path": { "op": "exact", "value": "/.env" } } },
+    {
+      "id": "priced",
+      "then": "sample",
+      "rate": 1,
+      "match": { "path": { "op": "prefix", "value": "/premium" } }
+    },
+    { "id": "default", "then": "sample", "rate": 0.25, "match": {} }
+  ],
+  "budgets": { "decisionMs": 5000, "payingMs": 15000 }
+}
+```
+
+| Field        | Meaning                                                                                                                                                  |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`         | 1 to 64 of `A-Z a-z 0-9 _ -`. Send it back as `profileId` on every call for the host.                                                                    |
+| `ttlSeconds` | 1 to 3600, default 300. Drop the profile once it has passed.                                                                                             |
+| `rules`      | Up to 64. Several may share an id: the site rule they come from, which the `403` names. The first rule that matches decides; with none, nothing changes. |
+| `budgets`    | Your decision budgets in ms, for an ordinary request and a paying one. Optional.                                                                         |
+
+**All or nothing.** Refuse the whole profile, and drop the one you held,
+when any part of it is not exactly as this section says: an unknown
+field, test or action, a value past a limit, a name the endpoint cannot
+read, or more than 16 KB of UTF-8 in all.
+One skipped rule could be the rate-1 rule that keeps a priced path from
+being served free.
+
+### Rules
+
+| `then`   | Also carries | You                                                                                                                               |
+| -------- | ------------ | --------------------------------------------------------------------------------------------------------------------------------- |
+| `block`  | —            | Answer the [`403`](#what-an-adapter-must-do) yourself with `ruleId`, tag it `local-block`, and never call.                        |
+| `sample` | `rate`       | Draw the request at `rate`, exactly 1/n from `1` to `0.001`, in place of your own setting. Refuse a rate you would have to round. |
+
+A sample rule with an empty `match` sets the rate for every request that
+no rule before it matched. Local blocks are not reported to the
+endpoint.
+
+**A block rule must name paths.** It needs a `path` test, and one that
+covers every path makes the profile invalid: a `prefix` of `/`, or an
+`ends-with` or `contains` of `/`. A block on every path would take the
+site down and stop the calls that could correct it.
+
+**Give the call one request a minute.** While you hold a profile for a
+host, a request a block rule matches still takes the call, drawn at 1,
+when the host has had no call for 60 seconds. One request claims the
+turn. A profile that blocks too much is then replaced within a minute.
+
+A `match` holds up to five tests, and every one present must hold:
+
+| Test     | Shape                          | Reads                                                             |
+| -------- | ------------------------------ | ----------------------------------------------------------------- |
+| `path`   | `{ "op", "value" }`            | The canonical path, below.                                        |
+| `method` | `["GET", "HEAD"]`              | The method, uppercase.                                            |
+| `header` | `{ "<lowercase name>": test }` | The header's value. Up to 16 names.                               |
+| `query`  | `{ "<name>": test }`           | Every value the parameter has; one satisfying the test is enough. |
+| `cookie` | `{ "<name>": test }`           | The first cookie of that name, as you read it to forward.         |
+
+A name the endpoint cannot read makes the profile invalid: a header it is
+never sent (`Cookie`, `Authorization`, `Host` and the rest of
+`NEVER_FORWARDED_HEADERS`), one you write yourself (our credential
+headers, `content-digest`, `mcp-method`, `mcp-name`, `d3-visitor`), a
+query name holding `%`, `+`, `&`, `=`, `;`, `#` or a space, and a cookie
+of ours.
+
+A path test's `op` is `exact`, `prefix`, `ends-with` or `contains`. A
+`prefix` covers whole segments: `/premium` covers `/premium` and
+`/premium/a`, never `/premiumfoo`. A value test is `{ "op": "is" |
+"starts-with" | "ends-with" | "contains", "value" }`, `{ "op": "in",
+"values": [...] }`, `{ "op": "exists" }` or `{ "op": "not-exists" }`.
+Every comparison is case-sensitive, and every value is 1 to 1024
+printable ASCII characters.
+
+### On any doubt, nothing matches
+
+The endpoint applies the same rules when you call, so a rule you skip
+costs a call and nothing else. A rule that matches where the endpoint's
+would not blocks a visitor the site never meant to. So:
+
+- **Read the path the endpoint's way, or not at all.** Take the URL's
+  path, resolve `.` and `..` segments and drop empty ones. A path holding
+  `%`, `\`, `;`, `#`, `?`, or anything outside printable ASCII is read
+  by no rule.
+- **Never match a well-known page.** That is anything under
+  `/.well-known/`, `/robots.txt`, `/sitemap*.xml`, `/llms.txt`,
+  `/llms-full.txt`, `/favicon.ico`, `/apple-touch-icon*.png`,
+  `/manifest.json`, `/site.webmanifest`, `/ads.txt`, `/app-ads.txt`,
+  `/security.txt` and `/humans.txt`. DNA, certificate renewals and the
+  pages a site's rules can exempt must always get through.
+- **Never match a name the site excluded,** nor a cookie or parameter of
+  ours.
+- **Never match a cookie value holding `%`.** The endpoint compares the
+  decoded value.
+- **Hold `not-exists` only on a request with 128 headers or fewer** (128
+  cookies for a cookie test), and 128 excluded names or fewer. Past that,
+  forwarding may drop a name without naming it, and the endpoint no longer
+  knows it was absent.
+
+### What the site keeps
+
+- **`DNA_LOCAL_RULES=false`** ignores every block rule, so every request
+  takes the call.
+- **A sample rate the site set itself** (`DNA_SAMPLE_RATE`) wins over a
+  sample rule with the same rate or a lower one. A rule with a higher
+  rate still applies, so a priced path stays out of the site's draw.
+- **A budget the site set itself** wins over `budgets`. Otherwise hold
+  `decisionMs` between 1000 and 10000, and `payingMs` between 5000 and 25000.
+
+### What the endpoint sends
+
+The endpoint copies a site rule into a profile only when the adapter can
+apply it exactly as the endpoint would. That rule is a block in force,
+not a dry run. It covers every agent, so it never offers the browser
+check. It has no exceptions, and only exact or prefix paths. No rule above
+it could answer the same request another way.
+
+The rules in `packages/protocol/src/vectors/` are the cases an adapter must
+answer the same way: `local-rules.json` for matching, `profile-parse.json`
+for what to accept.
 
 ## Outcome reports (optional)
 

@@ -2,10 +2,16 @@ import {
   buildPaymentResponse,
   builtAnswerOf,
   createHttpPolicyClient,
+  decisionBudgets,
   drawSampleRate,
   edgeLogger,
   extractPayload,
   FORWARDS_ALL_SINCE,
+  localBlockResponse,
+  localOutcome,
+  ProfileStore,
+  requestFacts,
+  sampleRateFor,
   requestPresentsPayment,
   pathOf,
   paymentEdgeMode,
@@ -60,6 +66,7 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
   const rewriteFn: RewriteFn = deps.rewrite ?? ((destination, init) => vercelRewrite(destination, init));
   const ipFn: IpFn = deps.ipAddress ?? ((request) => vercelIpAddress(request));
   const waitUntilFn: WaitUntilFn = deps.waitUntil ?? ((promise) => vercelWaitUntil(promise));
+  const profiles = new ProfileStore();
 
   return async function d3Middleware(request: Request): Promise<Response> {
     const url = new URL(request.url);
@@ -78,19 +85,32 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
     if (!cfg.endpoint) return continueStripped(request, 'disabled');
 
     const endpoint = cfg.endpoint;
+    const host = new URL(request.url).host;
+    const profile = profiles.current(host, Date.now());
+    const local = profile
+      ? localOutcome(profile, requestFacts(request, cfg.exclude), {
+          blocks: cfg.localRules,
+          siteSampleRate: cfg.chosenBySite.sampleRate ? cfg.sampleRate : null,
+        })
+      : ({ kind: 'none' } as const);
+    const refresh = local.kind === 'block' && profiles.claimRefresh(host, Date.now());
+    if (local.kind === 'block' && !refresh) {
+      return localBlockResponse(local.ruleId);
+    }
+
     const paying = requestPresentsPayment(request);
-    const sampleRate = drawSampleRate(request, cfg.sampleRate, paying);
+    const rate = refresh ? 1 : sampleRateFor(local, cfg.sampleRate);
+    const sampleRate = drawSampleRate(request, rate, paying);
     if (sampleRate === null) return continueStripped(request, 'unsampled');
 
-    // Config resolved once at construction; only the choice between its two
-    // budgets is per request.
+    const budgets = decisionBudgets(cfg, profile);
     const client = createHttpPolicyClient(
       {
         url: endpoint,
         bearer: cfg.apiKey,
-        timeoutMs: paying ? cfg.paymentTimeoutMs : cfg.timeoutMs,
+        timeoutMs: paying ? budgets.paymentTimeoutMs : budgets.timeoutMs,
         adapterName: MIDDLEWARE_ADAPTER_NAME,
-        sampleRate: cfg.sampleRate < 1 ? sampleRate : undefined,
+        sampleRate: cfg.sampleRate < 1 || rate < 1 ? sampleRate : undefined,
       },
       deps.fetchImpl
     );
@@ -106,6 +126,7 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
     if (relay && isSiteMcpOrigin(url)) payload.supportsSiteMcp = true;
     const requestId = crypto.randomUUID();
     payload.requestId = requestId;
+    if (profile) payload.profileId = profile.id;
 
     // `next()` is a routing continuation, not a proxy: the origin response is
     // never observable, so pass/fail-open reports carry no status or size.
@@ -142,6 +163,7 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
         answer: builtAnswerOf(response).catch(() => undefined),
       });
 
+    profiles.noteCall(host, Date.now());
     let decision: ClientDecision;
     try {
       decision = await client.getDecision(payload);
@@ -159,6 +181,10 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
       // Stripped here too: an endpoint we could not reach is no reason to hand
       // the origin a credential, or put a browser-check answer in its access log.
       return reportOutcome('fail-open', continueStripped(request, 'fail-open'));
+    }
+
+    if (profiles.takeFromDecision(host, decision.profile, Date.now()) === 'refused') {
+      log.warn('profile refused', { host });
     }
 
     if (decision.action === 'block') return reportBuilt('block', blockResponse(decision, 'block'));

@@ -22,6 +22,7 @@ const ADAPTER_SETTING_NAMES = {
   excludeHeaders: ['DNA_EXCLUDE_HEADERS'],
   excludeCookies: ['DNA_EXCLUDE_COOKIES'],
   sampleRate: ['DNA_SAMPLE_RATE'],
+  localRules: ['DNA_LOCAL_RULES'],
 } as const;
 
 type SettingNames = typeof ADAPTER_SETTING_NAMES;
@@ -42,6 +43,10 @@ export interface AdapterSettings {
   exclude: ForwardExclusions;
   /** The share of requests sent for a decision, as 1/n; `1` sends every one. */
   sampleRate: number;
+  /** False under `DNA_LOCAL_RULES=false`: a profile's block rules are ignored and every request takes the call. */
+  localRules: boolean;
+  /** Which values the site set itself. DNA's profile never moves one the site chose. */
+  chosenBySite: { timeoutMs: boolean; paymentTimeoutMs: boolean; sampleRate: boolean };
 }
 
 interface FoundSetting {
@@ -89,6 +94,12 @@ export function readAdapterSettings(...sources: SettingLookup[]): AdapterSetting
     debugLogRawPayload: read(debugNames) === 'true',
     exclude,
     sampleRate: sampleRate(read(names.sampleRate)),
+    localRules: !isSwitchedOff(read(names.localRules)),
+    chosenBySite: {
+      timeoutMs: read(names.timeoutMs) !== undefined,
+      paymentTimeoutMs: read(names.paymentTimeoutMs) !== undefined,
+      sampleRate: read(names.sampleRate) !== undefined,
+    },
   };
 }
 

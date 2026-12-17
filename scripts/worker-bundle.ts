@@ -49,7 +49,7 @@ export function releaseMismatch(
  * An AI agent installs worker.js by writing the whole file out, so its size is
  * a cost paid on every install. The budget stops a dependency arriving unnoticed.
  */
-export const MAX_WORKER_BYTES = 64 * 1024;
+export const MAX_WORKER_BYTES = 80 * 1024;
 
 /** The logger calls src/console-logtape.ts answers. */
 const LOGGER_CALLS = ['info', 'warn', 'error'];

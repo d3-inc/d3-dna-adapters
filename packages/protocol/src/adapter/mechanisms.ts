@@ -15,6 +15,10 @@ export const ADAPTER_MECHANISMS = [
   'set-cookies',
   // Forwards `__Host-d3pay` and `__Host-d3person` up to 4096 characters, where an older build stops at 64.
   'long-credentials',
+  // Holds a profile per host, sends its id, and applies its sample rules and budgets.
+  'profile',
+  // Answers 403 itself for a request a profile block rule matches.
+  'local-rules',
 ] as const;
 
 export type AdapterMechanism = (typeof ADAPTER_MECHANISMS)[number];

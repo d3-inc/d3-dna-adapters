@@ -22,6 +22,11 @@ export function blockResponse(decision: ClientDecision, mode: string): Response 
   );
 }
 
+/** The same 403 for a request a profile block rule matched, tagged so the site can tell DNA was never asked. */
+export function localBlockResponse(ruleId: string): Response {
+  return blockResponse({ action: 'block', ruleId }, 'local-block');
+}
+
 /** A priced page whose decision call failed. Never the page: the charge may already have landed. */
 export function paymentUnavailableResponse(): Response {
   return new Response(JSON.stringify({ error: 'payment_unavailable' }), {

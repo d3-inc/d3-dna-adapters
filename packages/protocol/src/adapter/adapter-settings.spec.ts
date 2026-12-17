@@ -104,6 +104,8 @@ describe('readAdapterSettings', () => {
       debugLogRawPayload: true,
       exclude: { headers: [], cookies: [] },
       sampleRate: 1,
+      localRules: true,
+      chosenBySite: { timeoutMs: true, paymentTimeoutMs: true, sampleRate: false },
     });
   });
 
@@ -143,6 +145,8 @@ describe('readAdapterSettings', () => {
       debugLogRawPayload: false,
       exclude: { headers: [], cookies: [] },
       sampleRate: 1,
+      localRules: true,
+      chosenBySite: { timeoutMs: true, paymentTimeoutMs: true, sampleRate: false },
     });
   });
 
@@ -270,5 +274,28 @@ describe('readAdapterSettings: sample rate', () => {
     for (const raw of [undefined, '', '0', '-0.5', '1.5', 'abc', 'Infinity']) {
       expect(readAdapterSettings(from({ DNA_SAMPLE_RATE: raw })).sampleRate, String(raw)).toBe(1);
     }
+  });
+});
+
+describe('readAdapterSettings: what a profile may change', () => {
+  it('should apply local rules unless DNA_LOCAL_RULES is false', () => {
+    expect(readAdapterSettings(from({})).localRules).toBe(true);
+    expect(readAdapterSettings(from({ DNA_LOCAL_RULES: 'true' })).localRules).toBe(true);
+    expect(readAdapterSettings(from({ DNA_LOCAL_RULES: ' False ' })).localRules).toBe(false);
+  });
+
+  it("should record nothing as the site's choice when nothing is set", () => {
+    expect(readAdapterSettings(from({})).chosenBySite).toEqual({
+      timeoutMs: false,
+      paymentTimeoutMs: false,
+      sampleRate: false,
+    });
+  });
+
+  it('should record each value the site set, under any of its names, even one it cannot read', () => {
+    const s = readAdapterSettings(
+      from({ POLICY_TIMEOUT_MS: '3000', DNA_PAYMENT_TIMEOUT_MS: '20000', DNA_SAMPLE_RATE: 'abc' })
+    );
+    expect(s.chosenBySite).toEqual({ timeoutMs: true, paymentTimeoutMs: true, sampleRate: true });
   });
 });

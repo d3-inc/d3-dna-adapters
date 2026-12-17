@@ -195,6 +195,9 @@ for _, case in ipairs(parity.settings) do
   local want = case.out
   -- This port does not sample: every request is sent, so it states no rate.
   want.sampleRate = nil
+  -- Nor does it hold a profile, so nothing a profile could change is read.
+  want.localRules = nil
+  want.chosenBySite = nil
   same("readAdapterSettings: " .. case.name, {
     endpoint = s.endpoint, apiKey = s.api_key, failMode = s.fail_mode, timeoutMs = s.timeout_ms,
     paymentTimeoutMs = s.payment_timeout_ms, debugLogRawPayload = s.debug_log_raw_payload, exclude = s.exclude,

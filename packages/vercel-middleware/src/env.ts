@@ -27,8 +27,10 @@ export interface D3MiddlewareConfig {
   excludeHeaders?: string | string[];
   /** Cookies kept back from DNA by name; every other cookie is forwarded. */
   excludeCookies?: string | string[];
-  /** Share of requests sent for a decision, as 1/n (default 1); payments and signed requests are always sent. */
+  /** Share of requests sent for a decision, as 1/n (default 1); payments and signed requests are always sent. Set, it wins over any of DNA's sample rules that would lower it. */
   sampleRate?: number;
+  /** `false` ignores the block rules DNA's profile carries, so every request takes the decision call. */
+  localRules?: boolean;
   /** @deprecated `endpoint`. Unlike `apiKey`, the old key names need this set to switch DNA on. */
   policyWorkerUrl?: string;
   /** @deprecated `apiKey` */
@@ -58,6 +60,7 @@ function configLookup(config: D3MiddlewareConfig): SettingLookup {
     DNA_EXCLUDE_HEADERS: listSetting(config.excludeHeaders),
     DNA_EXCLUDE_COOKIES: listSetting(config.excludeCookies),
     DNA_SAMPLE_RATE: config.sampleRate?.toString(),
+    DNA_LOCAL_RULES: config.localRules?.toString(),
   };
   return (name) => byName[name];
 }
