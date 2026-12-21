@@ -1396,8 +1396,8 @@ final class Protocol
     // Sent by nearly every client: a credential named after one would make every request pay, and fail closed.
     const EVERYDAY_HEADERS = [
         'accept', 'accept-encoding', 'accept-language', 'cache-control', 'connection', 'content-length',
-        'content-type', 'dnt', 'origin', 'pragma', 'priority', 'referer', 'te', 'upgrade-insecure-requests',
-        'user-agent', 'via',
+        'content-type', 'dnt', 'forwarded', 'origin', 'pragma', 'priority', 'referer', 'te', 'true-client-ip',
+        'upgrade-insecure-requests', 'user-agent', 'via', 'x-real-ip',
     ];
     const EVERYDAY_HEADER_PREFIXES = ['sec-', 'x-forwarded-', 'cf-', 'x-vercel-'];
 
@@ -2141,18 +2141,23 @@ final class Protocol
         return $ms === null ? $fallback : min(max($ms, $bounds[0]), $bounds[1]);
     }
 
-    /** againBudgetMs: how long the one extra call may take, or null when the decision is final. Only a pass with no payment asks again. */
-    public static function againBudgetMs($decision, $paying, array $budgets)
+    /** asksAgain: only a pass without a payment asks again, and only with an object: `true` or `null` is not an `again`. */
+    public static function asksAgain($decision)
     {
-        if (!self::has($decision, 'again') || self::prop($decision, 'action') !== 'pass' || self::has($decision, 'payment')) {
-            return null;
-        }
+        return self::isRecord(self::prop($decision, 'again')) && self::prop($decision, 'action') === 'pass'
+            && !self::has($decision, 'payment');
+    }
+
+    /** againBudgetMs: the budget the `again` asks for, within the request kind's bounds, unless the site set its own. */
+    public static function againBudgetMs($decision, $paying, array $budgets, array $chosenBySite)
+    {
+        $own = $paying ? $budgets['payment_timeout_ms'] : $budgets['timeout_ms'];
+        if ($paying ? $chosenBySite['payment_timeout_ms'] : $chosenBySite['timeout_ms']) return $own;
 
         $bounds = $paying ? self::PAYING_BUDGET_BOUNDS : self::DECISION_BUDGET_BOUNDS;
-        $fallback = $paying ? $budgets['payment_timeout_ms'] : $budgets['timeout_ms'];
         $asked = self::prop($decision->again, 'budgetMs');
-        if (!is_int($asked) && !is_float($asked)) return $fallback;
-        if (!is_finite((float) $asked)) return $fallback;
+        if (!is_int($asked) && !is_float($asked)) return $own;
+        if (!is_finite((float) $asked)) return $own;
 
         return (int) min(max(floor($asked + 0.5), $bounds[0]), $bounds[1]);
     }

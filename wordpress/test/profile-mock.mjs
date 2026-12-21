@@ -43,6 +43,13 @@ const SCENARIOS = {
     return pass({ again: { budgetMs: 2000 }, profile: profile('p-again', [lift]) });
   },
   againtwice: () => pass({ again: {} }),
+  // The profile the again carries names a credential the request presents; the second call then fails.
+  againpaying: (payload) => {
+    if (askedAgain.has(payload.requestId)) return [500, { error: 'internal' }];
+
+    askedAgain.add(payload.requestId);
+    return pass({ again: {}, profile: profile('p-pay') });
+  },
   slowish: async () => {
     await new Promise((r) => setTimeout(r, 1200));
     return pass();

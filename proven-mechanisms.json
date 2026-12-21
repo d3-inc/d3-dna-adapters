@@ -969,6 +969,7 @@
           "wordpress/test/run.mjs: profile: draws at a sample rule's rate and states it on the call",
           "wordpress/test/run.mjs: site: its own DNA_SAMPLE_RATE wins over every sample rule that would lower it",
           "wordpress/test/run.mjs: profile: drops the profile it holds when a decision carries one it cannot read",
+          "wordpress/test/run.mjs: again: a credential the new profile names makes the request paying, so it never falls open",
           "wordpress/test/profile.php: budgets: never moves a budget the site set itself",
           "wordpress/test/run.mjs: profile: a rate-1 rule keeps a priced path out of the draw, and states no rate"
         ],

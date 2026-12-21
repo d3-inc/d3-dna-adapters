@@ -1440,6 +1440,14 @@ async function profile() {
     { edge: res.headers['x-d3-edge'], calls: calls.length }
   );
 
+  await sendSeen('/premium/a?scenario=drop');
+  ({ res, calls } = await sendSeen('/premium/a?scenario=againpaying', { headers: { 'x-site-pay': '1' } }));
+  check(
+    'again: a credential the new profile names makes the request paying, so it never falls open',
+    calls.length === 2 && res.status === 502 && res.json?.error === 'payment_unavailable',
+    { status: res.status, edge: res.headers['x-d3-edge'], calls: calls.length }
+  );
+
   await sendSeen('/premium/a?scenario=unreadable');
   ({ res, calls } = await sendSeen('/blocked'));
   check(
