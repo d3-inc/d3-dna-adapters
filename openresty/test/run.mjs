@@ -396,6 +396,17 @@ async function profiles() {
     { n: s.decisions.length, edge: res.headers['x-d3-edge'] }
   );
   check('again: that failed call is reported as fail-open', s.reports[0]?.mode === 'fail-open', s.reports);
+
+  id = tag();
+  res = await onHost('again-paying.example')(`/page?t=${id}&scenario=againpaying`, {
+    headers: { 'x-site-pay': '1' },
+  });
+  s = await seen(id);
+  check(
+    'again: a credential the new profile names makes the request paying, so it never falls open',
+    s.decisions.length === 2 && res.status === 502 && res.json?.error === 'payment_unavailable',
+    { n: s.decisions.length, status: res.status, edge: res.headers['x-d3-edge'] }
+  );
 }
 
 // DNA_SAMPLE_RATE=0.001 and DNA_LOCAL_RULES=false: what the site set itself, over the profile.

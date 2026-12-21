@@ -1288,8 +1288,8 @@ for _, name in ipairs({
 -- Sent by nearly every client, so a credential named after one would make every request pay and fail closed.
 local EVERYDAY_HEADERS = set_of({
   "accept", "accept-encoding", "accept-language", "cache-control", "connection", "content-length",
-  "content-type", "dnt", "origin", "pragma", "priority", "referer", "te", "upgrade-insecure-requests",
-  "user-agent", "via",
+  "content-type", "dnt", "forwarded", "origin", "pragma", "priority", "referer", "te", "true-client-ip",
+  "upgrade-insecure-requests", "user-agent", "via", "x-real-ip",
 })
 local EVERYDAY_HEADER_PREFIXES = { "sec-", "x-forwarded-", "cf-", "x-vercel-" }
 
@@ -1906,15 +1906,21 @@ function M.draw_sample_rate(rate, paying, always, draw)
   return nil
 end
 
--- againBudgetMs: how long the one extra call may take, or nil when the decision is final. Only a pass asks again.
-function M.again_budget_ms(decision, paying, budgets)
-  if decision.again == nil or decision.action ~= "pass" or decision.payment ~= nil then return nil end
+-- asksAgain: only a pass without a payment asks again, and only with an object: `true` or `null` is not an `again`.
+function M.asks_again(decision)
+  return is_record(decision.again) and decision.action == "pass" and decision.payment == nil
+end
+
+-- againBudgetMs: how long the one extra call may take: the budget asked for, within the request kind's bounds,
+-- unless the site set its own.
+function M.again_budget_ms(decision, paying, budgets, chosen_by_site)
+  local own = paying and budgets.payment_timeout_ms or budgets.timeout_ms
+  if (paying and chosen_by_site.payment_timeout_ms) or (not paying and chosen_by_site.timeout_ms) then return own end
+
+  local asked = decision.again.budgetMs
+  if type(asked) ~= "number" or asked ~= asked or asked == math.huge or asked == -math.huge then return own end
 
   local bounds = paying and M.BUDGET_BOUNDS.paying or M.BUDGET_BOUNDS.decision
-  local fallback = paying and budgets.payment_timeout_ms or budgets.timeout_ms
-  local again = decision.again
-  local asked = is_record(again) and type(again.budgetMs) == "number" and again.budgetMs or fallback
-  if asked ~= asked or asked == math.huge or asked == -math.huge then return fallback end
   return math.min(math.max(math.floor(asked + 0.5), bounds[1]), bounds[2])
 end
 
@@ -2435,13 +2441,15 @@ function M.access(revision, has_relay)
 
   if profile then M.note_call(profile_host) end
   local decision, res, err = ask(paying and budgets.payment_timeout_ms or budgets.timeout_ms)
-  -- One more call, under the profile the first answer carried. A second `again` is a failed call.
-  local again_ms = decision and M.again_budget_ms(decision, paying, budgets)
-  if again_ms then
+  -- One more call, under the profile the first answer carried, whose credentials make the request
+  -- paying from here on. A second `again` is a failed call.
+  if decision and M.asks_again(decision) then
     if holds_profiles then M.take_profile(profile_host, decision.profile) end
-    call_under(holds_profiles and M.held_profile(profile_host) or nil)
-    decision, res, err = ask(again_ms)
-    if decision and M.again_budget_ms(decision, paying, budgets) then decision, err = nil, "again twice in a row" end
+    local held = holds_profiles and M.held_profile(profile_host) or nil
+    paying = paying or M.presents_profile_credential(held, facts)
+    call_under(held)
+    decision, res, err = ask(M.again_budget_ms(decision, paying, M.decision_budgets(settings, held), settings.chosen_by_site))
+    if decision and M.asks_again(decision) then decision, err = nil, "again twice in a row" end
   end
 
   if not decision then

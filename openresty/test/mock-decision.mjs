@@ -40,6 +40,11 @@ const AGAIN_PROFILE = {
   rules: [],
   lift: [{ match: { path: { op: 'exact', value: '/again' } }, pointer: '/q', as: 'q' }],
 };
+const AGAIN_PAYING_PROFILE = {
+  id: 'p3',
+  rules: [],
+  credentials: [{ header: { 'x-site-pay': { op: 'present' } } }],
+};
 const askedAgain = new Set();
 
 const SCENARIOS = {
@@ -136,6 +141,13 @@ const SCENARIOS = {
     return [200, { action: 'pass', again: { budgetMs: 1000 }, profile: AGAIN_PROFILE }];
   },
   againtwice: () => [200, { action: 'pass', again: {} }],
+  // The profile the again carries names a credential; the second call then fails.
+  againpaying: (payload) => {
+    if (askedAgain.has(payload.requestId)) return [500, { error: 'internal' }];
+
+    askedAgain.add(payload.requestId);
+    return [200, { action: 'pass', again: {}, profile: AGAIN_PAYING_PROFILE }];
+  },
 };
 
 const server = process.env.TEST_KEY

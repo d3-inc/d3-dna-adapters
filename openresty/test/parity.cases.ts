@@ -1,5 +1,6 @@
 // What the protocol package answers for each input, written to parity.json so
 // the OpenResty port (openresty/dna.lua) is checked against it under real OpenResty.
+import { asksAgain } from '../../packages/protocol/src/adapter/again.ts';
 import { liftedPaymentToForward, mcpCarriageOf } from '../../packages/protocol/src/adapter/mcp.ts';
 import {
   MCP_KEY_ARGUMENT_SCHEMA,
@@ -729,35 +730,74 @@ const budgetCases: { name: string; site: SiteBudgets; budgets?: unknown }[] = [
 
 const BUDGETS: DecisionBudgets = { timeoutMs: 5000, paymentTimeoutMs: 15000 };
 
-const againCases: { name: string; decision: ClientDecision; paying: boolean }[] = [
-  { name: 'a pass with no again is final', decision: { action: 'pass' }, paying: false },
+const asksAgainCases: { name: string; decision: ClientDecision }[] = [
+  { name: 'a pass with no again is final', decision: { action: 'pass' } },
+  { name: 'a pass asking again with an object', decision: { action: 'pass', again: {} } },
+  { name: 'a null again is ignored', decision: { action: 'pass', again: null } as unknown as ClientDecision },
+  { name: 'a true again is ignored', decision: { action: 'pass', again: true } as unknown as ClientDecision },
+  { name: 'a list again is ignored', decision: { action: 'pass', again: [] } as unknown as ClientDecision },
+  { name: 'a block never asks', decision: { action: 'block', again: { budgetMs: 3000 } } },
+  {
+    name: 'a pass with a payment never asks',
+    decision: { action: 'pass', again: { budgetMs: 3000 }, payment: { headers: {} } },
+  },
+];
+
+const DNA_SETS_BUDGETS = { timeoutMs: false, paymentTimeoutMs: false };
+
+const againCases: {
+  name: string;
+  decision: ClientDecision;
+  paying: boolean;
+  chosenBySite: { timeoutMs: boolean; paymentTimeoutMs: boolean };
+}[] = [
   {
     name: 'a pass asking again within its bounds',
     decision: { action: 'pass', again: { budgetMs: 3000 } },
     paying: false,
+    chosenBySite: DNA_SETS_BUDGETS,
   },
   {
     name: 'a budget held to the bounds',
     decision: { action: 'pass', again: { budgetMs: 50 } },
     paying: false,
+    chosenBySite: DNA_SETS_BUDGETS,
   },
   {
     name: 'a paying budget held to its own',
     decision: { action: 'pass', again: { budgetMs: 90000 } },
     paying: true,
+    chosenBySite: DNA_SETS_BUDGETS,
   },
-  { name: 'a fraction rounded', decision: { action: 'pass', again: { budgetMs: 2500.5 } }, paying: false },
-  { name: 'no number takes the request budget', decision: { action: 'pass', again: {} }, paying: false },
   {
-    name: 'a null again still asks',
-    decision: { action: 'pass', again: null } as unknown as ClientDecision,
-    paying: true,
-  },
-  { name: 'a block never asks', decision: { action: 'block', again: { budgetMs: 3000 } }, paying: false },
-  {
-    name: 'a pass with a payment never asks',
-    decision: { action: 'pass', again: { budgetMs: 3000 }, payment: { headers: {} } },
+    name: 'a fraction rounded',
+    decision: { action: 'pass', again: { budgetMs: 2500.5 } },
     paying: false,
+    chosenBySite: DNA_SETS_BUDGETS,
+  },
+  {
+    name: 'no number takes the request budget',
+    decision: { action: 'pass', again: {} },
+    paying: false,
+    chosenBySite: DNA_SETS_BUDGETS,
+  },
+  {
+    name: 'a budget the site set wins',
+    decision: { action: 'pass', again: { budgetMs: 3000 } },
+    paying: false,
+    chosenBySite: { timeoutMs: true, paymentTimeoutMs: false },
+  },
+  {
+    name: 'a paying budget the site set wins',
+    decision: { action: 'pass', again: { budgetMs: 6000 } },
+    paying: true,
+    chosenBySite: { timeoutMs: false, paymentTimeoutMs: true },
+  },
+  {
+    name: 'a site budget of the other kind does not',
+    decision: { action: 'pass', again: { budgetMs: 6000 } },
+    paying: true,
+    chosenBySite: { timeoutMs: true, paymentTimeoutMs: false },
   },
 ];
 
@@ -917,7 +957,11 @@ export async function buildParity() {
       ...c,
       out: decisionBudgets(c.site, parseProfile({ id: 'b', rules: [], budgets: c.budgets })),
     })),
-    again: againCases.map((c) => ({ ...c, out: againBudgetMs(c.decision, c.paying, BUDGETS) })),
+    asksAgain: asksAgainCases.map((c) => ({ ...c, out: asksAgain(c.decision) })),
+    again: againCases.map((c) => ({
+      ...c,
+      out: againBudgetMs(c.decision, c.paying, BUDGETS, c.chosenBySite),
+    })),
     sampleRateOf: [1, 0.5, 1 / 3, 0.3, 0.001, 0.0004, 0, -1, 1.5].map((rate) => ({
       rate,
       out: sampleRateOf(rate),
