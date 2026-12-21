@@ -1062,3 +1062,20 @@ describe('relay', () => {
     expect(h.nextCalls).toHaveLength(0);
   });
 });
+
+describe('standing steps', () => {
+  it('answers 502 when the profile holds a must standing step, which next() can never run', async () => {
+    const profile = {
+      id: 'standing',
+      rules: [],
+      standing: [{ match: {}, response: [{ do: 'header.set', name: 'x-a', value: '1', must: true }] }],
+    };
+    const h = harness({ action: 'pass', profile });
+    const middleware = createD3Middleware(BASE_CONFIG, h.deps);
+    await middleware(siteRequest('https://ai.d3.com/'));
+    const res = await middleware(siteRequest('https://ai.d3.com/page'));
+
+    expect(res.status).toBe(502);
+    expect(await res.json()).toEqual({ error: 'step_unavailable' });
+  });
+});

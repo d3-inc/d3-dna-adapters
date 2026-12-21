@@ -1,7 +1,10 @@
 import type { HtmlAnchor, Profile, ResponseStep, StepResult } from '../types';
 import { applyJsonPatch, editableBody, editedHeaders, readEditableText, renderTag } from './edit-body';
-import { matchesRequest, type RequestFacts } from './local-rules';
+import { isExemptPath, matchesRequest, type RequestFacts } from './local-rules';
 import { applyHeaderStep, conditionHolds, uniformResults } from './plan';
+
+// Text a visitor reads; never script, style or a framework's component stream.
+const APPENDABLE_TEXT: ReadonlySet<string> = new Set(['text/plain', 'text/markdown', 'text/csv']);
 
 export interface HtmlInsert {
   at: HtmlAnchor;
@@ -38,8 +41,9 @@ export async function applyResponseSteps(
 ): Promise<{ response: Response; results: StepResult[] }> {
   if (steps.length === 0) return { response, results: [] };
 
-  if (response.status === 101)
+  if (response.status === 101) {
     return { response, results: uniformResults('response', steps.length, 'skipped') };
+  }
 
   const draft: Draft = {
     status: response.status,
@@ -48,10 +52,12 @@ export async function applyResponseSteps(
     body: response.body,
     edited: false,
   };
+  // Read from the origin's own headers, so an earlier header step cannot open a body the origin kept closed.
+  const origin = new Response(null, { status: response.status, headers: response.headers });
   const inserts: HtmlInsert[] = [];
   const results: StepResult[] = [];
   for (const [index, step] of steps.entries()) {
-    const outcome = await runStep(step, draft, inserts, powers);
+    const outcome = await runStep(step, draft, origin, inserts, powers);
     results.push({ phase: 'response', index, outcome });
   }
 
@@ -69,6 +75,7 @@ export async function applyResponseSteps(
 async function runStep(
   step: ResponseStep,
   draft: Draft,
+  origin: Response,
   inserts: HtmlInsert[],
   powers: ResponseStepPowers
 ): Promise<StepResult['outcome']> {
@@ -81,9 +88,8 @@ async function runStep(
 
   if (step.do === 'html.insert' && !powers.insertHtml) return 'unsupported';
 
-  const kind = mediaTypeOf(draft.headers);
-  const editable =
-    draft.body !== null && editableBody(responseOf(draft, false), powers.method, powers.decoded);
+  const kind = mediaTypeOf(origin.headers);
+  const editable = draft.body !== null && editableBody(origin, powers.method, powers.decoded);
   if (step.do === 'html.insert') {
     if (!editable || kind !== 'text/html') return 'skipped';
 
@@ -91,7 +97,7 @@ async function runStep(
     return 'applied';
   }
 
-  const fits = step.do === 'json.patch' ? isJsonType(kind) : kind.startsWith('text/') && kind !== 'text/html';
+  const fits = step.do === 'json.patch' ? isJsonType(kind) : APPENDABLE_TEXT.has(kind);
   if (!editable || !fits) return 'skipped';
 
   const read = await readEditableText(responseOf(draft));
@@ -100,17 +106,23 @@ async function runStep(
     return 'failed';
   }
 
-  const edited =
-    step.do === 'json.patch'
-      ? patched(read.text, step.ops)
-      : step.do === 'text.append'
-        ? appended(read.text, step)
-        : null;
-  draft.body = new Response(edited ?? read.text).body;
+  const edited = editedText(read.text, step);
+  draft.body = new Response(edited ?? read.bytes).body;
   if (edited === null) return 'failed';
 
   draft.edited = true;
   return 'applied';
+}
+
+/** The edited body, or null when the edit cannot apply; a document too deep to copy or write counts as one. */
+function editedText(text: string, step: ResponseStep): string | null {
+  try {
+    if (step.do === 'json.patch') return patched(text, step.ops);
+
+    return step.do === 'text.append' ? appended(text, step) : null;
+  } catch {
+    return null;
+  }
 }
 
 function patched(text: string, ops: Parameters<typeof applyJsonPatch>[1]): string | null {
@@ -153,8 +165,10 @@ function isJsonType(type: string): boolean {
   return type === 'application/json' || type.endsWith('+json');
 }
 
-/** The profile's standing steps for this request, in profile order. */
+/** The profile's standing steps for this request, in profile order. Well-known pages are never edited. */
 export function standingStepsFor(profile: Profile | null, facts: RequestFacts): ResponseStep[] {
+  if (facts.path === null || isExemptPath(facts.path)) return [];
+
   return (profile?.standing ?? [])
     .filter((entry) => matchesRequest(entry.match, facts))
     .flatMap((entry) => entry.response);

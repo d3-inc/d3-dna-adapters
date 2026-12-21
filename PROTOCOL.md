@@ -936,7 +936,8 @@ response, such as Vercel middleware, cannot run response steps.
 **`report`.** With `"report": true`, send each step's outcome as `steps`
 on the [outcome report](#outcome-reports-optional): `{ "phase", "index",
 "outcome" }`, where `outcome` is `applied`, `skipped` for a `when` that
-failed or a step that never ran, `failed` for a relay that was not
+failed or a step that never ran, `failed` for an edit that could not
+apply or a relay that was not
 served, or `unsupported`. A `502` for a `must` step reports every step
 too.
 
@@ -948,35 +949,48 @@ without `no-transform` in `Cache-Control`. Run it only on a body your
 platform hands you decoded, or one sent without a `Content-Encoding`.
 After an edit, drop `Content-Length`, `ETag`, `Content-Digest`,
 `Repr-Digest` and `Content-MD5`. A step that does not fit a response is
-`skipped`.
+`skipped`. Whether a body step fits is read from the origin's own
+headers, so an earlier header step never changes it.
 
-| Step          | Runs on                                    | Rules                                                                                                                            |
-| ------------- | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
-| `html.insert` | `text/html`, streamed                      | `at` is `head-start`, `head-end`, `body-start` or `body-end`                                                                     |
-| `json.patch`  | `application/json` or `+json`, up to 4 MiB | 1 to 32 [RFC 6902](https://www.rfc-editor.org/rfc/rfc6902) operations, all or nothing. `remove` of the whole document is refused |
-| `text.append` | `text/*` but HTML, up to 4 MiB             | `at` is `start` or `end`; 1 to 8,192 characters of printable ASCII, tab and newline                                              |
+A `json.patch` or `text.append` reads the whole body before the visitor
+gets any of it, so never aim one at an answer that streams.
+
+| Step          | Runs on                                                  | Rules                                                                                                                            |
+| ------------- | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `html.insert` | `text/html`, streamed                                    | `at` is `head-start`, `head-end`, `body-start` or `body-end`                                                                     |
+| `json.patch`  | `application/json` or `+json`, up to 4 MiB               | 1 to 32 [RFC 6902](https://www.rfc-editor.org/rfc/rfc6902) operations, all or nothing. `remove` of the whole document is refused |
+| `text.append` | `text/plain`, `text/markdown` or `text/csv`, up to 4 MiB | `at` is `start` or `end`; 1 to 8,192 characters of printable ASCII, tab and newline                                              |
 
 The tags `html.insert` may add, with every value escaped:
 
-| `tag`    | May carry                                      | Must hold                                                                                            |
-| -------- | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `script` | `src`, `async`, `defer`, `type`, `crossorigin` | `src` under `/.well-known/d3/`, a path with no `..`; `type` only `module`; `async` and `defer` empty |
-| `link`   | `rel`, `href`, `type`, `title`, `hreflang`     | `href` a site path or an `https` URL; `rel` never `stylesheet` or `import`                           |
-| `meta`   | `name` or `property`, `content`                | exactly one of `name` and `property`; never `refresh`                                                |
-| `json`   | `json`                                         | any JSON up to 8 KB, written as `<script type="application/ld+json">` with `<`, `>` and `&` escaped  |
+| `tag`    | May carry                                      | Must hold                                                                                                                   |
+| -------- | ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `script` | `src`, `async`, `defer`, `type`, `crossorigin` | `src` under `/.well-known/d3/`, a path with no `..`, `%2e`, `%2f` or `%5c`; `type` only `module`; `async` and `defer` empty |
+| `link`   | `rel`, `href`, `type`, `title`, `hreflang`     | `href` a site path or an `https` URL; `rel` never `stylesheet`, `import` or `canonical`                                     |
+| `meta`   | `name` or `property`, `content`                | exactly one of `name` and `property`; `name` never `http-equiv`, `refresh`, `referrer`, `robots` or one ending `bot`        |
+| `json`   | `json`                                         | any JSON up to 8 KB, written as `<script type="application/ld+json">` with `<`, `>` and `&` escaped                         |
 
 A JSON or text body past 4 MiB, or not UTF-8, passes untouched and the
-step is `failed`, as is a patch whose operation cannot apply. A `must`
-step that is `failed` or `unsupported` answers `502` `step_unavailable`.
+step is `failed`, as is a patch whose operation cannot apply; the origin's
+bytes then reach the visitor exactly as sent. A `must` step that is
+`failed` or `unsupported` answers `502` `step_unavailable`.
+
+A patched JSON body is written out whole: a number past 2^53 loses
+precision, and numbers and escapes take their shortest form. An
+`html.insert` is `applied` once queued: a page without its anchor gets
+nothing, and `must` cannot tell.
 
 ### Standing steps
 
 `standing` lists up to 8 entries, each a [`match`](#rules) and 1 to 16
 response steps, never a relay. Run them on every matching answer from the
-origin: a passed decision, a request the draw skipped, and a request that
-failed open. They run before the plan's response steps. A plan with
-`"standing": false` switches them off for its request. They need the
-`standing` mechanism, and each step its own.
+origin: a passed decision, a request the draw skipped, a request that
+failed open, and a failed relay that fell back to the origin. Never on a
+[well-known page](#on-any-doubt-nothing-matches). They run before the
+plan's response steps. A plan with `"standing": false` switches them off
+for its request. They need the `standing` mechanism, and each step its
+own. A build that cannot run a standing step marked `must` answers `502`
+`step_unavailable`, as it would for a plan's.
 
 ## Outcome reports (optional)
 

@@ -29,10 +29,15 @@ export function editedHeaders(response: Response): Headers {
   return headers;
 }
 
-/** The whole body as text, or null with a stream that replays it untouched when it is past the cap or not UTF-8. */
+/**
+ * The whole body as text and as the bytes it came in, or a stream that replays it untouched when it is past the cap
+ * or not UTF-8.
+ */
 export async function readEditableText(
   response: Response
-): Promise<{ text: string } | { untouched: ReadableStream<Uint8Array> | null }> {
+): Promise<
+  { text: string; bytes: Uint8Array<ArrayBuffer> } | { untouched: ReadableStream<Uint8Array> | null }
+> {
   const declared = Number(response.headers.get('content-length'));
   if (response.body === null || (Number.isFinite(declared) && declared > EDIT_BODY_MAX_BYTES)) {
     return { untouched: response.body };
@@ -43,7 +48,7 @@ export async function readEditableText(
 
   const bytes = concat(read.chunks, read.bytes);
   try {
-    return { text: new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(bytes) };
+    return { text: new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(bytes), bytes };
   } catch {
     return { untouched: passThrough({ chunks: [bytes], bytes: bytes.byteLength, rest: null }) };
   }

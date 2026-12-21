@@ -154,20 +154,27 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
     // The profile's standing steps run on every answer from the origin, called or not, unless a plan turns them off.
     const standing = standingStepsFor(profile, facts);
     const stepPowers = { method: request.method, decoded: true, insertHtml: insertHtmlWithRewriter };
-    const withStanding = async (response: Response): Promise<Response> => {
+    // Null when a `must` standing step could not run or apply: the answer is then a 502, never the origin's.
+    const runStanding = async (response: Response): Promise<Response | null> => {
       if (standing.length === 0) return response;
 
       const edited = await applyResponseSteps(response, standing, stepPowers);
       if (!mustStepFailed(standing, edited.results)) return edited.response;
 
       void edited.response.body?.cancel().catch(() => undefined);
-      return stepUnavailableResponse();
+      return null;
+    };
+
+    const withStanding = async (response: Response, mode: 'fail-open' | 'unsampled'): Promise<Response> => {
+      const edited = await runStanding(response);
+
+      return edited === null ? stepUnavailableResponse() : withEdgeHeader(edited, mode);
     };
 
     if (local.kind === 'relay') {
       const relayed = await relayInstead(request, local.target, async () =>
         canFallBackToOrigin(request, local.target)
-          ? withEdgeHeader(await originFetch(stripPaymentHeaders(request), env, ctx), 'fail-open')
+          ? withStanding(await originFetch(stripPaymentHeaders(request), env, ctx), 'fail-open')
           : relayUnavailableResponse()
       );
       return 'served' in relayed ? relayed.served : relayed.fallback;
@@ -279,11 +286,10 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
       // Stripped here too: an endpoint we could not reach is no reason to hand
       // the origin a credential, or put a browser-check answer in its access log.
       const { response, originLatencyMs } = await timedOriginFetch(originFetch, forOrigin(), env, ctx);
-      return reportProxied(
-        'fail-open',
-        withEdgeHeader(await withStanding(response), 'fail-open'),
-        originLatencyMs
-      );
+      const served = await runStanding(response);
+      return served === null
+        ? reportBuilt('fail-closed', stepUnavailableResponse())
+        : reportProxied('fail-open', withEdgeHeader(served, 'fail-open'), originLatencyMs);
     };
 
     if (mcp?.unreadableCredential) {
@@ -292,7 +298,7 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
 
     // No decision and no report: an unsampled request costs what the adapter costs uninstalled.
     if (sampleRate === null) {
-      return withEdgeHeader(await withStanding(await originFetch(forOrigin(), env, ctx)), 'unsampled');
+      return withStanding(await originFetch(forOrigin(), env, ctx), 'unsampled');
     }
 
     let decision: ClientDecision;
@@ -371,7 +377,10 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
 
           const toOrigin = applyRequestSteps(forOrigin(), requestSteps).request;
           const { response, originLatencyMs } = await timedOriginFetch(originFetch, toOrigin, env, ctx);
-          return reportProxied('fail-open', withEdgeHeader(response, 'fail-open'), originLatencyMs, failed);
+          const served = await runStanding(response);
+          return served === null
+            ? reportBuilt('fail-closed', stepUnavailableResponse(), failed)
+            : reportProxied('fail-open', withEdgeHeader(served, 'fail-open'), originLatencyMs, failed);
         });
         if ('fallback' in relayed) return relayed.fallback;
 
@@ -416,7 +425,12 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
       }
     }
 
-    const afterStanding = plan?.standing === false ? fromOrigin : await withStanding(fromOrigin);
+    const afterStanding = plan?.standing === false ? fromOrigin : await runStanding(fromOrigin);
+    if (afterStanding === null) {
+      const unrun = [...requestResults, ...uniformResults('response', responseSteps.length, 'skipped')];
+      return reportBuilt('fail-closed', stepUnavailableResponse(), reported(unrun));
+    }
+
     const edited = await applyResponseSteps(afterStanding, plan?.response ?? [], stepPowers);
     const steps = reported([...requestResults, ...edited.results]);
     if (plan && mustStepFailed(plan.response, edited.results)) {

@@ -2133,4 +2133,43 @@ describe('body edits and standing steps', () => {
     expect(res.status).toBe(502);
     expect(await res.json()).toEqual({ error: 'step_unavailable' });
   });
+  it('answers 502 for a must standing step that fails on a pass, and never runs the plan on that answer', async () => {
+    const mustPatch = { do: 'json.patch', ops: [{ op: 'remove', path: '/missing' }], must: true };
+    const profile = { id: 'standing-must', rules: [], standing: [{ match: {}, response: [mustPatch] }] };
+    stubOutbound({ action: 'pass', profile }, '{"a":1}', { 'content-type': 'application/json' });
+    await run(at('standing-must.example', '/'));
+    const res = await run(at('standing-must.example', '/api'));
+
+    expect(res.status).toBe(502);
+    expect(res.headers.get('x-d3-edge')).toBe('fail-closed');
+  });
+
+  it("runs standing steps on the origin's answer when a relay rule falls back to it", async () => {
+    const profile = {
+      id: 'standing-relay',
+      rules: [
+        {
+          id: 'md',
+          then: 'relay',
+          to: 'markdown',
+          onFail: 'origin',
+          match: { path: { op: 'exact', value: '/md' } },
+        },
+      ],
+      standing: [{ match: {}, response: [tag] }],
+    };
+    stubOutbound({ action: 'pass', profile }, PAGE, { 'content-type': 'text/html' });
+    await run(at('standing-relay.example'));
+    const policyAndOrigin = globalThis.fetch;
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = input instanceof Request ? input : new Request(input, init);
+      if (request.url === 'https://edge-api.d3.com/v1/relay') throw new Error('unreachable');
+
+      return policyAndOrigin(input, init);
+    });
+    const res = await run(at('standing-relay.example', '/md'));
+
+    expect(res.headers.get('x-d3-edge')).toBe('fail-open');
+    expect(await res.text()).toContain('/.well-known/d3/tag.js');
+  });
 });

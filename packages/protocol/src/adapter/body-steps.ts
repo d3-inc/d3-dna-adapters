@@ -35,23 +35,31 @@ const TAG_RULES: Record<'script' | 'link' | 'meta', TagRule> = {
     required: ['rel', 'href'],
     check: (attrs) =>
       /^[a-z ]{1,64}$/.test(attrs.rel) &&
-      !/\bstylesheet\b|\bimport\b/.test(attrs.rel) &&
+      !/\bstylesheet\b|\bimport\b|\bcanonical\b/.test(attrs.rel) &&
       isLinkTarget(attrs.href),
   },
   meta: {
     allowed: ['name', 'property', 'content'],
     required: ['content'],
     check: (attrs) =>
-      (attrs.name !== undefined) !== (attrs.property !== undefined) &&
-      !/^(http-equiv|refresh)$/i.test(attrs.name ?? ''),
+      (attrs.name !== undefined) !== (attrs.property !== undefined) && !isPageControlMeta(attrs.name ?? ''),
   },
 };
 
 /** A script under DNA's prefix on the site's own origin, nothing else: no other host, no scheme, no escape. */
 export function isOwnScript(src: string | undefined): boolean {
   return (
-    src !== undefined && src.startsWith(SCRIPT_SOURCE_PREFIX) && PATH_ONLY.test(src) && !src.includes('..')
+    src !== undefined &&
+    src.startsWith(SCRIPT_SOURCE_PREFIX) &&
+    PATH_ONLY.test(src) &&
+    !src.includes('..') &&
+    !/%2e|%2f|%5c/i.test(src)
   );
+}
+
+/** A meta name that overrides a header steps may not touch, or tells crawlers to drop the page. */
+export function isPageControlMeta(name: string): boolean {
+  return /^(http-equiv|refresh|referrer|robots|[a-z-]*bot)$/i.test(name);
 }
 
 function isLinkTarget(href: string | undefined): boolean {

@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import type { ResponseStep } from '../types';
 import vectors from '../vectors/json-patch.json';
 import { applyJsonPatch, EDIT_BODY_MAX_BYTES, renderTag } from './edit-body';
-import { applyResponseSteps, type HtmlInserter } from './response-steps';
+import { NO_EXCLUSIONS } from './forward-all';
+import { requestFacts } from './local-rules';
+import { applyResponseSteps, standingStepsFor, type HtmlInserter } from './response-steps';
 
 const GET = { method: 'GET', decoded: false };
 
@@ -151,6 +153,70 @@ describe('applyResponseSteps', () => {
 
     expect((await response.text()).length).toBe(large.length);
     expect(results[0].outcome).toBe('failed');
+  });
+});
+
+describe('applyResponseSteps: what a step may not open', () => {
+  it('never appends to script, style or a component stream', async () => {
+    const step: ResponseStep = { do: 'text.append', at: 'end', text: 'alert(1)' };
+    const outcomes = await Promise.all(
+      ['text/javascript', 'text/css', 'text/x-component', 'text/event-stream'].map((type) =>
+        applyResponseSteps(new Response('a', { headers: { 'content-type': type } }), [step], GET)
+      )
+    );
+
+    expect(outcomes.map(({ results }) => results[0].outcome)).toEqual([
+      'skipped',
+      'skipped',
+      'skipped',
+      'skipped',
+    ]);
+  });
+
+  it("reads the origin's no-transform even after a header step removed it", async () => {
+    const { results } = await applyResponseSteps(
+      json({ a: 1 }, { 'cache-control': 'no-transform' }),
+      [
+        { do: 'header.remove', name: 'cache-control' },
+        { do: 'json.patch', ops: [{ op: 'replace', path: '/a', value: 2 }] },
+      ],
+      GET
+    );
+
+    expect(results.map((result) => result.outcome)).toEqual(['applied', 'skipped']);
+  });
+
+  it('gives back the exact bytes, BOM and all, when a patch cannot apply', async () => {
+    const bytes = new Uint8Array([0xef, 0xbb, 0xbf, ...new TextEncoder().encode('{"a":1}')]);
+    const { response, results } = await applyResponseSteps(
+      new Response(bytes, { headers: { 'content-type': 'application/json', 'content-length': '10' } }),
+      [{ do: 'json.patch', ops: [{ op: 'replace', path: '/missing', value: 2 }] }],
+      GET
+    );
+
+    expect(results[0].outcome).toBe('failed');
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(bytes);
+    expect(response.headers.get('content-length')).toBe('10');
+  });
+});
+
+describe('standingStepsFor', () => {
+  const profile = {
+    id: 'p',
+    ttlSeconds: 300,
+    rules: [],
+    standing: [{ match: {}, response: [{ do: 'header.set', name: 'x-a', value: '1' }] as ResponseStep[] }],
+  };
+  const facts = (path: string | null) => ({
+    ...requestFacts(new Request('https://a.example/'), NO_EXCLUSIONS),
+    path,
+  });
+
+  it('runs on an ordinary page and never on a well-known one', () => {
+    expect(standingStepsFor(profile, facts('/pricing'))).toHaveLength(1);
+    expect(standingStepsFor(profile, facts('/robots.txt'))).toEqual([]);
+    expect(standingStepsFor(profile, facts('/.well-known/security.txt'))).toEqual([]);
+    expect(standingStepsFor(profile, facts(null))).toEqual([]);
   });
 });
 

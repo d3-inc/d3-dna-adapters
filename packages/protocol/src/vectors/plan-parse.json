@@ -634,6 +634,62 @@
       }
     },
     {
+      "name": "a script path that climbs out of the prefix, percent-encoded",
+      "valid": false,
+      "plan": {
+        "response": [
+          {
+            "do": "html.insert",
+            "at": "head-end",
+            "tag": "script",
+            "attrs": { "src": "/.well-known/d3/%2e%2e/%2E%2E/uploads/evil.js" }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a meta that overrides the referrer policy",
+      "valid": false,
+      "plan": {
+        "response": [
+          {
+            "do": "html.insert",
+            "at": "head-end",
+            "tag": "meta",
+            "attrs": { "name": "referrer", "content": "unsafe-url" }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a meta that drops the page from search",
+      "valid": false,
+      "plan": {
+        "response": [
+          {
+            "do": "html.insert",
+            "at": "head-end",
+            "tag": "meta",
+            "attrs": { "name": "robots", "content": "noindex" }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a link that moves the canonical page",
+      "valid": false,
+      "plan": {
+        "response": [
+          {
+            "do": "html.insert",
+            "at": "head-end",
+            "tag": "link",
+            "attrs": { "rel": "canonical", "href": "https://example.com/" }
+          }
+        ]
+      }
+    },
+    {
       "name": "an inline script",
       "valid": false,
       "plan": {

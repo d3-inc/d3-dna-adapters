@@ -9,6 +9,7 @@ import {
   relayToDna,
   RELAY_BUDGET_MS,
   relayUnavailableResponse,
+  standingStepsFor,
   stepUnavailableResponse,
   plannedRequestRelay,
   withStepOutcome,
@@ -163,6 +164,9 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
       );
       return 'served' in relayed ? relayed.served : relayed.fallback;
     }
+
+    // `next()` never sees the origin's answer, so a standing step marked `must` can never run here.
+    if (standingStepsFor(profile, facts).some((step) => step.must)) return stepUnavailableResponse();
 
     let paying = requestPresentsPayment(request) || presentsProfileCredential(profile, facts);
     const rate = refresh ? 1 : sampleRateFor(local, cfg.sampleRate);
