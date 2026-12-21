@@ -152,7 +152,8 @@ describe('carry', () => {
   it("sends the site's Authorization and cookies only with both locks open", () => {
     const carried = relayRequestHeaders(visit(), open, { to: 'markdown', carry: 'all' });
 
-    expect(carried.get('cookie')).toBe('session=abc; __Host-d3pay=pay123');
+    expect(carried.get('cookie')).toBe('session=abc');
+    expect(carried.get('d3pay-session')).toBe('pay123');
     expect(relayRequestHeaders(visit(), open, { to: 'markdown' }).has('cookie')).toBe(false);
     expect(relayRequestHeaders(visit(), locked, { to: 'markdown', carry: 'all' }).has('cookie')).toBe(false);
   });
@@ -180,5 +181,43 @@ describe('carry', () => {
     expect(headers.has('cookie')).toBe(false);
     expect(headers.has('connection')).toBe(false);
     expect(headers.get('authorization')).toBe('Bearer k');
+  });
+
+  it('never carries a cookie the site keeps back', () => {
+    const kept = relayEndpoint(
+      'https://edge-api.d3.com/v1/decision',
+      'k',
+      { headers: [], cookies: ['secret_sid'] },
+      true,
+      true
+    )!;
+    const headers = relayRequestHeaders(visit({ headers: { cookie: 'secret_sid=x; a=1' } }), kept, {
+      to: 'markdown',
+      carry: 'all',
+    });
+
+    expect(headers.get('cookie')).toBe('a=1');
+  });
+
+  it('drops a carry authorization the visitor forged, and carries none on a service binding', () => {
+    const forged = relayRequestHeaders(
+      visit({ headers: { 'x-d3-carry-authorization': 'Bearer stolen' } }),
+      open,
+      {
+        to: 'markdown',
+      }
+    );
+    const bound = relayEndpoint(
+      'https://policy-worker.invalid/v1/decision',
+      undefined,
+      NO_EXCLUSIONS,
+      true,
+      true
+    )!;
+
+    expect(forged.has('x-d3-carry-authorization')).toBe(false);
+    expect(relayRequestHeaders(visit(), bound, { to: 'markdown', carry: 'all' }).has('authorization')).toBe(
+      false
+    );
   });
 });

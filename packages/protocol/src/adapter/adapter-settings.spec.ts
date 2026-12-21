@@ -111,6 +111,13 @@ describe('readAdapterSettings', () => {
     });
   });
 
+  it('should open the carry lock only on exactly true', () => {
+    expect(readAdapterSettings(from({ DNA_API_KEY: KEY, DNA_RELAY_CARRY: 'true' })).relayCarry).toBe(true);
+    for (const value of ['TRUE', '1', 'yes', '']) {
+      expect(readAdapterSettings(from({ DNA_API_KEY: KEY, DNA_RELAY_CARRY: value })).relayCarry).toBe(false);
+    }
+  });
+
   it('should keep the empty legacy URL as an off switch', () => {
     expect(readAdapterSettings(from({ POLICY_WORKER_URL: '', DNA_API_KEY: KEY })).endpoint).toBeUndefined();
   });

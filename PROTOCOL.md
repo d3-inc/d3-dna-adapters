@@ -583,11 +583,11 @@ being served free.
 
 ### Rules
 
-| `then`   | Also carries               | You                                                                                                                               |
-| -------- | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `block`  | —                          | Answer the [`403`](#what-an-adapter-must-do) yourself with `ruleId`, tag it `local-block`, and never call.                        |
-| `sample` | `rate`                     | Draw the request at `rate`, exactly 1/n from `1` to `0.001`, in place of your own setting. Refuse a rate you would have to round. |
-| `relay`  | `to`, `budgetMs`, `onFail` | Send the request to DNA's [relay](#relay) instead of calling, and serve its answer. Needs the `relay` mechanism.                  |
+| `then`   | Also carries                        | You                                                                                                                               |
+| -------- | ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `block`  | —                                   | Answer the [`403`](#what-an-adapter-must-do) yourself with `ruleId`, tag it `local-block`, and never call.                        |
+| `sample` | `rate`                              | Draw the request at `rate`, exactly 1/n from `1` to `0.001`, in place of your own setting. Refuse a rate you would have to round. |
+| `relay`  | `to`, `budgetMs`, `onFail`, `carry` | Send the request to DNA's [relay](#relay) instead of calling, and serve its answer. Needs the `relay` mechanism.                  |
 
 A sample rule with an empty `match` sets the rate for every request that
 no rule before it matched. Local blocks are not reported to the
@@ -840,8 +840,9 @@ credentials, so DNA can fetch the page that visitor would get, signed in.
 Send them only when the site also set `DNA_RELAY_CARRY=true`; it is off
 by default. Both locks open, send the visitor's cookies as `Cookie`, and
 their `Authorization` as `X-D3-Carry-Authorization`, since the relay's own
-`Authorization` is your key. A name the site keeps back, framing headers
-and `Proxy-Authorization` still never travel. DNA uses carried values for
+`Authorization` is your key. A header or cookie the site keeps back, our
+own cookies (they travel as their headers), the names never forwarded,
+framing headers and `Proxy-Authorization` still never travel. DNA uses carried values for
 that one request, only toward the same host, path and method.
 
 **Proxying a page.** DNA can fetch the site's own page to edit it, through
@@ -879,17 +880,17 @@ never run.
 }
 ```
 
-| Step            | Phase    | Carries                                           | Does                                                                                         |
-| --------------- | -------- | ------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| `header.set`    | both     | `name`, `value`                                   | Replaces every value of the header with one                                                  |
-| `header.append` | both     | `name`, `value`                                   | Adds a value beside any it has                                                               |
-| `header.remove` | both     | `name`                                            | Removes the header                                                                           |
-| `cookie.remove` | request  | `name`                                            | Removes the cookie from `Cookie`, and `Cookie` once empty                                    |
-| `query.remove`  | request  | `name`                                            | Removes every value of the query parameter                                                   |
-| `relay`         | both     | `to`, `budgetMs`, `onFail` (request only), `must` | Sends the request to DNA's [relay](#relay) in place of the origin, or of the origin's answer |
-| `html.insert`   | response | `at`, `tag`, `attrs` or `json`                    | Adds one tag from the closed list at an anchor. Needs `edit-html`                            |
-| `json.patch`    | response | `ops`                                             | Applies RFC 6902 `add`, `replace` and `remove` to a JSON body. Needs `edit-json`             |
-| `text.append`   | response | `at`, `text`                                      | Adds lines at the `start` or `end` of a text body. Needs `edit-text`                         |
+| Step            | Phase    | Carries                                                    | Does                                                                                         |
+| --------------- | -------- | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `header.set`    | both     | `name`, `value`                                            | Replaces every value of the header with one                                                  |
+| `header.append` | both     | `name`, `value`                                            | Adds a value beside any it has                                                               |
+| `header.remove` | both     | `name`                                                     | Removes the header                                                                           |
+| `cookie.remove` | request  | `name`                                                     | Removes the cookie from `Cookie`, and `Cookie` once empty                                    |
+| `query.remove`  | request  | `name`                                                     | Removes every value of the query parameter                                                   |
+| `relay`         | both     | `to`, `budgetMs`, `onFail` (request only), `carry`, `must` | Sends the request to DNA's [relay](#relay) in place of the origin, or of the origin's answer |
+| `html.insert`   | response | `at`, `tag`, `attrs` or `json`                             | Adds one tag from the closed list at an anchor. Needs `edit-html`                            |
+| `json.patch`    | response | `ops`                                                      | Applies RFC 6902 `add`, `replace` and `remove` to a JSON body. Needs `edit-json`             |
+| `text.append`   | response | `at`, `text`                                               | Adds lines at the `start` or `end` of a text body. Needs `edit-text`                         |
 
 `query.remove` matches a parameter by its decoded name and leaves every
 other byte of the query as the visitor sent it.

@@ -5,6 +5,7 @@ import {
   PERSON_PASS_COOKIE,
   PERSON_PASS_HEADER,
   PERSON_PASS_MAX_LENGTH,
+  stripOwnCookies,
 } from '../pay-session';
 import type { RelayTarget } from '../types';
 import { forwardCookie } from './extract';
@@ -86,6 +87,9 @@ export function relayRequestHeaders(
   request.headers.forEach((value, name) => {
     if (isRelayed(name, endpoint.exclude, carries)) headers.append(name, value);
   });
+  const siteCookies = headers.has('cookie') ? carriedCookie(headers.get('cookie')!, endpoint.exclude) : null;
+  if (siteCookies === null) headers.delete('cookie');
+  else headers.set('cookie', siteCookies);
 
   const cookies: Record<string, string> = {};
   const cookie = request.headers.get('cookie');
@@ -108,6 +112,15 @@ export function relayRequestHeaders(
   if (ip) headers.set('x-d3-real-ip', ip);
 
   return headers;
+}
+
+/** The cookies a carry sends: never ours, which travel as their headers, nor one the site keeps back. */
+export function carriedCookie(cookieHeader: string, exclude: ForwardExclusions): string | null {
+  const kept = (stripOwnCookies(cookieHeader) ?? '')
+    .split(';')
+    .map((pair) => pair.trim())
+    .filter((pair) => pair.length > 0 && !exclude.cookies.includes(pair.split('=')[0].trim()));
+  return kept.length > 0 ? kept.join('; ') : null;
 }
 
 /** Both locks open: DNA asked for `carry: "all"` and the site's setting allows it. */

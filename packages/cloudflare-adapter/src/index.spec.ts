@@ -1996,6 +1996,20 @@ describe('relay', () => {
     expect(relayed[0].headers.has('cookie')).toBe(false);
   });
 
+  it("carries the site's cookies only when DNA_RELAY_CARRY opens the site's lock", async () => {
+    const plan = { request: [{ do: 'relay', to: 'markdown', carry: 'all' }] };
+    stubOutbound({ action: 'pass', plan });
+    const open = stubRelay(new Response('ok', { headers: { 'x-d3-relay': 'served' } }));
+    await run(at('carry-open.example', '/page', { cookie: 'session=abc' }), { DNA_RELAY_CARRY: 'true' });
+
+    stubOutbound({ action: 'pass', plan });
+    const locked = stubRelay(new Response('ok', { headers: { 'x-d3-relay': 'served' } }));
+    await run(at('carry-locked.example', '/page', { cookie: 'session=abc' }));
+
+    expect(open[0].headers.get('cookie')).toBe('session=abc');
+    expect(locked[0].headers.has('cookie')).toBe(false);
+  });
+
   it('sends a plan relay the payment credentials a rule relay sends, as DNA reads them', async () => {
     stubOutbound({ action: 'pass', plan: { request: [{ do: 'relay', to: 'mcp' }] } });
     const relayed = stubRelay(new Response('ok', { headers: { 'x-d3-relay': 'served' } }));
