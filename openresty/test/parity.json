@@ -5648,6 +5648,8 @@
         },
         "sampleRate": 0.3333333333333333,
         "localRules": true,
+        "relay": true,
+        "relayCarry": false,
         "chosenBySite": {
           "timeoutMs": false,
           "paymentTimeoutMs": false,
@@ -5674,6 +5676,8 @@
         },
         "sampleRate": 0.001,
         "localRules": true,
+        "relay": true,
+        "relayCarry": false,
         "chosenBySite": {
           "timeoutMs": false,
           "paymentTimeoutMs": false,
@@ -5700,6 +5704,8 @@
         },
         "sampleRate": 1,
         "localRules": true,
+        "relay": true,
+        "relayCarry": false,
         "chosenBySite": {
           "timeoutMs": false,
           "paymentTimeoutMs": false,
@@ -5726,6 +5732,8 @@
         },
         "sampleRate": 1,
         "localRules": true,
+        "relay": true,
+        "relayCarry": false,
         "chosenBySite": {
           "timeoutMs": false,
           "paymentTimeoutMs": false,
@@ -5752,6 +5760,8 @@
         },
         "sampleRate": 1,
         "localRules": false,
+        "relay": true,
+        "relayCarry": false,
         "chosenBySite": {
           "timeoutMs": false,
           "paymentTimeoutMs": false,
@@ -5778,6 +5788,8 @@
         },
         "sampleRate": 1,
         "localRules": true,
+        "relay": true,
+        "relayCarry": false,
         "chosenBySite": {
           "timeoutMs": false,
           "paymentTimeoutMs": false,
