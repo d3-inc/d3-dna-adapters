@@ -28,7 +28,8 @@ describe('liftedValues: the shared vectors', () => {
         as: 'x',
       };
       const facts = requestFacts(new Request('https://ai.d3.com/a', { method: 'POST' }), NO_EXCLUSIONS);
-      const lifted = liftedValues([rule], facts, 'application/json', encode(vector.body));
+      const body = 'raw' in vector ? new TextEncoder().encode(vector.raw).buffer : encode(vector.body);
+      const lifted = liftedValues([rule], facts, 'application/json', body as ArrayBuffer);
 
       expect(lifted.x ?? null).toBe(vector.expect);
     });

@@ -728,6 +728,11 @@ boolean as text, when it is 1 to 256 printable ASCII characters. Leave the
 name out for anything else: an object, an array, `null`, a missing member,
 an index past the end, `-`, or a member the object only inherits. The
 cases in `packages/protocol/src/vectors/lift.json` must read the same.
+Write a number as JavaScript's `String` writes it (`1000`, `1.5e-7`). A
+build whose JSON reader cannot match `JSON.parse` on a case, such as
+nesting it refuses or a number it cannot write the same way, leaves the
+name out there and names the case in its tests. It never sends a value
+`JSON.parse` would not.
 
 A lift only reads. The origin gets the body unchanged.
 
