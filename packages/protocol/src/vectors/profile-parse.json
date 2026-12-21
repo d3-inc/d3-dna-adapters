@@ -25,13 +25,13 @@
             "then": "block",
             "match": {
               "path": {
-                "op": "ends-with",
+                "op": "suffix",
                 "value": ".php"
               },
               "method": ["GET"],
               "header": {
                 "x-a": {
-                  "op": "exists"
+                  "op": "present"
                 }
               },
               "query": {
@@ -42,7 +42,7 @@
               },
               "cookie": {
                 "c": {
-                  "op": "starts-with",
+                  "op": "prefix",
                   "value": "x"
                 }
               }
@@ -240,7 +240,7 @@
             "match": {
               "header": {
                 "User-Agent": {
-                  "op": "exists"
+                  "op": "present"
                 }
               }
             }
@@ -276,7 +276,7 @@
             "match": {
               "header": {
                 "x-a": {
-                  "op": "is",
+                  "op": "exact",
                   "value": "a\nb"
                 }
               }
@@ -297,7 +297,7 @@
             "match": {
               "header": {
                 "x-a": {
-                  "op": "is",
+                  "op": "exact",
                   "value": ""
                 }
               }
@@ -359,7 +359,7 @@
             "match": {
               "header": {
                 "user-agent": {
-                  "op": "exists"
+                  "op": "present"
                 }
               }
             }
@@ -421,7 +421,7 @@
               },
               "header": {
                 "cookie": {
-                  "op": "exists"
+                  "op": "present"
                 }
               }
             }
@@ -445,7 +445,7 @@
               },
               "header": {
                 "content-digest": {
-                  "op": "exists"
+                  "op": "present"
                 }
               }
             }
@@ -469,7 +469,7 @@
               },
               "cookie": {
                 "__Host-d3pay": {
-                  "op": "exists"
+                  "op": "present"
                 }
               }
             }
@@ -493,7 +493,7 @@
               },
               "query": {
                 "a%20b": {
-                  "op": "exists"
+                  "op": "present"
                 }
               }
             }

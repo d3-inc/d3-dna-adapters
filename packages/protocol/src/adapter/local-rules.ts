@@ -116,7 +116,7 @@ export function matchesRequest(match: RequestMatch, facts: RequestFacts): boolea
   for (const [name, test] of Object.entries(match.header ?? {})) {
     if (facts.exclude.headers.includes(name)) return false;
 
-    if (test.op === 'not-exists' && !facts.absenceKnown.headers) return false;
+    if (test.op === 'absent' && !facts.absenceKnown.headers) return false;
 
     const value = facts.headers.get(name);
     if (!valueHolds(test, value === null ? [] : [value])) return false;
@@ -131,7 +131,7 @@ export function matchesRequest(match: RequestMatch, facts: RequestFacts): boolea
   for (const [name, test] of Object.entries(match.cookie ?? {})) {
     if (isNamespaceCookie(name) || facts.exclude.cookies.includes(name)) return false;
 
-    if (test.op === 'not-exists' && !facts.absenceKnown.cookies) return false;
+    if (test.op === 'absent' && !facts.absenceKnown.cookies) return false;
 
     const value = facts.cookies.get(name);
     // The worker compares the decoded value, so an escape could make the two disagree.
@@ -149,27 +149,27 @@ function pathHolds(test: PathTest, path: string): boolean {
       return path === test.value;
     case 'prefix':
       return test.value === '/' || path === test.value || path.startsWith(test.value + '/');
-    case 'ends-with':
+    case 'suffix':
       return path.endsWith(test.value);
     case 'contains':
       return path.includes(test.value);
   }
 }
 
-/** Any present value satisfying the test is enough, as in the worker; `not-exists` holds only on none. */
+/** Any present value satisfying the test is enough, as in the worker; `absent` holds only on none. */
 function valueHolds(test: ValueTest, present: readonly string[]): boolean {
   switch (test.op) {
-    case 'exists':
+    case 'present':
       return present.length > 0;
-    case 'not-exists':
+    case 'absent':
       return present.length === 0;
     case 'in':
       return present.some((value) => test.values.includes(value));
-    case 'is':
+    case 'exact':
       return present.some((value) => value === test.value);
-    case 'starts-with':
+    case 'prefix':
       return present.some((value) => value.startsWith(test.value));
-    case 'ends-with':
+    case 'suffix':
       return present.some((value) => value.endsWith(test.value));
     case 'contains':
       return present.some((value) => value.includes(test.value));

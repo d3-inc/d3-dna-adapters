@@ -54,7 +54,7 @@
               },
               "query": {
                 "debug": {
-                  "op": "is",
+                  "op": "exact",
                   "value": "1"
                 }
               }
@@ -70,7 +70,7 @@
               },
               "cookie": {
                 "tester": {
-                  "op": "not-exists"
+                  "op": "absent"
                 }
               }
             }
@@ -85,7 +85,7 @@
               },
               "cookie": {
                 "tier": {
-                  "op": "is",
+                  "op": "exact",
                   "value": "free"
                 }
               }
@@ -101,7 +101,7 @@
               },
               "cookie": {
                 "tier": {
-                  "op": "ends-with",
+                  "op": "suffix",
                   "value": "65"
                 }
               }
@@ -267,7 +267,7 @@
           }
         },
         {
-          "name": "not-exists holds when the cookie is absent",
+          "name": "absent holds when the cookie is absent",
           "request": {
             "url": "https://example.com/beta/x"
           },
@@ -277,7 +277,7 @@
           }
         },
         {
-          "name": "not-exists fails when the cookie is present",
+          "name": "absent fails when the cookie is present",
           "request": {
             "url": "https://example.com/beta/x",
             "headers": {
@@ -374,7 +374,7 @@
             "then": "block",
             "match": {
               "path": {
-                "op": "ends-with",
+                "op": "suffix",
                 "value": ".txt"
               }
             }
@@ -384,7 +384,7 @@
             "then": "block",
             "match": {
               "path": {
-                "op": "ends-with",
+                "op": "suffix",
                 "value": ".xml"
               }
             }

@@ -32,8 +32,8 @@ const UNREADABLE_HEADERS: ReadonlySet<string> = new Set([
   'd3-visitor',
 ]);
 const METHOD = /^[A-Z]{1,16}$/;
-const VALUE_OPS = ['is', 'starts-with', 'ends-with', 'contains'] as const;
-const PATH_OPS = ['exact', 'prefix', 'ends-with', 'contains'] as const;
+const VALUE_OPS = ['exact', 'prefix', 'suffix', 'contains'] as const;
+const PATH_OPS = ['exact', 'prefix', 'suffix', 'contains'] as const;
 
 type Raw = Record<string, unknown>;
 
@@ -190,7 +190,7 @@ function parseNamedTests(raw: unknown, nameIsReadable: NameCheck): Record<string
 function parseValueTest(raw: unknown): ValueTest | null {
   if (!isRecord(raw)) return null;
 
-  if (raw.op === 'exists' || raw.op === 'not-exists') return hasOnly(raw, ['op']) ? { op: raw.op } : null;
+  if (raw.op === 'present' || raw.op === 'absent') return hasOnly(raw, ['op']) ? { op: raw.op } : null;
 
   if (raw.op === 'in') {
     if (!hasOnly(raw, ['op', 'values']) || !Array.isArray(raw.values)) return null;

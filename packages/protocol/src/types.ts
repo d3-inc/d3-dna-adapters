@@ -339,15 +339,15 @@ export interface ClientDecision {
   profile?: unknown;
 }
 
-/** One test on a header, query parameter or cookie value. Names and meanings match the worker's access rules. */
+/** One test on a header, query parameter or cookie value. Meanings match the worker's access rules; names follow Envoy's string matcher. */
 export type ValueTest =
-  | { op: 'is' | 'starts-with' | 'ends-with' | 'contains'; value: string }
+  | { op: 'exact' | 'prefix' | 'suffix' | 'contains'; value: string }
   | { op: 'in'; values: string[] }
-  | { op: 'exists' | 'not-exists' };
+  | { op: 'present' | 'absent' };
 
 /** One test on the canonical path. `prefix` covers whole segments, so `/a` never covers `/ab`. */
 export interface PathTest {
-  op: 'exact' | 'prefix' | 'ends-with' | 'contains';
+  op: 'exact' | 'prefix' | 'suffix' | 'contains';
   value: string;
 }
 

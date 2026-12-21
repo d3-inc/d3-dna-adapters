@@ -587,7 +587,7 @@ endpoint.
 
 **A block rule must name paths.** It needs a `path` test, and one that
 covers every path makes the profile invalid: a `prefix` of `/`, or an
-`ends-with` or `contains` of `/`. A block on every path would take the
+`suffix` or `contains` of `/`. A block on every path would take the
 site down and stop the calls that could correct it.
 
 **Give the call one request a minute.** While you hold a profile for a
@@ -612,13 +612,25 @@ headers, `content-digest`, `mcp-method`, `mcp-name`, `d3-visitor`), a
 query name holding `%`, `+`, `&`, `=`, `;`, `#` or a space, and a cookie
 of ours.
 
-A path test's `op` is `exact`, `prefix`, `ends-with` or `contains`. A
-`prefix` covers whole segments: `/premium` covers `/premium` and
-`/premium/a`, never `/premiumfoo`. A value test is `{ "op": "is" |
-"starts-with" | "ends-with" | "contains", "value" }`, `{ "op": "in",
-"values": [...] }`, `{ "op": "exists" }` or `{ "op": "not-exists" }`.
-Every comparison is case-sensitive, and every value is 1 to 1024
-printable ASCII characters.
+Each test means what the standard it is named after means. Rules are
+read in order and the first match decides, as in Envoy's
+[unified matcher](https://www.envoyproxy.io/docs/envoy/latest/xds/type/matcher/v3/matcher.proto)
+`matcher_list`.
+
+| `op`       | Shape                       | Means                                                                                                                                                                            |
+| ---------- | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `exact`    | `{ "op", "value" }`         | The whole value equals `value`. Envoy [string matcher](https://www.envoyproxy.io/docs/envoy/latest/api-v3/type/matcher/v3/string.proto) `exact`; on a path, Gateway API `Exact`. |
+| `prefix`   | `{ "op", "value" }`         | On a value, it starts with `value`: Envoy `prefix`. On a path, whole segments: Gateway API `PathPrefix`, so `/premium` covers `/premium/a`, never `/premiumfoo`.                 |
+| `suffix`   | `{ "op", "value" }`         | It ends with `value`. Envoy `suffix`.                                                                                                                                            |
+| `contains` | `{ "op", "value" }`         | It holds `value`. Envoy `contains`.                                                                                                                                              |
+| `in`       | `{ "op", "values": [...] }` | It equals one of `values`. Value tests only.                                                                                                                                     |
+| `present`  | `{ "op" }`                  | The name has a value. Envoy header matcher `present_match`. Value tests only.                                                                                                    |
+| `absent`   | `{ "op" }`                  | The name has no value. Value tests only, and held only within the limits below.                                                                                                  |
+
+Where we differ from those standards: every comparison is case-sensitive,
+there is no regular expression and no negation, a path is the canonical
+path below, and on any doubt a test does not hold. Every value is 1 to
+1024 printable ASCII characters.
 
 ### On any doubt, nothing matches
 
@@ -640,7 +652,7 @@ would not blocks a visitor the site never meant to. So:
   ours.
 - **Never match a cookie value holding `%`.** The endpoint compares the
   decoded value.
-- **Hold `not-exists` only on a request with 128 headers or fewer** (128
+- **Hold `absent` only on a request with 128 headers or fewer** (128
   cookies for a cookie test), and 128 excluded names or fewer. Past that,
   forwarding may drop a name without naming it, and the endpoint no longer
   knows it was absent.

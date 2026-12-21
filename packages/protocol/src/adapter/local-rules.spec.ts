@@ -81,19 +81,19 @@ describe('localOutcome: a request the worker might read another way', () => {
 
   it('never matches a cookie of ours, even on a profile built without the parser', () => {
     expect(
-      localOutcome(blockOnCookie('__Host-d3pay', { op: 'exists' }), facts('__Host-d3pay=x'), ON)
+      localOutcome(blockOnCookie('__Host-d3pay', { op: 'present' }), facts('__Host-d3pay=x'), ON)
     ).toEqual({
       kind: 'none',
     });
   });
 
   it('reads the first of a repeated cookie, as forwarding does', () => {
-    const profile = blockOnCookie('role', { op: 'is', value: 'admin' });
+    const profile = blockOnCookie('role', { op: 'exact', value: 'admin' });
     expect(localOutcome(profile, facts('role=user; role=admin'), ON)).toEqual({ kind: 'none' });
   });
 
   it('matches a cookie by its exact name', () => {
-    expect(localOutcome(blockOnCookie('__Host_d3x', { op: 'exists' }), facts('__Host_d3x=1'), ON)).toEqual({
+    expect(localOutcome(blockOnCookie('__Host_d3x', { op: 'present' }), facts('__Host_d3x=1'), ON)).toEqual({
       kind: 'block',
       ruleId: 'cookie',
     });
@@ -107,12 +107,12 @@ describe('localOutcome: an absent name the worker may not know is absent', () =>
       {
         id: 'no-auth',
         then: 'block',
-        match: { path: { op: 'prefix', value: '/admin' }, header: { 'x-token': { op: 'not-exists' } } },
+        match: { path: { op: 'prefix', value: '/admin' }, header: { 'x-token': { op: 'absent' } } },
       },
     ],
   })!;
 
-  it('holds not-exists on a request with few headers', () => {
+  it('holds absent on a request with few headers', () => {
     const request = new Request('https://example.com/admin');
     expect(localOutcome(profile, requestFacts(request, NO_EXCLUSIONS), ON)).toEqual({
       kind: 'block',
@@ -120,7 +120,7 @@ describe('localOutcome: an absent name the worker may not know is absent', () =>
     });
   });
 
-  it('never holds not-exists where forwarding could have dropped the name unnamed', () => {
+  it('never holds absent where forwarding could have dropped the name unnamed', () => {
     const headers = new Headers();
     for (let i = 0; i < 200; i++) headers.set(`x-pad-${i}`, '1');
     const request = new Request('https://example.com/admin', { headers });
