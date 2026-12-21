@@ -838,6 +838,12 @@ if (process.argv[2] === 'live') {
     h(x, 'x-d3-edge') === 'fail-closed' &&
     !x.json?.relay &&
     !x.json?.origin;
+  const stepUnavailable = (x) =>
+    x.res.status === 502 &&
+    x.json?.error === 'step_unavailable' &&
+    h(x, 'x-d3-edge') === 'fail-closed' &&
+    !x.json?.relay &&
+    !x.json?.origin;
   const big = `${'x'.repeat(200_000)}end`;
   await reset();
   r = await visit('/docs/page?plan=pro', {
@@ -855,6 +861,12 @@ if (process.argv[2] === 'live') {
       'dna-relay-uri': '/spoofed',
       'dna-relay-extra': 'spoofed',
       'dna-adapter': 'caddy:9.9.9',
+      'mcp-param-dna-key': 'd3_k_visitor',
+      'x-vercel-oidc-token': 'oidc',
+      'cf-access-jwt-assertion': 'jwt',
+      'cf-access-client-id': 'id',
+      'cf-access-client-secret': 'secret',
+      'payment-signature': 'SIG',
       accept: 'text/markdown',
       'x-partner-id': 'acme',
     },
@@ -907,10 +919,34 @@ if (process.argv[2] === 'live') {
       )
   );
   ok(
+    'relay: no header the protocol never forwards',
+    relayed !== undefined &&
+      ![
+        'mcp-param-dna-key',
+        'x-vercel-oidc-token',
+        'cf-access-jwt-assertion',
+        'cf-access-client-id',
+        'cf-access-client-secret',
+      ].some((n) => n in relayed.headers),
+    JSON.stringify(relayed?.headers)
+  );
+  ok(
+    'relay: the payment header and the handoff on the URL travel, as on a decision call',
+    relayed?.headers['payment-signature'] === 'SIG',
+    JSON.stringify(relayed?.headers)
+  );
+  ok(
     "relay: the visitor's other headers, and the site's exclusions for DNA to drop",
     relayed?.headers.accept === 'text/markdown' &&
       relayed.headers['x-partner-id'] === 'acme' &&
       relayed.headers['x-d3-excluded-headers'] === 'x-internal-token'
+  );
+  await reset();
+  await visit('/docs?d3pay_handoff=H1', { scenario: 'relay' });
+  relayed = await relayCall();
+  ok(
+    'relay: a handoff on the URL reaches the relay',
+    relayed?.headers['x-d3-uri'] === '/docs?d3pay_handoff=H1'
   );
   for (const kind of ['unmarked', 'declined', 'drop']) {
     r = await visit('/docs', {
@@ -927,7 +963,42 @@ if (process.argv[2] === 'live') {
   }
 
   r = await visit('/a', { scenario: 'relay', headers: { 'x-test-relay': 'unmarked' } });
-  ok('relay failed, GET answered 502: never the origin', relayUnavailable(r), `status=${r.res.status}`);
+  ok(
+    'relay failed, GET without a fallback: 502, never the origin',
+    relayUnavailable(r),
+    `status=${r.res.status}`
+  );
+  for (const kind of ['unmarked', 'declined', 'drop']) {
+    r = await visit('/a', { scenario: 'relay_must', headers: { 'x-test-relay': kind } });
+    ok(
+      `must relay ${kind}: 502 step_unavailable, never the origin`,
+      stepUnavailable(r),
+      `status=${r.res.status}`
+    );
+  }
+
+  r = await visit('/a', { scenario: 'relay_must' });
+  ok('must relay served: the relay answers', r.json?.relay === true && h(r, 'x-d3-edge') === 'relay');
+  r = await visit('/a', { scenario: 'relay_paid' });
+  ok(
+    "relay served after a paid pass: the pass's receipt and cookies on it, kept private",
+    r.json?.relay === true &&
+      h(r, 'payment-receipt') === 'eyJzdGF0dXMiOiJzdWNjZXNzIn0=' &&
+      r.res.headers.getSetCookie().some((c) => c.startsWith('__Host-d3pay=ROTATED')) &&
+      r.res.headers.getSetCookie().includes('__Host-d3visitor=VISITOR; Path=/; Secure') &&
+      h(r, 'cache-control')?.startsWith('private') &&
+      !r.res.headers.has('x-d3-set-cookie-1'),
+    `${r.res.headers.getSetCookie().join(' | ')} cc=${h(r, 'cache-control')}`
+  );
+  r = await visit('/a', { scenario: 'relay_paid', headers: { 'x-test-relay': 'unmarked' } });
+  ok(
+    "relay failed after a paid pass: the origin, fail-open, with the pass's receipt and cookies",
+    served(r) &&
+      h(r, 'x-d3-edge') === 'fail-open' &&
+      h(r, 'payment-receipt') === 'eyJzdGF0dXMiOiJzdWNjZXNzIn0=' &&
+      r.res.headers.getSetCookie().some((c) => c.startsWith('__Host-d3pay=ROTATED')),
+    `${r.res.headers.getSetCookie().join(' | ')}`
+  );
   r = await visit('/a', {
     scenario: 'relay_or_origin',
     headers: { 'x-test-relay': 'unmarked', cookie: 'site=1', authorization: 'Bearer site-login' },
@@ -984,8 +1055,21 @@ if (process.argv[2] === 'relay-off') {
   );
   r = await visit('/a', { scenario: 'relay', method: 'POST', body: 'secret' });
   ok(
-    'relay off, answered 502: the answer as DNA sent it',
-    r.res.status === 502 && r.json?.error === 'relay_unavailable' && h(r, 'x-d3-edge') === 'fail-closed'
+    'relay off, a POST with no fallback: the origin as a pass, the step skipped',
+    served(r) && h(r, 'x-d3-edge') === 'pass',
+    `status=${r.res.status} edge=${h(r, 'x-d3-edge')}`
+  );
+  r = await visit('/a', { scenario: 'relay_paid' });
+  ok(
+    "relay off after a paid pass: the origin with the pass's receipt",
+    served(r) && h(r, 'x-d3-edge') === 'pass' && h(r, 'payment-receipt') === 'eyJzdGF0dXMiOiJzdWNjZXNzIn0=',
+    `status=${r.res.status}`
+  );
+  r = await visit('/a', { scenario: 'relay_must', method: 'POST', body: 'secret' });
+  ok(
+    'relay off, a must step: 502 step_unavailable as DNA sent it',
+    r.res.status === 502 && r.json?.error === 'step_unavailable' && h(r, 'x-d3-edge') === 'fail-closed',
+    `status=${r.res.status}`
   );
   ok('relay off: DNA relay never called', !(await subrequests()).some((s) => s.url === '/v1/relay'));
 }
@@ -1031,8 +1115,14 @@ if (process.argv[2] === 'relay-insecure') {
   );
   r = await visit('/a', { scenario: 'relay', method: 'POST', body: 'secret' });
   ok(
-    'relay over plain HTTP, answered 502: 502 relay_unavailable',
+    'relay over plain HTTP, no fallback: 502 relay_unavailable',
     r.res.status === 502 && r.json?.error === 'relay_unavailable' && h(r, 'x-d3-edge') === 'fail-closed',
+    `status=${r.res.status}`
+  );
+  r = await visit('/a', { scenario: 'relay_must' });
+  ok(
+    'relay over plain HTTP, a must step: 502 step_unavailable',
+    r.res.status === 502 && r.json?.error === 'step_unavailable' && h(r, 'x-d3-edge') === 'fail-closed',
     `status=${r.res.status}`
   );
   ok(

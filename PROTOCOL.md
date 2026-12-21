@@ -1132,25 +1132,25 @@ free.
 ### Relay by decision
 
 When a decision relays, a build whose record lists `relay` gets an answer
-that names the service in `x-d3-relay-to`. The status is what the proxy does
-if the relay fails, and what a build that cannot relay does instead:
+that names the service in `x-d3-relay-to`. The status is what a build that
+cannot relay does, as for any [step it cannot run](#relay):
 
-| Answer                                                                               | When                                     | If the relay fails, or the build cannot relay |
-| ------------------------------------------------------------------------------------ | ---------------------------------------- | --------------------------------------------- |
-| `200`, `x-d3-edge: pass`, `x-d3-relay-to`, no body                                   | `onFail: "origin"`, on a `GET` or `HEAD` | Serve the origin                              |
-| `502`, `x-d3-edge: fail-closed`, `x-d3-relay-to`, `{ "error": "relay_unavailable" }` | Any other relay                          | Return the `502`                              |
+| Answer                                                                              | When           | A build that cannot relay | A relay that fails                                                           |
+| ----------------------------------------------------------------------------------- | -------------- | ------------------------- | ---------------------------------------------------------------------------- |
+| `200`, `x-d3-edge: pass`, `x-d3-relay-to`, no body                                  | Not `must`     | Serves the origin         | `502` `relay_unavailable`, or the origin under `x-d3-relay-fallback: origin` |
+| `502`, `x-d3-edge: fail-closed`, `x-d3-relay-to`, `{ "error": "step_unavailable" }` | A `must` relay | Returns the `502`         | `502` `step_unavailable`                                                     |
 
-`forwardAuthRelayAnswer` in `packages/protocol` builds both. Any other
-build gets the same answer without `x-d3-relay-to`. A build that ignores the
-header, as every older one does, serves the origin after the `200` and never
-after the `502`, so the header is additive.
+`x-d3-relay-fallback: origin` comes only with `onFail: "origin"` on a `GET`
+or `HEAD`. `forwardAuthRelayAnswer` in `packages/protocol` builds each
+answer. Any other build gets the same answer without `x-d3-relay-to`, so
+the header is additive.
 
 The proxy then sends the request to [`/v1/relay`](#relay), as an SDK does,
 and serves the answer only when it carries `X-D3-Relay: served`, with
-`x-d3-edge: relay`. A failed relay serves the origin with
-`x-d3-edge: fail-open` after a `200`, only on a `GET` or `HEAD`, and answers
-`502 relay_unavailable` after a `502`. The proxy holds no profile, so it reads
-`declined` as failed.
+`x-d3-edge: relay` and what the `200` pass would put on the origin's
+response: its payment headers and cookies. A failed relay that may fall
+back serves the origin with `x-d3-edge: fail-open`. The proxy holds no
+profile, so it reads `declined` as failed.
 
 On the relay call, a proxy that cannot drop a listed name sends the site's
 list in `x-d3-excluded-headers`, and the endpoint drops those names on

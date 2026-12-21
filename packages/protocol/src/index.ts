@@ -106,6 +106,7 @@ export { againBudgetMs, decideAllowingOneAgain, RepeatedAgainError } from './ada
 export { presentsProfileCredential } from './adapter/credentials';
 export {
   canFallBackToOrigin,
+  FORWARD_AUTH_RELAY_FALLBACK_HEADER,
   FORWARD_AUTH_RELAY_HEADER,
   forwardAuthRelayAnswer,
   isRelayed,
