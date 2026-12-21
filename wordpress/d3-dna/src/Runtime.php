@@ -182,7 +182,9 @@ final class Runtime
         $againMs = $decision === null ? null : Protocol::againBudgetMs($decision, $paying, $budgets);
         if ($againMs !== null) {
             self::takeProfile($host, $decision);
-            $res = $ask(Protocol::withProfile($payload, self::heldProfile($host), $facts, $contentType, $bodyData), $againMs);
+            // Not read back: where PHP can keep nothing, the second call must still carry what the first answer asked for.
+            $againProfile = Protocol::profileAfterDecision($decision, $profile);
+            $res = $ask(Protocol::withProfile($payload, $againProfile, $facts, $contentType, $bodyData), $againMs);
             $decision = self::validDecision($res);
             if ($decision !== null && Protocol::againBudgetMs($decision, $paying, $budgets) !== null) {
                 $res['error'] = 'DNA asked for another call twice in a row';

@@ -113,6 +113,11 @@ same('never holds absent where forwarding could have dropped the name unnamed',
 foreach (['/a%2Fb', '/a%20b', '/a\\b', '/a;b', "/caf\xc3\xa9", 'relative', "/a\x01b"] as $path) {
     check('leaves the path ' . json_encode($path, JSON_INVALID_UTF8_SUBSTITUTE) . ' to the worker', P::canonicalLocalPath($path) === null);
 }
+$adminBlock = P::parseProfile(P::jsonDecode('{"id":"p","rules":[{"id":"admin","then":"block","match":{"path":{"op":"prefix","value":"/admin"}}}]}'));
+foreach (['/admin/{x}', '/admin/a^b', '/admin/`x`', '/admin/"x"', '/admin/<x>'] as $path) {
+    same('never blocks ' . $path . ', which URL parsing hands the worker escaped',
+        P::localOutcome($adminBlock, facts_of((object) ['url' => 'https://example.com' . $path]), ALL_ON), ['kind' => 'none']);
+}
 check('reads a plain path as the worker does', P::canonicalLocalPath('/a/./b//c/../d') === '/a/b/d');
 check('a path above the root stays at the root', P::canonicalLocalPath('/../../.env') === '/.env');
 
@@ -200,6 +205,14 @@ check('store: one this build cannot read is refused, and the old one goes too',
     Runtime::takeProfile($host, $decision('{"action":"pass","profile":{"id":"p2","rules":[],"extra":1}}')) === 'refused' && Runtime::heldProfile($host) === null);
 Runtime::takeProfile($host, $decision('{"action":"pass","profile":{"id":"p3","rules":[]}}'));
 check('store: a null profile drops the one held', Runtime::takeProfile($host, $decision('{"action":"pass","profile":null}')) === 'dropped' && Runtime::heldProfile($host) === null);
+
+$heldBefore = P::parseProfile(P::jsonDecode('{"id":"old","rules":[]}'));
+check('again: the second call goes under the profile the answer carried, not one read back from storage',
+    P::profileAfterDecision($decision('{"action":"pass","again":{},"profile":{"id":"new","rules":[]}}'), $heldBefore)['id'] === 'new');
+check('again: under the one held when the answer carried none', P::profileAfterDecision($decision('{"action":"pass","again":{}}'), $heldBefore)['id'] === 'old');
+check('again: under none when the answer dropped it or sent one this build refuses',
+    P::profileAfterDecision($decision('{"action":"pass","again":{},"profile":null}'), $heldBefore) === null
+    && P::profileAfterDecision($decision('{"action":"pass","again":{},"profile":{"id":"x"}}'), $heldBefore) === null);
 
 $kept = 'unit memory ' . uniqid();
 Memory::remember($kept, "two\nlines", 60);
