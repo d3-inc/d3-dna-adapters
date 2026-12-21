@@ -1,6 +1,7 @@
 package dna
 
 import (
+	"bytes"
 	"math"
 	"regexp"
 	"strconv"
@@ -11,6 +12,8 @@ const (
 	liftedValueMaxLength = 256
 	liftBodyMaxBytes     = 1 << 20
 )
+
+var utf8ByteOrderMark = []byte("\xef\xbb\xbf")
 
 var arrayIndex = regexp.MustCompile(`^(0|[1-9][0-9]*)$`)
 
@@ -24,7 +27,7 @@ func liftedValues(lifts []liftRule, facts requestFacts, contentType string, body
 	if len(wanted) == 0 || !isJSONContentType(contentType) || len(body) == 0 || len(body) > liftBodyMaxBytes {
 		return nil
 	}
-	document, ok := decodeJSON(body)
+	document, ok := decodeJSON(bytes.TrimPrefix(body, utf8ByteOrderMark))
 	if !ok {
 		return nil
 	}

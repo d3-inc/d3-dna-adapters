@@ -111,3 +111,12 @@ func TestLiftsOnlyFromAJSONBodyUnderTheCap(t *testing.T) {
 		t.Fatalf("lifted from a body that is not JSON: %v", got)
 	}
 }
+
+func TestLiftsFromABodyOpeningWithAByteOrderMarkAsTextDecoderReadsIt(t *testing.T) {
+	lift := []liftRule{{match: requestMatch{path: &pathTest{op: "exact", value: "/mcp"}}, pointer: "/a", as: "x"}}
+	facts := requestFacts{path: "/mcp", hasLocalPath: true, method: "POST"}
+
+	if got := liftedValues(lift, facts, "application/json", []byte("\xef\xbb\xbf{\"a\":\"v\"}")); got["x"] != "v" {
+		t.Fatalf("did not lift past a byte order mark: %v", got)
+	}
+}
