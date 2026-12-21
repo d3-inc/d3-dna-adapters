@@ -37,18 +37,18 @@ Caddy 2.11.9 and Go 1.26, as `go.mod` pins them.
 
 ## Options
 
-| Option            | Default                               | Meaning                                                                  |
-| ----------------- | ------------------------------------- | ------------------------------------------------------------------------ |
-| `api_key`         | none                                  | The org's key. Set alone, it switches DNA on at the default endpoint     |
-| `endpoint`        | `https://edge-api.d3.com/v1/decision` | Decision URL. `""` switches DNA off                                      |
-| `enabled`         | `true`                                | `false` switches DNA off and keeps the key                               |
-| `fail_mode`       | `open`                                | `closed` answers `403` when DNA cannot be reached                        |
-| `timeout`         | `5s`                                  | Budget for an ordinary request. Set, a profile never moves it            |
-| `payment_timeout` | `15s`                                 | Budget for a request presenting a payment. Set, a profile never moves it |
-| `sample_rate`     | `1`                                   | Share of requests sent, held to 1/n                                      |
-| `exclude_headers` | none                                  | Header names DNA is never sent, comma or space separated                 |
-| `exclude_cookies` | none                                  | Cookie names DNA is never sent                                           |
-| `local_rules`     | `true`                                | `false` ignores a profile's block rules, so every request takes the call |
+| Option            | Default                               | Meaning                                                                                |
+| ----------------- | ------------------------------------- | -------------------------------------------------------------------------------------- |
+| `api_key`         | none                                  | The org's key. Set alone, it switches DNA on at the default endpoint                   |
+| `endpoint`        | `https://edge-api.d3.com/v1/decision` | Decision URL. `""` switches DNA off                                                    |
+| `enabled`         | `true`                                | `false` switches DNA off and keeps the key                                             |
+| `fail_mode`       | `open`                                | `closed` answers `403` when DNA cannot be reached                                      |
+| `timeout`         | `5s`                                  | Budget for an ordinary request. Set, a profile or an `again` never moves it            |
+| `payment_timeout` | `15s`                                 | Budget for a request presenting a payment. Set, a profile or an `again` never moves it |
+| `sample_rate`     | `1`                                   | Share of requests sent, held to 1/n                                                    |
+| `exclude_headers` | none                                  | Header names DNA is never sent, comma or space separated                               |
+| `exclude_cookies` | none                                  | Cookie names DNA is never sent                                                         |
+| `local_rules`     | `true`                                | `false` ignores a profile's block rules, so every request takes the call               |
 
 With DNA off the module still takes DNA's headers, cookies and URL parameters
 off each request before your site sees it.

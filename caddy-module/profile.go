@@ -43,8 +43,8 @@ var unreadableHeaders = append(append([]string{}, neverForwardedHeaders...),
 // Sent by nearly every client, so a credential named after one would make every request pay and fail closed.
 var everydayHeaders = []string{
 	"accept", "accept-encoding", "accept-language", "cache-control", "connection", "content-length",
-	"content-type", "dnt", "origin", "pragma", "priority", "referer", "te", "upgrade-insecure-requests",
-	"user-agent", "via",
+	"content-type", "dnt", "forwarded", "origin", "pragma", "priority", "referer", "te", "true-client-ip",
+	"upgrade-insecure-requests", "user-agent", "via", "x-real-ip",
 }
 
 var everydayHeaderPrefixes = []string{"sec-", "x-forwarded-", "cf-", "x-vercel-"}

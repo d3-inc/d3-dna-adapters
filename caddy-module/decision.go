@@ -189,9 +189,17 @@ func objectOf(raw json.RawMessage) map[string]json.RawMessage {
 	return fields
 }
 
-func againBudget(d decision, paying bool, budgets decisionBudgets) time.Duration {
-	if d.again == nil || d.action != "pass" || d.payment != nil {
-		return 0
+// asksAgain holds only for an object on a pass without a payment: `true` or `null` is not an `again`.
+func asksAgain(d decision) bool {
+	var again map[string]json.RawMessage
+	return d.action == "pass" && d.payment == nil && json.Unmarshal(d.again, &again) == nil && again != nil
+}
+
+// againBudget is the budget the `again` asks for, within the request kind's bounds, unless the site set its own.
+func againBudget(d decision, paying bool, budgets decisionBudgets, siteChose bool) time.Duration {
+	own := budgets.forRequest(paying)
+	if siteChose {
+		return own
 	}
 	bounds := decisionBudgetBounds
 	if paying {
@@ -201,7 +209,7 @@ func againBudget(d decision, paying bool, budgets decisionBudgets) time.Duration
 		BudgetMs *float64 `json:"budgetMs"`
 	}
 	if json.Unmarshal(d.again, &asked) != nil || asked.BudgetMs == nil {
-		return budgets.forRequest(paying)
+		return own
 	}
 	ms := math.Round(*asked.BudgetMs)
 	ms = math.Min(math.Max(ms, float64(bounds.min.Milliseconds())), float64(bounds.max.Milliseconds()))

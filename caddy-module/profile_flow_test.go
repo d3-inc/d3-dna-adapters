@@ -198,10 +198,30 @@ func TestTreatsASecondAgainAsAFailedCall(t *testing.T) {
 	}
 }
 
+func TestPaysFromTheProfileAnAgainCarried(t *testing.T) {
+	endpoint := newFakeEndpoint(t,
+		answered(`{"action":"pass","again":{},"profile":{"id":"p3","rules":[],
+			"credentials":[{"header":{"x-site-pay":{"op":"present"}}}]}}`),
+		endpointAnswer{status: http.StatusInternalServerError})
+	site := newTestSite(t, Handler{}, endpoint)
+	r := httptest.NewRequest(http.MethodGet, "https://shop.example/", nil)
+	r.Header.Set("X-Site-Pay", "1")
+
+	response := site.serve(r)
+
+	expectEdge(t, response, http.StatusBadGateway, modeFailClosed)
+	expectJSON(t, response, `{"error":"payment_unavailable"}`)
+	if len(endpoint.recorded()) != 2 || len(site.reached) != 0 {
+		t.Fatalf("calls %d, origin reached %d times", len(endpoint.recorded()), len(site.reached))
+	}
+}
+
 func TestHonoursAgainOnlyOnAPassWithoutPayment(t *testing.T) {
 	for name, answer := range map[string]string{
-		"a block":   `{"action":"block","again":{}}`,
-		"a payment": `{"action":"pass","again":{},"payment":{"headers":{"x-r":"1"}}}`,
+		"a block":      `{"action":"block","again":{}}`,
+		"a payment":    `{"action":"pass","again":{},"payment":{"headers":{"x-r":"1"}}}`,
+		"a null again": `{"action":"pass","again":null}`,
+		"a true again": `{"action":"pass","again":true}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			endpoint := newFakeEndpoint(t, answered(answer))

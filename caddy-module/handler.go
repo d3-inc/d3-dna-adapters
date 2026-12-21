@@ -54,7 +54,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 	}
 	answer, err := call.decideAllowingOneAgain(held)
 	if err != nil {
-		return h.failedCall(w, r, next, err, paying)
+		return h.failedCall(w, r, next, err, call.paying)
 	}
 
 	switch {
@@ -129,8 +129,9 @@ type decisionCall struct {
 	sampleRate string
 }
 
-// decideAllowingOneAgain treats a second `again` in a row as a failed call, never a loop.
-func (c decisionCall) decideAllowingOneAgain(held *profile) (decision, error) {
+// decideAllowingOneAgain treats a second `again` in a row as a failed call, never a loop. A credential the
+// profile the first answer carried names makes the request paying from there on.
+func (c *decisionCall) decideAllowingOneAgain(held *profile) (decision, error) {
 	store := c.handler.profiles
 	store.noteCall(c.host, c.handler.now())
 	answer, err := c.send(held, c.budgets.forRequest(c.paying))
@@ -138,13 +139,16 @@ func (c decisionCall) decideAllowingOneAgain(held *profile) (decision, error) {
 		return decision{}, err
 	}
 
-	if budget := againBudget(answer, c.paying, c.budgets); budget > 0 {
+	if asksAgain(answer) {
 		c.takeProfile(answer)
-		answer, err = c.send(store.current(c.host, c.handler.now()), budget)
+		held = store.current(c.host, c.handler.now())
+		c.paying = c.paying || presentsProfileCredential(held, c.facts)
+		c.budgets = budgetsUnder(c.handler.budgets, held)
+		answer, err = c.send(held, againBudget(answer, c.paying, c.budgets, c.handler.budgets.chosenFor(c.paying)))
 		if err != nil {
 			return decision{}, err
 		}
-		if againBudget(answer, c.paying, c.budgets) > 0 {
+		if asksAgain(answer) {
 			return decision{}, errRepeatedAgain
 		}
 	}
