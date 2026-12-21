@@ -777,6 +777,33 @@ const liftNumberBodies = [
   '{"a":true}',
 ];
 
+// Bodies JSON.parse refuses that cjson reads, then ones it reads alike: a lift takes nothing from the first.
+const liftBodies = [
+  '{"a":"x","n":0x10}',
+  '{"a":"x","n":NaN}',
+  '{"a":"x","n":-Infinity}',
+  '{"a":"x","n":1.}',
+  '{"a":"x","n":1.e5}',
+  '{"a":"x","s":"tab\there"}',
+  '{"a":"x","s":"line\nbreak"}',
+  '{"a":"x"}\u0000',
+  '{\t"a" :\r\n"x"}',
+  '{"a":"x","s":"v1.x 2. \\"q\\" \\\\"}',
+  '{"a":"x","n":[1.5,2e3,-0.25,0.0]}',
+  '\uFEFF{"a":"x"}',
+];
+
+function liftedFromA(body: string): string | null {
+  return (
+    liftedValues(
+      [{ match: { path: { op: 'exact', value: '/a' } }, pointer: '/a', as: 'x' }],
+      requestFacts(new Request('https://example.com/a', { method: 'POST' }), NONE),
+      'application/json',
+      new TextEncoder().encode(body).buffer as ArrayBuffer
+    ).x ?? null
+  );
+}
+
 export async function buildParity() {
   return {
     constants: {
@@ -895,15 +922,7 @@ export async function buildParity() {
       rate,
       out: sampleRateOf(rate),
     })),
-    liftNumbers: liftNumberBodies.map((body) => ({
-      body,
-      out:
-        liftedValues(
-          [{ match: { path: { op: 'exact', value: '/a' } }, pointer: '/a', as: 'x' }],
-          requestFacts(new Request('https://example.com/a', { method: 'POST' }), NONE),
-          'application/json',
-          new TextEncoder().encode(body).buffer as ArrayBuffer
-        ).x ?? null,
-    })),
+    liftBodies: liftBodies.map((body) => ({ body, out: liftedFromA(body) })),
+    liftNumbers: liftNumberBodies.map((body) => ({ body, out: liftedFromA(body) })),
   };
 }

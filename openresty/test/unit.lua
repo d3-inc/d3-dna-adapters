@@ -266,10 +266,17 @@ for _, case in ipairs(parity.sampleRateOf) do
   same("sampleRateOf: " .. string.format("%.17g", case.rate), dna.sample_rate_of(case.rate), case.out)
 end
 
-for _, case in ipairs(parity.liftNumbers) do
+local function lifted_from_a(body)
   local rule = { match = { path = { op = "exact", value = "/a" } }, pointer = "/a", as = "x" }
-  local lifted = dna.lifted_values({ rule }, facts_of({ method = "POST", url = "https://example.com/a" }), "application/json", case.body)
-  same("liftedValues number: " .. case.body, lifted.x, case.out)
+  return dna.lifted_values({ rule }, facts_of({ method = "POST", url = "https://example.com/a" }), "application/json", body).x
+end
+
+for _, case in ipairs(parity.liftNumbers) do
+  same("liftedValues number: " .. case.body, lifted_from_a(case.body), case.out)
+end
+
+for _, case in ipairs(parity.liftBodies) do
+  same("liftedValues body: " .. string.gsub(case.body, "%c", "?"), lifted_from_a(case.body), case.out)
 end
 
 -- ── The port's own ───────────────────────────────────────────────────────────

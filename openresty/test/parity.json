@@ -5993,6 +5993,56 @@
       "out": null
     }
   ],
+  "liftBodies": [
+    {
+      "body": "{\"a\":\"x\",\"n\":0x10}",
+      "out": null
+    },
+    {
+      "body": "{\"a\":\"x\",\"n\":NaN}",
+      "out": null
+    },
+    {
+      "body": "{\"a\":\"x\",\"n\":-Infinity}",
+      "out": null
+    },
+    {
+      "body": "{\"a\":\"x\",\"n\":1.}",
+      "out": null
+    },
+    {
+      "body": "{\"a\":\"x\",\"n\":1.e5}",
+      "out": null
+    },
+    {
+      "body": "{\"a\":\"x\",\"s\":\"tab\there\"}",
+      "out": null
+    },
+    {
+      "body": "{\"a\":\"x\",\"s\":\"line\nbreak\"}",
+      "out": null
+    },
+    {
+      "body": "{\"a\":\"x\"}\u0000",
+      "out": null
+    },
+    {
+      "body": "{\t\"a\" :\r\n\"x\"}",
+      "out": "x"
+    },
+    {
+      "body": "{\"a\":\"x\",\"s\":\"v1.x 2. \\\"q\\\" \\\\\"}",
+      "out": "x"
+    },
+    {
+      "body": "{\"a\":\"x\",\"n\":[1.5,2e3,-0.25,0.0]}",
+      "out": "x"
+    },
+    {
+      "body": "﻿{\"a\":\"x\"}",
+      "out": "x"
+    }
+  ],
   "liftNumbers": [
     {
       "body": "{\"a\":100}",
