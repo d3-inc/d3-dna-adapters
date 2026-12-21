@@ -130,11 +130,15 @@ of steps for that one request:
 A plan that is not exactly as the protocol says, or names a protected
 header, is refused whole and answered as a decision call that failed.
 
-A relay is the second subrequest, in place of the origin fetch. Only an
-answer marked `X-D3-Relay: served` is shown; anything else answers
-`502 relay_unavailable`, or goes to your origin for a `GET` or `HEAD`
-whose step says `onFail: "origin"`. On Pro that fallback is a third
-subrequest, which Cloudflare refuses, so it answers `502` as well.
+A relay is the second subrequest, in place of the origin fetch. It gets
+the visitor's request with the plan's request steps, and our credentials
+as a decision call does; never your `Authorization` or `Cookie`. Only an
+answer marked `X-D3-Relay: served` is shown, with the receipt and cookies
+a pass would add. Anything else answers `502 step_unavailable` for a step
+marked `must`, or `502 relay_unavailable`, or goes to your origin for a
+`GET` or `HEAD` whose step says `onFail: "origin"`. On Pro that fallback
+is a third subrequest, which Cloudflare refuses, so it answers `502` as
+well.
 `relay: false` in `CONFIG` turns relay off: a relay step is then skipped,
 or answers `502 step_unavailable` when marked `must`. The snippet holds no
 profile and sends no outcome report, so a plan's `report` is ignored.

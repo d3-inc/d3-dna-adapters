@@ -51,7 +51,9 @@ import {
   applyRequestSteps,
   conditionHolds,
   parsePlanWith,
+  plannedRequestRelay,
   stepUnavailableResponse,
+  type PlannedRelay,
 } from '../../packages/protocol/src/adapter/plan';
 import {
   canFallBackToOrigin,
@@ -65,8 +67,8 @@ import type {
   BodyStep,
   ClientDecision,
   HeaderStep,
+  PaymentInstruction,
   Plan,
-  RelayTarget,
   RequestPayload,
   RequestStep,
   ResponseStep,
@@ -94,7 +96,7 @@ export interface SnippetConfig {
   /** Comma-separated names DNA is never sent; it reads each as kept back rather than absent. */
   excludeHeaders?: string;
   excludeCookies?: string;
-  /** `false` turns relay off: a plan that relays then answers as a `must` step this build cannot run. */
+  /** `false` turns relay off: a relay step is then one this build cannot run, so a `must` one answers 502 and any other is skipped. */
   relay?: boolean;
 }
 
@@ -190,12 +192,12 @@ export function createSnippet(config: SnippetConfig): { fetch(request: Request):
         return stepUnavailableResponse();
       }
 
-      const stepped = applyRequestSteps(stripPaymentHeaders(request), plan?.request ?? []);
-      if (stepped.relay && relayAt) {
-        return relayInstead(stepped.request, stepped.relay, relayAt, request.headers.get('cf-connecting-ip'));
-      }
+      const requestSteps = plan?.request ?? [];
+      const relay = plannedRequestRelay(requestSteps);
+      if (relay && relayAt) return relayInstead(request, requestSteps, relay, relayAt, payment);
 
-      const response = withHeaderSteps(await fetch(stepped.request), plan?.response ?? []);
+      const toOrigin = applyRequestSteps(stripPaymentHeaders(request), requestSteps).request;
+      const response = withHeaderSteps(await fetch(toOrigin), plan?.response ?? []);
       return withPaymentHeaders(withEdgeHeader(response, 'pass'), payment);
     },
   };
@@ -251,24 +253,31 @@ function withHeaderSteps(response: Response, steps: readonly ResponseStep[]): Re
 }
 
 /**
- * Sends the request to DNA's relay instead of the origin. On Pro that is the
- * second and last subrequest, so falling back to the origin may be refused by
- * the platform: that refusal answers as the failed relay it is.
+ * Sends the visitor's request, with the plan's steps and our credentials, to
+ * DNA's relay instead of the origin. On Pro that is the second and last
+ * subrequest, so falling back to the origin may be refused by the platform:
+ * that refusal answers as the failed relay it is.
  */
 async function relayInstead(
   request: Request,
-  target: RelayTarget,
+  steps: readonly RequestStep[],
+  target: PlannedRelay,
   at: RelayEndpoint,
-  ip: string | null
+  payment: PaymentInstruction | undefined
 ): Promise<Response> {
-  const outcome = await relayToDna(request, at, target, ip === null ? {} : { ip });
-  if (outcome.kind === 'served') return outcome.response;
+  const ip = request.headers.get('cf-connecting-ip');
+  const toDna = applyRequestSteps(request, steps).request;
+  const outcome = await relayToDna(toDna, at, target, ip === null ? {} : { ip });
+  if (outcome.kind === 'served') return withPaymentHeaders(outcome.response, payment);
 
   console.error('d3-edge relay not served', outcome.kind);
+  if (target.must) return stepUnavailableResponse();
+
   if (!canFallBackToOrigin(request, target)) return relayUnavailableResponse();
 
   try {
-    return withEdgeHeader(await fetch(request), 'fail-open');
+    const toOrigin = applyRequestSteps(stripPaymentHeaders(request), steps).request;
+    return withEdgeHeader(await fetch(toOrigin), 'fail-open');
   } catch (err) {
     console.error('d3-edge origin fallback failed', err);
     return relayUnavailableResponse();
