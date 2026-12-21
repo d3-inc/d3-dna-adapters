@@ -4,6 +4,7 @@ import snippetDefault, { createSnippet, dnaEndpoint, type SnippetConfig } from '
 import { extractPayload } from '../packages/protocol/src/adapter/extract';
 import { NO_EXCLUSIONS } from '../packages/protocol/src/adapter/forward-all';
 import type { ClientDecision, RequestPayload } from '../packages/protocol/src/types';
+import planVectors from '../packages/protocol/src/vectors/plan-parse.json';
 
 // A 22-char base64url id, the shape `generateVisitorId` mints.
 const VISITOR_ID = 'v'.repeat(22);
@@ -101,7 +102,7 @@ describe('enforcement', () => {
 
     const call = log.policyCalls[0];
     expect(call.headers.get('authorization')).toBe(`Bearer ${KEY}`);
-    expect(call.headers.get('dna-adapter')).toBe('snippet:2.3.0');
+    expect(call.headers.get('dna-adapter')).toBe('snippet:2.4.0');
     expect(call.payload).toMatchObject({
       method: 'GET',
       url: '/page?x=1',
@@ -896,5 +897,388 @@ describe('the drop list the snippet adds to', () => {
     expect(payload.droppedHeaders).toHaveLength(128);
     expect(payload.droppedHeaders).not.toContain('content-digest');
     expect(payload.droppedUnlisted?.headers).toBe(true);
+  });
+});
+
+const RELAY_URL = 'https://edge-api.d3.com/v1/relay';
+
+interface RelayLog extends FetchLog {
+  relayCalls: Request[];
+}
+
+/** `stubOutbound`, with DNA's relay answering `relayAnswer` and the origin throwing once `originThrows` is set. */
+function stubWithRelay(
+  decision: ClientDecision,
+  relayAnswer: () => Response,
+  { originThrows = false }: { originThrows?: boolean } = {}
+): RelayLog {
+  const log: RelayLog = { policyCalls: [], originCalls: [], otherCalls: [], relayCalls: [] };
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = input instanceof Request ? input : new Request(input, init);
+    if (request.url === POLICY_URL) {
+      log.policyCalls.push({ headers: request.headers, payload: (await request.json()) as RequestPayload });
+      return Response.json(decision);
+    }
+
+    if (request.url === RELAY_URL) {
+      log.relayCalls.push(request);
+      return relayAnswer();
+    }
+
+    if (input instanceof Request) {
+      log.originCalls.push(request);
+      if (originThrows) throw new Error('Too many subrequests');
+
+      return new Response('origin says hi', { status: 200, headers: { 'content-type': 'text/html' } });
+    }
+
+    log.otherCalls.push(request.url);
+    return new Response(null, { status: 500 });
+  });
+  return log;
+}
+
+function served(body = 'markdown says hi'): Response {
+  return new Response(body, {
+    status: 200,
+    headers: { 'x-d3-relay': 'served', 'content-type': 'text/markdown', 'x-from': 'relay' },
+  });
+}
+
+const RELAY_TO_MARKDOWN = { do: 'relay', to: 'markdown' };
+
+const BODY_STEP = /"(?:html\.insert|json\.patch|text\.append)"/;
+
+describe("a decision's plan: the shared vectors without a body step", () => {
+  // A body step is read by name alone here, since the snippet never runs one.
+  for (const vector of planVectors.cases.filter((c) => !BODY_STEP.test(JSON.stringify(c.plan)))) {
+    it(`${vector.valid ? 'accepts' : 'refuses'} ${vector.name}`, async () => {
+      stubOutbound({ action: 'pass', plan: vector.plan });
+      const res = await run(siteRequest(), { relay: false });
+
+      expect(res.headers.get('x-d3-edge') !== 'fail-open').toBe(vector.valid);
+    });
+  }
+});
+
+describe("a decision's plan", () => {
+  it('runs request steps on what the origin gets, after our credentials are stripped', async () => {
+    const log = stubOutbound({
+      action: 'pass',
+      plan: {
+        request: [
+          { do: 'header.set', name: 'x-dna-agent', value: 'GPTBot' },
+          { do: 'header.append', name: 'accept', value: 'text/markdown' },
+          { do: 'header.remove', name: 'x-drop' },
+          { do: 'cookie.remove', name: 'tracking' },
+          { do: 'query.remove', name: 'utm_source' },
+        ],
+      },
+    });
+    const res = await run(
+      siteRequest({
+        url: 'https://ai.d3.com/page?x=1&utm_source=feed&d3pay_handoff=abc',
+        headers: {
+          accept: 'text/html',
+          'x-drop': 'gone',
+          cookie: `tracking=1; site=kept; __Host-d3pay=${SESSION}`,
+        },
+      })
+    );
+
+    expect(res.headers.get('x-d3-edge')).toBe('pass');
+    const origin = log.originCalls[0];
+    expect(origin.url).toBe('https://ai.d3.com/page?x=1');
+    expect(origin.headers.get('x-dna-agent')).toBe('GPTBot');
+    expect(origin.headers.get('accept')).toBe('text/html, text/markdown');
+    expect(origin.headers.has('x-drop')).toBe(false);
+    expect(origin.headers.get('cookie')).toBe('site=kept');
+  });
+
+  it("runs response header steps whose `when` holds on the origin's answer, before its own header", async () => {
+    stubOutbound(
+      {
+        action: 'pass',
+        plan: {
+          response: [
+            { do: 'header.append', name: 'link', value: '</.well-known/poppy.json>; rel="alternate"' },
+            {
+              do: 'header.set',
+              name: 'x-robots-tag',
+              value: 'noai',
+              when: { status: [200], type: ['text/html'] },
+            },
+            { do: 'header.set', name: 'x-missed', value: '1', when: { status: [404] } },
+            { do: 'header.remove', name: 'x-origin' },
+            { do: 'header.set', name: 'x-later', value: 'seen', when: { type: ['text/html'] } },
+          ],
+        },
+      },
+      { headers: { 'content-type': 'text/html; charset=utf-8', link: '</a>; rel="next"', 'x-origin': 'yes' } }
+    );
+    const res = await run(siteRequest());
+
+    expect(res.headers.get('link')).toBe('</a>; rel="next", </.well-known/poppy.json>; rel="alternate"');
+    expect(res.headers.get('x-robots-tag')).toBe('noai');
+    expect(res.headers.has('x-missed')).toBe(false);
+    expect(res.headers.has('x-origin')).toBe(false);
+    expect(res.headers.get('x-later')).toBe('seen');
+    expect(res.headers.get('x-d3-edge')).toBe('pass');
+  });
+
+  it('refuses a plan that names a protected header, and answers it as a call that failed', async () => {
+    for (const plan of [
+      { request: [{ do: 'header.set', name: 'authorization', value: 'Bearer forged' }] },
+      { request: [{ do: 'header.set', name: 'd3pay-session', value: SESSION }] },
+      { response: [{ do: 'header.set', name: 'set-cookie', value: 'a=1' }] },
+      { response: [{ do: 'header.remove', name: 'content-security-policy' }] },
+      { response: [{ do: 'header.set', name: 'x-d3-edge', value: 'pass' }] },
+    ]) {
+      const log = stubOutbound({ action: 'pass', plan });
+      const res = await run(siteRequest());
+
+      expect(res.headers.get('x-d3-edge')).toBe('fail-open');
+      expect(log.originCalls[0].headers.has('authorization')).toBe(false);
+      expect(log.originCalls[0].headers.has('d3pay-session')).toBe(false);
+      expect(res.headers.has('set-cookie')).toBe(false);
+    }
+  });
+
+  it('refuses a plan that removes a cookie or a parameter of ours', async () => {
+    for (const step of [
+      { do: 'cookie.remove', name: '__Host-d3pay' },
+      { do: 'cookie.remove', name: '__Host-d3visitor' },
+      { do: 'query.remove', name: 'd3pay_handoff' },
+    ]) {
+      stubOutbound({ action: 'pass', plan: { request: [step] } });
+      const res = await run(siteRequest());
+
+      expect(res.headers.get('x-d3-edge')).toBe('fail-open');
+    }
+  });
+
+  it('refuses the whole plan for one unknown step, and blocks it when the site fails closed', async () => {
+    const plan = {
+      request: [
+        { do: 'header.set', name: 'x-dna-agent', value: 'GPTBot' },
+        { do: 'header.rename', name: 'x-a' },
+      ],
+    };
+    const open = stubOutbound({ action: 'pass', plan });
+    const passed = await run(siteRequest());
+    expect(passed.headers.get('x-d3-edge')).toBe('fail-open');
+    expect(open.originCalls[0].headers.has('x-dna-agent')).toBe(false);
+
+    const closed = stubOutbound({ action: 'pass', plan });
+    const blocked = await run(siteRequest(), { failMode: 'closed' });
+    expect(blocked.status).toBe(403);
+    expect(blocked.headers.get('x-d3-edge')).toBe('fail-closed');
+    expect(closed.originCalls).toHaveLength(0);
+  });
+
+  it('answers 502 step_unavailable for a must step it cannot run, without calling the origin', async () => {
+    for (const step of [
+      {
+        do: 'html.insert',
+        at: 'head-end',
+        tag: 'meta',
+        attrs: { name: 'robots', content: 'noai' },
+        must: true,
+      },
+      { do: 'json.patch', ops: [{ op: 'remove', path: '/a' }], must: true },
+      { do: 'text.append', at: 'end', text: 'x', must: true },
+      { do: 'relay', to: 'markdown', must: true, when: { status: [404] } },
+    ]) {
+      const log = stubWithRelay({ action: 'pass', plan: { response: [step] } }, served);
+      const res = await run(siteRequest());
+
+      expect(res.status).toBe(502);
+      expect(await res.json()).toEqual({ error: 'step_unavailable' });
+      expect(res.headers.get('x-d3-edge')).toBe('fail-closed');
+      expect(log.originCalls).toHaveLength(0);
+      expect(log.relayCalls).toHaveLength(0);
+    }
+  });
+
+  it('skips a step it cannot run that is not marked must, and runs the rest', async () => {
+    const log = stubWithRelay(
+      {
+        action: 'pass',
+        plan: {
+          response: [
+            { do: 'relay', to: 'markdown', when: { status: [200] } },
+            { do: 'text.append', at: 'end', text: 'x' },
+            { do: 'header.set', name: 'x-robots-tag', value: 'noai' },
+          ],
+        },
+      },
+      served
+    );
+    const res = await run(siteRequest());
+
+    expect(await res.text()).toBe('origin says hi');
+    expect(res.headers.get('x-robots-tag')).toBe('noai');
+    expect(res.headers.get('x-d3-edge')).toBe('pass');
+    expect(log.relayCalls).toHaveLength(0);
+  });
+
+  it('sends no outcome report, even when the plan asks for one', async () => {
+    const log = stubOutbound({
+      action: 'pass',
+      plan: { request: [{ do: 'header.set', name: 'x-a', value: '1' }], report: true },
+    });
+    await run(siteRequest());
+
+    expect(log.otherCalls).toEqual([]);
+    expect(log.policyCalls).toHaveLength(1);
+    expect(log.originCalls).toHaveLength(1);
+  });
+});
+
+describe('relay by decision', () => {
+  it('serves a marked relay answer in place of the origin, on the one subrequest left', async () => {
+    const log = stubWithRelay(
+      {
+        action: 'pass',
+        plan: { request: [{ do: 'header.set', name: 'x-dna-agent', value: 'GPTBot' }, RELAY_TO_MARKDOWN] },
+      },
+      served
+    );
+    const res = await run(
+      siteRequest({
+        headers: {
+          'user-agent': 'GPTBot/1.0',
+          'cf-connecting-ip': '203.0.113.7',
+          authorization: 'Basic site-login',
+          cookie: `site=kept; __Host-d3pay=${SESSION}`,
+          'x-d3-relay-service': 'forged',
+          'x-internal-key': 'secret',
+        },
+      }),
+      { excludeHeaders: 'X-Internal-Key' }
+    );
+
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe('markdown says hi');
+    expect(res.headers.get('x-d3-edge')).toBe('relay');
+    expect(res.headers.has('x-d3-relay')).toBe(false);
+    expect(res.headers.get('x-from')).toBe('relay');
+    expect(log.originCalls).toHaveLength(0);
+    expect(log.policyCalls).toHaveLength(1);
+
+    const sent = log.relayCalls[0].headers;
+    expect(sent.get('authorization')).toBe(`Bearer ${KEY}`);
+    expect(sent.get('x-d3-relay-service')).toBe('markdown');
+    expect(sent.get('x-d3-method')).toBe('GET');
+    expect(sent.get('x-d3-host')).toBe('ai.d3.com');
+    expect(sent.get('x-d3-uri')).toBe('/page?x=1');
+    expect(sent.get('x-d3-real-ip')).toBe('203.0.113.7');
+    expect(sent.get('x-dna-agent')).toBe('GPTBot');
+    expect(sent.has('d3pay-session')).toBe(false);
+    expect(sent.has('cookie')).toBe(false);
+    expect(sent.has('x-internal-key')).toBe(false);
+  });
+
+  it('never shows a relay answer that is not marked served', async () => {
+    for (const answer of [
+      () => new Response('unmarked', { status: 200 }),
+      () => new Response('declined', { status: 200, headers: { 'x-d3-relay': 'declined' } }),
+      () => new Response('other', { status: 200, headers: { 'x-d3-relay': 'Served' } }),
+    ]) {
+      const log = stubWithRelay({ action: 'pass', plan: { request: [RELAY_TO_MARKDOWN] } }, answer);
+      const res = await run(siteRequest());
+
+      expect(res.status).toBe(502);
+      expect(await res.json()).toEqual({ error: 'relay_unavailable' });
+      expect(res.headers.get('x-d3-edge')).toBe('fail-closed');
+      expect(log.originCalls).toHaveLength(0);
+    }
+  });
+
+  it('falls back to the origin for a GET whose relay step says onFail origin', async () => {
+    const log = stubWithRelay(
+      { action: 'pass', plan: { request: [{ ...RELAY_TO_MARKDOWN, onFail: 'origin' }] } },
+      () => new Response('unmarked', { status: 200 })
+    );
+    const res = await run(siteRequest());
+
+    expect(await res.text()).toBe('origin says hi');
+    expect(res.headers.get('x-d3-edge')).toBe('fail-open');
+    expect(log.originCalls).toHaveLength(1);
+  });
+
+  it('answers 502 when the platform refuses the fallback as a third subrequest', async () => {
+    stubWithRelay(
+      { action: 'pass', plan: { request: [{ ...RELAY_TO_MARKDOWN, onFail: 'origin' }] } },
+      () => new Response('unmarked', { status: 503 }),
+      { originThrows: true }
+    );
+    const res = await run(siteRequest());
+
+    expect(res.status).toBe(502);
+    expect(await res.json()).toEqual({ error: 'relay_unavailable' });
+  });
+
+  it('never falls back to the origin for a request with a body', async () => {
+    const log = stubWithRelay(
+      { action: 'pass', plan: { request: [{ ...RELAY_TO_MARKDOWN, onFail: 'origin' }] } },
+      () => new Response('unmarked', { status: 200 })
+    );
+    const res = await run(siteRequest({ method: 'POST', body: '{"a":1}' }));
+
+    expect(res.status).toBe(502);
+    expect(log.originCalls).toHaveLength(0);
+  });
+
+  it('streams a POST body to the relay as it came', async () => {
+    const log = stubWithRelay({ action: 'pass', plan: { request: [RELAY_TO_MARKDOWN] } }, served);
+    const res = await run(siteRequest({ method: 'POST', body: '{"a":1}' }));
+
+    expect(res.headers.get('x-d3-edge')).toBe('relay');
+    expect(log.relayCalls[0].method).toBe('POST');
+    expect(await log.relayCalls[0].text()).toBe('{"a":1}');
+  });
+
+  it('with relay off, answers 502 for a must relay and sends a plain one to the origin', async () => {
+    const must = stubWithRelay(
+      { action: 'pass', plan: { request: [{ ...RELAY_TO_MARKDOWN, must: true }] } },
+      served
+    );
+    const refused = await run(siteRequest(), { relay: false });
+    expect(refused.status).toBe(502);
+    expect(await refused.json()).toEqual({ error: 'step_unavailable' });
+    expect(must.originCalls).toHaveLength(0);
+    expect(must.relayCalls).toHaveLength(0);
+
+    const plain = stubWithRelay(
+      {
+        action: 'pass',
+        plan: { request: [{ do: 'header.set', name: 'x-dna-agent', value: 'GPTBot' }, RELAY_TO_MARKDOWN] },
+      },
+      served
+    );
+    const passed = await run(siteRequest(), { relay: false });
+    expect(passed.headers.get('x-d3-edge')).toBe('pass');
+    expect(plain.relayCalls).toHaveLength(0);
+    expect(plain.originCalls[0].headers.get('x-dna-agent')).toBe('GPTBot');
+  });
+
+  it('relays to nothing but https beside the decision endpoint', async () => {
+    const decisionUrl = 'http://dna.internal/v1/decision';
+    const otherCalls: string[] = [];
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = input instanceof Request ? input : new Request(input, init);
+      if (request.url !== decisionUrl) {
+        otherCalls.push(request.url);
+        return new Response('origin says hi');
+      }
+
+      return Response.json({ action: 'pass', plan: { request: [{ ...RELAY_TO_MARKDOWN, must: true }] } });
+    });
+    const res = await run(siteRequest(), { endpoint: decisionUrl });
+
+    expect(res.status).toBe(502);
+    expect(await res.json()).toEqual({ error: 'step_unavailable' });
+    expect(otherCalls).toEqual([]);
   });
 });

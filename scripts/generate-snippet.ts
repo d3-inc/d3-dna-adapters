@@ -42,9 +42,12 @@ async function render(): Promise<string> {
     // The Workers runtime, and no platform shims: a Snippet has no Node built-ins.
     platform: 'neutral',
     target: 'es2022',
-    // Readable on purpose. Customers review what they paste into their own CDN,
-    // and a minified blob is not reviewable; the size budget is what pays for it.
-    minify: false,
+    // Names are minified, nothing else: with a decision's plan and relay the
+    // readable bundle is 41 KB of a 32 KB budget. Each statement keeps the shape
+    // of its source in cloudflare-snippet/src/ and packages/protocol, so a
+    // reviewer can read one beside the other. minifySyntax saves 0.8 KB more, at
+    // the cost of that shape: the lever left for the next time the budget binds.
+    minifyIdentifiers: true,
     charset: 'utf8',
     legalComments: 'none',
     metafile: true,

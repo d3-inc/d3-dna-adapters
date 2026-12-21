@@ -20,4 +20,7 @@ const CONFIG = {
   // access rule that checks one is skipped instead of matching on nothing.
   excludeHeaders: '',
   excludeCookies: '',
+  // false turns relay off: DNA may then not answer a request from one of its
+  // own services in place of your origin.
+  relay: true,
 };

@@ -37,6 +37,7 @@ variables where they exist:
 | `alwaysSampleSigned` | —                        | `false`                               | Call on every request carrying signature headers, whatever `sampleRate` says.                                    |
 | `excludeHeaders`     | `DNA_EXCLUDE_HEADERS`    | `''`                                  | Comma-separated header names DNA is never sent — see What DNA is sent.                                           |
 | `excludeCookies`     | `DNA_EXCLUDE_COOKIES`    | `''`                                  | Comma-separated cookie names DNA is never sent.                                                                  |
+| `relay`              | `DNA_RELAY`              | `true`                                | `false` turns relay off — see A decision's plan.                                                                 |
 
 A `CONFIG` from an earlier copy of this file still works pasted into this
 one: `adapterKey` is read as `apiKey`, and `policyWorkerUrl` as `endpoint`.
@@ -114,10 +115,34 @@ but `public` becomes `private`, so no shared cache can hand one
 visitor's id or receipt to the next. A page with no DNA header on it is
 untouched.
 
+## A decision's plan
+
+From `snippet:2.4.0`, a `pass` may carry a [plan](../PROTOCOL.md#the-plan)
+of steps for that one request:
+
+| Step                                                         | The snippet                                                                      |
+| ------------------------------------------------------------ | -------------------------------------------------------------------------------- |
+| request `header.*`, `cookie.remove`, `query.remove`          | runs it on what your origin gets, after our credentials are stripped             |
+| request `relay`, the last step                               | sends the request to DNA's relay instead of your origin, and serves the answer   |
+| response `header.*`, with its `when`                         | runs it on your origin's answer                                                  |
+| response `relay`, `html.insert`, `json.patch`, `text.append` | cannot run it: skipped, or `502 step_unavailable` when the step is marked `must` |
+
+A plan that is not exactly as the protocol says, or names a protected
+header, is refused whole and answered as a decision call that failed.
+
+A relay is the second subrequest, in place of the origin fetch. Only an
+answer marked `X-D3-Relay: served` is shown; anything else answers
+`502 relay_unavailable`, or goes to your origin for a `GET` or `HEAD`
+whose step says `onFail: "origin"`. On Pro that fallback is a third
+subrequest, which Cloudflare refuses, so it answers `502` as well.
+`relay: false` in `CONFIG` turns relay off: a relay step is then skipped,
+or answers `502 step_unavailable` when marked `must`. The snippet holds no
+profile and sends no outcome report, so a plan's `report` is ignored.
+
 ## Response shape
 
 Every sampled response carries an `x-d3-edge` header: `disabled`,
-`pass`, `block`, `fail-open`, `fail-closed`, `payment-required`,
+`pass`, `block`, `fail-open`, `fail-closed`, `relay`, `payment-required`,
 `payment-redirect`, or `payment-stub`. An unsampled request (`sampleRate` below `1`)
 returns untouched, with no header at all. A blocked request gets a `403`
 with a JSON body:
@@ -172,9 +197,10 @@ routes.
 - Below `1`, each decision call carries `x-d3-sample-rate` — the rate, or
   `1` for a paying or (with `alwaysSampleSigned`) signed request — so the
   dashboard can scale counts back up ([protocol](../PROTOCOL.md#sampling)).
-- The snippet makes one call per sampled request — the decision call. There is
-  no after-response outcome report (Snippets have no `waitUntil`);
-  requests are classified and logged at decision time.
+- The snippet makes one call to DNA per sampled request — the decision
+  call — and a second only for a plan that relays. There is no
+  after-response outcome report (Snippets have no `waitUntil`); requests
+  are classified and logged at decision time.
 - Signed request bodies over 1 MB — an agent uploading a large file,
   which is rare — classify as unverified rather than proven (Snippets
   get 2 MB of memory). If large signed uploads matter to your site, use
@@ -199,9 +225,10 @@ CI runs the check before anything else, so a committed file that no
 longer matches its source fails the build. The generator also refuses a
 bundle that reaches `node_modules` (a Snippet installs nothing), one
 that declares its own `CONFIG` (it would shadow the pasted block), and
-one over Cloudflare's 32 KB limit — which is why the output is readable
-rather than minified: a file a customer pastes into their own CDN has to
-be one they can review.
+one over Cloudflare's 32 KB limit. Names in the output are minified to
+fit that limit, and nothing else: each statement keeps the shape of its
+source, and the module it came from is named above it, so a reviewer can
+read the paste beside `src/` and `packages/protocol` at its version.
 
 `snippet.js` is listed among the recipe's files, so **anything that
 changes the pasted bytes raises `DNA_ADAPTER`** — a change in

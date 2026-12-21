@@ -530,6 +530,78 @@
           "packages/protocol/src/x402/payment-header.spec.ts: counts a session at its cap, as our cookie and as the forwarded header"
         ]
       }
+    },
+    {
+      "since": "2.4.0",
+      "sends": 2,
+      "proves": {
+        "credentials": [
+          "cloudflare-snippet/snippet.spec.ts: should forward the pay cookie under its own name, never in the jar",
+          "cloudflare-snippet/snippet.spec.ts: should forward the browser-check pass as d3pay-person, and declare the revision that carries it",
+          "cloudflare-snippet/snippet.spec.ts: should let no credential reach the origin: header, cookie, or URL",
+          "cloudflare-snippet/snippet.spec.ts: should keep the pass off the origin, cookie and header alike"
+        ],
+        "namespace": [
+          "cloudflare-snippet/snippet.spec.ts: should carry a visitor id back in the cookie map (ADR 0087)",
+          "cloudflare-snippet/snippet.spec.ts: should strip every param of ours before the origin, not just the handoff",
+          "cloudflare-snippet/snippet.spec.ts: should let no credential reach the origin: header, cookie, or URL",
+          "packages/protocol/src/adapter/forward-all.spec.ts: forwards the visitor id behind a jar past the shared cap",
+          "packages/protocol/src/x402/payment-header.spec.ts: removes the visitor id even when it is the only cookie of ours"
+        ],
+        "forward-all": [
+          "cloudflare-snippet/snippet.spec.ts: should send the site every header and cookie it did not keep back",
+          "cloudflare-snippet/snippet.spec.ts: should keep back the names CONFIG excludes, and say which",
+          "cloudflare-snippet/snippet.spec.ts: should never forward the credentials the platform owns",
+          "packages/protocol/src/adapter/forward-all.spec.ts: forwards every header but the never-forwarded, lowercased"
+        ],
+        "answer": [
+          "cloudflare-snippet/snippet.spec.ts: should return a machine-readable 403 on block without touching the origin",
+          "cloudflare-snippet/snippet.spec.ts: should render the 402 the worker handed it, without reaching the origin",
+          "cloudflare-snippet/snippet.spec.ts: should answer 502 rather than fall open when a paying request gets no decision",
+          "cloudflare-snippet/snippet.spec.ts: should answer 502 for a timed-out redemption carrying its handoff on the URL"
+        ],
+        "decorate": [
+          "cloudflare-snippet/snippet.spec.ts: should append the session cookie to the origin's own Set-Cookie, never replace it",
+          "cloudflare-snippet/snippet.spec.ts: should hand a minted visitor id to the browser without caching it anywhere shared"
+        ],
+        "bare-pass": [
+          "cloudflare-snippet/snippet.spec.ts: should build nothing for the origin from a pass verdict",
+          "cloudflare-snippet/snippet.spec.ts: should pass a request the endpoint answered with no verdict at all"
+        ],
+        "set-cookies": [
+          "cloudflare-snippet/snippet.spec.ts: should answer the check with its pass and a visitor id, each a Set-Cookie of its own",
+          "cloudflare-snippet/snippet.spec.ts: should hand a visitor id beside our cookie, after the origin cookie",
+          "packages/protocol/src/adapter/payment-response.spec.ts: answers every cookie, each as a Set-Cookie of its own, after the one in headers",
+          "packages/protocol/src/adapter/payment-response.spec.ts: appends every extra cookie after ours and the origin cookie",
+          "packages/protocol/src/adapter/payment-response.spec.ts: carries a cookie-only instruction and keeps it out of a shared cache"
+        ],
+        "long-credentials": [
+          "cloudflare-snippet/snippet.spec.ts: should forward a pass and a session up to 4096 characters",
+          "packages/protocol/src/adapter/extract.spec.ts: forwards the browser-check pass under its own name, and only under its cap",
+          "packages/protocol/src/adapter/extract.spec.ts: forwards a pay session up to its cap, and drops one past it",
+          "packages/protocol/src/x402/payment-header.spec.ts: counts a session at its cap, as our cookie and as the forwarded header"
+        ],
+        "plan": [
+          "cloudflare-snippet/snippet.spec.ts: refuses a plan that names a protected header, and answers it as a call that failed",
+          "cloudflare-snippet/snippet.spec.ts: refuses the whole plan for one unknown step, and blocks it when the site fails closed",
+          "cloudflare-snippet/snippet.spec.ts: answers 502 step_unavailable for a must step it cannot run, without calling the origin",
+          "cloudflare-snippet/snippet.spec.ts: skips a step it cannot run that is not marked must, and runs the rest"
+        ],
+        "edit-request": [
+          "cloudflare-snippet/snippet.spec.ts: runs request steps on what the origin gets, after our credentials are stripped",
+          "cloudflare-snippet/snippet.spec.ts: refuses a plan that removes a cookie or a parameter of ours"
+        ],
+        "edit-headers": [
+          "cloudflare-snippet/snippet.spec.ts: runs response header steps whose `when` holds on the origin's answer, before its own header"
+        ],
+        "relay": [
+          "cloudflare-snippet/snippet.spec.ts: serves a marked relay answer in place of the origin, on the one subrequest left",
+          "cloudflare-snippet/snippet.spec.ts: never shows a relay answer that is not marked served",
+          "cloudflare-snippet/snippet.spec.ts: falls back to the origin for a GET whose relay step says onFail origin",
+          "cloudflare-snippet/snippet.spec.ts: never falls back to the origin for a request with a body",
+          "cloudflare-snippet/snippet.spec.ts: with relay off, answers 502 for a must relay and sends a plain one to the origin"
+        ]
+      }
     }
   ],
   "openresty": [
