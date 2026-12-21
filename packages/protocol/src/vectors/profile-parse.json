@@ -862,6 +862,113 @@
           }
         ]
       }
+    },
+    {
+      "name": "a relay rule",
+      "valid": true,
+      "profile": {
+        "id": "a",
+        "rules": [
+          {
+            "id": "md",
+            "then": "relay",
+            "to": "markdown",
+            "budgetMs": 5000,
+            "onFail": "origin",
+            "match": {
+              "header": {
+                "accept": {
+                  "op": "contains",
+                  "value": "text/markdown"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a relay rule on every request",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [
+          {
+            "id": "all",
+            "then": "relay",
+            "to": "markdown",
+            "match": {}
+          }
+        ]
+      }
+    },
+    {
+      "name": "a relay to an address rather than a name",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [
+          {
+            "id": "r",
+            "then": "relay",
+            "to": "https://evil.example",
+            "match": {
+              "header": {
+                "accept": {
+                  "op": "contains",
+                  "value": "text/markdown"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a relay budget past the ceiling",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [
+          {
+            "id": "r",
+            "then": "relay",
+            "to": "mcp",
+            "budgetMs": 60001,
+            "match": {
+              "header": {
+                "accept": {
+                  "op": "contains",
+                  "value": "text/markdown"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a relay failure route that is not known",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [
+          {
+            "id": "r",
+            "then": "relay",
+            "to": "mcp",
+            "onFail": "retry",
+            "match": {
+              "header": {
+                "accept": {
+                  "op": "contains",
+                  "value": "text/markdown"
+                }
+              }
+            }
+          }
+        ]
+      }
     }
   ]
 }

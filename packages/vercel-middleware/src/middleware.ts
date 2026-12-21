@@ -1,9 +1,13 @@
 import {
   againBudgetMs,
   applyRequestSteps,
+  canFallBackToOrigin,
   decideAllowingOneAgain,
   parsePlan,
   presentsProfileCredential,
+  relayEndpoint,
+  relayToDna,
+  relayUnavailableResponse,
   stepUnavailableResponse,
   uniformResults,
   buildPaymentResponse,
@@ -33,6 +37,7 @@ import {
   type ClientDecision,
   type EdgeMode,
   type Profile,
+  type RelayTarget,
   type RequestStep,
   type StepResult,
 } from '@d3-inc/d3-dna-protocol';
@@ -106,15 +111,43 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
     const host = new URL(request.url).host;
     const profile = profiles.current(host, Date.now());
     const facts = requestFacts(request, cfg.exclude);
+    const relayAt = cfg.apiKey ? relayEndpoint(endpoint, cfg.apiKey, cfg.exclude, cfg.relay) : null;
     const local = profile
       ? localOutcome(profile, facts, {
           blocks: cfg.localRules,
           siteSampleRate: cfg.chosenBySite.sampleRate ? cfg.sampleRate : null,
+          relays: relayAt !== null,
         })
       : ({ kind: 'none' } as const);
     const refresh = local.kind === 'block' && profiles.claimRefresh(host, Date.now());
     if (local.kind === 'block' && !refresh) {
       return localBlockResponse(local.ruleId);
+    }
+
+    // Sends `toRelay` to DNA instead of the site; a declined relay also drops the profile that asked for it.
+    const relayInstead = async (
+      toRelay: Request,
+      target: RelayTarget,
+      fallBack: () => Response
+    ): Promise<{ served: Response } | { fallback: Response }> => {
+      const outcome = relayAt
+        ? await relayToDna(toRelay, relayAt, target, { ip: ipFn(request), fetchImpl: deps.fetchImpl })
+        : ({ kind: 'failed' } as const);
+      if (outcome.kind === 'served') return { served: outcome.response };
+
+      if (outcome.kind === 'declined') profiles.takeFromDecision(host, null, Date.now());
+
+      log.warn('relay not served', { host, to: target.to, outcome: outcome.kind });
+      return { fallback: fallBack() };
+    };
+
+    if (local.kind === 'relay') {
+      const relayed = await relayInstead(request, local.target, () =>
+        canFallBackToOrigin(request, local.target)
+          ? continueStripped(request, 'fail-open')
+          : relayUnavailableResponse()
+      );
+      return 'served' in relayed ? relayed.served : relayed.fallback;
     }
 
     let paying = requestPresentsPayment(request) || presentsProfileCredential(profile, facts);
@@ -255,6 +288,20 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
           ]
         : undefined;
       return reportBuilt('fail-closed', stepUnavailableResponse(), unrun);
+    }
+
+    const relayStep = plan?.request.find((step) => step.do === 'relay');
+    if (plan && relayStep?.do === 'relay') {
+      const toRelay = applyRequestSteps(stripPaymentHeaders(request), plan.request).request;
+      const relayed = await relayInstead(toRelay, relayStep, () =>
+        canFallBackToOrigin(toRelay, relayStep)
+          ? reportOutcome('fail-open', continueStripped(request, 'fail-open', plan.request))
+          : reportBuilt('fail-closed', relayUnavailableResponse())
+      );
+      if ('fallback' in relayed) return relayed.fallback;
+
+      const relaySteps = plan.report ? uniformResults('request', plan.request.length, 'applied') : undefined;
+      return reportOutcome('relay', relayed.served, { status: relayed.served.status, steps: relaySteps });
     }
 
     const steps = plan?.report

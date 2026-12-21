@@ -1,6 +1,6 @@
 import { isNamespaceCookie, isNamespaceParam } from '../namespace';
 import { cookiesOf } from '../pay-session';
-import type { PathTest, Profile, ProfileRule, RequestMatch, ValueTest } from '../types';
+import type { PathTest, Profile, ProfileRule, RelayTarget, RequestMatch, ValueTest } from '../types';
 import type { ForwardExclusions } from './forward-all';
 import { FORWARDED_MAX_NAMES } from './forwarding.constants';
 
@@ -17,13 +17,18 @@ export interface RequestFacts {
 }
 
 export type LocalOutcome =
-  { kind: 'block'; ruleId: string } | { kind: 'sample'; ruleId: string; rate: number } | { kind: 'none' };
+  | { kind: 'block'; ruleId: string }
+  | { kind: 'sample'; ruleId: string; rate: number }
+  | { kind: 'relay'; ruleId: string; target: RelayTarget }
+  | { kind: 'none' };
 
 export interface LocalRuleSwitches {
   /** False under `DNA_LOCAL_RULES=false`: block rules are skipped and every such request takes the call. */
   blocks: boolean;
   /** The rate the site set itself, or null. A sample rule then applies only where it raises that rate. */
   siteSampleRate: number | null;
+  /** False under `DNA_RELAY=false`: relay rules are skipped and such a request takes the call. */
+  relays: boolean;
 }
 
 // The worker's own well-known pages, which its rules can exempt: no local rule may answer for them.
@@ -87,9 +92,14 @@ export function localOutcome(
   for (const rule of profile.rules) {
     if (!isSwitchedOn(rule, switches) || !matchesRequest(rule.match, facts)) continue;
 
-    return rule.then === 'block'
-      ? { kind: 'block', ruleId: rule.id }
-      : { kind: 'sample', ruleId: rule.id, rate: rule.rate };
+    if (rule.then === 'block') return { kind: 'block', ruleId: rule.id };
+
+    if (rule.then === 'relay') {
+      const { id, then: _then, match: _match, ...target } = rule;
+      return { kind: 'relay', ruleId: id, target };
+    }
+
+    return { kind: 'sample', ruleId: rule.id, rate: rule.rate };
   }
 
   return { kind: 'none' };
@@ -104,6 +114,8 @@ export function isExemptPath(path: string): boolean {
 
 function isSwitchedOn(rule: ProfileRule, switches: LocalRuleSwitches): boolean {
   if (rule.then === 'block') return switches.blocks;
+
+  if (rule.then === 'relay') return switches.relays;
 
   return switches.siteSampleRate === null || rule.rate > switches.siteSampleRate;
 }

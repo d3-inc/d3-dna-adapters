@@ -5,6 +5,7 @@ import {
   applyResponseSteps,
   blockResponse,
   buildPaymentResponse,
+  canFallBackToOrigin,
   builtAnswerOf,
   configureEdgeLogging,
   createHttpPolicyClient,
@@ -21,6 +22,10 @@ import {
   localOutcome,
   ProfileStore,
   readAdapterSettings,
+  relayEndpoint,
+  relayToDna,
+  relayUnavailableResponse,
+  responseRelayOf,
   requestFacts,
   sampleRateFor,
   pathOf,
@@ -44,6 +49,7 @@ import {
   type AdapterSettings,
   type EdgeMode,
   type Profile,
+  type RelayTarget,
   type StepResult,
 } from '@d3-inc/d3-dna-protocol';
 import { ADAPTER_NAME } from './adapter-name';
@@ -105,15 +111,46 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
     const host = url.host;
     const profile = profiles.current(host, Date.now());
     const facts = requestFacts(request, settings.exclude);
+    const relayAt = relayEndpoint(policy.url, policy.bearer, settings.exclude, settings.relay);
     const local = profile
       ? localOutcome(profile, facts, {
           blocks: settings.localRules,
           siteSampleRate: settings.chosenBySite.sampleRate ? settings.sampleRate : null,
+          relays: relayAt !== null,
         })
       : ({ kind: 'none' } as const);
     const refresh = local.kind === 'block' && profiles.claimRefresh(host, Date.now());
     if (local.kind === 'block' && !refresh) {
       return localBlockResponse(local.ruleId);
+    }
+
+    // Sends `toRelay` to DNA instead of the origin; a declined relay also drops the profile that asked for it.
+    const relayInstead = async (
+      toRelay: Request,
+      target: RelayTarget,
+      fallBack: () => Promise<Response>
+    ): Promise<{ served: Response } | { fallback: Response }> => {
+      const outcome = relayAt
+        ? await relayToDna(toRelay, relayAt, target, {
+            ip: request.headers.get('cf-connecting-ip') ?? undefined,
+            fetchImpl: policy.fetch,
+          })
+        : ({ kind: 'failed' } as const);
+      if (outcome.kind === 'served') return { served: outcome.response };
+
+      if (outcome.kind === 'declined') profiles.takeFromDecision(host, null, Date.now());
+
+      log.warn('relay not served', { host, to: target.to, outcome: outcome.kind });
+      return { fallback: await fallBack() };
+    };
+
+    if (local.kind === 'relay') {
+      const relayed = await relayInstead(request, local.target, async () =>
+        canFallBackToOrigin(request, local.target)
+          ? withEdgeHeader(await originFetch(stripPaymentHeaders(request), env, ctx), 'fail-open')
+          : relayUnavailableResponse()
+      );
+      return 'served' in relayed ? relayed.served : relayed.fallback;
     }
 
     // Cloudflare-specific, so core stays platform-free: the client IP comes from
@@ -279,6 +316,26 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
     }
 
     const stepped = applyRequestSteps(forOrigin(), plan?.request ?? []);
+    if (stepped.relay) {
+      const target = stepped.relay;
+      const relayStart = Date.now();
+      const relayed = await relayInstead(stepped.request, target, async () => {
+        if (!canFallBackToOrigin(stepped.request, target)) {
+          return reportBuilt('fail-closed', relayUnavailableResponse());
+        }
+
+        const { response, originLatencyMs } = await timedOriginFetch(originFetch, stepped.request, env, ctx);
+        return reportProxied('fail-open', withEdgeHeader(response, 'fail-open'), originLatencyMs);
+      });
+      if ('fallback' in relayed) return relayed.fallback;
+
+      const steps = plan?.report ? stepped.results : undefined;
+      return reportProxied('relay', relayed.served, Date.now() - relayStart, steps);
+    }
+
+    // A bodiless request can still be sent to DNA once the origin has answered, so a response step may relay it.
+    const replayable = stepped.request.method === 'GET' || stepped.request.method === 'HEAD';
+    const replay = replayable ? stepped.request.clone() : null;
     // The origin sees the receipt on its response and never the credential.
     const { response: fromOrigin, originLatencyMs } = await timedOriginFetch(
       originFetch,
@@ -286,6 +343,20 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
       env,
       ctx
     );
+    const onResponse = replay && plan ? responseRelayOf(plan.response, fromOrigin) : null;
+    if (replay && onResponse) {
+      const relayed = await relayInstead(replay, onResponse, async () => fromOrigin);
+      if ('served' in relayed) {
+        void fromOrigin.body?.cancel().catch(() => undefined);
+        return reportProxied(
+          'relay',
+          relayed.served,
+          originLatencyMs,
+          plan?.report ? stepped.results : undefined
+        );
+      }
+    }
+
     const edited = applyResponseSteps(fromOrigin, plan?.response ?? []);
     const steps = plan?.report ? [...stepped.results, ...edited.results] : undefined;
     // A settled payment carries its receipt onto the origin's own response, and into an MCP result's `_meta`.

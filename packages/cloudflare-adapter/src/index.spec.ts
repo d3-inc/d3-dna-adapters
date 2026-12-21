@@ -1895,3 +1895,91 @@ describe('plan', () => {
     expect(log.originCalls[0].headers.has('authorization')).toBe(false);
   });
 });
+
+describe('relay', () => {
+  const RELAY_URL = 'https://edge-api.d3.com/v1/relay';
+  const markdown = {
+    id: 'relay',
+    rules: [
+      {
+        id: 'md',
+        then: 'relay',
+        to: 'markdown',
+        onFail: 'origin',
+        match: { header: { accept: { op: 'contains', value: 'text/markdown' } } },
+      },
+    ],
+  };
+  const at = (host: string, path: string, headers: Record<string, string> = {}): IncomingRequest =>
+    siteRequest({ url: `https://${host}${path}`, headers: { 'user-agent': 'GPTBot/1.0', ...headers } });
+
+  function stubRelay(answer: Response | 'throw') {
+    const relayed: Request[] = [];
+    const policyAndOrigin = globalThis.fetch;
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = input instanceof Request ? input : new Request(input, init);
+      if (request.url !== RELAY_URL) return policyAndOrigin(input, init);
+
+      relayed.push(request);
+      if (answer === 'throw') throw new Error('unreachable');
+
+      return answer.clone();
+    });
+    return relayed;
+  }
+
+  it('relays a request a profile rule names to DNA, with no decision call and no origin', async () => {
+    const log = stubOutbound({ action: 'pass', profile: markdown });
+    await run(at('relay-rule.example', '/'));
+    const relayed = stubRelay(new Response('# Page', { headers: { 'x-d3-relay': 'served' } }));
+    const res = await run(at('relay-rule.example', '/pricing', { accept: 'text/markdown' }));
+
+    expect(await res.text()).toBe('# Page');
+    expect(res.headers.get('x-d3-edge')).toBe('relay');
+    expect(relayed[0].headers.get('x-d3-relay-service')).toBe('markdown');
+    expect(relayed[0].headers.get('x-d3-uri')).toBe('/pricing');
+    expect(log.policyCalls).toHaveLength(1);
+    expect(log.originCalls).toHaveLength(1);
+  });
+
+  it('falls back to the origin when a relay that allows it fails, and drops a profile whose relay was declined', async () => {
+    const log = stubOutbound({ action: 'pass', profile: markdown });
+    await run(at('relay-declined.example', '/'));
+    stubRelay(new Response(null, { status: 421, headers: { 'x-d3-relay': 'declined' } }));
+    const fellBack = await run(at('relay-declined.example', '/pricing', { accept: 'text/markdown' }));
+    const next = await run(at('relay-declined.example', '/pricing', { accept: 'text/markdown' }));
+
+    expect(fellBack.headers.get('x-d3-edge')).toBe('fail-open');
+    expect(next.headers.get('x-d3-edge')).toBe('pass');
+    expect(log.policyCalls.at(-1)?.payload.profileId).toBeUndefined();
+  });
+
+  it('relays where a plan ends in a relay, and answers 502 when it fails and may not fall back', async () => {
+    stubOutbound({ action: 'pass', plan: { request: [{ do: 'relay', to: 'mcp' }] } });
+    stubRelay(new Response('{"ok":true}', { headers: { 'x-d3-relay': 'served' } }));
+    const served = await run(at('plan-relay.example', '/mcp'));
+
+    const log = stubOutbound({ action: 'pass', plan: { request: [{ do: 'relay', to: 'mcp' }] } });
+    stubRelay('throw');
+    const failed = await run(at('plan-relay-down.example', '/mcp'));
+
+    expect(served.headers.get('x-d3-edge')).toBe('relay');
+    expect(failed.status).toBe(502);
+    expect(await failed.json()).toEqual({ error: 'relay_unavailable' });
+    expect(log.originCalls).toHaveLength(0);
+  });
+
+  it("replaces the origin's answer when a response relay's when holds, and keeps it when the relay fails", async () => {
+    const plan = { response: [{ do: 'relay', to: 'llms', when: { status: [200] } }] };
+    stubOutbound({ action: 'pass', plan });
+    stubRelay(new Response('from DNA', { headers: { 'x-d3-relay': 'served' } }));
+    const replaced = await run(at('status-relay.example', '/llms.txt'));
+
+    stubOutbound({ action: 'pass', plan });
+    stubRelay('throw');
+    const kept = await run(at('status-relay-down.example', '/llms.txt'));
+
+    expect(await replaced.text()).toBe('from DNA');
+    expect(await kept.text()).toBe('origin says hi');
+  });
+});

@@ -105,12 +105,26 @@ export { BUDGET_BOUNDS, decisionBudgets } from './adapter/budgets';
 export { againBudgetMs, decideAllowingOneAgain, RepeatedAgainError } from './adapter/again';
 export { presentsProfileCredential } from './adapter/credentials';
 export {
+  canFallBackToOrigin,
+  isRelayed,
+  RELAY_HEADER,
+  RELAY_PATH,
+  relayEndpoint,
+  relayOutcomeOf,
+  relayRequestHeaders,
+  relayToDna,
+  relayUnavailableResponse,
+} from './adapter/relay';
+export type { RelayEndpoint, RelayOutcome, RelayOptions } from './adapter/relay';
+export { parseRelayTarget, RELAY_BUDGET_MS } from './adapter/relay-target';
+export {
   applyRequestSteps,
   applyResponseSteps,
   conditionHolds,
   isProtectedHeader,
   parsePlan,
   PLAN_LIMITS,
+  responseRelayOf,
   stepUnavailableResponse,
   uniformResults,
 } from './adapter/plan';

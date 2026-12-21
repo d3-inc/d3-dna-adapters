@@ -11,7 +11,7 @@ import {
 import type { Profile, ValueTest } from '../types';
 import { parseProfile } from './profile';
 
-const ON: LocalRuleSwitches = { blocks: true, siteSampleRate: null };
+const ON: LocalRuleSwitches = { blocks: true, siteSampleRate: null, relays: true };
 
 interface VectorRequest {
   method?: string;

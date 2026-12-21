@@ -260,6 +260,7 @@ export const EDGE_MODES = [
   'payment-required',
   'payment-redirect',
   'payment-stub',
+  'relay',
 ] as const;
 
 export type EdgeMode = (typeof EDGE_MODES)[number];
@@ -351,10 +352,19 @@ export type HeaderStep =
   | { do: 'header.set' | 'header.append'; name: string; value: string; must?: boolean }
   | { do: 'header.remove'; name: string; must?: boolean };
 
+/** A named DNA service, never an address: the endpoint maps the name to the service it reaches. */
+export interface RelayTarget {
+  to: string;
+  budgetMs?: number;
+  /** `origin` is honoured only for a request without a body, which can still be sent on. */
+  onFail?: 'error' | 'origin';
+}
+
 export type RequestStep =
   | HeaderStep
   | { do: 'cookie.remove'; name: string; must?: boolean }
-  | { do: 'query.remove'; name: string; must?: boolean };
+  | { do: 'query.remove'; name: string; must?: boolean }
+  | ({ do: 'relay'; must?: boolean } & RelayTarget);
 
 /** Every part present must hold for a response step to run. `type` is the media type, lowercase, no parameters. */
 export interface StepCondition {
@@ -362,7 +372,9 @@ export interface StepCondition {
   type?: string[];
 }
 
-export type ResponseStep = HeaderStep & { when?: StepCondition };
+export type ResponseStep =
+  | (HeaderStep & { when?: StepCondition })
+  | { do: 'relay'; to: string; budgetMs?: number; must?: boolean; when?: StepCondition };
 
 export interface Plan {
   request: RequestStep[];
@@ -410,7 +422,8 @@ export interface LiftRule {
 
 export type ProfileRule =
   | { id: string; then: 'block'; match: RequestMatch }
-  | { id: string; then: 'sample'; rate: number; match: RequestMatch };
+  | { id: string; then: 'sample'; rate: number; match: RequestMatch }
+  | ({ id: string; then: 'relay'; match: RequestMatch } & RelayTarget);
 
 /** What a build applies before it calls, remembered per host until `ttlSeconds` pass. */
 export interface Profile {

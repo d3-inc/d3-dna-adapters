@@ -1,8 +1,9 @@
 import { isNamespaceCookie, isNamespaceParam } from '../namespace';
 import { RESERVED_COOKIES } from '../pay-session';
-import type { Plan, RequestStep, ResponseStep, StepCondition, StepResult } from '../types';
+import type { Plan, RelayTarget, RequestStep, ResponseStep, StepCondition, StepResult } from '../types';
 import { DNA_CREDENTIAL_HEADERS } from '../x402/payment-header';
 import { MCP_METHOD_HEADER, MCP_NAME_HEADER, NEVER_FORWARDED_HEADERS } from './forwarding.constants';
+import { parseRelayTarget } from './relay-target';
 
 export const PLAN_LIMITS = {
   bytes: 16_384,
@@ -109,6 +110,10 @@ export function parsePlan(raw: unknown): Plan | null | undefined {
   const response = parseSteps(raw.response, parseResponseStep);
   if (request === null || response === null) return null;
 
+  // A relay replaces the origin, so a step after it in the request phase could never run.
+  const relays = request.filter((step) => step.do === 'relay').length;
+  if (relays > 1 || (relays === 1 && request[request.length - 1].do !== 'relay')) return null;
+
   return { request, response, report: raw.report === true };
 }
 
@@ -149,6 +154,13 @@ function parseRequestStep(raw: unknown): RequestStep | null {
       return hasOnly(raw, ['do', 'name', 'must']) && isQueryName(raw.name)
         ? { do: 'query.remove', name: raw.name, ...must }
         : null;
+    case 'relay': {
+      if (!hasOnly(raw, ['do', 'to', 'budgetMs', 'onFail', 'must'])) return null;
+
+      const target = parseRelayTarget(raw);
+      return target === null ? null : { do: 'relay', ...target, ...must };
+    }
+
     default:
       return parseHeaderStep(raw, 'request', ['do', 'name', 'value', 'must']);
   }
@@ -157,20 +169,28 @@ function parseRequestStep(raw: unknown): RequestStep | null {
 function parseResponseStep(raw: unknown): ResponseStep | null {
   if (!isRecord(raw) || (raw.must !== undefined && typeof raw.must !== 'boolean')) return null;
 
+  const when = raw.when === undefined ? undefined : parseCondition(raw.when);
+  if (when === null) return null;
+
+  const conditioned = when === undefined ? {} : { when };
+  if (raw.do === 'relay') {
+    if (!hasOnly(raw, ['do', 'to', 'budgetMs', 'must', 'when'])) return null;
+
+    const target = parseRelayTarget(raw);
+    return target === null
+      ? null
+      : { do: 'relay', ...target, ...(raw.must === true ? { must: true } : {}), ...conditioned };
+  }
+
   const step = parseHeaderStep(raw, 'response', ['do', 'name', 'value', 'must', 'when']);
-  if (step === null) return null;
-
-  if (raw.when === undefined) return step;
-
-  const when = parseCondition(raw.when);
-  return when === null ? null : { ...step, when };
+  return step === null ? null : { ...step, ...conditioned };
 }
 
 function parseHeaderStep(
   raw: Raw,
   phase: 'request' | 'response',
   allowed: readonly string[]
-): (RequestStep & ResponseStep) | null {
+): Extract<RequestStep, { do: `header.${string}` }> | null {
   if (!hasOnly(raw, allowed) || typeof raw.name !== 'string' || !HEADER_NAME.test(raw.name)) return null;
 
   if (isProtectedHeader(phase, raw.name)) return null;
@@ -223,6 +243,8 @@ function parseCondition(raw: unknown): StepCondition | null {
 export interface SteppedRequest {
   request: Request;
   results: StepResult[];
+  /** The relay a request phase ends with: the caller sends the edited request there instead of the origin. */
+  relay?: RelayTarget;
 }
 
 /** The origin request with every request step applied, in order. Each step's outcome is reported by index. */
@@ -231,14 +253,34 @@ export function applyRequestSteps(request: Request, steps: readonly RequestStep[
 
   const url = new URL(request.url);
   const headers = new Headers(request.headers);
+  let relay: RelayTarget | undefined;
   for (const step of steps) {
     if (step.do === 'query.remove') removeQueryParam(url, step.name);
     else if (step.do === 'cookie.remove') removeCookie(headers, step.name);
+    else if (step.do === 'relay') relay = relayTargetOf(step);
     else applyHeaderStep(headers, step);
   }
 
   const results = steps.map((_, index): StepResult => ({ phase: 'request', index, outcome: 'applied' }));
-  return { request: new Request(url, new Request(request, { headers })), results };
+  const edited: Request = new Request(url, new Request(request, { headers }));
+  return relay === undefined ? { request: edited, results } : { request: edited, results, relay };
+}
+
+/** The first response relay whose `when` holds on the origin's response, which it then replaces. */
+export function responseRelayOf(steps: readonly ResponseStep[], response: Response): RelayTarget | null {
+  for (const step of steps) {
+    if (step.do === 'relay' && conditionHolds(step.when, response)) return relayTargetOf(step);
+  }
+
+  return null;
+}
+
+function relayTargetOf(step: RelayTarget): RelayTarget {
+  return {
+    to: step.to,
+    ...(step.budgetMs === undefined ? {} : { budgetMs: step.budgetMs }),
+    ...(step.onFail === undefined ? {} : { onFail: step.onFail }),
+  };
 }
 
 /**
@@ -257,7 +299,9 @@ export function applyResponseSteps(
 
   const headers = new Headers(response.headers);
   const results = steps.map((step, index): StepResult => {
-    if (!conditionHolds(step.when, response)) return { phase: 'response', index, outcome: 'skipped' };
+    if (step.do === 'relay' || !conditionHolds(step.when, response)) {
+      return { phase: 'response', index, outcome: 'skipped' };
+    }
 
     applyHeaderStep(headers, step);
     return { phase: 'response', index, outcome: 'applied' };
@@ -305,7 +349,7 @@ export function conditionHolds(when: StepCondition | undefined, response: Respon
   return when.type.includes(type);
 }
 
-function applyHeaderStep(headers: Headers, step: RequestStep | ResponseStep): void {
+function applyHeaderStep(headers: Headers, step: Extract<RequestStep, { do: `header.${string}` }>): void {
   if (step.do === 'header.set') headers.set(step.name, step.value);
   else if (step.do === 'header.append') headers.append(step.name, step.value);
   else if (step.do === 'header.remove') headers.delete(step.name);

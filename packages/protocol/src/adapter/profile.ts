@@ -3,6 +3,7 @@ import { RESERVED_COOKIES } from '../pay-session';
 import type { LiftRule, PathTest, Profile, ProfileRule, RequestMatch, ValueTest } from '../types';
 import { DNA_CREDENTIAL_HEADERS } from '../x402/payment-header';
 import { MCP_METHOD_HEADER, MCP_NAME_HEADER, NEVER_FORWARDED_HEADERS } from './forwarding.constants';
+import { parseRelayTarget } from './relay-target';
 
 export const PROFILE_LIMITS = {
   /** Serialized size, so one profile never costs a host more than this in memory. */
@@ -201,6 +202,18 @@ function parseRule(raw: unknown): ProfileRule | null {
     if (!hasOnly(raw, ['id', 'then', 'match']) || !namesPaths(match)) return null;
 
     return { id: raw.id, then: 'block', match };
+  }
+
+  if (raw.then === 'relay') {
+    if (
+      !hasOnly(raw, ['id', 'then', 'to', 'budgetMs', 'onFail', 'match']) ||
+      Object.keys(match).length === 0
+    ) {
+      return null;
+    }
+
+    const target = parseRelayTarget(raw);
+    return target === null ? null : { id: raw.id, then: 'relay', match, ...target };
   }
 
   if (raw.then === 'sample') {

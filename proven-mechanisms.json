@@ -176,6 +176,11 @@
         "edit-headers": [
           "packages/cloudflare-adapter/src/index.spec.ts: edits the request before the origin and the response after it, and reports each step",
           "packages/protocol/src/adapter/plan.spec.ts: runs a step whose when holds, and skips one whose when fails"
+        ],
+        "relay": [
+          "packages/cloudflare-adapter/src/index.spec.ts: relays a request a profile rule names to DNA, with no decision call and no origin",
+          "packages/cloudflare-adapter/src/index.spec.ts: relays where a plan ends in a relay, and answers 502 when it fails and may not fall back",
+          "packages/protocol/src/adapter/relay.spec.ts: keeps the site's credentials and framing headers back, and replaces any of ours the visitor sent"
         ]
       }
     }
@@ -312,6 +317,9 @@
         ],
         "edit-request": [
           "packages/vercel-middleware/src/middleware.spec.ts: runs the request steps on the request next() hands the site"
+        ],
+        "relay": [
+          "packages/vercel-middleware/src/middleware.spec.ts: relays a request a profile rule names, and never sends the site its body"
         ]
       }
     }

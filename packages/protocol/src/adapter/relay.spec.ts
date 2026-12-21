@@ -1,0 +1,122 @@
+import { describe, expect, it, vi } from 'vitest';
+import { NO_EXCLUSIONS } from './forward-all';
+import { canFallBackToOrigin, relayEndpoint, relayOutcomeOf, relayRequestHeaders, relayToDna } from './relay';
+
+const ENDPOINT = relayEndpoint('https://edge-api.d3.com/v1/decision', 'd3_k_test', NO_EXCLUSIONS, true)!;
+
+function visit(init: RequestInit = {}) {
+  return new Request('https://shop.example/mcp?x=1', {
+    method: 'POST',
+    body: '{"jsonrpc":"2.0"}',
+    ...init,
+    headers: {
+      'content-type': 'application/json',
+      authorization: 'Basic c2l0ZTpwYXNz',
+      cookie: 'session=abc; __Host-d3pay=pay123',
+      'x-d3-method': 'DELETE',
+      'x-d3-relay-service': 'admin',
+      connection: 'keep-alive',
+      'user-agent': 'GPTBot/1.0',
+      ...(init.headers as Record<string, string> | undefined),
+    },
+  });
+}
+
+describe('relayEndpoint', () => {
+  it('sits beside the decision URL, over HTTPS only, and is off when the site switches relay off', () => {
+    expect(ENDPOINT.url).toBe('https://edge-api.d3.com/v1/relay');
+    expect(relayEndpoint('http://edge-api.d3.com/v1/decision', 'k', NO_EXCLUSIONS, true)).toBeNull();
+    expect(relayEndpoint('https://edge-api.d3.com/v1/decision', 'k', NO_EXCLUSIONS, false)).toBeNull();
+  });
+
+  it('carries no key on a service binding', () => {
+    const bound = relayEndpoint('https://policy-worker.invalid/v1/decision', undefined, NO_EXCLUSIONS, true)!;
+
+    expect(relayRequestHeaders(visit(), bound, { to: 'mcp' }).has('authorization')).toBe(false);
+  });
+});
+
+describe('relayRequestHeaders', () => {
+  it("keeps the site's credentials and framing headers back, and replaces any of ours the visitor sent", () => {
+    const headers = relayRequestHeaders(visit(), ENDPOINT, { to: 'mcp' }, '203.0.113.7');
+
+    expect(headers.get('authorization')).toBe('Bearer d3_k_test');
+    expect(headers.has('cookie')).toBe(false);
+    expect(headers.has('connection')).toBe(false);
+    expect(headers.get('x-d3-method')).toBe('POST');
+    expect(headers.get('x-d3-relay-service')).toBe('mcp');
+    expect(headers.get('x-d3-host')).toBe('shop.example');
+    expect(headers.get('x-d3-uri')).toBe('/mcp?x=1');
+    expect(headers.get('x-d3-real-ip')).toBe('203.0.113.7');
+    expect(headers.get('user-agent')).toBe('GPTBot/1.0');
+    expect(headers.get('d3pay-session')).toBe('pay123');
+  });
+
+  it('keeps back every name the site excludes', () => {
+    const kept = relayEndpoint(
+      'https://edge-api.d3.com/v1/decision',
+      'k',
+      { headers: ['user-agent'], cookies: [] },
+      true
+    )!;
+
+    expect(relayRequestHeaders(visit(), kept, { to: 'mcp' }).has('user-agent')).toBe(false);
+  });
+});
+
+describe('relayOutcomeOf', () => {
+  it('serves only an answer the endpoint marks served, without the marker or hop-by-hop headers', () => {
+    const outcome = relayOutcomeOf(
+      new Response('ok', {
+        status: 201,
+        headers: { 'x-d3-relay': 'served', 'content-type': 'text/plain', connection: 'close' },
+      })
+    );
+
+    expect(outcome.kind).toBe('served');
+    const served = outcome.kind === 'served' ? outcome.response : null;
+    expect(served?.status).toBe(201);
+    expect(served?.headers.has('x-d3-relay')).toBe(false);
+    expect(served?.headers.has('connection')).toBe(false);
+    expect(served?.headers.get('x-d3-edge')).toBe('relay');
+  });
+
+  it("never shows an auth error or gateway page, and reads the endpoint's refusal as declined", () => {
+    expect(relayOutcomeOf(new Response('{"error":"invalid_key"}', { status: 401 })).kind).toBe('failed');
+    expect(
+      relayOutcomeOf(new Response(null, { status: 421, headers: { 'x-d3-relay': 'declined' } })).kind
+    ).toBe('declined');
+  });
+});
+
+describe('relayToDna', () => {
+  it('sends the method and body on, and fails when the budget runs out', async () => {
+    const seen: { method?: string; body?: string } = {};
+    const fetchImpl = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      seen.method = init?.method;
+      seen.body = await new Response(init?.body).text();
+      return new Response('done', { headers: { 'x-d3-relay': 'served' } });
+    }) as unknown as typeof fetch;
+    const served = await relayToDna(visit(), ENDPOINT, { to: 'mcp' }, { fetchImpl });
+
+    const hanging = vi.fn(
+      (_url: RequestInfo | URL, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+        })
+    ) as unknown as typeof fetch;
+    const late = await relayToDna(visit(), ENDPOINT, { to: 'mcp', budgetMs: 1_000 }, { fetchImpl: hanging });
+
+    expect(served.kind).toBe('served');
+    expect(seen).toEqual({ method: 'POST', body: '{"jsonrpc":"2.0"}' });
+    expect(late.kind).toBe('failed');
+  });
+});
+
+describe('canFallBackToOrigin', () => {
+  it('falls back only when asked, and only for a request whose body was never sent', () => {
+    expect(canFallBackToOrigin(new Request('https://a.example/'), { to: 'x', onFail: 'origin' })).toBe(true);
+    expect(canFallBackToOrigin(new Request('https://a.example/'), { to: 'x' })).toBe(false);
+    expect(canFallBackToOrigin(visit(), { to: 'x', onFail: 'origin' })).toBe(false);
+  });
+});

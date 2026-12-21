@@ -31,6 +31,8 @@ export interface Env {
   DNA_SAMPLE_RATE?: string;
   /** `false` ignores the block rules DNA's profile carries, so every request takes the decision call. */
   DNA_LOCAL_RULES?: string;
+  /** `false` never sends a request to DNA in place of the origin, whatever DNA's profile or plan asks. */
+  DNA_RELAY?: string;
   /** @deprecated DNA_ENDPOINT. Unlike DNA_API_KEY, the old key names need this set to switch DNA on. */
   POLICY_WORKER_URL?: string;
   /** @deprecated DNA_API_KEY */

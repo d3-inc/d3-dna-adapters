@@ -439,6 +439,86 @@
       }
     },
     {
+      "name": "a request that ends in a relay",
+      "valid": true,
+      "plan": {
+        "request": [
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "relay",
+            "to": "mcp",
+            "onFail": "error"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a relay on a status the origin answers",
+      "valid": true,
+      "plan": {
+        "response": [
+          {
+            "do": "relay",
+            "to": "llms",
+            "budgetMs": 5000,
+            "when": {
+              "status": [404]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a request step after a relay",
+      "valid": false,
+      "plan": {
+        "request": [
+          {
+            "do": "relay",
+            "to": "mcp"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          }
+        ]
+      }
+    },
+    {
+      "name": "two relays on a request",
+      "valid": false,
+      "plan": {
+        "request": [
+          {
+            "do": "relay",
+            "to": "mcp"
+          },
+          {
+            "do": "relay",
+            "to": "llms"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a failure route on a response relay",
+      "valid": false,
+      "plan": {
+        "response": [
+          {
+            "do": "relay",
+            "to": "llms",
+            "onFail": "origin"
+          }
+        ]
+      }
+    },
+    {
       "name": "a request step on the MCP key header the adapter strips",
       "valid": false,
       "plan": { "request": [{ "do": "header.set", "name": "mcp-param-dna-key", "value": "x" }] }

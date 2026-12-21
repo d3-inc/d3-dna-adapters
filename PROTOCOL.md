@@ -586,6 +586,8 @@ being served free.
 | `block`  | —            | Answer the [`403`](#what-an-adapter-must-do) yourself with `ruleId`, tag it `local-block`, and never call.                        |
 | `sample` | `rate`       | Draw the request at `rate`, exactly 1/n from `1` to `0.001`, in place of your own setting. Refuse a rate you would have to round. |
 
+| `relay` | `to`, `budgetMs`, `onFail` | Send the request to DNA's [relay](#relay) instead of calling, and serve its answer. Needs the `relay` mechanism. |
+
 A sample rule with an empty `match` sets the rate for every request that
 no rule before it matched. Local blocks are not reported to the
 endpoint.
@@ -773,6 +775,56 @@ The rules in `packages/protocol/src/vectors/` are the cases an adapter must
 answer the same way: `local-rules.json` for matching, `profile-parse.json`
 for what to accept.
 
+## Relay
+
+A relay sends one request to a named DNA service instead of the origin,
+and streams the answer back. It needs the `relay` mechanism. It starts in
+one of three ways:
+
+| By                              | When                                                           | Decision call |
+| ------------------------------- | -------------------------------------------------------------- | ------------- |
+| A profile rule, `then: "relay"` | The rule matches                                               | None          |
+| A plan's last request step      | The decision passes with it                                    | Made          |
+| A plan's response step          | Its `when` holds on the origin's answer, for a `GET` or `HEAD` | Made          |
+
+`to` names the service: `a-z`, then up to 31 of `a-z 0-9 -`. It is a
+name, never an address; the endpoint maps it to the service. `budgetMs` is
+1,000 to 60,000, 30,000 when absent. A relay rule needs at least one test,
+so it never covers every request.
+
+```http
+POST /v1/relay HTTP/1.1
+Authorization: Bearer <adapter key>
+X-D3-Relay-Service: markdown
+X-D3-Method: POST
+X-D3-Host: www.example.com
+X-D3-Uri: /pricing?plan=pro
+X-D3-Real-Ip: 203.0.113.7
+```
+
+- **Where.** `/v1/relay` on the decision URL's origin, over HTTPS. A
+  service binding calls it the way it calls a decision.
+- **Method and body.** The visitor's method, and its body streamed as
+  it came.
+- **Headers.** The visitor's headers, except: `Authorization`, `Cookie`,
+  the framing headers, every name the site keeps back, and any `x-d3-*`
+  or `d3pay-*` name, which only you set. Our two cookies travel as their
+  headers, as on a decision.
+- **The answer.** Serve it only when it carries `X-D3-Relay: served`:
+  its status, its body streamed, and its headers but the framing ones and
+  that marker, with `x-d3-edge: relay`. `X-D3-Relay: declined` means the
+  endpoint will not relay this request: drop the profile you hold for the
+  host. Anything else, a timeout or a network error is a failed relay.
+
+**A failed relay.** With `onFail: "origin"`, on a `GET` or `HEAD`, send the
+request to the origin with `x-d3-edge: fail-open`. Otherwise answer `502`
+with `{ "error": "relay_unavailable" }` and `x-d3-edge: fail-closed`. A
+response relay that fails keeps the origin's answer.
+
+**What the site keeps.** `DNA_RELAY=false` turns every relay off: relay
+rules are skipped, and a plan that relays answers as a `must` step its
+build cannot run.
+
 ## The plan
 
 A plan rides on one `pass` and applies to that request alone. Only a
@@ -796,13 +848,14 @@ never run.
 }
 ```
 
-| Step            | Phase   | Carries         | Does                                                      |
-| --------------- | ------- | --------------- | --------------------------------------------------------- |
-| `header.set`    | both    | `name`, `value` | Replaces every value of the header with one               |
-| `header.append` | both    | `name`, `value` | Adds a value beside any it has                            |
-| `header.remove` | both    | `name`          | Removes the header                                        |
-| `cookie.remove` | request | `name`          | Removes the cookie from `Cookie`, and `Cookie` once empty |
-| `query.remove`  | request | `name`          | Removes every value of the query parameter                |
+| Step            | Phase   | Carries                                   | Does                                                                                         |
+| --------------- | ------- | ----------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `header.set`    | both    | `name`, `value`                           | Replaces every value of the header with one                                                  |
+| `header.append` | both    | `name`, `value`                           | Adds a value beside any it has                                                               |
+| `header.remove` | both    | `name`                                    | Removes the header                                                                           |
+| `cookie.remove` | request | `name`                                    | Removes the cookie from `Cookie`, and `Cookie` once empty                                    |
+| `query.remove`  | request | `name`                                    | Removes every value of the query parameter                                                   |
+| `relay`         | both    | `to`, `budgetMs`, `onFail` (request only) | Sends the request to DNA's [relay](#relay) in place of the origin, or of the origin's answer |
 
 `query.remove` matches a parameter by its decoded name and leaves every
 other byte of the query as the visitor sent it.

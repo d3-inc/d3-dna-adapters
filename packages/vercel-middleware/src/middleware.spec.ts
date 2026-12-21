@@ -959,3 +959,32 @@ describe('plan', () => {
     expect(h.rewriteCalls).toHaveLength(0);
   });
 });
+
+describe('relay', () => {
+  it('relays a request a profile rule names, and never sends the site its body', async () => {
+    const markdown = {
+      id: 'relay',
+      rules: [{ id: 'md', then: 'relay', to: 'markdown', match: { path: { op: 'exact', value: '/md' } } }],
+    };
+    const h = harness({ action: 'pass', profile: markdown });
+    const learnFetch = h.deps.fetchImpl!;
+    const relayed: Array<{ url: string; headers: Headers }> = [];
+    const middleware = createD3Middleware(BASE_CONFIG, {
+      ...h.deps,
+      fetchImpl: (async (url: RequestInfo | URL, init?: RequestInit) => {
+        if (String(url) === 'https://edge-api.d3.com/v1/relay') {
+          relayed.push({ url: String(url), headers: new Headers(init?.headers) });
+          return new Response('# md', { headers: { 'x-d3-relay': 'served' } });
+        }
+
+        return learnFetch(url, init);
+      }) as typeof fetch,
+    });
+    await middleware(siteRequest('https://ai.d3.com/'));
+    const res = await middleware(siteRequest('https://ai.d3.com/md'));
+
+    expect(await res.text()).toBe('# md');
+    expect(relayed[0].headers.get('x-d3-relay-service')).toBe('markdown');
+    expect(h.nextCalls).toHaveLength(1);
+  });
+});

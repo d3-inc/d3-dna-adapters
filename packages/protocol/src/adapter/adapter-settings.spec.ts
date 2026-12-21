@@ -105,6 +105,7 @@ describe('readAdapterSettings', () => {
       exclude: { headers: [], cookies: [] },
       sampleRate: 1,
       localRules: true,
+      relay: true,
       chosenBySite: { timeoutMs: true, paymentTimeoutMs: true, sampleRate: false },
     });
   });
@@ -146,6 +147,7 @@ describe('readAdapterSettings', () => {
       exclude: { headers: [], cookies: [] },
       sampleRate: 1,
       localRules: true,
+      relay: true,
       chosenBySite: { timeoutMs: true, paymentTimeoutMs: true, sampleRate: false },
     });
   });
@@ -297,5 +299,12 @@ describe('readAdapterSettings: what a profile may change', () => {
       from({ POLICY_TIMEOUT_MS: '3000', DNA_PAYMENT_TIMEOUT_MS: '20000', DNA_SAMPLE_RATE: 'abc' })
     );
     expect(s.chosenBySite).toEqual({ timeoutMs: true, paymentTimeoutMs: true, sampleRate: true });
+  });
+});
+
+describe('the relay switch', () => {
+  it('is on unless the site sets DNA_RELAY=false', () => {
+    expect(readAdapterSettings(() => undefined).relay).toBe(true);
+    expect(readAdapterSettings((name) => (name === 'DNA_RELAY' ? 'false' : undefined)).relay).toBe(false);
   });
 });

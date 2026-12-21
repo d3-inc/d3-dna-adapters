@@ -197,6 +197,8 @@ for _, case in ipairs(parity.settings) do
   want.sampleRate = nil
   -- Nor does it hold a profile, so nothing a profile could change is read.
   want.localRules = nil
+  -- Nor relay anything to DNA but its own MCP path.
+  want.relay = nil
   want.chosenBySite = nil
   same("readAdapterSettings: " .. case.name, {
     endpoint = s.endpoint, apiKey = s.api_key, failMode = s.fail_mode, timeoutMs = s.timeout_ms,

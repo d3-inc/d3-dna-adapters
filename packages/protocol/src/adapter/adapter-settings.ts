@@ -23,6 +23,7 @@ const ADAPTER_SETTING_NAMES = {
   excludeCookies: ['DNA_EXCLUDE_COOKIES'],
   sampleRate: ['DNA_SAMPLE_RATE'],
   localRules: ['DNA_LOCAL_RULES'],
+  relay: ['DNA_RELAY'],
 } as const;
 
 type SettingNames = typeof ADAPTER_SETTING_NAMES;
@@ -45,6 +46,8 @@ export interface AdapterSettings {
   sampleRate: number;
   /** False under `DNA_LOCAL_RULES=false`: a profile's block rules are ignored and every request takes the call. */
   localRules: boolean;
+  /** False under `DNA_RELAY=false`: no request is sent to DNA in place of the origin, by a rule or a plan. */
+  relay: boolean;
   /** Which values the site set itself. DNA's profile never moves one the site chose. */
   chosenBySite: { timeoutMs: boolean; paymentTimeoutMs: boolean; sampleRate: boolean };
 }
@@ -95,6 +98,7 @@ export function readAdapterSettings(...sources: SettingLookup[]): AdapterSetting
     exclude,
     sampleRate: sampleRate(read(names.sampleRate)),
     localRules: !isSwitchedOff(read(names.localRules)),
+    relay: !isSwitchedOff(read(names.relay)),
     chosenBySite: {
       timeoutMs: read(names.timeoutMs) !== undefined,
       paymentTimeoutMs: read(names.paymentTimeoutMs) !== undefined,
