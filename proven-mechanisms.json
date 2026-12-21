@@ -764,7 +764,8 @@
           "caddy/test/run.mjs: relay failed, GET answered 200: the origin, fail-open, with the site's own credentials",
           "caddy/test/run.mjs: relay failed, POST answered 200: 502, the body never offered twice",
           "caddy/test/run.mjs: a pass without X-D3-Relay-To: the origin, and no relay call",
-          "caddy/test/run.mjs: relay off, answered 502: the answer as DNA sent it"
+          "caddy/test/run.mjs: relay off, answered 502: the answer as DNA sent it",
+          "caddy/test/run.mjs: relay over plain HTTP: DNA relay never called"
         ]
       }
     }

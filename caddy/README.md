@@ -80,8 +80,9 @@ only when DNA marks it served, with `x-d3-edge: relay`.
 | Fails, on a `GET` or `HEAD` | Your page with `x-d3-edge: fail-open`, when DNA's rule allows it |
 | Fails, any other way        | `502` with `{"error":"relay_unavailable"}`, never your page      |
 
-The budget is 30 s. Set `DNA_RELAY=false` in Caddy's environment to turn
-relay off: Caddy then serves your page, or the `502`, as DNA's rule says.
+The budget is 30 s. Caddy relays only over HTTPS: with an `http://`
+`DNA_ENDPOINT`, every relay fails. Set `DNA_RELAY=false` in Caddy's environment
+to turn relay off: Caddy then serves your page, or the `502`, as DNA's rule says.
 
 ## What each answer looks like
 
