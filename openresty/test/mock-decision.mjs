@@ -19,6 +19,29 @@ const paidHeaders = {
   'access-control-expose-headers': 'payment-receipt',
 };
 
+// A block, the well-known guard, a priced path, a coin toss and a near-silent default; a credential; a lift.
+const PROFILE = {
+  id: 'p1',
+  ttlSeconds: 300,
+  rules: [
+    { id: 'env', then: 'block', match: { path: { op: 'exact', value: '/.env' } } },
+    { id: 'txt', then: 'block', match: { path: { op: 'suffix', value: '.txt' } } },
+    { id: 'priced', then: 'sample', rate: 1, match: { path: { op: 'prefix', value: '/premium' } } },
+    { id: 'coin', then: 'sample', rate: 0.5, match: { path: { op: 'prefix', value: '/coin' } } },
+    { id: 'default', then: 'sample', rate: 0.001, match: {} },
+  ],
+  credentials: [{ header: { 'x-site-pay': { op: 'present' } } }],
+  lift: [
+    { match: { path: { op: 'exact', value: '/premium/lift' } }, pointer: '/params/name', as: 'mcp.tool' },
+  ],
+};
+const AGAIN_PROFILE = {
+  id: 'p2',
+  rules: [],
+  lift: [{ match: { path: { op: 'exact', value: '/again' } }, pointer: '/q', as: 'q' }],
+};
+const askedAgain = new Set();
+
 const SCENARIOS = {
   pass: () => pass(),
   early: () => [200, { action: 'pass' }],
@@ -102,6 +125,17 @@ const SCENARIOS = {
   error500: () => [500, { error: 'internal' }],
   unauthorized: () => [401, { error: 'unknown-key' }],
   badjson: () => [200, 'not json'],
+  profile: () => pass({ profile: PROFILE }),
+  profilenull: () => pass({ profile: null }),
+  profilebad: () => pass({ profile: { ...PROFILE, unknown: true } }),
+  // Once per request: the second call, under the profile the first carried, decides.
+  again: (payload) => {
+    if (askedAgain.has(payload.requestId)) return pass();
+
+    askedAgain.add(payload.requestId);
+    return [200, { action: 'pass', again: { budgetMs: 1000 }, profile: AGAIN_PROFILE }];
+  },
+  againtwice: () => [200, { action: 'pass', again: {} }],
 };
 
 const server = process.env.TEST_KEY
@@ -133,7 +167,12 @@ server.on('request', (req, res) => {
     }
 
     const payload = JSON.parse(text);
-    decisions.push({ auth: req.headers.authorization, adapter: req.headers['dna-adapter'], payload });
+    decisions.push({
+      auth: req.headers.authorization,
+      adapter: req.headers['dna-adapter'],
+      sampleRate: req.headers['x-d3-sample-rate'],
+      payload,
+    });
     const scenario = new URL(payload.url, 'http://x').searchParams.get('scenario') ?? 'pass';
     // A byte every 100 ms: each read beats a per-read timeout, the whole answer never does.
     if (scenario === 'trickle') {
@@ -151,7 +190,7 @@ server.on('request', (req, res) => {
       return undefined;
     }
 
-    const [status, body] = await (SCENARIOS[scenario] ?? SCENARIOS.pass)();
+    const [status, body] = await (SCENARIOS[scenario] ?? SCENARIOS.pass)(payload);
     res.writeHead(status, { 'content-type': 'application/json' });
     res.end(typeof body === 'string' ? body : JSON.stringify(body));
   });

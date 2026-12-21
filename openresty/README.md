@@ -40,8 +40,8 @@ still served, but a request carrying a payment, one of DNA's cookies or a
    `dna.server.conf` to match.
 2. In `nginx.conf`, as [`nginx.conf`](./nginx.conf) here shows:
    - `include /etc/nginx/lua/dna.main.conf;` at the top, outside `http {}`;
-   - a `resolver`, `resolver_timeout` and `lua_ssl_trusted_certificate` in
-     `http {}`;
+   - a `resolver`, `resolver_timeout`, `lua_ssl_trusted_certificate` and
+     `lua_shared_dict dna_profiles 4m;` in `http {}`;
    - `include /etc/nginx/lua/dna.server.conf;` in each `server` you want
      covered. Every location in it inherits DNA.
 3. Set `DNA_API_KEY` in nginx's environment, with your key from
@@ -101,7 +101,38 @@ Each needs its `env` line, which `dna.main.conf` already has:
 | `DNA_EXCLUDE_HEADERS`       | unset                                 | Comma-separated header names that never leave your server. Up to 128: past that, a warning in the error log. |
 | `DNA_EXCLUDE_COOKIES`       | unset                                 | Comma-separated cookie names that never leave your server. Up to 128, likewise.                              |
 | `DNA_DEBUG_LOG_RAW_PAYLOAD` | unset                                 | `true` keeps every request header (but the excluded and the credentials below) on DNA's record. Debug only.  |
+| `DNA_SAMPLE_RATE`           | `1`                                   | Share of requests sent for a decision, as 1/n: see [Sampling](#sampling).                                    |
+| `DNA_LOCAL_RULES`           | unset                                 | `false` ignores the block rules DNA sends ahead, so every request takes the call.                            |
 | `DNA_ENDPOINT`              | `https://edge-api.d3.com/v1/decision` | Leave unset unless we give you another.                                                                      |
+
+## Sampling
+
+`DNA_SAMPLE_RATE` sends only a share of requests for a decision, as 1/n
+(`0.25` sends 1 in 4; `0.3` is read as 1 in 3). The rest go straight to your
+upstream, our credentials stripped, tagged `x-d3-edge: unsampled`, and are not
+reported. Payments, signed requests, `/.well-known/d3/*` and
+`/.well-known/poppy.json` are always sent. Each call states its rate in
+`x-d3-sample-rate`, so DNA scales its counts back up
+([protocol](../PROTOCOL.md#sampling)).
+
+## Rules DNA sends ahead
+
+From 1.4.0 the install keeps the [profile](../PROTOCOL.md#the-profile) DNA
+sends for each host, in `lua_shared_dict dna_profiles` so every nginx worker
+holds the same one. Its block rules answer `403` with no call, tagged
+`x-d3-edge: local-block`, and its sample rules set the rate per path or header.
+Once a minute a request a block rule matches takes the call instead, so a
+corrected profile arrives.
+
+| You set                                      | It wins over                                    |
+| -------------------------------------------- | ----------------------------------------------- |
+| `DNA_LOCAL_RULES=false`                      | every block rule                                |
+| `DNA_SAMPLE_RATE`                            | a sample rule with the same rate or a lower one |
+| `DNA_TIMEOUT_MS` or `DNA_PAYMENT_TIMEOUT_MS` | the profile's budget for it                     |
+
+Without the `lua_shared_dict` line each worker keeps its own profiles, and the
+error log says so once an hour. The install from before the include files
+(revision 1) neither holds nor applies one.
 
 ## What leaves your server
 
@@ -116,8 +147,9 @@ MCP call, the method and the tool it names.
 ## Response shape
 
 Every response carries `x-d3-edge`: `pass`, `block`, `fail-open`,
-`fail-closed`, `disabled`, or for a priced route `payment-required`,
-`payment-redirect` or `payment-stub`. A blocked request gets a `403`:
+`fail-closed`, `disabled`, `unsampled`, `local-block`, or for a priced route
+`payment-required`, `payment-redirect` or `payment-stub`. A blocked request
+gets a `403`:
 
 ```json
 { "blocked": true, "ruleId": "…", "tier": "…", "identity": "…" }
@@ -186,7 +218,8 @@ and a `proxy_pass` should not name `$request_uri`.
 
 `openresty/test/run.sh` runs this install in real OpenResty (Docker) against a mock
 DNA and checks the port against the protocol package's own answers
-(`test/parity.json`).
+(`test/parity.json`) and the shared profile cases in
+`packages/protocol/src/vectors/`.
 
 ### Earlier names
 

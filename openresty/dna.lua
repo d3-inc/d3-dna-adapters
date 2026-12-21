@@ -6,6 +6,7 @@
 local cjson    = require "cjson.safe"
 local lrucache = require "resty.lrucache"
 local sha256   = require "resty.sha256"
+local random   = require "resty.random"
 
 -- Installed apart from OpenResty, so the one most often missing: without it the
 -- module still loads, and each call fails as one DNA never answered.
@@ -199,14 +200,38 @@ local function encode_string(s)
   end) .. '"'
 end
 
+-- Number.prototype.toString: the fewest digits that read back as n, laid out as JS lays them out.
+local function js_number_string(n)
+  if n == 0 then return "0" end
+  if n == math.floor(n) and math.abs(n) <= 2 ^ 53 then return string.format("%.0f", n) end
+
+  local sign, digits, exponent = "", nil, nil
+  for precision = 1, 17 do
+    local s = string.format("%." .. (precision - 1) .. "e", n)
+    if tonumber(s) == n then
+      local minus, lead, rest, e = string.match(s, "^(-?)(%d)%.?(%d*)e([-+]%d+)$")
+      sign, digits, exponent = minus, lead .. rest, tonumber(e) + 1
+      break
+    end
+  end
+
+  local k = #digits
+  if exponent >= k and exponent <= 21 then return sign .. digits .. string.rep("0", exponent - k) end
+  if exponent > 0 and exponent <= 21 then
+    return sign .. string.sub(digits, 1, exponent) .. "." .. string.sub(digits, exponent + 1)
+  end
+  if exponent > -6 and exponent <= 0 then return sign .. "0." .. string.rep("0", -exponent) .. digits end
+
+  local e = exponent - 1
+  local mantissa = k == 1 and digits or (string.sub(digits, 1, 1) .. "." .. string.sub(digits, 2))
+  return sign .. mantissa .. "e" .. (e >= 0 and "+" or "-") .. math.abs(e)
+end
+
+M.js_number_string = js_number_string
+
 local function encode_number(n)
   if n ~= n or n == math.huge or n == -math.huge then return "null" end
-  if n == 0 then return "0" end
-  if n == math.floor(n) and math.abs(n) < 1e21 then return string.format("%.0f", n) end
-  for precision = 15, 17 do
-    local s = string.format("%." .. precision .. "g", n)
-    if tonumber(s) == n then return s end
-  end
+  return js_number_string(n)
 end
 
 local encode
@@ -260,6 +285,8 @@ M.SETTING_NAMES = {
   debug              = { "DNA_DEBUG_LOG_RAW_PAYLOAD", "DEBUG_LOG_RAW_PAYLOAD" },
   exclude_headers    = { "DNA_EXCLUDE_HEADERS" },
   exclude_cookies    = { "DNA_EXCLUDE_COOKIES" },
+  sample_rate        = { "DNA_SAMPLE_RATE" },
+  local_rules        = { "DNA_LOCAL_RULES" },
 }
 
 local function first_setting(getenv, names, counts_empty)
@@ -290,9 +317,20 @@ function M.parse_exclusion_list(raw, lowercase)
   return names
 end
 
+-- sampleRate: 1/n, at most 1/1000. An unusable rate sends everything: a typo must not silently drop traffic.
+local function sample_rate_setting(raw)
+  local n = tonumber(raw)
+  if n == nil or n ~= n or n <= 0 or n > 1 then return 1 end
+  return 1 / math.min(math.floor(1 / n + 0.5), 1000)
+end
+
+local function is_switched_off(value)
+  return value ~= nil and string.lower(trim(value)) == "false"
+end
+
 -- dnaEndpoint: DNA_ENABLED=false, an empty endpoint, or no DNA_API_KEY is off.
 function M.dna_endpoint(endpoint, has_dna_api_key, enabled)
-  if enabled ~= nil and string.lower(trim(enabled)) == "false" then return nil end
+  if is_switched_off(enabled) then return nil end
   if endpoint ~= nil then
     if endpoint == "" then return nil end
     return endpoint
@@ -321,6 +359,13 @@ function M.settings(getenv)
     exclude = {
       headers = M.parse_exclusion_list(read(names.exclude_headers), true),
       cookies = M.parse_exclusion_list(read(names.exclude_cookies), false),
+    },
+    sample_rate = sample_rate_setting(read(names.sample_rate)),
+    local_rules = not is_switched_off(read(names.local_rules)),
+    chosen_by_site = {
+      timeout_ms = read(names.timeout_ms) ~= nil,
+      payment_timeout_ms = read(names.payment_timeout_ms) ~= nil,
+      sample_rate = read(names.sample_rate) ~= nil,
     },
   }
 end
@@ -1225,6 +1270,699 @@ end
 function M.load_state(ref) return ref and states:get(ref) or nil end
 function M.forget_state(ref) if ref then states:delete(ref) end end
 
+-- ── The profile (profile.ts) ─────────────────────────────────────────────────
+
+M.PROFILE_LIMITS = {
+  bytes = 16384, rules = 64, default_ttl_s = 300, max_ttl_s = 3600, names_per_kind = 16, methods = 16,
+  in_values = 32, value_length = 1024, name_length = 256, credentials = 8, lifts = 8, pointer_length = 256,
+}
+local LIMITS = M.PROFILE_LIMITS
+
+-- Names the worker never reads, or reads with a value the adapter put there: a rule on one could match locally only.
+local UNREADABLE_HEADERS = set_of(M.NEVER_FORWARDED_HEADERS)
+for _, name in ipairs({
+  "payment-authorization", PAY_SESSION_HEADER, PERSON_PASS_HEADER, "payment-signature", "x-payment",
+  "content-digest", "mcp-method", "mcp-name", "d3-visitor",
+}) do UNREADABLE_HEADERS[name] = true end
+
+-- Sent by nearly every client, so a credential named after one would make every request pay and fail closed.
+local EVERYDAY_HEADERS = set_of({
+  "accept", "accept-encoding", "accept-language", "cache-control", "connection", "content-length",
+  "content-type", "dnt", "origin", "pragma", "priority", "referer", "te", "upgrade-insecure-requests",
+  "user-agent", "via",
+})
+local EVERYDAY_HEADER_PREFIXES = { "sec-", "x-forwarded-", "cf-", "x-vercel-" }
+
+local PROFILE_KEYS = set_of({ "id", "ttlSeconds", "rules", "budgets", "credentials", "lift" })
+local MATCH_KEYS   = set_of({ "path", "method", "header", "query", "cookie" })
+local BLOCK_KEYS   = set_of({ "id", "then", "match" })
+local SAMPLE_KEYS  = set_of({ "id", "then", "rate", "match" })
+local LIFT_KEYS    = set_of({ "match", "pointer", "as" })
+local BUDGET_KEYS  = set_of({ "decisionMs", "payingMs" })
+local CREDENTIAL_KEYS = set_of({ "header", "cookie" })
+local OP_KEYS      = set_of({ "op" })
+local OP_VALUE_KEYS  = set_of({ "op", "value" })
+local OP_VALUES_KEYS = set_of({ "op", "values" })
+local VALUE_OPS    = set_of({ "exact", "prefix", "suffix", "contains" })
+
+local function has_only(raw, keys)
+  for key in pairs(raw) do
+    if not keys[key] then return false end
+  end
+  return true
+end
+
+local function is_whole_number(value, min, max)
+  return type(value) == "number" and value == math.floor(value) and value >= min and value <= max
+end
+
+local function is_printable(value)
+  return string.find(value, "[^\32-\126]") == nil
+end
+
+-- Printable ASCII only: a value a header table could not hold can never be compared like the worker compares it.
+local function is_test_value(value)
+  return type(value) == "string" and #value > 0 and #value <= LIMITS.value_length and is_printable(value)
+end
+
+local function is_profile_id(value)
+  return type(value) == "string" and #value >= 1 and #value <= 64 and string.find(value, "[^A-Za-z0-9_%-]") == nil
+end
+
+local function is_token(name, pattern)
+  return #name > 0 and string.find(name, pattern) == nil
+end
+
+-- Each kind's names as the worker can read them. A header name in capitals would never match, so it is refused.
+local NAME_CHECKS = {
+  header = function(name)
+    return is_token(name, "[^!#$%%&'*+.%^_`|~0-9a-z%-]") and not UNREADABLE_HEADERS[name]
+  end,
+  query = function(name)
+    return is_token(name, "[^!-~]") and string.find(name, "[%%+&=;#]") == nil and not is_namespace_param(name)
+  end,
+  cookie = function(name)
+    return is_token(name, "[^!#$%%&'*+.%^_`|~0-9A-Za-z%-]") and not RESERVED_COOKIES[name]
+      and not is_namespace_cookie(name)
+  end,
+}
+
+function M.is_everyday_header(name)
+  if EVERYDAY_HEADERS[name] then return true end
+  for _, prefix in ipairs(EVERYDAY_HEADER_PREFIXES) do
+    if string.sub(name, 1, #prefix) == prefix then return true end
+  end
+  return false
+end
+
+-- sampleRateOf: 1/n from 1/1 to 1/1000, because the worker counts each call a whole number of times.
+function M.sample_rate_of(raw)
+  if type(raw) ~= "number" or raw ~= raw or raw <= 0 or raw > 1 then return nil end
+  local n = math.floor(1 / raw + 0.5)
+  if n >= 1 and n <= 1000 and 1 / n == raw then return raw end
+  return nil
+end
+
+local function parse_value_test(raw)
+  if not is_record(raw) then return nil end
+
+  local op = raw.op
+  if op == "present" or op == "absent" then
+    if has_only(raw, OP_KEYS) then return { op = op } end
+    return nil
+  end
+
+  if op == "in" then
+    if not has_only(raw, OP_VALUES_KEYS) or not is_array(raw.values) then return nil end
+    if #raw.values == 0 or #raw.values > LIMITS.in_values then return nil end
+    for _, value in ipairs(raw.values) do
+      if not is_test_value(value) then return nil end
+    end
+    return { op = "in", values = raw.values }
+  end
+
+  if not VALUE_OPS[op] or not has_only(raw, OP_VALUE_KEYS) or not is_test_value(raw.value) then return nil end
+  return { op = op, value = raw.value }
+end
+
+local function parse_named_tests(raw, name_is_readable)
+  if not is_record(raw) then return nil end
+
+  local tests, count = {}, 0
+  for name, entry in pairs(raw) do
+    count = count + 1
+    if count > LIMITS.names_per_kind or #name > LIMITS.name_length or not name_is_readable(name) then return nil end
+
+    local test = parse_value_test(entry)
+    if test == nil then return nil end
+    tests[name] = test
+  end
+
+  if count == 0 then return nil end
+  return tests
+end
+
+local function parse_path_test(raw)
+  if not is_record(raw) or not has_only(raw, OP_VALUE_KEYS) then return nil end
+  if not VALUE_OPS[raw.op] or not is_test_value(raw.value) then return nil end
+  if (raw.op == "exact" or raw.op == "prefix") and string.sub(raw.value, 1, 1) ~= "/" then return nil end
+  return { op = raw.op, value = raw.value }
+end
+
+local function parse_methods(raw)
+  if not is_array(raw) or #raw == 0 or #raw > LIMITS.methods then return nil end
+  for _, method in ipairs(raw) do
+    if type(method) ~= "string" or #method > 16 or not is_token(method, "[^A-Z]") then return nil end
+  end
+  return raw
+end
+
+local function parse_match(raw)
+  if not is_record(raw) or not has_only(raw, MATCH_KEYS) then return nil end
+
+  local match = {}
+  if raw.path ~= nil then
+    match.path = parse_path_test(raw.path)
+    if match.path == nil then return nil end
+  end
+
+  if raw.method ~= nil then
+    match.method = parse_methods(raw.method)
+    if match.method == nil then return nil end
+  end
+
+  for _, kind in ipairs({ "header", "query", "cookie" }) do
+    if raw[kind] ~= nil then
+      match[kind] = parse_named_tests(raw[kind], NAME_CHECKS[kind])
+      if match[kind] == nil then return nil end
+    end
+  end
+
+  return match
+end
+
+-- A block on every path would take the site down, and would stop the calls that could correct it.
+local function names_paths(match)
+  local path = match.path
+  if path == nil then return false end
+  if path.op == "prefix" then return path.value ~= "/" end
+  return path.op == "exact" or path.value ~= "/"
+end
+
+local function parse_rule(raw)
+  if not is_record(raw) or not is_profile_id(raw.id) then return nil end
+
+  local match = parse_match(raw.match)
+  if match == nil then return nil end
+
+  if raw["then"] == "block" then
+    if not has_only(raw, BLOCK_KEYS) or not names_paths(match) then return nil end
+    return { id = raw.id, ["then"] = "block", match = match }
+  end
+
+  if raw["then"] == "sample" then
+    if not has_only(raw, SAMPLE_KEYS) then return nil end
+    local rate = M.sample_rate_of(raw.rate)
+    if rate == nil then return nil end
+    return { id = raw.id, ["then"] = "sample", rate = rate, match = match }
+  end
+
+  return nil
+end
+
+-- Exactly one present-style test on one header or cookie: a credential is something a request carries.
+local function parse_credential(raw)
+  if not is_record(raw) or not has_only(raw, CREDENTIAL_KEYS) or count_keys(raw) ~= 1 then return nil end
+
+  local match = parse_match(raw)
+  if match == nil then return nil end
+
+  local tests = match.header or match.cookie
+  local name, test = next(tests)
+  if next(tests, name) ~= nil or test.op == "absent" then return nil end
+  if match.header ~= nil and M.is_everyday_header(name) then return nil end
+  return match
+end
+
+-- RFC 6901: empty for the whole document is refused, since a lift reads one value.
+local function is_pointer(value)
+  return type(value) == "string" and #value > 1 and #value <= LIMITS.pointer_length
+    and string.sub(value, 1, 1) == "/" and is_printable(value)
+    and string.find(value, "~[^01]") == nil and string.sub(value, -1) ~= "~"
+end
+
+local function is_lift_name(value)
+  return type(value) == "string" and #value <= 64 and string.find(value, "^[a-z][a-z0-9.%-]*$") ~= nil
+end
+
+local function parse_lift(raw)
+  if not is_record(raw) or not has_only(raw, LIFT_KEYS) then return nil end
+
+  local match = parse_match(raw.match)
+  if match == nil or not names_paths(match) then return nil end
+  if not is_pointer(raw.pointer) or not is_lift_name(raw.as) then return nil end
+  return { match = match, pointer = raw.pointer, as = raw.as }
+end
+
+-- Absent is fine and returns true with no list; present must be 1 to max entries, each one valid.
+local function parse_list(raw, max, parse_one)
+  if raw == nil then return true, nil end
+  if not is_array(raw) or #raw == 0 or #raw > max then return false end
+
+  local parsed = {}
+  for i, entry in ipairs(raw) do
+    parsed[i] = parse_one(entry)
+    if parsed[i] == nil then return false end
+  end
+  return true, parsed
+end
+
+local function parse_budgets(raw)
+  if raw == nil then return true, nil end
+  if not is_record(raw) or not has_only(raw, BUDGET_KEYS) then return false end
+
+  for _, value in ipairs({ raw.decisionMs or false, raw.payingMs or false }) do
+    if value ~= false and not is_whole_number(value, 1, 600000) then return false end
+  end
+  return true, { decisionMs = raw.decisionMs, payingMs = raw.payingMs }
+end
+
+local function has_unique_names(lift)
+  local seen = {}
+  for _, rule in ipairs(lift or {}) do
+    if seen[rule.as] then return false end
+    seen[rule.as] = true
+  end
+  return true
+end
+
+-- Re-encoded, which is exactly as long as JSON.stringify for anything this parser accepts.
+local function fits_profile_size(raw)
+  local ok, text = pcall(M.json_encode, raw)
+  return ok and #text <= LIMITS.bytes
+end
+
+-- parseProfile: the profile a decision carried, or nil when any part of it is not exactly
+-- what this build understands. One dropped rule could be the rate-1 rule that keeps a priced path out of the draw.
+function M.parse_profile(raw)
+  if not is_record(raw) or not has_only(raw, PROFILE_KEYS) or not fits_profile_size(raw) then return nil end
+  if not is_profile_id(raw.id) then return nil end
+
+  local ttl = raw.ttlSeconds
+  if ttl == nil then ttl = LIMITS.default_ttl_s end
+  if not is_whole_number(ttl, 1, LIMITS.max_ttl_s) then return nil end
+
+  if not is_array(raw.rules) or #raw.rules > LIMITS.rules then return nil end
+  local rules = {}
+  for i, entry in ipairs(raw.rules) do
+    rules[i] = parse_rule(entry)
+    if rules[i] == nil then return nil end
+  end
+
+  local budgets_ok, budgets = parse_budgets(raw.budgets)
+  local credentials_ok, credentials = parse_list(raw.credentials, LIMITS.credentials, parse_credential)
+  local lift_ok, lift = parse_list(raw.lift, LIMITS.lifts, parse_lift)
+  if not budgets_ok or not credentials_ok or not lift_ok or not has_unique_names(lift) then return nil end
+
+  return { id = raw.id, ttlSeconds = ttl, rules = rules, budgets = budgets, credentials = credentials, lift = lift }
+end
+
+-- ── Local rules (local-rules.ts) ─────────────────────────────────────────────
+
+-- The worker's own well-known pages, which its rules can exempt: no local rule may answer for them.
+local EXEMPT_PATHS = set_of({
+  "/robots.txt", "/llms.txt", "/llms-full.txt", "/favicon.ico", "/manifest.json", "/site.webmanifest",
+  "/ads.txt", "/app-ads.txt", "/security.txt", "/humans.txt",
+})
+local EXEMPT_PATTERNS = { "^/sitemap[^/]*%.xml$", "^/apple%-touch%-icon[^/]*%.png$" }
+
+-- canonicalLocalPath over the raw request path, or nil. The worker reads the path the URL parser
+-- gives, so anything it would percent-encode is refused here too, and dot segments resolve as it
+-- resolves them, before empty segments go: `/a//../b` is `/a/b`, never `/b`.
+function M.canonical_local_path(pathname)
+  if string.sub(pathname, 1, 1) ~= "/" or string.find(pathname, "[^!-~]")
+    or string.find(pathname, "[%%\\;#?\"<>`{}%^]") then
+    return nil
+  end
+
+  local resolved = {}
+  for _, segment in ipairs(split(string.sub(pathname, 2), "/")) do
+    if segment == ".." then
+      resolved[#resolved] = nil
+    elseif segment ~= "." then
+      resolved[#resolved + 1] = segment
+    end
+  end
+
+  local kept = {}
+  for _, segment in ipairs(resolved) do
+    if segment ~= "" then kept[#kept + 1] = segment end
+  end
+  return "/" .. table.concat(kept, "/")
+end
+
+-- DNA's paths, certificate renewals and every other well-known page always reach the call.
+function M.is_exempt_path(path)
+  if path == "/.well-known" or string.sub(path, 1, 13) == "/.well-known/" then return true end
+  if EXEMPT_PATHS[path] then return true end
+  for _, pattern in ipairs(EXEMPT_PATTERNS) do
+    if string.find(path, pattern) then return true end
+  end
+  return false
+end
+
+-- URLSearchParams.getAll for every name: `+` is a space, and names and values are percent-decoded.
+local function query_values(query)
+  local values = {}
+  for _, pair in ipairs(split(query, "&")) do
+    if pair ~= "" then
+      local eq = string.find(pair, "=", 1, true)
+      local name = unescape(eq and string.sub(pair, 1, eq - 1) or pair)
+      local list = values[name] or {}
+      list[#list + 1] = unescape(eq and string.sub(pair, eq + 1) or "")
+      values[name] = list
+    end
+  end
+  return values
+end
+
+-- The first of a repeated name, as forwarding to the worker reads it.
+local function first_of_each_cookie(header)
+  local cookies, count = {}, 0
+  for _, pair in ipairs(M.cookies_of(header)) do
+    if cookies[pair[1]] == nil then
+      cookies[pair[1]] = pair[2]
+      count = count + 1
+    end
+  end
+  return cookies, count
+end
+
+-- requestFacts: what a profile rule can read of a request, from the original request target.
+function M.request_facts(method, request_uri, entries, exclude)
+  local headers = entry_lookup(entries)
+  local target = string.match(request_uri, "^[^#]*")
+  local path, query = string.match(target, "^([^?]*)%??(.*)$")
+  local cookies, cookie_count = first_of_each_cookie(headers["cookie"])
+  return {
+    path = M.canonical_local_path(path),
+    method = method,
+    headers = headers,
+    query = query_values(query),
+    cookies = cookies,
+    exclude = exclude,
+    absence_known = {
+      headers = #entries <= FORWARDED_MAX_NAMES and #exclude.headers <= FORWARDED_MAX_NAMES,
+      cookies = cookie_count <= FORWARDED_MAX_NAMES and #exclude.cookies <= FORWARDED_MAX_NAMES,
+    },
+  }
+end
+
+local function path_holds(test, path)
+  local value = test.value
+  if test.op == "exact" then return path == value end
+  if test.op == "prefix" then
+    return value == "/" or path == value or string.sub(path, 1, #value + 1) == value .. "/"
+  end
+  if test.op == "suffix" then return #path >= #value and string.sub(path, -#value) == value end
+  return string.find(path, value, 1, true) ~= nil
+end
+
+local function value_test_holds(test, value)
+  if test.op == "in" then return contains(test.values, value) end
+  if test.op == "exact" then return value == test.value end
+  if test.op == "prefix" then return string.sub(value, 1, #test.value) == test.value end
+  if test.op == "suffix" then return #value >= #test.value and string.sub(value, -#test.value) == test.value end
+  return string.find(value, test.value, 1, true) ~= nil
+end
+
+-- Any present value satisfying the test is enough, as in the worker; `absent` holds only on none.
+local function value_holds(test, present)
+  if test.op == "present" then return #present > 0 end
+  if test.op == "absent" then return #present == 0 end
+  for _, value in ipairs(present) do
+    if value_test_holds(test, value) then return true end
+  end
+  return false
+end
+
+local function one_or_none(value)
+  if value == nil then return {} end
+  return { value }
+end
+
+-- matchesRequest: every test present must hold, and on any doubt one does not.
+function M.matches_request(match, facts)
+  if match.path ~= nil and (facts.path == nil or not path_holds(match.path, facts.path)) then return false end
+  if match.method ~= nil and not contains(match.method, facts.method) then return false end
+
+  for name, test in pairs(match.header or {}) do
+    if contains(facts.exclude.headers, name) then return false end
+    if test.op == "absent" and not facts.absence_known.headers then return false end
+    if not value_holds(test, one_or_none(facts.headers[name])) then return false end
+  end
+
+  for name, test in pairs(match.query or {}) do
+    if is_namespace_param(name) or not value_holds(test, facts.query[name] or {}) then return false end
+  end
+
+  for name, test in pairs(match.cookie or {}) do
+    if is_namespace_cookie(name) or contains(facts.exclude.cookies, name) then return false end
+    if test.op == "absent" and not facts.absence_known.cookies then return false end
+    local value = facts.cookies[name]
+    -- The worker compares the decoded value, so an escape could make the two disagree.
+    if value ~= nil and string.find(value, "%", 1, true) then return false end
+    if not value_holds(test, one_or_none(value)) then return false end
+  end
+
+  return true
+end
+
+local function is_switched_on(rule, switches)
+  if rule["then"] == "block" then return switches.blocks end
+  return switches.site_sample_rate == nil or rule.rate > switches.site_sample_rate
+end
+
+M.NO_LOCAL_OUTCOME = { kind = "none" }
+
+-- localOutcome: { kind = "block", ruleId }, { kind = "sample", ruleId, rate } or { kind = "none" }.
+function M.local_outcome(profile, facts, switches)
+  if facts.path == nil or M.is_exempt_path(facts.path) then return M.NO_LOCAL_OUTCOME end
+
+  for _, rule in ipairs(profile.rules) do
+    if is_switched_on(rule, switches) and M.matches_request(rule.match, facts) then
+      if rule["then"] == "block" then return { kind = "block", ruleId = rule.id } end
+      return { kind = "sample", ruleId = rule.id, rate = rule.rate }
+    end
+  end
+
+  return M.NO_LOCAL_OUTCOME
+end
+
+-- What the site set itself: DNA_LOCAL_RULES=false skips block rules, and its own DNA_SAMPLE_RATE
+-- lets a sample rule apply only where the rule raises it.
+function M.local_rule_switches(settings)
+  return {
+    blocks = settings.local_rules,
+    site_sample_rate = settings.chosen_by_site.sample_rate and settings.sample_rate or nil,
+  }
+end
+
+function M.local_block_answer(rule_id)
+  return M.block_answer({ ruleId = rule_id }, "local-block")
+end
+
+-- presentsProfileCredential: a request any of the profile's credentials matches is paying.
+function M.presents_profile_credential(profile, facts)
+  for _, credential in ipairs(profile and profile.credentials or {}) do
+    if M.matches_request(credential, facts) then return true end
+  end
+  return false
+end
+
+-- ── Lift (lift.ts) ───────────────────────────────────────────────────────────
+
+M.LIFTED_VALUE_MAX_LENGTH = 256
+
+-- readPointer, RFC 6901, read only. A missing member, an index past the end or `-` reads as nil.
+-- A decoded table has only its own members, so nothing is inherited.
+function M.read_pointer(document, pointer)
+  local node = document
+  for _, token in ipairs(split(string.sub(pointer, 2), "/")) do
+    local key = string.gsub((string.gsub(token, "~1", "/")), "~0", "~")
+    if is_array(node) then
+      if key ~= "0" and string.find(key, "^[1-9][0-9]*$") == nil then return nil end
+      node = node[tonumber(key) + 1]
+    elseif is_record(node) then
+      node = node[key]
+    else
+      return nil
+    end
+  end
+  return node
+end
+
+-- cjson reads every integer literal past int64 as 2^63, so a number there may not be the body's.
+local CJSON_INTEGER_CLAMP = 2 ^ 63
+
+local function liftable_value(value)
+  local text
+  if type(value) == "string" then
+    text = value
+  elseif type(value) == "number" and value == value and math.abs(value) < math.huge
+    and math.abs(value) ~= CJSON_INTEGER_CLAMP then
+    text = js_number_string(value)
+  elseif type(value) == "boolean" then
+    text = tostring(value)
+  end
+  if text ~= nil and #text > 0 and #text <= M.LIFTED_VALUE_MAX_LENGTH and is_printable(text) then return text end
+  return nil
+end
+
+-- liftedValues: what each matching lift reads from a JSON body, by `as`. A body too large, not
+-- JSON, or a value that is not a short scalar leaves the name out, and the worker decides without it.
+function M.lifted_values(lift, facts, content_type, body)
+  local wanted = {}
+  for _, rule in ipairs(lift or {}) do
+    if M.matches_request(rule.match, facts) then wanted[#wanted + 1] = rule end
+  end
+  if #wanted == 0 or not is_json_type(content_type) then return {} end
+  if body == nil or #body == 0 or #body > M.MCP_BODY_MAX_BYTES then return {} end
+
+  local document = M.json_decode(body)
+  if document == nil then return {} end
+
+  local lifted = {}
+  for _, rule in ipairs(wanted) do
+    lifted[rule.as] = liftable_value(M.read_pointer(document, rule.pointer))
+  end
+  return lifted
+end
+
+-- ── Budgets, sampling and again (budgets.ts, sampling.ts, again.ts) ──────────
+
+M.BUDGET_BOUNDS = { decision = { 1000, 10000 }, paying = { 5000, 25000 } }
+
+local function bounded(value, bounds, fallback)
+  if value == nil then return fallback end
+  return math.min(math.max(value, bounds[1]), bounds[2])
+end
+
+-- decisionBudgets: a budget the site set itself is never moved; DNA's is held between the bounds.
+function M.decision_budgets(settings, profile)
+  local budgets = profile and profile.budgets or {}
+  local chosen = settings.chosen_by_site
+  return {
+    timeout_ms = chosen.timeout_ms and settings.timeout_ms
+      or bounded(budgets.decisionMs, M.BUDGET_BOUNDS.decision, settings.timeout_ms),
+    payment_timeout_ms = chosen.payment_timeout_ms and settings.payment_timeout_ms
+      or bounded(budgets.payingMs, M.BUDGET_BOUNDS.paying, settings.payment_timeout_ms),
+  }
+end
+
+M.SAMPLE_RATE_HEADER = "x-d3-sample-rate"
+
+function M.sample_rate_for(outcome, site_rate)
+  if outcome.kind == "sample" then return outcome.rate end
+  return site_rate
+end
+
+-- Signed requests and DNA's own endpoints are always sent: the traffic DNA exists for, and the
+-- links a fully covered page hands out.
+function M.always_sent(by_name, paths)
+  if by_name["signature"] ~= nil or by_name["signature-input"] ~= nil then return true end
+  for _, path in ipairs(paths) do
+    if string.sub(path, 1, 16) == "/.well-known/d3/" or path == "/.well-known/poppy.json" then return true end
+  end
+  return false
+end
+
+local function uniform()
+  local bytes = random.bytes(4)
+  local a, b, c, d = string.byte(bytes, 1, 4)
+  return (((a * 256 + b) * 256 + c) * 256 + d) / 4294967296
+end
+
+-- drawSampleRate: the rate a sent request reports, 1 for one always sent, or nil to skip the call.
+-- A paying request is never skipped: that would serve a paid page free.
+function M.draw_sample_rate(rate, paying, always, draw)
+  if rate >= 1 or paying or always then return 1 end
+  if (draw or uniform)() < rate then return rate end
+  return nil
+end
+
+-- againBudgetMs: how long the one extra call may take, or nil when the decision is final. Only a pass asks again.
+function M.again_budget_ms(decision, paying, budgets)
+  if decision.again == nil or decision.action ~= "pass" or decision.payment ~= nil then return nil end
+
+  local bounds = paying and M.BUDGET_BOUNDS.paying or M.BUDGET_BOUNDS.decision
+  local fallback = paying and budgets.payment_timeout_ms or budgets.timeout_ms
+  local again = decision.again
+  local asked = is_record(again) and type(again.budgetMs) == "number" and again.budgetMs or fallback
+  if asked ~= asked or asked == math.huge or asked == -math.huge then return fallback end
+  return math.min(math.max(math.floor(asked + 0.5), bounds[1]), bounds[2])
+end
+
+-- ── The profile store (profile-store.ts) ─────────────────────────────────────
+
+-- The site's lua_shared_dict, so every worker holds the same profile. Without it each worker keeps
+-- its own, as an SDK keeps one per isolate.
+M.PROFILE_DICT = "dna_profiles"
+-- How often a host's block rules give way to one call, so a rule that matches everything can still be corrected.
+M.PROFILE_REFRESH_S = 60
+local PROFILE_MAX_HOSTS_PER_WORKER = 256
+
+local function worker_dict(size)
+  local cache = lrucache.new(size)
+  return {
+    get = function(_, key) return cache:get(key) end,
+    set = function(_, key, value, ttl) cache:set(key, value, ttl) return true end,
+    add = function(_, key, value, ttl)
+      if cache:get(key) ~= nil then return false end
+      cache:set(key, value, ttl)
+      return true
+    end,
+    delete = function(_, key) cache:delete(key) end,
+  }
+end
+
+local per_worker_profiles = worker_dict(2 * PROFILE_MAX_HOSTS_PER_WORKER)
+local parsed_profiles = lrucache.new(PROFILE_MAX_HOSTS_PER_WORKER)
+
+local function profile_dict()
+  local shared = ngx.shared[M.PROFILE_DICT]
+  if shared then return shared end
+
+  M.log_every("profile dict", 3600, ngx.WARN, "dna: no lua_shared_dict ", M.PROFILE_DICT,
+    ", so each nginx worker keeps its own profile of DNA's rules")
+  return per_worker_profiles
+end
+
+-- The profile held for the host, parsed once per worker for each one stored.
+function M.held_profile(host)
+  local stored = profile_dict():get("p:" .. host)
+  if stored == nil then return nil end
+
+  local cached = parsed_profiles:get(host)
+  if cached and cached.stored == stored then return cached.profile end
+
+  local profile = M.parse_profile(M.json_decode(stored))
+  parsed_profiles:set(host, { stored = stored, profile = profile })
+  return profile
+end
+
+-- takeFromDecision: "none", "taken", "dropped" or "refused". One this build cannot read is refused,
+-- and the old one goes too, because DNA sent a new one only since the old one is out of date.
+function M.take_profile(host, raw)
+  if raw == nil then return "none" end
+
+  local dict = profile_dict()
+  local profile = raw ~= NULL and M.parse_profile(raw) or nil
+  if profile == nil then
+    dict:delete("p:" .. host)
+    return raw == NULL and "dropped" or "refused"
+  end
+
+  local stored = M.json_encode(raw)
+  if not dict:set("p:" .. host, stored, profile.ttlSeconds) then
+    dict:delete("p:" .. host)
+    return "refused"
+  end
+  dict:set("r:" .. host, true, M.PROFILE_REFRESH_S)
+  parsed_profiles:set(host, { stored = stored, profile = profile })
+  return "taken"
+end
+
+-- claimRefresh: true once a minute per host, across workers. That request takes the call instead of the local block.
+function M.claim_refresh(host)
+  return profile_dict():add("r:" .. host, true, M.PROFILE_REFRESH_S) == true
+end
+
+-- noteCall: a call is being made, so the host's next refresh turn is a minute from now.
+function M.note_call(host)
+  profile_dict():set("r:" .. host, true, M.PROFILE_REFRESH_S)
+end
+
 -- ── The phases ───────────────────────────────────────────────────────────────
 
 -- nginx reads `X_D3_Tier` as the same header under underscores_in_headers, so every spelling goes.
@@ -1347,20 +2085,31 @@ function M.may_pay_after_error(by_name, args, body)
     or M.body_may_carry_credential(body)
 end
 
+-- Whether the request carries a credential the host's profile names. Only the full install holds one.
+local function presents_held_credential(revision, entries, exclude)
+  if revision ~= M.ADAPTER_SET then return false end
+
+  local profile = M.held_profile(string.lower(ngx.var.http_host or ngx.var.host))
+  return profile ~= nil and M.presents_profile_credential(profile,
+    M.request_facts(ngx.req.get_method(), ngx.var.request_uri, entries, exclude))
+end
+
 -- For dna_access.lua once M.access has raised: strips the request, returns whether it may pay.
-function M.contain_access_error()
-  local by_name = M.lookup(M.header_entries(ngx.req.get_headers(0)))
+function M.contain_access_error(revision)
+  local entries = M.header_entries(ngx.req.get_headers(0))
+  local by_name = M.lookup(entries)
   local body = M.read_body(ngx.req.get_method(), by_name["content-type"])
   local paying = M.may_pay_after_error(by_name, ngx.var.args, body)
+    or presents_held_credential(revision, entries, M.cached_settings(os.getenv).exclude)
   M.strip_for_origin(by_name)
   return paying
 end
 
 -- Our build of this install, by its own version. A copy you change sends a type of its own (PROTOCOL.md, Naming your adapter).
 -- Only the full install sends it: web_bot_auth_verify.lua runs revision 1, a different build.
-local DNA_ADAPTER = "openresty:1.3.0"
+local DNA_ADAPTER = "openresty:1.4.0"
 
-local function post_decision(settings, payload, budget_ms)
+local function post_decision(settings, payload, budget_ms, sample_rate)
   local httpc = http.new()
   httpc:set_timeout(budget_ms)
   return httpc:request_uri(settings.endpoint, {
@@ -1371,6 +2120,7 @@ local function post_decision(settings, payload, budget_ms)
       ["Content-Type"] = "application/json",
       ["Authorization"] = settings.api_key and ("Bearer " .. settings.api_key) or nil,
       ["dna-adapter"] = payload.adapterSet == M.ADAPTER_SET and DNA_ADAPTER or nil,
+      [M.SAMPLE_RATE_HEADER] = sample_rate and js_number_string(sample_rate) or nil,
     },
   })
 end
@@ -1497,10 +2247,33 @@ function M.site_mcp()
   return with_deadline(MCP_RELAY_TIMEOUT_MS, relay_site_mcp, target, request)
 end
 
+-- Our own answer, whole: the response ends here.
+local function respond(built)
+  ngx.status = built.status
+  for _, pair in ipairs(built.headers) do ngx.header[pair[1]] = pair[2] end
+  if #built.set_cookies > 0 then ngx.header["Set-Cookie"] = built.set_cookies end
+  -- Lua would otherwise fill in nginx's default_type.
+  if not built.content_type then ngx.header["Content-Type"] = nil end
+  if built.body then
+    ngx.print(built.body)
+  else
+    -- Without this, nginx fills an empty 302 with its own HTML page.
+    ngx.header["Content-Length"] = 0
+    ngx.send_headers()
+  end
+
+  return ngx.exit(ngx.HTTP_OK)
+end
+
+local function is_decision(decision)
+  return is_record(decision) and (decision.action == "pass" or decision.action == "block")
+end
+
 -- Asks DNA about one request and answers as it says: the page, a block, or a
 -- gate's own answer. Fails open, except for a request that pays. `revision` is
 -- what the install honours: 3 from dna.server.conf, which also installs the
--- response half, 1 from an access line alone.
+-- response half, 1 from an access line alone. Only revision 3 names its build,
+-- so only it is sent a profile and holds one.
 function M.access(revision, has_relay)
   -- M.log reads this: a location whose own access_by_lua replaced DNA's never sets it.
   ngx.ctx.dna_asked = true
@@ -1531,11 +2304,20 @@ function M.access(revision, has_relay)
   end
 
   local method = ngx.req.get_method()
-  local body = M.read_body(method, by_name["content-type"])
   local request_uri = ngx.var.request_uri
   local host = ngx.var.http_host or ngx.var.host
   local request_id = ngx.var.request_id
 
+  local holds_profiles = revision == M.ADAPTER_SET
+  local profile_host = string.lower(host)
+  local profile = holds_profiles and M.held_profile(profile_host) or nil
+  local facts = M.request_facts(method, request_uri, entries, settings.exclude)
+  local outcome = profile and M.local_outcome(profile, facts, M.local_rule_switches(settings)) or M.NO_LOCAL_OUTCOME
+  -- Not reported: the endpoint already applies the same rule, and a refresh turn is how it corrects one.
+  local refresh = outcome.kind == "block" and M.claim_refresh(profile_host)
+  if outcome.kind == "block" and not refresh then return respond(M.local_block_answer(outcome.ruleId)) end
+
+  local body = M.read_body(method, by_name["content-type"])
   local payload, mcp = M.extract({
     method = method,
     url = request_uri,
@@ -1551,6 +2333,13 @@ function M.access(revision, has_relay)
   if has_relay and revision == M.ADAPTER_SET and M.site_mcp_target(settings, ngx.var.scheme, ngx.var.http_host) then
     payload.supportsSiteMcp = true
   end
+
+  local function call_under(held)
+    payload.profileId = held and held.id or nil
+    local lifted = held and M.lifted_values(held.lift, facts, by_name["content-type"], body.data) or {}
+    payload.lifted = next(lifted) ~= nil and lifted or nil
+  end
+  call_under(profile)
 
   local state = {
     ref = request_id,
@@ -1570,20 +2359,7 @@ function M.access(revision, has_relay)
   local function send(built)
     state.mode = built.mode
     state.answer = built
-    ngx.status = built.status
-    for _, pair in ipairs(built.headers) do ngx.header[pair[1]] = pair[2] end
-    if #built.set_cookies > 0 then ngx.header["Set-Cookie"] = built.set_cookies end
-    -- Lua would otherwise fill in nginx's default_type.
-    if not built.content_type then ngx.header["Content-Type"] = nil end
-    if built.body then
-      ngx.print(built.body)
-    else
-      -- Without this, nginx fills an empty 302 with its own HTML page.
-      ngx.header["Content-Length"] = 0
-      ngx.send_headers()
-    end
-
-    return ngx.exit(ngx.HTTP_OK)
+    return respond(built)
   end
 
   -- Also on fail-open: an endpoint we could not reach is no reason to hand the origin a credential.
@@ -1596,13 +2372,42 @@ function M.access(revision, has_relay)
   end
 
   local paying = M.presents_payment(by_name, ngx.var.args, payload.headers)
+    or M.presents_profile_credential(profile, facts)
 
   if mcp and mcp.unreadable_credential then return send(M.unreadable_call_answer(mcp.unreadable_reason)) end
 
-  local budget = paying and settings.payment_timeout_ms or settings.timeout_ms
-  local res, err = with_deadline(budget, post_decision, settings, payload, budget)
-  local decision = res and res.status >= 200 and res.status < 300 and M.json_decode(res.body) or nil
-  if not M.is_record(decision) or (decision.action ~= "pass" and decision.action ~= "block") then
+  local rate = refresh and 1 or M.sample_rate_for(outcome, settings.sample_rate)
+  local drawn = M.draw_sample_rate(rate, paying, M.always_sent(by_name, { M.path_of(request_uri), ngx.var.uri }))
+  -- No decision and no report: an unsampled request costs what the install costs uninstalled.
+  if drawn == nil then
+    to_origin()
+    state.mode = "unsampled"
+    state.no_report = true
+    ngx.header["x-d3-edge"] = "unsampled"
+    return
+  end
+  local stated_rate = (settings.sample_rate < 1 or rate < 1) and drawn or nil
+
+  local budgets = M.decision_budgets(settings, profile)
+  local function ask(budget_ms)
+    local res, err = with_deadline(budget_ms, post_decision, settings, payload, budget_ms, stated_rate)
+    local decision = res and res.status >= 200 and res.status < 300 and M.json_decode(res.body) or nil
+    if is_decision(decision) then return decision end
+    return nil, res, err
+  end
+
+  if profile then M.note_call(profile_host) end
+  local decision, res, err = ask(paying and budgets.payment_timeout_ms or budgets.timeout_ms)
+  -- One more call, under the profile the first answer carried. A second `again` is a failed call.
+  local again_ms = decision and M.again_budget_ms(decision, paying, budgets)
+  if again_ms then
+    if holds_profiles then M.take_profile(profile_host, decision.profile) end
+    call_under(holds_profiles and M.held_profile(profile_host) or nil)
+    decision, res, err = ask(again_ms)
+    if decision and M.again_budget_ms(decision, paying, budgets) then decision, err = nil, "again twice in a row" end
+  end
+
+  if not decision then
     local reason = err or (res and ("HTTP " .. res.status)) or "invalid decision"
     -- A dead key fails open and looks like a working site: this line is how it gets found.
     if res and (res.status == 401 or res.status == 403) then reason = reason .. ", check DNA_API_KEY: " .. tostring(res.body) end
@@ -1618,6 +2423,11 @@ function M.access(revision, has_relay)
     state.mode = "fail-open"
     ngx.header["x-d3-edge"] = "fail-open"
     return
+  end
+
+  if holds_profiles and M.take_profile(profile_host, decision.profile) == "refused" then
+    M.log_every("profile refused " .. profile_host, 60, ngx.WARN, "dna: refused the profile DNA sent for ",
+      profile_host, ", so its requests take the call")
   end
 
   if decision.mcpKeyArgument ~= nil then M.remember_key_argument(host, decision.mcpKeyArgument == true) end

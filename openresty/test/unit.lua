@@ -193,18 +193,87 @@ end
 for _, case in ipairs(parity.settings) do
   local s = dna.settings(function(name) return case.env[name] end)
   local want = case.out
-  -- This port does not sample: every request is sent, so it states no rate.
-  want.sampleRate = nil
-  -- Nor does it hold a profile, so nothing a profile could change is read.
-  want.localRules = nil
-  -- Nor relay anything to DNA but its own MCP path.
+  -- This port relays nothing to DNA but its own MCP path.
   want.relay = nil
   want.relayCarry = nil
-  want.chosenBySite = nil
   same("readAdapterSettings: " .. case.name, {
     endpoint = s.endpoint, apiKey = s.api_key, failMode = s.fail_mode, timeoutMs = s.timeout_ms,
     paymentTimeoutMs = s.payment_timeout_ms, debugLogRawPayload = s.debug_log_raw_payload, exclude = s.exclude,
+    sampleRate = s.sample_rate, localRules = s.local_rules,
+    chosenBySite = {
+      timeoutMs = s.chosen_by_site.timeout_ms, paymentTimeoutMs = s.chosen_by_site.payment_timeout_ms,
+      sampleRate = s.chosen_by_site.sample_rate,
+    },
   }, want)
+end
+
+-- ── The shared vectors (packages/protocol/src/vectors) ───────────────────────
+
+local function vectors(name)
+  local file = assert(io.open(here .. "../../packages/protocol/src/vectors/" .. name, "rb"))
+  local decoded_file = cjson.decode(file:read("*a"))
+  file:close()
+  return decoded_file
+end
+
+local NO_EXCLUSIONS = { headers = {}, cookies = {} }
+
+-- A vector's request as nginx hands it over: the request target, and the headers as entries.
+local function facts_of(request, exclude)
+  local target = string.match(request.url, "^https?://[^/]+(.*)$")
+  local headers = {}
+  for name, value in pairs(request.headers or {}) do headers[#headers + 1] = { name, value } end
+  return dna.request_facts(request.method or "GET", target, entries_of(headers), exclude or NO_EXCLUSIONS)
+end
+
+for _, case in ipairs(vectors("profile-parse.json").cases) do
+  same((case.valid and "parseProfile accepts " or "parseProfile refuses ") .. case.name,
+    dna.parse_profile(case.profile) ~= nil, case.valid)
+end
+
+for _, group in ipairs(vectors("local-rules.json").groups) do
+  local profile = dna.parse_profile(group.profile)
+  check("localOutcome: " .. group.name .. ": reads the group profile", profile ~= nil)
+  for _, case in ipairs(profile and group.cases or {}) do
+    local switches = case.switches or { blocks = true }
+    local site_rate = switches.siteSampleRate
+    local outcome = dna.local_outcome(profile, facts_of(case.request, case.exclude ~= NULL and case.exclude or nil),
+      { blocks = switches.blocks, site_sample_rate = site_rate ~= NULL and site_rate or nil })
+    same("localOutcome: " .. group.name .. ": " .. case.name, outcome, case.expect)
+  end
+end
+
+for _, case in ipairs(vectors("lift.json").cases) do
+  local rule = { match = { path = { op = "exact", value = "/a" } }, pointer = case.pointer, as = "x" }
+  local facts = facts_of({ method = "POST", url = "https://ai.d3.com/a" })
+  local lifted = dna.lifted_values({ rule }, facts, "application/json", cjson.encode(case.body))
+  same("liftedValues: " .. case.name, lifted.x, case.expect)
+end
+
+for _, case in ipairs(parity.budgets) do
+  local site = case.site
+  local settings = {
+    timeout_ms = site.timeoutMs, payment_timeout_ms = site.paymentTimeoutMs,
+    chosen_by_site = { timeout_ms = site.chosenBySite.timeoutMs, payment_timeout_ms = site.chosenBySite.paymentTimeoutMs },
+  }
+  local profile = dna.parse_profile({ id = "b", rules = dna.array(), budgets = case.budgets })
+  local budgets = dna.decision_budgets(settings, profile)
+  same("decisionBudgets: " .. case.name, { timeoutMs = budgets.timeout_ms, paymentTimeoutMs = budgets.payment_timeout_ms }, case.out)
+end
+
+for _, case in ipairs(parity.again) do
+  same("againBudgetMs: " .. case.name,
+    dna.again_budget_ms(case.decision, case.paying, { timeout_ms = 5000, payment_timeout_ms = 15000 }), case.out)
+end
+
+for _, case in ipairs(parity.sampleRateOf) do
+  same("sampleRateOf: " .. string.format("%.17g", case.rate), dna.sample_rate_of(case.rate), case.out)
+end
+
+for _, case in ipairs(parity.liftNumbers) do
+  local rule = { match = { path = { op = "exact", value = "/a" } }, pointer = "/a", as = "x" }
+  local lifted = dna.lifted_values({ rule }, facts_of({ method = "POST", url = "https://example.com/a" }), "application/json", case.body)
+  same("liftedValues number: " .. case.body, lifted.x, case.out)
 end
 
 -- ── The port's own ───────────────────────────────────────────────────────────
@@ -438,6 +507,117 @@ do
   same("site MCP: suppress HTML", reply(200, "text/html", "secret"), { 503 })
   same("site MCP: bound replies", reply(200, "application/json", string.rep("x", dna.MCP_RESULT_MAX_BYTES + 1)), { 503 })
 end
+
+-- ── The profile: what only the port has ──────────────────────────────────────
+
+-- The worker reads the path the URL parser gives: dot segments resolve before empty ones go.
+same("canonical path: dot segments resolve before empty ones go", dna.canonical_local_path("/a//../b"), "/a/b")
+same("canonical path: a trailing .. resolves to the root", dna.canonical_local_path("/x/.."), "/")
+for _, raw in ipairs({ "/a\\b", '/a"b', "/a<b", "/a`b", "/a{b", "/a^b", "/%2e", "/a b", "a/b", "/caf\195\169" }) do
+  check("canonical path: nothing read from " .. raw, dna.canonical_local_path(raw) == nil)
+end
+
+local query_facts = dna.request_facts("GET", "/p?a+b=c%20d&a%20b=e&&f#x=1", entries_of({}), NO_EXCLUSIONS)
+same("query: names and values decoded, every value kept", query_facts.query["a b"], { "c d", "e" })
+same("query: a bare name has the empty value", query_facts.query.f, { "" })
+check("query: the fragment is not the query", query_facts.query.x == nil)
+
+local many = {}
+for i = 1, 129 do many[i] = { "x-h" .. i, "v" } end
+local crowded = dna.request_facts("GET", "/beta", entries_of(many), NO_EXCLUSIONS)
+local absent_header = { path = { op = "prefix", value = "/beta" }, header = { ["x-tester"] = { op = "absent" } } }
+check("absent: not held past 128 headers", not dna.matches_request(absent_header, crowded))
+check("absent: held within them",
+  dna.matches_request(absent_header, dna.request_facts("GET", "/beta", entries_of({}), NO_EXCLUSIONS)))
+
+local credited = dna.parse_profile(cjson.decode([[{"id":"c","rules":[],"credentials":[
+  {"header":{"x-site-pay":{"op":"present"}}},{"cookie":{"site-pass":{"op":"prefix","value":"v1."}}}]}]]))
+local function pays(headers) return dna.presents_profile_credential(credited, facts_of({ url = "https://e.example/x", headers = headers })) end
+check("credential: a header the profile names pays", pays({ ["x-site-pay"] = "1" }))
+check("credential: a cookie the profile names pays", pays({ cookie = "a=1; site-pass=v1.abc" }))
+check("credential: one that does not match does not", not pays({ cookie = "site-pass=v2.abc" }))
+check("credential: nothing held, nothing pays", not dna.presents_profile_credential(nil, facts_of({ url = "https://e.example/x" })))
+
+local lift_rule = { match = { path = { op = "exact", value = "/mcp" } }, pointer = "/params/name", as = "mcp.tool" }
+local mcp_facts = facts_of({ method = "POST", url = "https://e.example/mcp" })
+local call = '{"params":{"name":"search"}}'
+same("lift: a +json type is JSON", dna.lifted_values({ lift_rule }, mcp_facts, "application/vnd.api+json; charset=utf-8", call),
+  { ["mcp.tool"] = "search" })
+same("lift: another type is not read", dna.lifted_values({ lift_rule }, mcp_facts, "text/plain", call), {})
+same("lift: a body past 1 MiB is not read",
+  dna.lifted_values({ lift_rule }, mcp_facts, "application/json", call .. string.rep(" ", dna.MCP_BODY_MAX_BYTES)), {})
+same("lift: another path is not read",
+  dna.lifted_values({ lift_rule }, facts_of({ method = "POST", url = "https://e.example/other" }), "application/json", call), {})
+
+local blocked_here = dna.local_block_answer("env")
+same("local block: a 403 naming the rule, tagged local-block",
+  { blocked_here.status, cjson.decode(blocked_here.body), headers_object(blocked_here.headers)["x-d3-edge"] },
+  { 403, { blocked = true, ruleId = "env" }, "local-block" })
+
+local site_set = dna.settings(function(name)
+  return ({ DNA_API_KEY = "k", DNA_SAMPLE_RATE = "0.25", DNA_LOCAL_RULES = "false" })[name]
+end)
+same("switches: the site's own rate and its switch", dna.local_rule_switches(site_set), { blocks = false, site_sample_rate = 0.25 })
+same("switches: no rate of the site's own", dna.local_rule_switches(dna.settings(function(name) return name == "DNA_API_KEY" and "k" or nil end)),
+  { blocks = true })
+
+check("draw: a rate of 1 always sends", dna.draw_sample_rate(1, false, false) == 1)
+check("draw: a paying request is never drawn out", dna.draw_sample_rate(0.001, true, false, function() return 0.9 end) == 1)
+check("draw: a signed request is never drawn out", dna.draw_sample_rate(0.001, false, true, function() return 0.9 end) == 1)
+check("draw: inside the rate is sent at it", dna.draw_sample_rate(0.25, false, false, function() return 0.2 end) == 0.25)
+check("draw: outside it is skipped", dna.draw_sample_rate(0.25, false, false, function() return 0.3 end) == nil)
+check("always sent: a signature", dna.always_sent({ ["signature-input"] = "x" }, { "/a" }))
+check("always sent: DNA's endpoints", dna.always_sent({}, { "/x", "/.well-known/d3/pay" }) and dna.always_sent({}, { "/.well-known/poppy.json" }))
+check("always sent: not an ordinary page", not dna.always_sent({}, { "/a", "/a" }))
+-- What cjson does past int64 is the one place the port parses a body differently.
+same("lift: an integer literal past int64 is left out, since cjson reads it as 2^63",
+  dna.lifted_values({ lift_rule }, mcp_facts, "application/json", '{"params":{"name":123456789012345680000}}'), {})
+same("the stated rate is written as JS writes it", { dna.js_number_string(1 / 3), dna.js_number_string(0.25), dna.js_number_string(1) },
+  { "0.3333333333333333", "0.25", "1" })
+
+-- Both stores: the site's lua_shared_dict, and each worker's own when there is none.
+local stored = cjson.decode('{"id":"s1","ttlSeconds":1,"rules":[{"id":"env","then":"block","match":{"path":{"op":"exact","value":"/.env"}}}]}')
+for _, dict_name in ipairs({ "dna_profiles", "dna_not_declared" }) do
+  dna.PROFILE_DICT = dict_name
+  local label = (ngx.shared[dict_name] and "shared" or "per worker") .. " store: "
+  local host = dict_name .. ".example"
+  check(label .. "nothing held at first", dna.held_profile(host) == nil)
+  check(label .. "a decision without a profile changes nothing", dna.take_profile(host, nil) == "none")
+  check(label .. "takes a readable profile", dna.take_profile(host, stored) == "taken" and dna.held_profile(host).id == "s1")
+  check(label .. "no refresh turn within a minute of a call", not dna.claim_refresh(host))
+  check(label .. "refuses an unreadable one and drops the one it held",
+    dna.take_profile(host, { id = "s2", rules = dna.array(), extra = 1 }) == "refused" and dna.held_profile(host) == nil)
+  dna.take_profile(host, stored)
+  check(label .. "drops it on a null profile", dna.take_profile(host, dna.null) == "dropped" and dna.held_profile(host) == nil)
+
+  dna.PROFILE_REFRESH_S = 0.05
+  dna.take_profile(host, stored)
+  ngx.sleep(0.06)
+  check(label .. "one request claims the refresh turn once it is due", dna.claim_refresh(host) and not dna.claim_refresh(host))
+  ngx.sleep(0.06)
+  dna.note_call(host)
+  check(label .. "a call puts the next turn off", not dna.claim_refresh(host))
+  dna.PROFILE_REFRESH_S = 60
+
+  ngx.sleep(1.05)
+  check(label .. "drops the profile once its life has passed", dna.held_profile(host) == nil)
+end
+dna.PROFILE_DICT = "dna_profiles"
+
+dna.PROFILE_REFRESH_S = 0.05
+dna.take_profile("refresh.example", stored)
+ngx.sleep(0.06)
+check("refresh: one blocked request a minute takes the call, so a corrected profile can arrive",
+  dna.claim_refresh("refresh.example") and not dna.claim_refresh("refresh.example"))
+dna.PROFILE_REFRESH_S = 60
+
+local site_budgets = dna.settings(function(name)
+  return ({ DNA_API_KEY = "k", DNA_TIMEOUT_MS = "300" })[name]
+end)
+local moved = dna.decision_budgets(site_budgets, dna.parse_profile(cjson.decode(
+  '{"id":"b","rules":[],"budgets":{"decisionMs":9000,"payingMs":9000}}')))
+check("budgets: never moves a budget the site set itself",
+  moved.timeout_ms == 300 and moved.payment_timeout_ms == 9000, moved.timeout_ms .. "/" .. moved.payment_timeout_ms)
 
 print(string.format("%d passed, %d failed", passed, failed))
 os.exit(failed == 0 and 0 or 1)

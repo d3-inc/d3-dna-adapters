@@ -5628,6 +5628,439 @@
           "sampleRate": false
         }
       }
+    },
+    {
+      "name": "a sample rate is read as 1/n",
+      "env": {
+        "DNA_API_KEY": "k",
+        "DNA_SAMPLE_RATE": "0.3"
+      },
+      "out": {
+        "endpoint": "https://edge-api.d3.com/v1/decision",
+        "apiKey": "k",
+        "failMode": "open",
+        "timeoutMs": 5000,
+        "paymentTimeoutMs": 15000,
+        "debugLogRawPayload": false,
+        "exclude": {
+          "headers": [],
+          "cookies": []
+        },
+        "sampleRate": 0.3333333333333333,
+        "localRules": true,
+        "chosenBySite": {
+          "timeoutMs": false,
+          "paymentTimeoutMs": false,
+          "sampleRate": true
+        }
+      }
+    },
+    {
+      "name": "a sample rate below 1/1000 is held there",
+      "env": {
+        "DNA_API_KEY": "k",
+        "DNA_SAMPLE_RATE": "0.0001"
+      },
+      "out": {
+        "endpoint": "https://edge-api.d3.com/v1/decision",
+        "apiKey": "k",
+        "failMode": "open",
+        "timeoutMs": 5000,
+        "paymentTimeoutMs": 15000,
+        "debugLogRawPayload": false,
+        "exclude": {
+          "headers": [],
+          "cookies": []
+        },
+        "sampleRate": 0.001,
+        "localRules": true,
+        "chosenBySite": {
+          "timeoutMs": false,
+          "paymentTimeoutMs": false,
+          "sampleRate": true
+        }
+      }
+    },
+    {
+      "name": "a sample rate past 1 sends everything",
+      "env": {
+        "DNA_API_KEY": "k",
+        "DNA_SAMPLE_RATE": "2"
+      },
+      "out": {
+        "endpoint": "https://edge-api.d3.com/v1/decision",
+        "apiKey": "k",
+        "failMode": "open",
+        "timeoutMs": 5000,
+        "paymentTimeoutMs": 15000,
+        "debugLogRawPayload": false,
+        "exclude": {
+          "headers": [],
+          "cookies": []
+        },
+        "sampleRate": 1,
+        "localRules": true,
+        "chosenBySite": {
+          "timeoutMs": false,
+          "paymentTimeoutMs": false,
+          "sampleRate": true
+        }
+      }
+    },
+    {
+      "name": "an unreadable sample rate sends everything",
+      "env": {
+        "DNA_API_KEY": "k",
+        "DNA_SAMPLE_RATE": "half"
+      },
+      "out": {
+        "endpoint": "https://edge-api.d3.com/v1/decision",
+        "apiKey": "k",
+        "failMode": "open",
+        "timeoutMs": 5000,
+        "paymentTimeoutMs": 15000,
+        "debugLogRawPayload": false,
+        "exclude": {
+          "headers": [],
+          "cookies": []
+        },
+        "sampleRate": 1,
+        "localRules": true,
+        "chosenBySite": {
+          "timeoutMs": false,
+          "paymentTimeoutMs": false,
+          "sampleRate": true
+        }
+      }
+    },
+    {
+      "name": "local rules switched off",
+      "env": {
+        "DNA_API_KEY": "k",
+        "DNA_LOCAL_RULES": " False "
+      },
+      "out": {
+        "endpoint": "https://edge-api.d3.com/v1/decision",
+        "apiKey": "k",
+        "failMode": "open",
+        "timeoutMs": 5000,
+        "paymentTimeoutMs": 15000,
+        "debugLogRawPayload": false,
+        "exclude": {
+          "headers": [],
+          "cookies": []
+        },
+        "sampleRate": 1,
+        "localRules": false,
+        "chosenBySite": {
+          "timeoutMs": false,
+          "paymentTimeoutMs": false,
+          "sampleRate": false
+        }
+      }
+    },
+    {
+      "name": "local rules left on by anything else",
+      "env": {
+        "DNA_API_KEY": "k",
+        "DNA_LOCAL_RULES": "no"
+      },
+      "out": {
+        "endpoint": "https://edge-api.d3.com/v1/decision",
+        "apiKey": "k",
+        "failMode": "open",
+        "timeoutMs": 5000,
+        "paymentTimeoutMs": 15000,
+        "debugLogRawPayload": false,
+        "exclude": {
+          "headers": [],
+          "cookies": []
+        },
+        "sampleRate": 1,
+        "localRules": true,
+        "chosenBySite": {
+          "timeoutMs": false,
+          "paymentTimeoutMs": false,
+          "sampleRate": false
+        }
+      }
+    }
+  ],
+  "budgets": [
+    {
+      "name": "no profile keeps the defaults",
+      "site": {
+        "timeoutMs": 5000,
+        "paymentTimeoutMs": 15000,
+        "chosenBySite": {
+          "timeoutMs": false,
+          "paymentTimeoutMs": false
+        }
+      },
+      "out": {
+        "timeoutMs": 5000,
+        "paymentTimeoutMs": 15000
+      }
+    },
+    {
+      "name": "DNA's budgets within the bounds",
+      "site": {
+        "timeoutMs": 5000,
+        "paymentTimeoutMs": 15000,
+        "chosenBySite": {
+          "timeoutMs": false,
+          "paymentTimeoutMs": false
+        }
+      },
+      "budgets": {
+        "decisionMs": 2500,
+        "payingMs": 20000
+      },
+      "out": {
+        "timeoutMs": 2500,
+        "paymentTimeoutMs": 20000
+      }
+    },
+    {
+      "name": "DNA's budgets held to the bounds",
+      "site": {
+        "timeoutMs": 5000,
+        "paymentTimeoutMs": 15000,
+        "chosenBySite": {
+          "timeoutMs": false,
+          "paymentTimeoutMs": false
+        }
+      },
+      "budgets": {
+        "decisionMs": 1,
+        "payingMs": 600000
+      },
+      "out": {
+        "timeoutMs": 1000,
+        "paymentTimeoutMs": 25000
+      }
+    },
+    {
+      "name": "only one of the two",
+      "site": {
+        "timeoutMs": 5000,
+        "paymentTimeoutMs": 15000,
+        "chosenBySite": {
+          "timeoutMs": false,
+          "paymentTimeoutMs": false
+        }
+      },
+      "budgets": {
+        "payingMs": 6000
+      },
+      "out": {
+        "timeoutMs": 5000,
+        "paymentTimeoutMs": 6000
+      }
+    },
+    {
+      "name": "a budget the site set is never moved",
+      "site": {
+        "timeoutMs": 300,
+        "paymentTimeoutMs": 15000,
+        "chosenBySite": {
+          "timeoutMs": true,
+          "paymentTimeoutMs": false
+        }
+      },
+      "budgets": {
+        "decisionMs": 9000,
+        "payingMs": 9000
+      },
+      "out": {
+        "timeoutMs": 300,
+        "paymentTimeoutMs": 9000
+      }
+    }
+  ],
+  "again": [
+    {
+      "name": "a pass with no again is final",
+      "decision": {
+        "action": "pass"
+      },
+      "paying": false,
+      "out": null
+    },
+    {
+      "name": "a pass asking again within its bounds",
+      "decision": {
+        "action": "pass",
+        "again": {
+          "budgetMs": 3000
+        }
+      },
+      "paying": false,
+      "out": 3000
+    },
+    {
+      "name": "a budget held to the bounds",
+      "decision": {
+        "action": "pass",
+        "again": {
+          "budgetMs": 50
+        }
+      },
+      "paying": false,
+      "out": 1000
+    },
+    {
+      "name": "a paying budget held to its own",
+      "decision": {
+        "action": "pass",
+        "again": {
+          "budgetMs": 90000
+        }
+      },
+      "paying": true,
+      "out": 25000
+    },
+    {
+      "name": "a fraction rounded",
+      "decision": {
+        "action": "pass",
+        "again": {
+          "budgetMs": 2500.5
+        }
+      },
+      "paying": false,
+      "out": 2501
+    },
+    {
+      "name": "no number takes the request budget",
+      "decision": {
+        "action": "pass",
+        "again": {}
+      },
+      "paying": false,
+      "out": 5000
+    },
+    {
+      "name": "a null again still asks",
+      "decision": {
+        "action": "pass",
+        "again": null
+      },
+      "paying": true,
+      "out": 15000
+    },
+    {
+      "name": "a block never asks",
+      "decision": {
+        "action": "block",
+        "again": {
+          "budgetMs": 3000
+        }
+      },
+      "paying": false,
+      "out": null
+    },
+    {
+      "name": "a pass with a payment never asks",
+      "decision": {
+        "action": "pass",
+        "again": {
+          "budgetMs": 3000
+        },
+        "payment": {
+          "headers": {}
+        }
+      },
+      "paying": false,
+      "out": null
+    }
+  ],
+  "sampleRateOf": [
+    {
+      "rate": 1,
+      "out": 1
+    },
+    {
+      "rate": 0.5,
+      "out": 0.5
+    },
+    {
+      "rate": 0.3333333333333333,
+      "out": 0.3333333333333333
+    },
+    {
+      "rate": 0.3,
+      "out": null
+    },
+    {
+      "rate": 0.001,
+      "out": 0.001
+    },
+    {
+      "rate": 0.0004,
+      "out": null
+    },
+    {
+      "rate": 0,
+      "out": null
+    },
+    {
+      "rate": -1,
+      "out": null
+    },
+    {
+      "rate": 1.5,
+      "out": null
+    }
+  ],
+  "liftNumbers": [
+    {
+      "body": "{\"a\":100}",
+      "out": "100"
+    },
+    {
+      "body": "{\"a\":-1.5}",
+      "out": "-1.5"
+    },
+    {
+      "body": "{\"a\":1e21}",
+      "out": "1e+21"
+    },
+    {
+      "body": "{\"a\":1.2345678901234568e20}",
+      "out": "123456789012345680000"
+    },
+    {
+      "body": "{\"a\":9007199254740993}",
+      "out": "9007199254740992"
+    },
+    {
+      "body": "{\"a\":1e-7}",
+      "out": "1e-7"
+    },
+    {
+      "body": "{\"a\":0.000001}",
+      "out": "0.000001"
+    },
+    {
+      "body": "{\"a\":0.30000000000000004}",
+      "out": "0.30000000000000004"
+    },
+    {
+      "body": "{\"a\":-0}",
+      "out": "0"
+    },
+    {
+      "body": "{\"a\":1.5e300}",
+      "out": "1.5e+300"
+    },
+    {
+      "body": "{\"a\":5e-324}",
+      "out": "5e-324"
+    },
+    {
+      "body": "{\"a\":true}",
+      "out": "true"
     }
   ]
 }

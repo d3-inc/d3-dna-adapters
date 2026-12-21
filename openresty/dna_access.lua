@@ -58,11 +58,12 @@ if is_site_mcp_request() then
 end
 
 if dna then
-  local ok, err = pcall(dna.access, ngx.ctx.dna_revision or dna.ADAPTER_SET, true)
+  local revision = ngx.ctx.dna_revision or dna.ADAPTER_SET
+  local ok, err = pcall(dna.access, revision, true)
   if ok then return end
   dna.log_every("access error", 10, ngx.ERR, "dna: the access phase failed, so this request fails open unless it pays: ", err)
 
-  local contained, paying = pcall(dna.contain_access_error)
+  local contained, paying = pcall(dna.contain_access_error, revision)
   if contained then
     if paying then return refuse() end
     ngx.header["x-d3-edge"] = "fail-open"
