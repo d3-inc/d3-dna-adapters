@@ -818,6 +818,58 @@ describe('profile additions: credentials, lift and again', () => {
     expect(res.headers.get('x-d3-edge')).toBe('fail-open');
   });
 
+  it('fails closed when the profile an again answer carries makes the request paying and the second call fails', async () => {
+    const credentialed = {
+      id: 'cred-again',
+      rules: [],
+      credentials: [{ header: { 'x-site-pay': { op: 'present' } } }],
+    };
+    const h = harness([
+      { action: 'pass', again: {}, profile: credentialed },
+      { action: 'pass', again: {} },
+    ]);
+    const res = await createD3Middleware(
+      BASE_CONFIG,
+      h.deps
+    )(
+      new Request('https://ai.d3.com/paid', {
+        headers: { 'user-agent': 'GPTBot/1.0', 'x-site-pay': 'token' },
+      })
+    );
+
+    expect(res.status).toBe(502);
+  });
+
+  it('gives the second call only the time left before the platform deadline', async () => {
+    vi.useFakeTimers();
+    try {
+      const h = harness('hang');
+      let calls = 0;
+      const middleware = createD3Middleware(
+        { ...BASE_CONFIG, paymentTimeoutMs: 25_000 },
+        {
+          ...h.deps,
+          fetchImpl: (async (...args: Parameters<typeof fetch>) => {
+            if (calls++ > 0) return h.deps.fetchImpl!(...args);
+
+            vi.setSystemTime(Date.now() + 20_000);
+            return Response.json({ action: 'pass', again: { budgetMs: 25_000 } });
+          }) as typeof fetch,
+        }
+      );
+      const res = middleware(
+        new Request('https://ai.d3.com/paid', {
+          headers: { 'user-agent': 'GPTBot/1.0', 'payment-signature': 'x' },
+        })
+      );
+      await vi.advanceTimersByTimeAsync(3_000);
+
+      expect((await res).status).toBe(502);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('fails closed on a failed call for a request carrying a credential the profile names', async () => {
     const credentialed = {
       id: 'cred',

@@ -42,6 +42,14 @@ import { resolveConfig, type D3MiddlewareConfig } from './env';
 
 const log = edgeLogger('vercel-middleware');
 
+// Leaves time to respond before Edge middleware's 25s deadline.
+const MIDDLEWARE_DEADLINE_MS = 23_000;
+
+/** The second of two decision calls gets only what is left, so the platform never kills the middleware first. */
+function msLeftBeforeDeadline(startedAt: number, now = Date.now()): number {
+  return Math.max(MIDDLEWARE_DEADLINE_MS - (now - startedAt), 1);
+}
+
 type ContinueInit = { headers?: HeadersInit; request?: { headers?: Headers } };
 type NextFn = (init?: ContinueInit) => Response;
 type RewriteFn = (destination: string, init?: ContinueInit) => Response;
@@ -73,14 +81,14 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
   const profiles = new ProfileStore();
 
   return async function d3Middleware(request: Request): Promise<Response> {
+    const startedAt = Date.now();
     const url = new URL(request.url);
     if (url.pathname === SITE_MCP_PATH) {
       return serveSiteMcp(request, url, relay, {
         ipHeader: 'x-real-ip',
         ip: ipFn(request),
         fetchImpl: deps.fetchImpl,
-        // Leave time to respond before Edge middleware's 25s deadline.
-        timeoutMs: 23_000,
+        timeoutMs: MIDDLEWARE_DEADLINE_MS,
       });
     }
 
@@ -103,7 +111,7 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
       return localBlockResponse(local.ruleId);
     }
 
-    const paying = requestPresentsPayment(request) || presentsProfileCredential(profile, facts);
+    let paying = requestPresentsPayment(request) || presentsProfileCredential(profile, facts);
     const rate = refresh ? 1 : sampleRateFor(local, cfg.sampleRate);
     const sampleRate = drawSampleRate(request, rate, paying);
     if (sampleRate === null) return continueStripped(request, 'unsampled');
@@ -181,14 +189,15 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
     let decision: ClientDecision;
     try {
       const first = await client.getDecision(payload);
-      decision = await decideAllowingOneAgain(
-        first,
-        (answer) => againBudgetMs(answer, paying, budgets),
-        async (budgetMs) => {
-          profiles.takeFromDecision(host, first.profile, Date.now());
-          return clientWithin(budgetMs).getDecision(await extractUnder(profiles.current(host, Date.now())));
-        }
-      );
+      decision = await decideAllowingOneAgain(first, async () => {
+        profiles.takeFromDecision(host, first.profile, Date.now());
+        const held = profiles.current(host, Date.now());
+        paying ||= presentsProfileCredential(held, facts);
+        const asked = againBudgetMs(first, paying, decisionBudgets(cfg, held), cfg.chosenBySite);
+        return clientWithin(Math.min(asked, msLeftBeforeDeadline(startedAt))).getDecision(
+          await extractUnder(held)
+        );
+      });
     } catch (err) {
       log.error('policy call failed', { err, paying });
       // A paying request never falls open: the page is priced and the charge may

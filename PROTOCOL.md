@@ -663,9 +663,12 @@ would not blocks a visitor the site never meant to. So:
 
 ### Credentials
 
-`credentials` lists up to 8 more ways a request presents a payment. A
+`credentials` lists 1 to 8 more ways a request presents a payment. A
 request any of them matches is paying, exactly as one carrying a built-in
 credential: the paying budget, never drawn out, and never failed open.
+That holds from the moment you hold the profile, including one that an
+[`again`](#again) answer just carried. Before the first profile arrives,
+only the built-in credentials count.
 
 ```json
 "credentials": [
@@ -681,14 +684,18 @@ one cookie, read the same way. Refuse the profile when an entry:
 - names a header or cookie a `match` may not name;
 - names a header nearly every client sends: `accept`, `accept-encoding`,
   `accept-language`, `cache-control`, `connection`, `content-length`,
-  `content-type`, `dnt`, `origin`, `pragma`, `priority`, `referer`, `te`,
-  `upgrade-insecure-requests`, `user-agent`, `via`, or any name starting
-  `sec-`, `x-forwarded-`, `cf-` or `x-vercel-`. Such a credential would
-  make every request pay, and fail closed while DNA is out of reach.
+  `content-type`, `dnt`, `forwarded`, `origin`, `pragma`, `priority`,
+  `referer`, `te`, `true-client-ip`, `upgrade-insecure-requests`,
+  `user-agent`, `via`, `x-real-ip`, or any name starting `sec-`,
+  `x-forwarded-`, `cf-` or `x-vercel-`. Such a credential would make every
+  request pay, and fail closed while DNA is out of reach.
+
+A credential stays on the request: the origin gets the header or cookie
+as the visitor sent it.
 
 ### Lift
 
-`lift` lists up to 8 values to read from a request's JSON body and send on
+`lift` lists 1 to 8 values to read from a request's JSON body and send on
 the call as `lifted`.
 
 ```json
@@ -697,11 +704,11 @@ the call as `lifted`.
 ]
 ```
 
-| Field     | Meaning                                                                                                 |
-| --------- | ------------------------------------------------------------------------------------------------------- |
-| `match`   | A [`match`](#rules) that names a path, refused like a block rule's when it covers every path            |
-| `pointer` | An [RFC 6901](https://www.rfc-editor.org/rfc/rfc6901) JSON Pointer, 2 to 256 printable ASCII characters |
-| `as`      | The name the value travels under: `a-z`, then up to 63 of `a-z 0-9 . -`. Unique in the list             |
+| Field     | Meaning                                                                                                                                   |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `match`   | A [`match`](#rules) that names a path, refused like a block rule's when it covers every path                                              |
+| `pointer` | An [RFC 6901](https://www.rfc-editor.org/rfc/rfc6901) JSON Pointer, 2 to 256 printable ASCII characters, every `~` followed by `0` or `1` |
+| `as`      | The name the value travels under: `a-z`, then up to 63 of `a-z 0-9 . -`. Unique in the list                                               |
 
 Read a value only from a request the `match` holds for, whose
 `Content-Type` is `application/json` or ends `+json`, and whose body is 1
@@ -713,6 +720,10 @@ cases in `packages/protocol/src/vectors/lift.json` must read the same.
 
 A lift only reads. The origin gets the body unchanged.
 
+A lift reads any member of a JSON body on a path it names, as forwarding
+sends every header and cookie the site does not keep back. The site's
+excluded names bind the `match`, not the body.
+
 ### Again
 
 A decision may answer `again` when the call lacked a value the endpoint
@@ -723,15 +734,21 @@ needs, such as one a new `lift` reads:
 ```
 
 1. Take the profile the answer carries, as from any decision.
-2. Build the call again under that profile, with the same `requestId`.
+2. Build the call again under that profile, with the same `requestId`. A
+   [credential](#credentials) the new profile names makes the request
+   paying from here on.
 3. Send it once, within `budgetMs`, held between the bounds of the
    request's budget: 1,000 to 10,000 ms, or 5,000 to 25,000 ms for a
-   paying request. Without a number, use the request's own budget.
+   paying request. Without a number, use the request's own budget. A
+   budget the site set itself wins over `budgetMs`. A platform with a
+   deadline of its own (Vercel middleware: 25 s) gives the second call
+   only the time left before it.
 4. Act on that second answer as on any decision.
 
-Honour `again` only on a `pass` with no `payment`. A second `again` in a
-row is a failed call: answer as you would when the endpoint cannot be
-reached.
+Honour `again` only when it is an object, on a `pass` with no `payment`;
+ignore any other `again`. A second `again` you would honour is a failed
+call: answer as you would when the endpoint cannot be reached. Only a
+build with the `profile` mechanism is sent `again`.
 
 ### What the site keeps
 

@@ -139,7 +139,7 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
     // Presence of a credential is all the adapter needs to tell the two budgets
     // apart, and it never decodes one (ADR 0032 decision 1); one lifted from an
     // MCP call's body counts when the payload carries it.
-    const paying = edgeRequestPresentsPayment(request, payload) || presentsProfileCredential(profile, facts);
+    let paying = edgeRequestPresentsPayment(request, payload) || presentsProfileCredential(profile, facts);
     const rate = refresh ? 1 : sampleRateFor(local, settings.sampleRate);
     const sampleRate = drawSampleRate(request, rate, paying);
     const budgets = decisionBudgets(settings, profile);
@@ -211,16 +211,15 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
     profiles.noteCall(host, Date.now());
     try {
       const first = await client.getDecision(payload);
-      decision = await decideAllowingOneAgain(
-        first,
-        (answer) => againBudgetMs(answer, paying, budgets),
-        async (budgetMs) => {
-          profiles.takeFromDecision(host, first.profile, Date.now());
-          const { payload: again } = await extractUnder(profiles.current(host, Date.now()));
-          again.requestId = requestId;
-          return clientWithin(budgetMs).getDecision(again);
-        }
-      );
+      decision = await decideAllowingOneAgain(first, async () => {
+        profiles.takeFromDecision(host, first.profile, Date.now());
+        const held = profiles.current(host, Date.now());
+        paying ||= presentsProfileCredential(held, facts);
+        const budgetMs = againBudgetMs(first, paying, decisionBudgets(settings, held), settings.chosenBySite);
+        const { payload: again } = await extractUnder(held);
+        again.requestId = requestId;
+        return clientWithin(budgetMs).getDecision(again);
+      });
     } catch (err) {
       log.error('policy call failed', { err, elapsedMs: Date.now() - policyStart, paying });
       // A paying request never falls open: the page is priced and the charge may

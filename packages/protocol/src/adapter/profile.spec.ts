@@ -37,6 +37,23 @@ describe('parseProfile', () => {
     expect(parseProfile({ id: 'a', rules })).toBeNull();
   });
 
+  it('keeps a __proto__ name as a test of its own rather than dropping it', () => {
+    const raw = JSON.parse(
+      '{"id":"a","rules":[{"id":"r","then":"block","match":{"path":{"op":"exact","value":"/a"},"header":{"__proto__":{"op":"present"}}}}]}'
+    );
+    const match = parseProfile(raw)?.rules[0].match;
+
+    expect(Object.keys(match?.header ?? {})).toEqual(['__proto__']);
+  });
+
+  it('refuses a credential that hides a second name as __proto__', () => {
+    const raw = JSON.parse(
+      '{"id":"a","rules":[],"credentials":[{"cookie":{"__proto__":{"op":"present"},"site-pass":{"op":"present"}}}]}'
+    );
+
+    expect(parseProfile(raw)).toBeNull();
+  });
+
   it.each([null, 'a', [], 1])('refuses %j', (raw) => {
     expect(parseProfile(raw)).toBeNull();
   });

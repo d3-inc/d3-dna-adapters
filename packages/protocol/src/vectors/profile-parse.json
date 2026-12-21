@@ -829,6 +829,24 @@
       }
     },
     {
+      "name": "a credential on a header a platform adds to every request",
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "credentials": [{ "header": { "x-real-ip": { "op": "present" } } }]
+      },
+      "valid": false
+    },
+    {
+      "name": "an empty lift list",
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "lift": []
+      },
+      "valid": false
+    },
+    {
       "name": "a credential on one of our own credential headers, which is built in",
       "valid": false,
       "profile": {

@@ -44,14 +44,17 @@ const EVERYDAY_HEADERS: ReadonlySet<string> = new Set([
   'content-length',
   'content-type',
   'dnt',
+  'forwarded',
   'origin',
   'pragma',
   'priority',
   'referer',
   'te',
+  'true-client-ip',
   'upgrade-insecure-requests',
   'user-agent',
   'via',
+  'x-real-ip',
 ]);
 const EVERYDAY_HEADER_PREFIXES = ['sec-', 'x-forwarded-', 'cf-', 'x-vercel-'];
 const LIFT_NAME = /^[a-z][a-z0-9.-]{0,63}$/;
@@ -278,17 +281,18 @@ function parseNamedTests(raw: unknown, nameIsReadable: NameCheck): Record<string
   const names = Object.keys(raw);
   if (names.length === 0 || names.length > PROFILE_LIMITS.namesPerKind) return null;
 
-  const tests: Record<string, ValueTest> = {};
+  const tests: Array<[string, ValueTest]> = [];
   for (const name of names) {
     if (name.length > PROFILE_LIMITS.nameLength || !nameIsReadable(name)) return null;
 
     const test = parseValueTest(raw[name]);
     if (test === null) return null;
 
-    tests[name] = test;
+    tests.push([name, test]);
   }
 
-  return tests;
+  // `fromEntries` keeps a `__proto__` name as a test; an assignment would set the prototype and lose it.
+  return Object.fromEntries(tests);
 }
 
 function parseValueTest(raw: unknown): ValueTest | null {

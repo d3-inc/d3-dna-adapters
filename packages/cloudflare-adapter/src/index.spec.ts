@@ -1800,6 +1800,29 @@ describe('profile additions: credentials, lift and again', () => {
     expect(res.headers.get('x-d3-edge')).toBe('fail-open');
   });
 
+  it('fails closed when the profile an again answer carries makes the request paying and the second call fails', async () => {
+    const credentialed = {
+      id: 'cred-again',
+      rules: [],
+      credentials: [{ header: { 'x-site-pay': { op: 'present' } } }],
+    };
+    stubOutbound([
+      { action: 'pass', again: {}, profile: credentialed },
+      { action: 'pass', again: {} },
+    ]);
+    const res = await run(at('again-paying.example', '/paid', { headers: { 'x-site-pay': 'token' } }));
+
+    expect(res.status).toBe(502);
+  });
+
+  it('answers a pass whose again is not an object without a second call', async () => {
+    const log = stubOutbound({ action: 'pass', again: null } as unknown as ClientDecision);
+    const res = await run(at('again-null.example', '/page'));
+
+    expect(log.policyCalls).toHaveLength(1);
+    expect(res.headers.get('x-d3-edge')).toBe('pass');
+  });
+
   it('fails closed on a failed call for a request carrying a credential the profile names', async () => {
     const credentialed = {
       id: 'cred',
