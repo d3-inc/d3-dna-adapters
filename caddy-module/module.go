@@ -17,9 +17,8 @@ import (
 )
 
 const (
-	// buildVersion is this module's own version; a copy that changes what it does must send a type of its own.
-	buildVersion           = "0.1.0"
-	adapterName            = "caddy-module:" + buildVersion
+	// One literal, which scripts/recipe-names.ts reads; a copy that changes what it does sends a type of its own.
+	adapterName            = "caddy-module:0.1.0"
 	defaultEndpoint        = "https://edge-api.d3.com/v1/decision"
 	defaultDecisionTimeout = 5 * time.Second
 	defaultPayingTimeout   = 15 * time.Second

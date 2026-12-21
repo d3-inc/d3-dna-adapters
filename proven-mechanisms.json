@@ -833,5 +833,65 @@
         ]
       }
     }
+  ],
+  "caddy-module": [
+    {
+      "since": "0.1.0",
+      "sends": 2,
+      "proves": {
+        "credentials": [
+          "caddy-module/handler_test.go: TestForwardsOurCookiesUnderTheirOwnHeaders",
+          "caddy-module/handler_test.go: TestKeepsOurCredentialsOffTheOrigin",
+          "caddy-module/handler_test.go: TestNeverFailsOpenOnAPayingRequest"
+        ],
+        "namespace": [
+          "caddy-module/handler_test.go: TestKeepsOurCredentialsOffTheOrigin",
+          "caddy-module/handler_test.go: TestStripsOurNamesWithDNAOff",
+          "caddy-module/handler_test.go: TestStripsOurParametersFromCaddysOriginalRequest",
+          "caddy-module/names_test.go: TestStripsEveryCookieOfOursAndKeepsTheSites",
+          "caddy-module/names_test.go: TestStripsEveryParameterOfOursAsWritten",
+          "caddy-module/forward_test.go: TestKeepsOurCookiesOutsideTheSharedCaps"
+        ],
+        "forward-all": [
+          "caddy-module/handler_test.go: TestPassesToTheOriginAndTagsIt",
+          "caddy-module/handler_test.go: TestSendsExclusionsAndWithholdsTheirValues",
+          "caddy-module/forward_test.go: TestForwardsEveryHeaderButTheNeverForwarded",
+          "caddy-module/forward_test.go: TestDropsTheLongestFirstPastTheTotal"
+        ],
+        "answer": [
+          "caddy-module/handler_test.go: TestAnswersABlockWithoutReachingTheOrigin",
+          "caddy-module/handler_test.go: TestAnswersAPaymentInstructionVerbatim",
+          "caddy-module/handler_test.go: TestAnswersARedirectWithNoBodyOrType",
+          "caddy-module/handler_test.go: TestNeverFailsOpenOnAPayingRequest"
+        ],
+        "decorate": [
+          "caddy-module/handler_test.go: TestPutsAReceiptOnTheOriginResponse",
+          "caddy-module/answers_test.go: TestAppendsToTheOriginsCookiesAndCORSListRatherThanReplacingThem"
+        ],
+        "bare-pass": [
+          "caddy-module/handler_test.go: TestPassesToTheOriginAndTagsIt",
+          "caddy-module/answers_test.go: TestAddsNothingToAPassWithoutAReceipt"
+        ],
+        "set-cookies": [
+          "caddy-module/handler_test.go: TestAnswersAPaymentInstructionVerbatim",
+          "caddy-module/handler_test.go: TestPutsAReceiptOnTheOriginResponse"
+        ],
+        "long-credentials": ["caddy-module/handler_test.go: TestForwardsOurCredentialCookiesUpToTheirCap"],
+        "profile": [
+          "caddy-module/profile_flow_test.go: TestSendsTheHeldProfileID",
+          "caddy-module/profile_flow_test.go: TestDrawsAtTheProfileRate",
+          "caddy-module/profile_flow_test.go: TestDropsTheHeldProfile",
+          "caddy-module/profile_flow_test.go: TestTakesTheProfileBudgetUnlessTheSiteSetOne",
+          "caddy-module/profile_flow_test.go: TestDropsTheProfileWhenItsLifeRunsOut",
+          "caddy-module/vectors_test.go: TestProfileParseVectors"
+        ],
+        "local-rules": [
+          "caddy-module/profile_flow_test.go: TestBlocksLocallyUnderAHeldProfile",
+          "caddy-module/profile_flow_test.go: TestGivesABlockedHostOneCallAMinute",
+          "caddy-module/profile_flow_test.go: TestIgnoresBlockRulesWhenTheSiteSwitchesThemOff",
+          "caddy-module/vectors_test.go: TestLocalRuleVectors"
+        ]
+      }
+    }
   ]
 }

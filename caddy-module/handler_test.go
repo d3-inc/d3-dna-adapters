@@ -361,6 +361,24 @@ func TestForwardsOurCookiesUnderTheirOwnHeaders(t *testing.T) {
 	}
 }
 
+func TestForwardsOurCredentialCookiesUpToTheirCap(t *testing.T) {
+	endpoint := newFakeEndpoint(t, answered(passAnswer))
+	site := newTestSite(t, Handler{}, endpoint)
+	atCap, pastCap := strings.Repeat("s", ownCredentialMaxLen), strings.Repeat("p", ownCredentialMaxLen+1)
+	r := httptest.NewRequest(http.MethodGet, "https://shop.example/", nil)
+	r.Header.Set("Cookie", "__Host-d3pay="+atCap+"; __Host-d3person="+pastCap)
+
+	site.serve(r)
+
+	headers := payloadMap(t, endpoint.onlyCall(), "headers")
+	if headers[paySessionHeader] != atCap {
+		t.Fatal("a session at its cap was not forwarded")
+	}
+	if _, sent := headers[personPassHeader]; sent {
+		t.Fatal("a pass past its cap was forwarded")
+	}
+}
+
 func TestAnswersAPaymentInstructionVerbatim(t *testing.T) {
 	endpoint := newFakeEndpoint(t, answered(`{"action":"pass","payment":{"status":402,"body":"{\"price\":1}",
 		"headers":{"payment-required":"abc","bad header":"x","x-ok":"bad\u0001","content-length":"9"},
