@@ -1076,6 +1076,21 @@ describe("a decision's plan", () => {
     expect(closed.originCalls).toHaveLength(0);
   });
 
+  it('answers 502 to a paying request whose plan it refuses, and never calls the origin', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const log = stubWithRelay(
+      { action: 'pass', plan: { request: [{ do: 'header.rename', name: 'x-a' }, RELAY_TO_MARKDOWN] } },
+      served
+    );
+    const res = await run(siteRequest({ headers: { cookie: `__Host-d3pay=${SESSION}` } }));
+
+    expect(res.status).toBe(502);
+    expect(await res.json()).toEqual({ error: 'payment_unavailable' });
+    expect(res.headers.get('x-d3-edge')).toBe('fail-closed');
+    expect(log.originCalls).toHaveLength(0);
+    expect(log.relayCalls).toHaveLength(0);
+  });
+
   it('answers 502 step_unavailable for a must step it cannot run, without calling the origin', async () => {
     for (const step of [
       {
