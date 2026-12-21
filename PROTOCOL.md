@@ -776,9 +776,11 @@ for what to accept.
 ## The plan
 
 A plan rides on one `pass` and applies to that request alone. Only a
-build whose `dna-adapter` lists `plan` gets one, and only steps of the
-mechanisms it lists: `edit-request` for request steps, `edit-headers` for
-response steps.
+build whose `dna-adapter` names a version with the `plan` mechanism gets
+one, and only steps of the mechanisms that version has: `edit-request` for
+request steps, `edit-headers` for response steps. A plan on a `block`, on
+a `payment` answer, or on the first answer of an [`again`](#again) pair is
+never run.
 
 ```json
 "plan": {
@@ -802,6 +804,9 @@ response steps.
 | `cookie.remove` | request | `name`          | Removes the cookie from `Cookie`, and `Cookie` once empty |
 | `query.remove`  | request | `name`          | Removes every value of the query parameter                |
 
+`query.remove` matches a parameter by its decoded name and leaves every
+other byte of the query as the visitor sent it.
+
 The three header steps mean what the Gateway API
 [header modifier](https://gateway-api.sigs.k8s.io/guides/http-header-modifier/)'s
 `set`, `add` and `remove` mean. `query.remove` means what Envoy's
@@ -811,14 +816,20 @@ Run request steps in order on the request the origin gets, after you
 strip our credentials. Run response steps in order on the origin's
 response, before you add anything of your own. A response step with
 `when` runs only when every part holds: `status` lists the statuses,
-`type` the media types, lowercase and without parameters.
+`type` the media types, lowercase and without parameters. An empty
+`when` always holds. A `101` response passes untouched, its steps
+`skipped`.
 
 **All or nothing.** Refuse the whole plan when any part of it is not
 exactly as this section says: an unknown field or step, more than 32 steps
-in a phase, more than 16 KB in all, a header name that is not lowercase, a
-value over 4,096 characters or outside printable ASCII and tab, or a
-protected name. Answer a plan you refuse as a decision call that failed:
-it may hold a `must` step.
+in a phase, more than 16,384 bytes as JSON, a header or cookie name that
+is not 1 to 256 token characters (header names lowercase), a query name
+that is not 1 to 256 printable ASCII characters, a value over 4,096
+characters or outside printable ASCII and tab, a `when` with an empty
+list, more than 16 statuses or 8 types, a status outside 100 to 599, or a
+protected name. Answer a plan you refuse as a decision call that failed,
+under the site's fail mode: you cannot tell whether it held a `must`
+step, so `must` does not apply to it.
 
 **Protected names.** A step never names:
 
@@ -826,13 +837,21 @@ it may hold a `must` step.
   `proxy-authenticate`, `proxy-authorization`, `proxy-connection`, `te`,
   `trailer`, `transfer-encoding`, `upgrade`, `content-encoding`;
 - on the request: `authorization`, `cookie`, `content-digest`,
-  `mcp-method`, `mcp-name`, and our credential headers;
+  `content-type`, `mcp-method`, `mcp-name`, our credential headers,
+  every header [never forwarded](#forwarding-everything), the headers
+  that tell the origin who the visitor is or what they asked for
+  (`forwarded`, `true-client-ip`, `x-real-ip`, `x-original-url`,
+  `x-rewrite-url`, `x-http-method`, `x-http-method-override`,
+  `x-method-override`), and any name starting `cf-`, `x-forwarded-`,
+  `x-middleware-` or `x-vercel-`;
 - on the response: `content-security-policy`,
   `content-security-policy-report-only`, `cross-origin-embedder-policy`,
   `cross-origin-opener-policy`, `cross-origin-resource-policy`,
   `permissions-policy`, `referrer-policy`, `set-cookie`,
   `strict-transport-security`, `x-content-type-options`,
-  `x-frame-options`, `x-d3-edge`, and any `access-control-*`.
+  `x-frame-options`, `x-d3-edge`, `clear-site-data`,
+  `content-disposition`, `content-type`, `location`, `nel`, `refresh`,
+  `report-to`, `reporting-endpoints`, and any `access-control-*`.
 
 A cookie or query step never names a cookie or parameter of ours.
 
@@ -845,7 +864,8 @@ response, such as Vercel middleware, cannot run response steps.
 **`report`.** With `"report": true`, send each step's outcome as `steps`
 on the [outcome report](#outcome-reports-optional): `{ "phase", "index",
 "outcome" }`, where `outcome` is `applied`, `skipped` for a `when` that
-failed, or `unsupported`.
+failed or a step that never ran, or `unsupported`. A `502` for a `must`
+step reports every step too.
 
 ## Outcome reports (optional)
 

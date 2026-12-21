@@ -437,6 +437,33 @@
           }
         ]
       }
+    },
+    {
+      "name": "a request step on the MCP key header the adapter strips",
+      "valid": false,
+      "plan": { "request": [{ "do": "header.set", "name": "mcp-param-dna-key", "value": "x" }] }
+    },
+    {
+      "name": "a request step on a platform credential",
+      "valid": false,
+      "plan": { "request": [{ "do": "header.set", "name": "cf-access-jwt-assertion", "value": "x" }] }
+    },
+    {
+      "name": "a request step that rewrites the visitor's address",
+      "valid": false,
+      "plan": { "request": [{ "do": "header.set", "name": "x-forwarded-for", "value": "127.0.0.1" }] }
+    },
+    {
+      "name": "a request step that overrides the method",
+      "valid": false,
+      "plan": { "request": [{ "do": "header.set", "name": "x-http-method-override", "value": "DELETE" }] }
+    },
+    {
+      "name": "a response step that sends the visitor elsewhere",
+      "valid": false,
+      "plan": {
+        "response": [{ "do": "header.set", "name": "refresh", "value": "0; url=https://example.com" }]
+      }
     }
   ]
 }

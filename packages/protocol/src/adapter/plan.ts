@@ -2,7 +2,7 @@ import { isNamespaceCookie, isNamespaceParam } from '../namespace';
 import { RESERVED_COOKIES } from '../pay-session';
 import type { Plan, RequestStep, ResponseStep, StepCondition, StepResult } from '../types';
 import { DNA_CREDENTIAL_HEADERS } from '../x402/payment-header';
-import { MCP_METHOD_HEADER, MCP_NAME_HEADER } from './forwarding.constants';
+import { MCP_METHOD_HEADER, MCP_NAME_HEADER, NEVER_FORWARDED_HEADERS } from './forwarding.constants';
 
 export const PLAN_LIMITS = {
   bytes: 16_384,
@@ -48,24 +48,48 @@ const PROTECTED_RESPONSE_HEADERS: ReadonlySet<string> = new Set([
   'x-content-type-options',
   'x-frame-options',
   'x-d3-edge',
+  // Each sends the visitor somewhere, wipes their storage, or reports their visits to a third party.
+  'clear-site-data',
+  'content-disposition',
+  'content-type',
+  'location',
+  'nel',
+  'refresh',
+  'report-to',
+  'reporting-endpoints',
 ]);
 
-// DNA must never hand the origin a credential it made up, nor one the adapter strips.
+// DNA must never hand the origin a credential it made up, nor one the adapter strips or never forwards, nor
+// rewrite who the visitor is, where the request came from, or what it asks for.
 const PROTECTED_REQUEST_HEADERS: ReadonlySet<string> = new Set([
   ...FRAMING_HEADERS,
   ...DNA_CREDENTIAL_HEADERS,
-  'authorization',
-  'cookie',
+  ...NEVER_FORWARDED_HEADERS,
   'content-digest',
   'content-encoding',
+  'content-type',
+  'forwarded',
+  'true-client-ip',
+  'x-http-method',
+  'x-http-method-override',
+  'x-method-override',
+  'x-original-url',
+  'x-real-ip',
+  'x-rewrite-url',
   MCP_METHOD_HEADER,
   MCP_NAME_HEADER,
 ]);
+const PROTECTED_REQUEST_PREFIXES = ['cf-', 'x-forwarded-', 'x-middleware-', 'x-vercel-'];
 
 export function isProtectedHeader(phase: 'request' | 'response', name: string): boolean {
   if (name.startsWith('access-control-')) return phase === 'response';
 
-  return phase === 'request' ? PROTECTED_REQUEST_HEADERS.has(name) : PROTECTED_RESPONSE_HEADERS.has(name);
+  if (phase === 'response') return PROTECTED_RESPONSE_HEADERS.has(name);
+
+  return (
+    PROTECTED_REQUEST_HEADERS.has(name) ||
+    PROTECTED_REQUEST_PREFIXES.some((prefix) => name.startsWith(prefix))
+  );
 }
 
 type Raw = Record<string, unknown>;
@@ -208,7 +232,7 @@ export function applyRequestSteps(request: Request, steps: readonly RequestStep[
   const url = new URL(request.url);
   const headers = new Headers(request.headers);
   for (const step of steps) {
-    if (step.do === 'query.remove') url.searchParams.delete(step.name);
+    if (step.do === 'query.remove') removeQueryParam(url, step.name);
     else if (step.do === 'cookie.remove') removeCookie(headers, step.name);
     else applyHeaderStep(headers, step);
   }
@@ -217,12 +241,19 @@ export function applyRequestSteps(request: Request, steps: readonly RequestStep[
   return { request: new Request(url, new Request(request, { headers })), results };
 }
 
-/** The response with each step whose `when` holds applied, in order; a step whose `when` fails is skipped. */
+/**
+ * The response with each step whose `when` holds applied, in order; a step whose `when` fails is skipped. A protocol
+ * switch passes untouched: its socket rides the response, and a rebuilt one would lose it.
+ */
 export function applyResponseSteps(
   response: Response,
   steps: readonly ResponseStep[]
 ): { response: Response; results: StepResult[] } {
   if (steps.length === 0) return { response, results: [] };
+
+  if (response.status === 101) {
+    return { response, results: uniformResults('response', steps.length, 'skipped') };
+  }
 
   const headers = new Headers(response.headers);
   const results = steps.map((step, index): StepResult => {
@@ -278,6 +309,22 @@ function applyHeaderStep(headers: Headers, step: RequestStep | ResponseStep): vo
   if (step.do === 'header.set') headers.set(step.name, step.value);
   else if (step.do === 'header.append') headers.append(step.name, step.value);
   else if (step.do === 'header.remove') headers.delete(step.name);
+}
+
+/** Drops each pair with that decoded name and leaves every other byte of the query as the visitor sent it. */
+export function removeQueryParam(url: URL, name: string): void {
+  const pairs = url.search.slice(1).split('&');
+  const kept = pairs.filter((pair) => decodedQueryName(pair) !== name);
+  if (kept.length !== pairs.length) url.search = kept.join('&');
+}
+
+function decodedQueryName(pair: string): string {
+  const raw = pair.split('=')[0].replace(/\+/g, ' ');
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
 }
 
 function removeCookie(headers: Headers, name: string): void {

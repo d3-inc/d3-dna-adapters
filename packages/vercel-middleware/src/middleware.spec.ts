@@ -906,9 +906,8 @@ describe('plan', () => {
     await createD3Middleware(BASE_CONFIG, h.deps)(siteRequest());
     await h.flushReports();
 
-    expect(h.rewriteCalls.length + h.nextCalls.length).toBe(1);
-    const handed = h.nextCalls[0]?.request?.headers ?? h.rewriteCalls[0]?.request?.headers;
-    expect(handed?.get('x-dna-agent')).toBe('GPTBot');
+    expect(h.rewriteCalls).toHaveLength(0);
+    expect(h.nextCalls[0].request?.headers?.get('x-dna-agent')).toBe('GPTBot');
     expect(h.reportCalls[0].report.steps).toEqual([{ phase: 'request', index: 0, outcome: 'applied' }]);
   });
 
@@ -932,5 +931,31 @@ describe('plan', () => {
     expect(optional.reportCalls[0].report.steps).toEqual([
       { phase: 'response', index: 0, outcome: 'unsupported' },
     ]);
+  });
+
+  it('reports every step of a plan it refused with a 502', async () => {
+    const h = harness({
+      action: 'pass',
+      plan: {
+        request: [{ do: 'header.set', name: 'x-dna-agent', value: 'GPTBot' }],
+        response: [{ do: 'header.set', name: 'x-a', value: '1', must: true }],
+        report: true,
+      },
+    });
+    await createD3Middleware(BASE_CONFIG, h.deps)(siteRequest());
+    await h.flushReports();
+
+    expect(h.reportCalls[0].report.steps).toEqual([
+      { phase: 'request', index: 0, outcome: 'skipped' },
+      { phase: 'response', index: 0, outcome: 'unsupported' },
+    ]);
+  });
+
+  it('continues with next() when a query step names a parameter the URL does not carry', async () => {
+    const h = harness({ action: 'pass', plan: { request: [{ do: 'query.remove', name: 'utm_source' }] } });
+    await createD3Middleware(BASE_CONFIG, h.deps)(new Request('https://ai.d3.com/a?b=c%20d&flag'));
+
+    expect(h.nextCalls).toHaveLength(1);
+    expect(h.rewriteCalls).toHaveLength(0);
   });
 });

@@ -186,10 +186,11 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
     };
 
     // The middleware's own answer goes into the report whole; losing it loses the answer, not the report.
-    const reportBuilt = (mode: EdgeMode, response: Response): Response =>
+    const reportBuilt = (mode: EdgeMode, response: Response, steps?: StepResult[]): Response =>
       reportOutcome(mode, response, {
         status: response.status,
         answer: builtAnswerOf(response).catch(() => undefined),
+        steps,
       });
 
     const answerFailedCall = (): Response => {
@@ -247,7 +248,13 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
 
     // `next()` never sees the origin's response, so a response step cannot run here.
     if (plan?.response.some((step) => step.must)) {
-      return reportBuilt('fail-closed', stepUnavailableResponse());
+      const unrun = plan.report
+        ? [
+            ...uniformResults('request', plan.request.length, 'skipped'),
+            ...uniformResults('response', plan.response.length, 'unsupported'),
+          ]
+        : undefined;
+      return reportBuilt('fail-closed', stepUnavailableResponse(), unrun);
     }
 
     const steps = plan?.report
