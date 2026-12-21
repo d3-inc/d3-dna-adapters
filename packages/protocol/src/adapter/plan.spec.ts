@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import vectors from '../vectors/plan-parse.json';
-import { applyRequestSteps, isProtectedHeader, parsePlan, removeQueryParam } from './plan';
+import { applyRequestSteps, isProtectedHeader, parsePlan, parsePlanWith, removeQueryParam } from './plan';
 
 describe('parsePlan: the shared vectors', () => {
   for (const vector of vectors.cases) {
@@ -14,6 +14,26 @@ describe('parsePlan', () => {
   it('reads no plan as undefined, apart from a plan it refuses', () => {
     expect(parsePlan(undefined)).toBeUndefined();
     expect(parsePlan(null)).toBeNull();
+  });
+});
+
+describe('parsePlanWith', () => {
+  const bodyStep = { do: 'html.insert', at: 'head-end', tag: 'meta', attrs: { name: 'a', content: 'b' } };
+
+  it('reads a body step with the reader it is given, and refuses the plan when that reader does', () => {
+    const plan = { response: [{ ...bodyStep, must: true }] };
+    expect(parsePlanWith(plan, (raw) => ({ do: 'text.append', at: 'end', text: String(raw.do) }))).toEqual({
+      request: [],
+      response: [{ do: 'text.append', at: 'end', text: 'html.insert', must: true }],
+      report: false,
+      standing: true,
+    });
+    expect(parsePlanWith(plan, () => null)).toBeNull();
+  });
+
+  it('still refuses a protected header whatever the body-step reader', () => {
+    const plan = { response: [bodyStep, { do: 'header.set', name: 'set-cookie', value: 'a=1' }] };
+    expect(parsePlanWith(plan, () => ({ do: 'text.append', at: 'end', text: 'x' }))).toBeNull();
   });
 });
 

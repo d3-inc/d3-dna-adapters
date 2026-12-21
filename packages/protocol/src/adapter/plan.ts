@@ -1,6 +1,14 @@
 import { isNamespaceCookie, isNamespaceParam } from '../namespace';
 import { RESERVED_COOKIES } from '../pay-session';
-import type { Plan, RelayTarget, RequestStep, ResponseStep, StepCondition, StepResult } from '../types';
+import type {
+  BodyStep,
+  Plan,
+  RelayTarget,
+  RequestStep,
+  ResponseStep,
+  StepCondition,
+  StepResult,
+} from '../types';
 import { DNA_CREDENTIAL_HEADERS } from '../x402/payment-header';
 import { MCP_METHOD_HEADER, MCP_NAME_HEADER, NEVER_FORWARDED_HEADERS } from './forwarding.constants';
 import { isBodyStepName, parseBodyStep } from './body-steps';
@@ -101,6 +109,14 @@ type Raw = Record<string, unknown>;
  * this build understands. A plan is all or nothing: a dropped step could be the one marked `must`.
  */
 export function parsePlan(raw: unknown): Plan | null | undefined {
+  return parsePlanWith(raw, parseBodyStep);
+}
+
+/** Reads a body step's fields, or refuses it. */
+export type BodyStepReader = (raw: Raw) => BodyStep | null;
+
+/** `parsePlan` for a build that runs no body step and so need not bundle their checks: it only skips one, or answers 502. */
+export function parsePlanWith(raw: unknown, parseBody: BodyStepReader): Plan | null | undefined {
   if (raw === undefined) return undefined;
 
   if (!isRecord(raw) || !hasOnly(raw, ['request', 'response', 'report', 'standing']) || !fits(raw)) {
@@ -112,7 +128,7 @@ export function parsePlan(raw: unknown): Plan | null | undefined {
   if (raw.standing !== undefined && typeof raw.standing !== 'boolean') return null;
 
   const request = parseSteps(raw.request, parseRequestStep);
-  const response = parseSteps(raw.response, parseResponseStep);
+  const response = parseSteps(raw.response, (entry) => parseResponseStepWith(entry, parseBody));
   if (request === null || response === null) return null;
 
   // A relay replaces the origin, so a step after it in the request phase could never run.
@@ -172,6 +188,10 @@ function parseRequestStep(raw: unknown): RequestStep | null {
 }
 
 export function parseResponseStep(raw: unknown): ResponseStep | null {
+  return parseResponseStepWith(raw, parseBodyStep);
+}
+
+function parseResponseStepWith(raw: unknown, parseBody: BodyStepReader): ResponseStep | null {
   if (!isRecord(raw) || (raw.must !== undefined && typeof raw.must !== 'boolean')) return null;
 
   const when = raw.when === undefined ? undefined : parseCondition(raw.when);
@@ -188,7 +208,7 @@ export function parseResponseStep(raw: unknown): ResponseStep | null {
   }
 
   if (isBodyStepName(raw.do)) {
-    const body = parseBodyStep(raw);
+    const body = parseBody(raw);
     return body === null ? null : { ...body, ...(raw.must === true ? { must: true } : {}), ...conditioned };
   }
 
