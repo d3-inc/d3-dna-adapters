@@ -1,0 +1,161 @@
+package dna
+
+import (
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/caddyserver/caddy/v2/modules/caddyhttp"
+	"go.uber.org/zap"
+)
+
+const acmeChallengePrefix = "/.well-known/acme-challenge/"
+
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler) error {
+	target := targetOf(r)
+	if !h.on {
+		return forwardToOrigin(w, r, next, modeDisabled, nil)
+	}
+	if strings.HasPrefix(target.escapedPath, acmeChallengePrefix) {
+		return forwardToOrigin(w, r, next, modePass, nil)
+	}
+
+	host := strings.ToLower(r.Host)
+	now := h.now()
+	held := h.profiles.current(host, now)
+	facts := factsOf(r, target, h.exclude)
+	local := outcomeOf(held, facts, h.switches)
+	refresh := local.kind == outcomeBlock && h.profiles.claimRefresh(host, now)
+	if local.kind == outcomeBlock && !refresh {
+		writeBlock(w, blockBody{RuleID: local.ruleID}, modeLocalBlock)
+		return nil
+	}
+
+	paying := presentsPayment(r.Header, target.rawQuery) || presentsProfileCredential(held, facts)
+	rate := sampleRateFor(local, h.sampleRate)
+	if refresh {
+		rate = 1
+	}
+	drawn := drawSampleRate(r, samplingPathOf(target, facts), rate, paying, h.random)
+	if drawn == 0 {
+		return forwardToOrigin(w, r, next, modeUnsampled, nil)
+	}
+
+	body, err := bufferBody(r, digestBodyMaxBytes)
+	if err != nil {
+		return caddyhttp.Error(http.StatusBadRequest, err)
+	}
+
+	call := decisionCall{
+		handler: h, request: r, target: target, facts: facts, body: body, host: host, paying: paying,
+		budgets: budgetsUnder(h.budgets, held), requestID: newRequestID(),
+		sampleRate: h.reportedSampleRate(rate, drawn),
+	}
+	answer, err := call.decideAllowingOneAgain(held)
+	if err != nil {
+		return h.failedCall(w, r, next, err, paying)
+	}
+
+	switch {
+	case answer.action == "block":
+		writeBlock(w, blockBodyOf(answer), modeBlock)
+		return nil
+	case answer.payment != nil && answer.payment.hasStatus:
+		writePaymentAnswer(w, answer.payment)
+		return nil
+	}
+	return forwardToOrigin(w, r, next, modePass, receiptHeaders(answer.payment))
+}
+
+func samplingPathOf(target requestTarget, facts requestFacts) string {
+	if facts.hasLocalPath {
+		return facts.path
+	}
+	return target.escapedPath
+}
+
+// reportedSampleRate is the rate a call states, or "" on a site that does not sample, which the endpoint reads as 1.
+func (h *Handler) reportedSampleRate(rate, drawn float64) string {
+	if h.sampleRate >= 1 && rate >= 1 {
+		return ""
+	}
+	return formatSampleRate(drawn)
+}
+
+func (h *Handler) failedCall(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler, err error, paying bool) error {
+	h.logFailedCall(err, paying)
+	switch {
+	case paying:
+		writePaymentUnavailable(w)
+		return nil
+	case h.failClosed:
+		writeBlock(w, blockBody{}, modeFailClosed)
+		return nil
+	}
+	return forwardToOrigin(w, r, next, modeFailOpen, nil)
+}
+
+func (h *Handler) logFailedCall(err error, paying bool) {
+	var refused errorStatus
+	if errors.As(err, &refused) && (refused.status == http.StatusUnauthorized || refused.status == http.StatusForbidden) {
+		h.logger.Error("dna decision call refused: check api_key and the key's status",
+			zap.Int("status", refused.status), zap.String("reason", refused.reason))
+		return
+	}
+	h.logger.Error("dna decision call failed", zap.Error(err), zap.Bool("paying", paying))
+}
+
+func forwardToOrigin(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler, mode string, decorate func(http.Header)) error {
+	return next.ServeHTTP(newTaggedWriter(w, mode, decorate), stripForOrigin(r))
+}
+
+type decisionCall struct {
+	handler    *Handler
+	request    *http.Request
+	target     requestTarget
+	facts      requestFacts
+	body       requestBody
+	host       string
+	paying     bool
+	budgets    decisionBudgets
+	requestID  string
+	sampleRate string
+}
+
+// decideAllowingOneAgain treats a second `again` in a row as a failed call, never a loop.
+func (c decisionCall) decideAllowingOneAgain(held *profile) (decision, error) {
+	store := c.handler.profiles
+	store.noteCall(c.host, c.handler.now())
+	answer, err := c.send(held, c.budgets.forRequest(c.paying))
+	if err != nil {
+		return decision{}, err
+	}
+
+	if budget := againBudget(answer, c.paying, c.budgets); budget > 0 {
+		c.takeProfile(answer)
+		answer, err = c.send(store.current(c.host, c.handler.now()), budget)
+		if err != nil {
+			return decision{}, err
+		}
+		if againBudget(answer, c.paying, c.budgets) > 0 {
+			return decision{}, errRepeatedAgain
+		}
+	}
+	c.takeProfile(answer)
+	return answer, nil
+}
+
+func (c decisionCall) send(held *profile, budget time.Duration) (decision, error) {
+	payload := buildPayload(payloadInput{
+		request: c.request, target: c.target, host: c.host, facts: c.facts, body: c.body, exclude: c.handler.exclude,
+		profile: held, requestID: c.requestID, now: c.handler.now(),
+	})
+	return c.handler.client.decide(c.request.Context(), payload, budget, c.sampleRate)
+}
+
+func (c decisionCall) takeProfile(answer decision) {
+	if c.handler.profiles.takeFromDecision(c.host, answer.profile, c.handler.now()) == profileRefused {
+		c.handler.logger.Warn("dna profile refused: this build cannot read all of it", zap.String("host", c.host))
+	}
+}
