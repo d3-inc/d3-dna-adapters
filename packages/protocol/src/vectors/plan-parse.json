@@ -684,6 +684,23 @@
       }
     },
     {
+      "name": "a link to another host by a protocol-relative URL",
+      "valid": false,
+      "plan": {
+        "response": [
+          {
+            "do": "html.insert",
+            "at": "head-end",
+            "tag": "link",
+            "attrs": {
+              "rel": "alternate",
+              "href": "//evil.example/x"
+            }
+          }
+        ]
+      }
+    },
+    {
       "name": "a link that moves the canonical page",
       "valid": false,
       "plan": {

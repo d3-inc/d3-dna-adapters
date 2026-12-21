@@ -2,6 +2,7 @@ import { isNamespaceCookie, isNamespaceParam } from '../namespace';
 import { cookieHeaderWithout, RESERVED_COOKIES } from '../pay-session';
 import type {
   BodyStep,
+  HeaderStep,
   Plan,
   RelayTarget,
   RequestStep,
@@ -17,8 +18,21 @@ import {
   NEVER_FORWARDED_HEADERS,
 } from './forwarding.constants';
 import { isBodyStepName, parseBodyStep } from './body-steps';
+import { failClosedResponse } from './edge-response';
 import { linkHeaderNamesForbiddenRel } from './link-rel';
-import { parseRelayTarget } from './relay-target';
+import { mediaTypeOf } from './media-type';
+import {
+  COOKIE_NAME,
+  fitsJsonBytes,
+  hasOnly,
+  HEADER_NAME,
+  isRecord,
+  mustOf,
+  parseBoundedList,
+  QUERY_NAME,
+  type Raw,
+} from './parse.utils';
+import { parseRelayTarget, parseResponseRelayTarget } from './relay-target';
 
 export const PLAN_LIMITS = {
   bytes: 16_384,
@@ -28,9 +42,6 @@ export const PLAN_LIMITS = {
   types: 8,
 } as const;
 
-const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9a-z-]{1,256}$/;
-const COOKIE_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,256}$/;
-const QUERY_NAME = /^[\x21-\x7e]{1,256}$/;
 const HEADER_VALUE = /^[\x20-\x7e\t]*$/;
 const MEDIA_TYPE = /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/;
 
@@ -94,8 +105,6 @@ export function isProtectedHeader(phase: 'request' | 'response', name: string): 
   );
 }
 
-type Raw = Record<string, unknown>;
-
 /**
  * The plan a decision carried, `undefined` when it carried none, or null when any part of it is not exactly what
  * this build understands. A plan is all or nothing: a dropped step could be the one marked `must`.
@@ -107,11 +116,15 @@ export function parsePlan(raw: unknown): Plan | null | undefined {
 /** Reads a body step's fields, or refuses it. */
 export type BodyStepReader = (raw: Raw) => BodyStep | null;
 
-/** `parsePlan` for a build that runs no body step and so need not bundle their checks: it only skips one, or answers 502. */
+/** `parsePlan` with its own body step reader, so a build that runs no body step need not bundle their checks. */
 export function parsePlanWith(raw: unknown, parseBody: BodyStepReader): Plan | null | undefined {
   if (raw === undefined) return undefined;
 
-  if (!isRecord(raw) || !hasOnly(raw, ['request', 'response', 'report', 'standing']) || !fits(raw)) {
+  if (
+    !isRecord(raw) ||
+    !hasOnly(raw, ['request', 'response', 'report', 'standing']) ||
+    !fitsJsonBytes(raw, PLAN_LIMITS.bytes)
+  ) {
     return null;
   }
 
@@ -130,48 +143,29 @@ export function parsePlanWith(raw: unknown, parseBody: BodyStepReader): Plan | n
   return { request, response, report: raw.report === true, standing: raw.standing !== false };
 }
 
-function fits(raw: Raw): boolean {
-  try {
-    return new TextEncoder().encode(JSON.stringify(raw)).length <= PLAN_LIMITS.bytes;
-  } catch {
-    return false;
-  }
-}
-
 function parseSteps<T>(raw: unknown, parseOne: (entry: unknown) => T | null): T[] | null {
   if (raw === undefined) return [];
 
-  if (!Array.isArray(raw) || raw.length > PLAN_LIMITS.stepsPerPhase) return null;
-
-  const steps: T[] = [];
-  for (const entry of raw) {
-    const step = parseOne(entry);
-    if (step === null) return null;
-
-    steps.push(step);
-  }
-
-  return steps;
+  return parseBoundedList(raw, { min: 0, max: PLAN_LIMITS.stepsPerPhase }, parseOne);
 }
 
 function parseRequestStep(raw: unknown): RequestStep | null {
   if (!isRecord(raw) || (raw.must !== undefined && typeof raw.must !== 'boolean')) return null;
 
-  const must = raw.must === true ? { must: true } : {};
   switch (raw.do) {
     case 'cookie.remove':
       return hasOnly(raw, ['do', 'name', 'must']) && isCookieName(raw.name)
-        ? { do: 'cookie.remove', name: raw.name, ...must }
+        ? { do: 'cookie.remove', name: raw.name, ...mustOf(raw) }
         : null;
     case 'query.remove':
       return hasOnly(raw, ['do', 'name', 'must']) && isQueryName(raw.name)
-        ? { do: 'query.remove', name: raw.name, ...must }
+        ? { do: 'query.remove', name: raw.name, ...mustOf(raw) }
         : null;
     case 'relay': {
       if (!hasOnly(raw, ['do', 'to', 'budgetMs', 'onFail', 'carry', 'must'])) return null;
 
       const target = parseRelayTarget(raw);
-      return target === null ? null : { do: 'relay', ...target, ...must };
+      return target === null ? null : { do: 'relay', ...target, ...mustOf(raw) };
     }
 
     default:
@@ -193,15 +187,13 @@ function parseResponseStepWith(raw: unknown, parseBody: BodyStepReader): Respons
   if (raw.do === 'relay') {
     if (!hasOnly(raw, ['do', 'to', 'budgetMs', 'carry', 'must', 'when'])) return null;
 
-    const target = parseRelayTarget(raw);
-    return target === null
-      ? null
-      : { do: 'relay', ...target, ...(raw.must === true ? { must: true } : {}), ...conditioned };
+    const target = parseResponseRelayTarget(raw);
+    return target === null ? null : { do: 'relay', ...target, ...mustOf(raw), ...conditioned };
   }
 
   if (isBodyStepName(raw.do)) {
     const body = parseBody(raw);
-    return body === null ? null : { ...body, ...(raw.must === true ? { must: true } : {}), ...conditioned };
+    return body === null ? null : { ...body, ...mustOf(raw), ...conditioned };
   }
 
   const step = parseHeaderStep(raw, 'response', ['do', 'name', 'value', 'must', 'when']);
@@ -212,21 +204,20 @@ function parseHeaderStep(
   raw: Raw,
   phase: 'request' | 'response',
   allowed: readonly string[]
-): Extract<RequestStep, { do: `header.${string}` }> | null {
+): HeaderStep | null {
   if (!hasOnly(raw, allowed) || typeof raw.name !== 'string' || !HEADER_NAME.test(raw.name)) return null;
 
   if (isProtectedHeader(phase, raw.name)) return null;
 
-  const must = raw.must === true ? { must: true } : {};
   if (raw.do === 'header.remove') {
-    return raw.value === undefined ? { do: 'header.remove', name: raw.name, ...must } : null;
+    return raw.value === undefined ? { do: 'header.remove', name: raw.name, ...mustOf(raw) } : null;
   }
 
   if (raw.do !== 'header.set' && raw.do !== 'header.append') return null;
 
   if (!isHeaderValue(raw.value) || isForbiddenLink(raw.name, raw.value)) return null;
 
-  return { do: raw.do, name: raw.name, value: raw.value, ...must };
+  return { do: raw.do, name: raw.name, value: raw.value, ...mustOf(raw) };
 }
 
 function parseCondition(raw: unknown): StepCondition | null {
@@ -234,34 +225,28 @@ function parseCondition(raw: unknown): StepCondition | null {
 
   const condition: StepCondition = {};
   if (raw.status !== undefined) {
-    const statuses = raw.status;
-    if (
-      !Array.isArray(statuses) ||
-      statuses.length === 0 ||
-      statuses.length > PLAN_LIMITS.statuses ||
-      !statuses.every((status) => Number.isInteger(status) && status >= 100 && status <= 599)
-    ) {
-      return null;
-    }
+    const statuses = parseBoundedList(raw.status, { min: 1, max: PLAN_LIMITS.statuses }, statusOf);
+    if (statuses === null) return null;
 
-    condition.status = statuses as number[];
+    condition.status = statuses;
   }
 
   if (raw.type !== undefined) {
-    const types = raw.type;
-    if (
-      !Array.isArray(types) ||
-      types.length === 0 ||
-      types.length > PLAN_LIMITS.types ||
-      !types.every((type) => typeof type === 'string' && MEDIA_TYPE.test(type))
-    ) {
-      return null;
-    }
+    const types = parseBoundedList(raw.type, { min: 1, max: PLAN_LIMITS.types }, conditionTypeOf);
+    if (types === null) return null;
 
-    condition.type = types as string[];
+    condition.type = types;
   }
 
   return condition;
+}
+
+function statusOf(raw: unknown): number | null {
+  return typeof raw === 'number' && Number.isInteger(raw) && raw >= 100 && raw <= 599 ? raw : null;
+}
+
+function conditionTypeOf(raw: unknown): string | null {
+  return typeof raw === 'string' && MEDIA_TYPE.test(raw) ? raw : null;
 }
 
 export interface SteppedRequest {
@@ -334,14 +319,7 @@ function relayTargetOf(step: RelayTarget & { must?: boolean }, index: number): P
 
 /** The answer to a `must` step this build cannot run: the request never reaches the origin without it. */
 export function stepUnavailableResponse(): Response {
-  return new Response(JSON.stringify({ error: 'step_unavailable' }), {
-    status: 502,
-    headers: {
-      'content-type': 'application/json; charset=utf-8',
-      'cache-control': 'no-store',
-      'x-d3-edge': 'fail-closed',
-    },
-  });
+  return failClosedResponse('step_unavailable');
 }
 
 /** One outcome for every step of a phase, as a build reports steps it ran, or could not run, without looking. */
@@ -360,14 +338,14 @@ export function conditionHolds(when: StepCondition | undefined, response: Respon
 
   if (when.type === undefined) return true;
 
-  const type = (response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
-  return when.type.includes(type);
+  return when.type.includes(mediaTypeOf(response.headers.get('content-type')));
 }
 
-export function applyHeaderStep(
-  headers: Headers,
-  step: Extract<RequestStep, { do: `header.${string}` }>
-): void {
+export function isHeaderStep(step: RequestStep | ResponseStep): step is HeaderStep {
+  return step.do === 'header.set' || step.do === 'header.append' || step.do === 'header.remove';
+}
+
+export function applyHeaderStep(headers: Headers, step: HeaderStep): void {
   if (step.do === 'header.set') headers.set(step.name, step.value);
   else if (step.do === 'header.append') headers.append(step.name, step.value);
   else if (step.do === 'header.remove') headers.delete(step.name);
@@ -417,12 +395,4 @@ function isForbiddenLink(name: string, value: string): boolean {
 
 function isHeaderValue(value: unknown): value is string {
   return typeof value === 'string' && value.length <= PLAN_LIMITS.valueLength && HEADER_VALUE.test(value);
-}
-
-function isRecord(value: unknown): value is Raw {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function hasOnly(raw: Raw, allowed: readonly string[]): boolean {
-  return Object.keys(raw).every((key) => allowed.includes(key));
 }

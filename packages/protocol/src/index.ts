@@ -89,7 +89,8 @@ export {
 export type { AdapterEndpoint, AdapterName, AdapterType } from './adapter/adapter-name';
 export { ADAPTER_MECHANISMS, isAdapterMechanism } from './adapter/mechanisms';
 export type { AdapterMechanism } from './adapter/mechanisms';
-export { DEFAULT_DNA_ENDPOINT, isSwitchedOff, readAdapterSettings } from './adapter/adapter-settings';
+export { DEFAULT_DNA_ENDPOINT, readAdapterSettings } from './adapter/adapter-settings';
+export { isSwitchedOff } from './adapter/settings.utils';
 export { drawSampleRate, SAMPLE_RATE_HEADER, sampleRateFor } from './adapter/sampling';
 export { isEverydayHeader, parseProfile, PROFILE_LIMITS, sampleRateOf } from './adapter/profile';
 export {
@@ -152,7 +153,8 @@ export {
   uniformResults,
 } from './adapter/plan';
 export type { PlannedRelay, SteppedRequest } from './adapter/plan';
-export { LIFTED_VALUE_MAX_LENGTH, liftedValues, readPointer } from './adapter/lift';
+export { LIFTED_VALUE_MAX_LENGTH, liftedValues } from './adapter/lift';
+export { readPointer } from './adapter/json-pointer';
 export type { DecisionBudgets, SiteBudgets } from './adapter/budgets';
 export {
   FORWARDED_MAX_TOTAL_LENGTH,

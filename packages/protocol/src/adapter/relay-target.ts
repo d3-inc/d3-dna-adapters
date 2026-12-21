@@ -6,9 +6,18 @@ const SERVICE = /^[a-z][a-z0-9-]{0,31}$/;
 
 /** The relay fields of a profile rule or a plan step: a service name, a budget within bounds, a failure route. */
 export function parseRelayTarget(raw: Record<string, unknown>): RelayTarget | null {
+  const target = parseResponseRelayTarget(raw);
+  const { onFail } = raw;
+  if (target === null || (onFail !== undefined && onFail !== 'error' && onFail !== 'origin')) return null;
+
+  return onFail === undefined ? target : { ...target, onFail };
+}
+
+/** `parseRelayTarget` without a failure route: a response relay runs after the origin, so it has none. */
+export function parseResponseRelayTarget(raw: Record<string, unknown>): Omit<RelayTarget, 'onFail'> | null {
   if (typeof raw.to !== 'string' || !SERVICE.test(raw.to)) return null;
 
-  const { budgetMs, onFail, carry } = raw;
+  const { budgetMs, carry } = raw;
   if (
     budgetMs !== undefined &&
     (typeof budgetMs !== 'number' ||
@@ -19,14 +28,11 @@ export function parseRelayTarget(raw: Record<string, unknown>): RelayTarget | nu
     return null;
   }
 
-  if (onFail !== undefined && onFail !== 'error' && onFail !== 'origin') return null;
-
   if (carry !== undefined && carry !== 'all') return null;
 
   return {
     to: raw.to,
     ...(budgetMs === undefined ? {} : { budgetMs }),
-    ...(onFail === undefined ? {} : { onFail }),
     ...(carry === undefined ? {} : { carry }),
   };
 }

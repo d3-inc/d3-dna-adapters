@@ -1,6 +1,7 @@
 import { edgeLogger } from '../logging/logger';
 import { exclusionOverflowWarning, parseExclusionList, type ForwardExclusions } from './forward-all';
 import { DEFAULT_PAYMENT_TIMEOUT_MS, DEFAULT_POLICY_TIMEOUT_MS } from './http-policy-client';
+import { countableSampleRate, isSwitchedOff } from './settings.utils';
 
 export const DEFAULT_DNA_ENDPOINT = 'https://edge-api.d3.com/v1/decision';
 
@@ -127,10 +128,6 @@ export function dnaEndpoint(input: {
   return input.hasDnaApiKey ? DEFAULT_DNA_ENDPOINT : undefined;
 }
 
-export function isSwitchedOff(enabled: string | undefined): boolean {
-  return enabled?.trim().toLowerCase() === 'false';
-}
-
 // For the endpoint, where an empty value is the off switch and so counts.
 function firstPresent(
   sources: SettingLookup[],
@@ -166,9 +163,8 @@ function positiveNumber(raw: string | undefined, fallback: number): number {
   return Number.isFinite(n) && n > 0 ? n : fallback;
 }
 
-// An unusable rate sends everything: a typo must not silently drop traffic. 1/n, at most 1/1000, because the
-// endpoint counts each call a whole number of times and reads a rate below 0.001 as 1.
+// An unusable rate sends everything: a typo must not silently drop traffic.
 function sampleRate(raw: string | undefined): number {
   const n = Number(raw);
-  return Number.isFinite(n) && n > 0 && n <= 1 ? 1 / Math.min(Math.round(1 / n), 1000) : 1;
+  return Number.isFinite(n) && n > 0 && n <= 1 ? countableSampleRate(n) : 1;
 }

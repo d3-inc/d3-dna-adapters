@@ -11,8 +11,19 @@ import type {
 } from '../types';
 import { DNA_CREDENTIAL_HEADERS } from '../x402/payment-header';
 import { MCP_METHOD_HEADER, MCP_NAME_HEADER, NEVER_FORWARDED_HEADERS } from './forwarding.constants';
+import { isJsonPointer, JSON_POINTER_MAX_LENGTH } from './json-pointer';
+import {
+  COOKIE_NAME,
+  fitsJsonBytes,
+  hasOnly,
+  HEADER_NAME,
+  isRecord,
+  parseBoundedList,
+  QUERY_NAME,
+} from './parse.utils';
 import { parseResponseStep } from './plan';
 import { parseRelayTarget } from './relay-target';
+import { SAMPLE_RATE_MAX_DENOMINATOR } from './settings.utils';
 
 export const PROFILE_LIMITS = {
   /** Serialized size, so one profile never costs a host more than this in memory. */
@@ -29,13 +40,12 @@ export const PROFILE_LIMITS = {
   lifts: 8,
   standing: 8,
   standingSteps: 16,
-  pointerLength: 256,
+  pointerLength: JSON_POINTER_MAX_LENGTH,
+  /** Each budget the profile may ask for; a larger one refuses the profile. */
+  budgetMaxMs: 600_000,
 } as const;
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
-const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9a-z-]+$/;
-const COOKIE_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
-const QUERY_NAME = /^[\x21-\x7e]+$/;
 
 // Names the worker never reads, or reads with a value the adapter put there: a rule on one could match locally only.
 const UNREADABLE_HEADERS: ReadonlySet<string> = new Set([
@@ -71,10 +81,7 @@ const EVERYDAY_HEADERS: ReadonlySet<string> = new Set([
 const EVERYDAY_HEADER_PREFIXES = ['sec-', 'x-forwarded-', 'cf-', 'x-vercel-'];
 const LIFT_NAME = /^[a-z][a-z0-9.-]{0,63}$/;
 const METHOD = /^[A-Z]{1,16}$/;
-const VALUE_OPS = ['exact', 'prefix', 'suffix', 'contains'] as const;
-const PATH_OPS = ['exact', 'prefix', 'suffix', 'contains'] as const;
-
-type Raw = Record<string, unknown>;
+const COMPARE_OPS = ['exact', 'prefix', 'suffix', 'contains'] as const;
 
 type NameCheck = (name: string) => boolean;
 
@@ -105,22 +112,15 @@ export function parseProfile(raw: unknown, reading: ProfileReading = { standing:
     return null;
   }
 
-  if (!fitsProfileSize(raw)) return null;
+  if (!fitsJsonBytes(raw, PROFILE_LIMITS.bytes)) return null;
 
   if (typeof raw.id !== 'string' || !ID.test(raw.id)) return null;
 
   const ttlSeconds = raw.ttlSeconds === undefined ? PROFILE_LIMITS.defaultTtlSeconds : raw.ttlSeconds;
   if (!isWholeNumber(ttlSeconds, 1, PROFILE_LIMITS.maxTtlSeconds)) return null;
 
-  if (!Array.isArray(raw.rules) || raw.rules.length > PROFILE_LIMITS.rules) return null;
-
-  const rules: ProfileRule[] = [];
-  for (const entry of raw.rules) {
-    const rule = parseRule(entry);
-    if (rule === null) return null;
-
-    rules.push(rule);
-  }
+  const rules = parseBoundedList(raw.rules, { min: 0, max: PROFILE_LIMITS.rules }, parseRule);
+  if (rules === null) return null;
 
   const budgets = parseBudgets(raw.budgets);
   if (budgets === null) return null;
@@ -162,24 +162,13 @@ function parseStanding(raw: unknown): StandingSteps | null {
   return { match, response: steps };
 }
 
+/** An optional list: absent, or one to `max` entries. */
 function parseList<T>(
   raw: unknown,
   max: number,
   parseOne: (entry: unknown) => T | null
 ): T[] | null | undefined {
-  if (raw === undefined) return undefined;
-
-  if (!Array.isArray(raw) || raw.length === 0 || raw.length > max) return null;
-
-  const parsed: T[] = [];
-  for (const entry of raw) {
-    const one = parseOne(entry);
-    if (one === null) return null;
-
-    parsed.push(one);
-  }
-
-  return parsed;
+  return raw === undefined ? undefined : parseBoundedList(raw, { min: 1, max }, parseOne);
 }
 
 /** Exactly one present-style test on one header or cookie: a credential is something a request carries. */
@@ -208,29 +197,14 @@ function parseLift(raw: unknown): LiftRule | null {
   const match = parseMatch(raw.match);
   if (match === null || !namesPaths(match)) return null;
 
-  if (!isPointer(raw.pointer) || typeof raw.as !== 'string' || !LIFT_NAME.test(raw.as)) return null;
+  if (!isLiftPointer(raw.pointer) || typeof raw.as !== 'string' || !LIFT_NAME.test(raw.as)) return null;
 
   return { match, pointer: raw.pointer, as: raw.as };
 }
 
-/** RFC 6901: empty for the whole document is refused, since a lift reads one value. */
-function isPointer(value: unknown): value is string {
-  return (
-    typeof value === 'string' &&
-    value.length > 1 &&
-    value.length <= PROFILE_LIMITS.pointerLength &&
-    value.startsWith('/') &&
-    /^[\x20-\x7e]+$/.test(value) &&
-    !/~[^01]|~$/.test(value)
-  );
-}
-
-function fitsProfileSize(raw: Raw): boolean {
-  try {
-    return new TextEncoder().encode(JSON.stringify(raw)).length <= PROFILE_LIMITS.bytes;
-  } catch {
-    return false;
-  }
+/** A lift reads one value, so the whole document (`""`) and the empty member (`/`) are refused. */
+function isLiftPointer(value: unknown): value is string {
+  return isJsonPointer(value) && value.length > 1 && /^[\x20-\x7e]+$/.test(value);
 }
 
 function parseRule(raw: unknown): ProfileRule | null {
@@ -276,7 +250,7 @@ export function sampleRateOf(raw: unknown): number | null {
   if (typeof raw !== 'number' || !Number.isFinite(raw) || raw <= 0 || raw > 1) return null;
 
   const n = Math.round(1 / raw);
-  return n >= 1 && n <= 1000 && 1 / n === raw ? raw : null;
+  return n >= 1 && n <= SAMPLE_RATE_MAX_DENOMINATOR && 1 / n === raw ? raw : null;
 }
 
 function parseMatch(raw: unknown): RequestMatch | null {
@@ -312,18 +286,22 @@ function parseMatch(raw: unknown): RequestMatch | null {
 function parsePathTest(raw: unknown): PathTest | null {
   if (!isRecord(raw) || !hasOnly(raw, ['op', 'value'])) return null;
 
-  if (!(PATH_OPS as readonly unknown[]).includes(raw.op) || !isTestValue(raw.value)) return null;
+  if (!isCompareOp(raw.op) || !isTestValue(raw.value)) return null;
 
-  const op = raw.op as PathTest['op'];
+  const { op } = raw;
   if ((op === 'exact' || op === 'prefix') && !raw.value.startsWith('/')) return null;
 
   return { op, value: raw.value };
 }
 
-function parseMethods(raw: unknown): string[] | null {
-  if (!Array.isArray(raw) || raw.length === 0 || raw.length > PROFILE_LIMITS.methods) return null;
+function isCompareOp(value: unknown): value is PathTest['op'] {
+  return (COMPARE_OPS as readonly unknown[]).includes(value);
+}
 
-  return raw.every((method) => typeof method === 'string' && METHOD.test(method)) ? (raw as string[]) : null;
+function parseMethods(raw: unknown): string[] | null {
+  return parseBoundedList(raw, { min: 1, max: PROFILE_LIMITS.methods }, (method) =>
+    typeof method === 'string' && METHOD.test(method) ? method : null
+  );
 }
 
 function parseNamedTests(raw: unknown, nameIsReadable: NameCheck): Record<string, ValueTest> | null {
@@ -352,19 +330,17 @@ function parseValueTest(raw: unknown): ValueTest | null {
   if (raw.op === 'present' || raw.op === 'absent') return hasOnly(raw, ['op']) ? { op: raw.op } : null;
 
   if (raw.op === 'in') {
-    if (!hasOnly(raw, ['op', 'values']) || !Array.isArray(raw.values)) return null;
+    if (!hasOnly(raw, ['op', 'values'])) return null;
 
-    const { values } = raw;
-    if (values.length === 0 || values.length > PROFILE_LIMITS.inValues || !values.every(isTestValue)) {
-      return null;
-    }
-
-    return { op: 'in', values: values as string[] };
+    const values = parseBoundedList(raw.values, { min: 1, max: PROFILE_LIMITS.inValues }, (value) =>
+      isTestValue(value) ? value : null
+    );
+    return values === null ? null : { op: 'in', values };
   }
 
-  if (!(VALUE_OPS as readonly unknown[]).includes(raw.op) || !hasOnly(raw, ['op', 'value'])) return null;
+  if (!isCompareOp(raw.op) || !hasOnly(raw, ['op', 'value'])) return null;
 
-  return isTestValue(raw.value) ? { op: raw.op as (typeof VALUE_OPS)[number], value: raw.value } : null;
+  return isTestValue(raw.value) ? { op: raw.op, value: raw.value } : null;
 }
 
 function parseBudgets(raw: unknown): Profile['budgets'] | null | undefined {
@@ -373,7 +349,7 @@ function parseBudgets(raw: unknown): Profile['budgets'] | null | undefined {
   if (!isRecord(raw) || !hasOnly(raw, ['decisionMs', 'payingMs'])) return null;
 
   for (const value of [raw.decisionMs, raw.payingMs]) {
-    if (value !== undefined && !isWholeNumber(value, 1, 600_000)) return null;
+    if (value !== undefined && !isWholeNumber(value, 1, PROFILE_LIMITS.budgetMaxMs)) return null;
   }
 
   return {
@@ -394,12 +370,4 @@ function isTestValue(value: unknown): value is string {
 
 function isWholeNumber(value: unknown, min: number, max: number): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max;
-}
-
-function isRecord(value: unknown): value is Raw {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function hasOnly(raw: Raw, keys: readonly string[]): boolean {
-  return Object.keys(raw).every((key) => keys.includes(key));
 }

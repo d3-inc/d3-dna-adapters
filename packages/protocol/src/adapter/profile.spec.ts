@@ -29,6 +29,16 @@ describe('parseProfile', () => {
     expect(parseProfile({ id: 'a', rules: [] })?.ttlSeconds).toBe(PROFILE_LIMITS.defaultTtlSeconds);
   });
 
+  it('refuses a budget past the cap, and holds one at it', () => {
+    const over = PROFILE_LIMITS.budgetMaxMs + 1;
+
+    expect(parseProfile({ id: 'a', rules: [], budgets: { decisionMs: over } })).toBeNull();
+    expect(parseProfile({ id: 'a', rules: [], budgets: { payingMs: over } })).toBeNull();
+    expect(
+      parseProfile({ id: 'a', rules: [], budgets: { payingMs: PROFILE_LIMITS.budgetMaxMs } })?.budgets
+    ).toEqual({ payingMs: PROFILE_LIMITS.budgetMaxMs });
+  });
+
   it('refuses more rules than the limit', () => {
     const rules = Array.from({ length: PROFILE_LIMITS.rules + 1 }, (_, i) => ({
       id: `r${i}`,

@@ -4,11 +4,11 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_DNA_ENDPOINT,
   dnaEndpoint,
-  isSwitchedOff,
   readAdapterSettings,
   type SettingLookup,
 } from './adapter-settings';
 import { DEFAULT_PAYMENT_TIMEOUT_MS, DEFAULT_POLICY_TIMEOUT_MS } from './http-policy-client';
+import { isSwitchedOff } from './settings.utils';
 
 const KEY = 'd3_k_new';
 const OLD_KEY = 'd3_k_old';
@@ -216,6 +216,7 @@ describe('isSwitchedOff', () => {
   it('should read DNA_ENABLED=false, in any case and with spaces, as off', () => {
     expect(isSwitchedOff('false')).toBe(true);
     expect(isSwitchedOff(' FALSE ')).toBe(true);
+    expect(isSwitchedOff(false)).toBe(true);
   });
 
   it('should read any other value, or none, as not switched off', () => {

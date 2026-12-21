@@ -1,6 +1,9 @@
 import { MCP_KEY_ARGUMENT, type UnreadableReason } from './mcp';
 import { privateCacheControl } from './payment-response';
 import { concat, passThrough, readUpTo, REPRESENTATION_HEADERS } from './bounded-body';
+import { failClosedResponse } from './edge-response';
+import { isJsonContentType } from './media-type';
+import { isRecord } from './parse.utils';
 
 /** How long a host's `mcpKeyArgument` holds after the decision that carried it (ADR 0081 decision 4). */
 export const MCP_KEY_ARGUMENT_MEMORY_MS = 5 * 60_000;
@@ -18,26 +21,19 @@ export const MCP_KEY_ARGUMENT_SCHEMA = {
   'x-mcp-header': 'Dna-Key',
 } as const;
 
-/** They describe the origin's bytes, which a rewrite changes: a digest or validator left on would be wrong. */
-
 /**
  * The answer to an MCP call the adapter did not read that names one of our
  * credentials: it can neither strip it nor let the origin see it. A call it
  * could not read as one call gets the worker's own answer for one.
  */
 export function unreadableCallResponse(reason: UnreadableReason = 'too-large'): Response {
-  const tooLarge = reason === 'too-large';
-  const body = tooLarge
-    ? { error: 'mcp_call_too_large' }
-    : { error: 'mcp_call_unreadable', detail: 'Send one JSON-RPC request per call, as application/json.' };
-  return new Response(JSON.stringify(body), {
-    status: tooLarge ? 413 : 400,
-    headers: {
-      'content-type': 'application/json; charset=utf-8',
-      'cache-control': 'no-store',
-      'x-d3-edge': 'fail-closed',
-    },
-  });
+  return reason === 'too-large'
+    ? failClosedResponse('mcp_call_too_large', 413)
+    : failClosedResponse(
+        'mcp_call_unreadable',
+        400,
+        'Send one JSON-RPC request per call, as application/json.'
+      );
 }
 
 /** Per isolate: whether each host's site turned the key argument on, as the last decision said. */
@@ -141,10 +137,5 @@ function withKeyArgument(tool: unknown): unknown {
 }
 
 function isJsonResponse(response: Response): boolean {
-  const type = (response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
-  return type === 'application/json' || type.endsWith('+json');
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+  return isJsonContentType(response.headers.get('content-type'));
 }

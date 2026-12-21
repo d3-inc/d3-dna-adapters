@@ -2,6 +2,8 @@ import { PAYMENT_AUTHORIZATION_HEADER } from '../pay-session';
 import type { RequestPayload } from '../types';
 import { base64Utf8, X402_PAYMENT_HEADER_V2, X402_PAYMENT_HEADERS } from '../x402/payment-header';
 import { MCP_DNA_KEY_HEADER, MCP_METHOD_HEADER, MCP_NAME_HEADER } from './forwarding.constants';
+import { isJsonContentType } from './media-type';
+import { isRecord } from './parse.utils';
 
 export const MCP_KEY_ARGUMENT = 'dna_account_key';
 
@@ -58,7 +60,7 @@ export function readJsonRpcRequest(
   contentType: string | null,
   body: ArrayBuffer
 ): JsonRpcRequest | null {
-  if (method !== 'POST' || !isJsonType(contentType)) return null;
+  if (method !== 'POST' || !isJsonContentType(contentType)) return null;
 
   if (body.byteLength === 0 || body.byteLength > MCP_BODY_MAX_BYTES) return null;
 
@@ -108,7 +110,9 @@ export function oversizedCallNamesCredential(
   contentType: string | null,
   body: ArrayBuffer
 ): boolean {
-  if (method !== 'POST' || !isJsonType(contentType) || body.byteLength <= MCP_BODY_MAX_BYTES) return false;
+  if (method !== 'POST' || !isJsonContentType(contentType)) return false;
+
+  if (body.byteLength <= MCP_BODY_MAX_BYTES) return false;
 
   return namesCredential(new Uint8Array(body));
 }
@@ -188,11 +192,6 @@ function includesBytes(haystack: Uint8Array, needle: Uint8Array): boolean {
   }
 
   return false;
-}
-
-function isJsonType(contentType: string | null): boolean {
-  const type = (contentType ?? '').split(';')[0].trim().toLowerCase();
-  return type === 'application/json' || type.endsWith('+json');
 }
 
 /**
@@ -384,10 +383,6 @@ export function liftedPaymentToForward(
   }
 
   return out;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function stringOrUndefined(value: unknown): string | undefined {

@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { LiftRule } from '../types';
 import vectors from '../vectors/lift.json';
 import { NO_EXCLUSIONS } from './forward-all';
-import { liftedValues, readPointer } from './lift';
+import { readPointer } from './json-pointer';
+import { liftedValues } from './lift';
 import { requestFacts } from './local-rules';
 import { MCP_BODY_MAX_BYTES } from './mcp';
 

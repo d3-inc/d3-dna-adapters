@@ -570,7 +570,7 @@ gets one; any other build is never sent one.
 | `id`          | 1 to 64 of `A-Z a-z 0-9 _ -`. Send it back as `profileId` on every call for the host.                                                                    |
 | `ttlSeconds`  | 1 to 3600, default 300. Drop the profile once it has passed.                                                                                             |
 | `rules`       | Up to 64. Several may share an id: the site rule they come from, which the `403` names. The first rule that matches decides; with none, nothing changes. |
-| `budgets`     | Your decision budgets in ms, for an ordinary request and a paying one. Optional.                                                                         |
+| `budgets`     | Decision budgets in ms, for an ordinary request and a paying one: whole, 1 to 600000. A larger one refuses the profile. Optional.                        |
 | `credentials` | More ways a request [pays](#credentials). Optional.                                                                                                      |
 | `lift`        | Values to [read from a JSON body](#lift) and send with the call. Optional.                                                                               |
 | `standing`    | Response steps for every matching answer from the origin. See [standing steps](#standing-steps). Optional.                                               |

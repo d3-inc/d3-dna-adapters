@@ -1,10 +1,12 @@
 import type { BodyStep, HtmlAnchor, JsonPatchOp } from '../types';
 import { SCRIPT_SOURCE_PREFIX } from './edit-body';
+import { isJsonPointer, JSON_POINTER_MAX_LENGTH } from './json-pointer';
 import { namesForbiddenRel } from './link-rel';
+import { fitsJsonBytes, hasOnly, isRecord, parseBoundedList, type Raw } from './parse.utils';
 
 export const BODY_STEP_LIMITS = {
   patchOps: 32,
-  pointerLength: 256,
+  pointerLength: JSON_POINTER_MAX_LENGTH,
   textLength: 8192,
   jsonBytes: 8192,
   attrValueLength: 1024,
@@ -74,7 +76,7 @@ function isLinkTarget(href: string | undefined): boolean {
 }
 
 /** One body step, or null when any part of it is not exactly what this build understands. */
-export function parseBodyStep(raw: Record<string, unknown>): BodyStep | null {
+export function parseBodyStep(raw: Raw): BodyStep | null {
   switch (raw.do) {
     case 'html.insert':
       return parseHtmlInsert(raw);
@@ -91,14 +93,16 @@ export function isBodyStepName(value: unknown): boolean {
   return value === 'html.insert' || value === 'json.patch' || value === 'text.append';
 }
 
-function parseHtmlInsert(raw: Record<string, unknown>): BodyStep | null {
+function parseHtmlInsert(raw: Raw): BodyStep | null {
   if (!ANCHORS.includes(raw.at as HtmlAnchor)) return null;
 
   const at = raw.at as HtmlAnchor;
   if (raw.tag === 'json') {
     if (!hasOnly(raw, ['do', 'at', 'tag', 'json', 'must', 'when']) || raw.json === undefined) return null;
 
-    return jsonFits(raw.json) ? { do: 'html.insert', at, tag: 'json', json: raw.json } : null;
+    return fitsJsonBytes(raw.json, BODY_STEP_LIMITS.jsonBytes)
+      ? { do: 'html.insert', at, tag: 'json', json: raw.json }
+      : null;
   }
 
   if (raw.tag !== 'script' && raw.tag !== 'link' && raw.tag !== 'meta') return null;
@@ -107,7 +111,7 @@ function parseHtmlInsert(raw: Record<string, unknown>): BodyStep | null {
 
   const rule = TAG_RULES[raw.tag];
   const attrs = raw.attrs;
-  if (typeof attrs !== 'object' || attrs === null || Array.isArray(attrs)) return null;
+  if (!isRecord(attrs)) return null;
 
   const entries = Object.entries(attrs);
   const valid = entries.every(
@@ -123,54 +127,35 @@ function parseHtmlInsert(raw: Record<string, unknown>): BodyStep | null {
   return { do: 'html.insert', at, tag: raw.tag, attrs: { ...typed } };
 }
 
-function jsonFits(value: unknown): boolean {
-  try {
-    const text = JSON.stringify(value);
-    return text !== undefined && new TextEncoder().encode(text).length <= BODY_STEP_LIMITS.jsonBytes;
-  } catch {
-    return false;
-  }
+function parseJsonPatch(raw: Raw): BodyStep | null {
+  if (!hasOnly(raw, ['do', 'ops', 'must', 'when'])) return null;
+
+  const ops = parseBoundedList(raw.ops, { min: 1, max: BODY_STEP_LIMITS.patchOps }, parsePatchOp);
+  return ops === null ? null : { do: 'json.patch', ops };
 }
 
-function parseJsonPatch(raw: Record<string, unknown>): BodyStep | null {
-  if (!hasOnly(raw, ['do', 'ops', 'must', 'when']) || !Array.isArray(raw.ops)) return null;
+function parsePatchOp(raw: unknown): JsonPatchOp | null {
+  if (!isRecord(raw) || !isPatchPath(raw.path)) return null;
 
-  if (raw.ops.length === 0 || raw.ops.length > BODY_STEP_LIMITS.patchOps) return null;
-
-  const ops: JsonPatchOp[] = [];
-  for (const entry of raw.ops) {
-    if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) return null;
-
-    const op = entry as Record<string, unknown>;
-    if (!isPatchPath(op.path)) return null;
-
-    if (op.op === 'remove') {
-      if (!hasOnly(op, ['op', 'path']) || op.path === '') return null;
-
-      ops.push({ op: 'remove', path: op.path });
-    } else if (op.op === 'add' || op.op === 'replace') {
-      if (!hasOnly(op, ['op', 'path', 'value']) || !('value' in op) || !jsonFits(op.value)) return null;
-
-      ops.push({ op: op.op, path: op.path, value: op.value });
-    } else {
-      return null;
-    }
+  if (raw.op === 'remove') {
+    return hasOnly(raw, ['op', 'path']) && raw.path !== '' ? { op: 'remove', path: raw.path } : null;
   }
 
-  return { do: 'json.patch', ops };
+  if (raw.op !== 'add' && raw.op !== 'replace') return null;
+
+  if (!hasOnly(raw, ['op', 'path', 'value']) || !('value' in raw)) return null;
+
+  return fitsJsonBytes(raw.value, BODY_STEP_LIMITS.jsonBytes)
+    ? { op: raw.op, path: raw.path, value: raw.value }
+    : null;
 }
 
+/** The whole document (`""`) may be replaced, but no token may reach an object's prototype. */
 function isPatchPath(value: unknown): value is string {
-  return (
-    typeof value === 'string' &&
-    value.length <= BODY_STEP_LIMITS.pointerLength &&
-    (value === '' || value.startsWith('/')) &&
-    !/~[^01]|~$/.test(value) &&
-    !value.split('/').includes('__proto__')
-  );
+  return isJsonPointer(value) && !value.split('/').includes('__proto__');
 }
 
-function parseTextAppend(raw: Record<string, unknown>): BodyStep | null {
+function parseTextAppend(raw: Raw): BodyStep | null {
   if (!hasOnly(raw, ['do', 'at', 'text', 'must', 'when'])) return null;
 
   if (raw.at !== 'start' && raw.at !== 'end') return null;
@@ -179,8 +164,4 @@ function parseTextAppend(raw: Record<string, unknown>): BodyStep | null {
   if (typeof text !== 'string' || text.length === 0 || text.length > BODY_STEP_LIMITS.textLength) return null;
 
   return /^[\x20-\x7e\n\t]+$/.test(text) ? { do: 'text.append', at: raw.at, text } : null;
-}
-
-function hasOnly(raw: Record<string, unknown>, allowed: readonly string[]): boolean {
-  return Object.keys(raw).every((key) => allowed.includes(key));
 }

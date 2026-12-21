@@ -29,8 +29,12 @@ export function localBlockResponse(ruleId: string): Response {
 
 /** A priced page whose decision call failed. Never the page: the charge may already have landed. */
 export function paymentUnavailableResponse(): Response {
-  return new Response(JSON.stringify({ error: 'payment_unavailable' }), {
-    status: 502,
+  return failClosedResponse('payment_unavailable');
+}
+
+export function failClosedResponse(error: string, status = 502, detail?: string): Response {
+  return new Response(JSON.stringify({ error, detail }), {
+    status,
     headers: {
       'content-type': 'application/json; charset=utf-8',
       'cache-control': 'no-store',

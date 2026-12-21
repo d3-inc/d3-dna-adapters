@@ -1,7 +1,8 @@
 import type { HtmlAnchor, Profile, ResponseStep, StepResult } from '../types';
 import { applyJsonPatch, editableBody, editedHeaders, readEditableText, renderTag } from './edit-body';
 import { isExemptPath, matchesRequest, type RequestFacts } from './local-rules';
-import { applyHeaderStep, conditionHolds, uniformResults } from './plan';
+import { isJsonMediaType, mediaTypeOf } from './media-type';
+import { applyHeaderStep, conditionHolds, isHeaderStep, uniformResults } from './plan';
 
 // Text a visitor reads; never script, style or a framework's component stream.
 const APPENDABLE_TEXT: ReadonlySet<string> = new Set(['text/plain', 'text/markdown', 'text/csv']);
@@ -64,7 +65,11 @@ export async function applyResponseSteps(
   let out = responseOf(draft);
   if (inserts.length > 0 && powers.insertHtml) {
     out = powers.insertHtml(
-      new Response(out.body, { status: out.status, statusText: out.statusText, headers: editedHeaders(out) }),
+      new Response(out.body, {
+        status: out.status,
+        statusText: out.statusText,
+        headers: editedHeaders(out.headers),
+      }),
       inserts
     );
   }
@@ -81,14 +86,14 @@ async function runStep(
 ): Promise<StepResult['outcome']> {
   if (step.do === 'relay' || !conditionHolds(step.when, responseOf(draft, false))) return 'skipped';
 
-  if (step.do === 'header.set' || step.do === 'header.append' || step.do === 'header.remove') {
+  if (isHeaderStep(step)) {
     applyHeaderStep(draft.headers, step);
     return 'applied';
   }
 
   if (step.do === 'html.insert' && !powers.insertHtml) return 'unsupported';
 
-  const kind = mediaTypeOf(origin.headers);
+  const kind = mediaTypeOf(origin.headers.get('content-type'));
   const editable = draft.body !== null && editableBody(origin, powers.method, powers.decoded);
   if (step.do === 'html.insert') {
     if (!editable || kind !== 'text/html') return 'skipped';
@@ -97,7 +102,7 @@ async function runStep(
     return 'applied';
   }
 
-  const fits = step.do === 'json.patch' ? isJsonType(kind) : APPENDABLE_TEXT.has(kind);
+  const fits = step.do === 'json.patch' ? isJsonMediaType(kind) : APPENDABLE_TEXT.has(kind);
   if (!editable || !fits) return 'skipped';
 
   const read = await readEditableText(responseOf(draft));
@@ -145,24 +150,12 @@ function appended(text: string, step: { at: 'start' | 'end'; text: string }): st
 
 /** `consume` false peeks at status and headers only, leaving the body with the draft. */
 function responseOf(draft: Draft, consume = true): Response {
-  const headers = draft.edited ? withoutRepresentation(draft.headers) : draft.headers;
+  const headers = draft.edited ? editedHeaders(draft.headers) : draft.headers;
   return new Response(consume ? draft.body : null, {
     status: draft.status,
     statusText: draft.statusText,
     headers,
   });
-}
-
-function withoutRepresentation(headers: Headers): Headers {
-  return editedHeaders(new Response(null, { headers }));
-}
-
-function mediaTypeOf(headers: Headers): string {
-  return (headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
-}
-
-function isJsonType(type: string): boolean {
-  return type === 'application/json' || type.endsWith('+json');
 }
 
 /** The profile's standing steps for this request, in profile order. Well-known pages are never edited. */

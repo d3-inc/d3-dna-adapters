@@ -1,5 +1,7 @@
 import type { HtmlTag, JsonPatchOp } from '../types';
 import { concat, passThrough, readUpTo, REPRESENTATION_HEADERS } from './bounded-body';
+import { arrayIndexOf, pointerTokens, readTokens } from './json-pointer';
+import { isRecord } from './parse.utils';
 
 /** A body larger than this is never read into memory to edit; it passes as the origin sent it. */
 export const EDIT_BODY_MAX_BYTES = 4 * 1_048_576;
@@ -23,8 +25,8 @@ export function editableBody(response: Response, method: string, decoded: boolea
 }
 
 /** The headers of an edited response: the origin's, without those that described its bytes. */
-export function editedHeaders(response: Response): Headers {
-  const headers = new Headers(response.headers);
+export function editedHeaders(source: Headers): Headers {
+  const headers = new Headers(source);
   for (const name of REPRESENTATION_HEADERS) headers.delete(name);
   return headers;
 }
@@ -68,17 +70,17 @@ export function applyJsonPatch(document: unknown, ops: readonly JsonPatchOp[]): 
 }
 
 function applyOne(doc: unknown, op: JsonPatchOp): { value: unknown } | undefined {
-  const tokens = op.path === '' ? [] : op.path.slice(1).split('/').map(unescapeToken);
+  const tokens = pointerTokens(op.path);
   if (tokens.length === 0) {
     if (op.op === 'remove') return undefined;
 
     return { value: structuredClone(op.value) };
   }
 
-  const parent = walk(doc, tokens.slice(0, -1));
+  const parent = readTokens(doc, tokens.slice(0, -1));
   const key = tokens[tokens.length - 1];
   if (Array.isArray(parent)) {
-    const index = key === '-' && op.op === 'add' ? parent.length : arrayIndex(key);
+    const index = key === '-' && op.op === 'add' ? parent.length : arrayIndexOf(key);
     const inRange =
       op.op === 'add' ? index !== null && index <= parent.length : index !== null && index < parent.length;
     if (index === null || !inRange) return undefined;
@@ -89,7 +91,7 @@ function applyOne(doc: unknown, op: JsonPatchOp): { value: unknown } | undefined
     return { value: doc };
   }
 
-  if (!isObject(parent)) return undefined;
+  if (!isRecord(parent)) return undefined;
 
   const has = Object.prototype.hasOwnProperty.call(parent, key);
   if (op.op !== 'add' && !has) return undefined;
@@ -97,36 +99,6 @@ function applyOne(doc: unknown, op: JsonPatchOp): { value: unknown } | undefined
   if (op.op === 'remove') delete parent[key];
   else parent[key] = structuredClone(op.value);
   return { value: doc };
-}
-
-function walk(doc: unknown, tokens: string[]): unknown {
-  let node = doc;
-  for (const token of tokens) {
-    if (Array.isArray(node)) {
-      const index = arrayIndex(token);
-      if (index === null || index >= node.length) return undefined;
-
-      node = node[index];
-    } else if (isObject(node) && Object.prototype.hasOwnProperty.call(node, token)) {
-      node = node[token];
-    } else {
-      return undefined;
-    }
-  }
-
-  return node;
-}
-
-function arrayIndex(token: string): number | null {
-  return /^(0|[1-9][0-9]*)$/.test(token) ? Number(token) : null;
-}
-
-function unescapeToken(token: string): string {
-  return token.replace(/~1/g, '/').replace(/~0/g, '~');
-}
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 /** One tag from the closed list, rendered with every value escaped; a JSON block can never close its own script. */
