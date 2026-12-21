@@ -1189,9 +1189,81 @@ describe('relay by decision', () => {
     expect(sent.get('x-d3-uri')).toBe('/page?x=1');
     expect(sent.get('x-d3-real-ip')).toBe('203.0.113.7');
     expect(sent.get('x-dna-agent')).toBe('GPTBot');
-    expect(sent.has('d3pay-session')).toBe(false);
+    expect(sent.get('d3pay-session')).toBe(SESSION);
     expect(sent.has('cookie')).toBe(false);
     expect(sent.has('x-internal-key')).toBe(false);
+  });
+
+  it('sends the relay our credentials as a decision call does, and never the platform credentials', async () => {
+    const log = stubWithRelay({ action: 'pass', plan: { request: [RELAY_TO_MARKDOWN] } }, served);
+    await run(
+      siteRequest({
+        url: `https://ai.d3.com/page?x=1&d3pay_handoff=${HANDOFF}`,
+        headers: {
+          'cf-connecting-ip': '203.0.113.7',
+          cookie: `__Host-d3pay=${SESSION}; __Host-d3person=${PASS}`,
+          'payment-signature': 'sig',
+          'mcp-param-dna-key': KEY,
+          'x-vercel-oidc-token': 'oidc',
+          'cf-access-jwt-assertion': 'jwt',
+          'cf-access-client-id': 'id',
+          'cf-access-client-secret': 'secret',
+        },
+      })
+    );
+
+    const sent = log.relayCalls[0].headers;
+    expect(sent.get('payment-signature')).toBe('sig');
+    expect(sent.get('d3pay-session')).toBe(SESSION);
+    expect(sent.get('d3pay-person')).toBe(PASS);
+    expect(sent.get('x-d3-uri')).toBe(`/page?x=1&d3pay_handoff=${HANDOFF}`);
+    for (const name of [
+      'mcp-param-dna-key',
+      'x-vercel-oidc-token',
+      'cf-access-jwt-assertion',
+      'cf-access-client-id',
+      'cf-access-client-secret',
+    ]) {
+      expect(sent.has(name)).toBe(false);
+    }
+  });
+
+  it("puts the pass's payment headers and cookies on a served relay", async () => {
+    stubWithRelay(
+      {
+        action: 'pass',
+        payment: {
+          headers: { 'payment-receipt': 'receipt' },
+          setCookies: ['__Host-d3pay=ROTATED; Path=/; Secure; HttpOnly'],
+        },
+        plan: { request: [RELAY_TO_MARKDOWN] },
+      },
+      served
+    );
+    const res = await run(siteRequest({ headers: { cookie: `__Host-d3pay=${SESSION}` } }));
+
+    expect(res.headers.get('x-d3-edge')).toBe('relay');
+    expect(res.headers.get('payment-receipt')).toBe('receipt');
+    expect(res.headers.getSetCookie()).toContain('__Host-d3pay=ROTATED; Path=/; Secure; HttpOnly');
+    expect(res.headers.get('cache-control')).toMatch(/^private/);
+  });
+
+  it('answers 502 step_unavailable for a must relay that is not served, whatever onFail says', async () => {
+    for (const answer of [
+      () => new Response('unmarked', { status: 200 }),
+      () => new Response('declined', { status: 200, headers: { 'x-d3-relay': 'declined' } }),
+    ]) {
+      const log = stubWithRelay(
+        { action: 'pass', plan: { request: [{ ...RELAY_TO_MARKDOWN, onFail: 'origin', must: true }] } },
+        answer
+      );
+      const res = await run(siteRequest());
+
+      expect(res.status).toBe(502);
+      expect(await res.json()).toEqual({ error: 'step_unavailable' });
+      expect(res.headers.get('x-d3-edge')).toBe('fail-closed');
+      expect(log.originCalls).toHaveLength(0);
+    }
   });
 
   it('never shows a relay answer that is not marked served', async () => {
@@ -1215,11 +1287,19 @@ describe('relay by decision', () => {
       { action: 'pass', plan: { request: [{ ...RELAY_TO_MARKDOWN, onFail: 'origin' }] } },
       () => new Response('unmarked', { status: 200 })
     );
-    const res = await run(siteRequest());
+    const res = await run(
+      siteRequest({
+        url: `https://ai.d3.com/page?x=1&d3pay_handoff=${HANDOFF}`,
+        headers: { cookie: `site=kept; __Host-d3pay=${SESSION}`, 'payment-signature': 'sig' },
+      })
+    );
 
     expect(await res.text()).toBe('origin says hi');
     expect(res.headers.get('x-d3-edge')).toBe('fail-open');
     expect(log.originCalls).toHaveLength(1);
+    expect(log.originCalls[0].url).toBe('https://ai.d3.com/page?x=1');
+    expect(log.originCalls[0].headers.get('cookie')).toBe('site=kept');
+    expect(log.originCalls[0].headers.has('payment-signature')).toBe(false);
   });
 
   it('answers 502 when the platform refuses the fallback as a third subrequest', async () => {
