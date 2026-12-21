@@ -6,10 +6,9 @@ import {
   parsePlan,
   presentsProfileCredential,
   relayEndpoint,
-  relayToDna,
+  relayForHost,
   RELAY_BUDGET_MS,
   relayUnavailableResponse,
-  standingStepsFor,
   stepUnavailableResponse,
   plannedRequestRelay,
   withStepOutcome,
@@ -23,8 +22,8 @@ import {
   extractPayload,
   FORWARDS_ALL_SINCE,
   localBlockResponse,
-  localOutcome,
   ProfileStore,
+  takeLocalTurn,
   requestFacts,
   sampleRateFor,
   requestPresentsPayment,
@@ -101,7 +100,8 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
   const rewriteFn: RewriteFn = deps.rewrite ?? ((destination, init) => vercelRewrite(destination, init));
   const ipFn: IpFn = deps.ipAddress ?? ((request) => vercelIpAddress(request));
   const waitUntilFn: WaitUntilFn = deps.waitUntil ?? ((promise) => vercelWaitUntil(promise));
-  const profiles = new ProfileStore();
+  // `next()` never sees the origin's answer, so standing steps are not this build's to run.
+  const profiles = new ProfileStore({ standing: false });
 
   return async function d3Middleware(request: Request): Promise<Response> {
     const startedAt = Date.now();
@@ -126,49 +126,43 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
     const relayAt = cfg.apiKey
       ? relayEndpoint(endpoint, cfg.apiKey, cfg.exclude, cfg.relay, cfg.relayCarry)
       : null;
-    const local = profile
-      ? localOutcome(profile, facts, {
-          blocks: cfg.localRules,
-          siteSampleRate: cfg.chosenBySite.sampleRate ? cfg.sampleRate : null,
-          relays: relayAt !== null,
-        })
-      : ({ kind: 'none' } as const);
-    const refresh = local.kind === 'block' && profiles.claimRefresh(host, Date.now());
+    const { outcome: local, refresh } = takeLocalTurn({
+      profiles,
+      host,
+      profile,
+      facts,
+      settings: cfg,
+      relays: relayAt !== null,
+      now: Date.now(),
+    });
     if (local.kind === 'block' && !refresh) {
       return localBlockResponse(local.ruleId);
     }
 
-    // Sends `toRelay` to DNA instead of the site; a declined relay also drops the profile that asked for it.
+    const hostRelay = { at: relayAt, profiles, host, ip: ipFn(request), fetchImpl: deps.fetchImpl };
+    // Sends `toRelay` to DNA instead of the site, or answers with `fallBack` when DNA does not serve it.
     const relayInstead = async (
       toRelay: Request,
       target: RelayTarget,
       fallBack: () => Response
     ): Promise<{ served: Response } | { fallback: Response }> => {
-      const outcome = relayAt
-        ? await relayToDna(toRelay, relayAt, withinDeadline(target, startedAt), {
-            ip: ipFn(request),
-            fetchImpl: deps.fetchImpl,
-          })
-        : ({ kind: 'failed' } as const);
+      const outcome = await relayForHost(toRelay, withinDeadline(target, startedAt), hostRelay);
       if (outcome.kind === 'served') return { served: outcome.response };
-
-      if (outcome.kind === 'declined') profiles.takeFromDecision(host, null, Date.now());
 
       log.warn('relay not served', { host, to: target.to, outcome: outcome.kind });
       return { fallback: fallBack() };
     };
 
-    if (local.kind === 'relay') {
-      const relayed = await relayInstead(request, local.target, () =>
-        canFallBackToOrigin(request, local.target)
+    const serveLocalRelay = async (target: RelayTarget): Promise<Response> => {
+      const relayed = await relayInstead(request, target, () =>
+        canFallBackToOrigin(request, target)
           ? continueStripped(request, 'fail-open')
           : relayUnavailableResponse()
       );
       return 'served' in relayed ? relayed.served : relayed.fallback;
-    }
+    };
 
-    // `next()` never sees the origin's answer, so a standing step marked `must` can never run here.
-    if (standingStepsFor(profile, facts).some((step) => step.must)) return stepUnavailableResponse();
+    if (local.kind === 'relay' && !refresh) return serveLocalRelay(local.target);
 
     let paying = requestPresentsPayment(request) || presentsProfileCredential(profile, facts);
     const rate = refresh ? 1 : sampleRateFor(local, cfg.sampleRate);
@@ -187,7 +181,9 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
         },
         deps.fetchImpl
       );
-    const client = clientWithin(paying ? budgets.paymentTimeoutMs : budgets.timeoutMs);
+    const client = clientWithin(
+      Math.min(paying ? budgets.paymentTimeoutMs : budgets.timeoutMs, msLeftBeforeDeadline(startedAt))
+    );
     const requestId = crypto.randomUUID();
     const extractUnder = async (held: Profile | null) => {
       const extracted = await extractPayload(request, {
@@ -246,7 +242,12 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
         steps,
       });
 
-    const answerFailedCall = (): Response => {
+    const answerFailedCall = async (): Promise<Response> => {
+      // The host's once-a-minute call failed, so the rule it stood in for answers.
+      if (refresh && local.kind === 'block') return localBlockResponse(local.ruleId);
+
+      if (refresh && local.kind === 'relay') return serveLocalRelay(local.target);
+
       // A paying request never falls open: the page is priced and the charge may
       // already have landed, so the answer is the same 502 the worker gives (ADR 0044).
       if (paying) return reportBuilt('fail-closed', paymentUnavailableResponse());
@@ -333,11 +334,14 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
           const failed = reported(relayOutcome('failed'));
           if (requestRelay.must) return reportBuilt('fail-closed', stepUnavailableResponse(), failed);
 
-          return canFallBackToOrigin(toDna, requestRelay)
-            ? reportOutcome('fail-open', continueStripped(request, 'fail-open', requestSteps), {
-                steps: failed,
-              })
-            : reportBuilt('fail-closed', relayUnavailableResponse(), failed);
+          if (!canFallBackToOrigin(toDna, requestRelay)) {
+            return reportBuilt('fail-closed', relayUnavailableResponse(), failed);
+          }
+
+          const toOrigin = continueStripped(request, 'fail-open', requestSteps);
+          return reportOutcome('fail-open', withPaymentHeaders(toOrigin, decision.payment), {
+            steps: failed,
+          });
         });
         if ('fallback' in relayed) return relayed.fallback;
 

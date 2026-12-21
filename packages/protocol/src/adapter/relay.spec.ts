@@ -4,10 +4,12 @@ import {
   canFallBackToOrigin,
   forwardAuthRelayAnswer,
   relayEndpoint,
+  relayForHost,
   relayOutcomeOf,
   relayRequestHeaders,
   relayToDna,
 } from './relay';
+import { ProfileStore } from './profile-store';
 
 const ENDPOINT = relayEndpoint('https://edge-api.d3.com/v1/decision', 'd3_k_test', NO_EXCLUSIONS, true)!;
 
@@ -266,5 +268,59 @@ describe('forwardAuthRelayAnswer', () => {
       expect(answer.headers.has('x-d3-relay-fallback')).toBe(false);
       expect(await answer.json()).toEqual({ error: 'step_unavailable' });
     }
+  });
+});
+
+describe('relayForHost', () => {
+  const target = { to: 'markdown' };
+  const answering = (response: Response | Error) =>
+    (async () => {
+      if (response instanceof Error) throw response;
+
+      return response;
+    }) as typeof fetch;
+
+  function store(): ProfileStore {
+    const profiles = new ProfileStore();
+    profiles.remember('a.example', { id: 'p', ttlSeconds: 300, rules: [] }, Date.now());
+    return profiles;
+  }
+
+  it('drops the host profile when the endpoint declines the relay', async () => {
+    const profiles = store();
+    const declined = new Response(null, { status: 421, headers: { 'x-d3-relay': 'declined' } });
+    const fetchImpl = answering(declined);
+    const outcome = await relayForHost(visit(), target, {
+      at: ENDPOINT,
+      profiles,
+      host: 'a.example',
+      fetchImpl,
+    });
+
+    expect(outcome.kind).toBe('declined');
+    expect(profiles.current('a.example', Date.now())).toBeNull();
+  });
+
+  it('pauses the host relays, and keeps its profile, when a relay fails', async () => {
+    const profiles = store();
+    const fetchImpl = answering(new Error('down'));
+    const outcome = await relayForHost(visit(), target, {
+      at: ENDPOINT,
+      profiles,
+      host: 'a.example',
+      fetchImpl,
+    });
+
+    expect(outcome.kind).toBe('failed');
+    expect(profiles.relaysPaused('a.example', Date.now())).toBe(true);
+    expect(profiles.current('a.example', Date.now())?.id).toBe('p');
+  });
+
+  it('fails without a call, and without a pause, when the build cannot relay', async () => {
+    const profiles = store();
+    const outcome = await relayForHost(visit(), target, { at: null, profiles, host: 'a.example' });
+
+    expect(outcome.kind).toBe('failed');
+    expect(profiles.relaysPaused('a.example', Date.now())).toBe(false);
   });
 });

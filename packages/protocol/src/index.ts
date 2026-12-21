@@ -100,7 +100,14 @@ export {
   requestFacts,
 } from './adapter/local-rules';
 export type { LocalOutcome, LocalRuleSwitches, RequestFacts } from './adapter/local-rules';
-export { PROFILE_REFRESH_MS, PROFILE_STORE_MAX_HOSTS, ProfileStore } from './adapter/profile-store';
+export {
+  PROFILE_REFRESH_MS,
+  PROFILE_STORE_MAX_HOSTS,
+  ProfileStore,
+  RELAY_PAUSE_MS,
+} from './adapter/profile-store';
+export { takeLocalTurn } from './adapter/local-turn';
+export type { LocalTurn, LocalTurnInput } from './adapter/local-turn';
 export { BUDGET_BOUNDS, decisionBudgets } from './adapter/budgets';
 export { againBudgetMs, decideAllowingOneAgain, RepeatedAgainError } from './adapter/again';
 export { presentsProfileCredential } from './adapter/credentials';
@@ -125,11 +132,12 @@ export {
   RELAY_PATH,
   relayEndpoint,
   relayOutcomeOf,
+  relayForHost,
   relayRequestHeaders,
   relayToDna,
   relayUnavailableResponse,
 } from './adapter/relay';
-export type { RelayEndpoint, RelayOutcome, RelayOptions } from './adapter/relay';
+export type { HostRelay, RelayEndpoint, RelayOutcome, RelayOptions } from './adapter/relay';
 export { parseRelayTarget, RELAY_BUDGET_MS } from './adapter/relay-target';
 export {
   applyRequestSteps,

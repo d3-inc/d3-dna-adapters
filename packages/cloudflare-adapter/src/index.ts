@@ -19,12 +19,12 @@ import {
   mcpOriginRequest,
   isSwitchedOff,
   localBlockResponse,
-  localOutcome,
   ProfileStore,
+  takeLocalTurn,
   mustStepFailed,
   readAdapterSettings,
   relayEndpoint,
-  relayToDna,
+  relayForHost,
   relayUnavailableResponse,
   responseRelayOf,
   requestFacts,
@@ -125,33 +125,34 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
       settings.relay,
       settings.relayCarry
     );
-    const local = profile
-      ? localOutcome(profile, facts, {
-          blocks: settings.localRules,
-          siteSampleRate: settings.chosenBySite.sampleRate ? settings.sampleRate : null,
-          relays: relayAt !== null,
-        })
-      : ({ kind: 'none' } as const);
-    const refresh = local.kind === 'block' && profiles.claimRefresh(host, Date.now());
+    const { outcome: local, refresh } = takeLocalTurn({
+      profiles,
+      host,
+      profile,
+      facts,
+      settings,
+      relays: relayAt !== null,
+      now: Date.now(),
+    });
     if (local.kind === 'block' && !refresh) {
       return localBlockResponse(local.ruleId);
     }
 
-    // Sends `toRelay` to DNA instead of the origin; a declined relay also drops the profile that asked for it.
+    const hostRelay = {
+      at: relayAt,
+      profiles,
+      host,
+      ip: request.headers.get('cf-connecting-ip') ?? undefined,
+      fetchImpl: policy.fetch,
+    };
+    // Sends `toRelay` to DNA instead of the origin, or answers with `fallBack` when DNA does not serve it.
     const relayInstead = async (
       toRelay: Request,
       target: RelayTarget,
       fallBack: () => Promise<Response>
     ): Promise<{ served: Response } | { fallback: Response }> => {
-      const outcome = relayAt
-        ? await relayToDna(toRelay, relayAt, target, {
-            ip: request.headers.get('cf-connecting-ip') ?? undefined,
-            fetchImpl: policy.fetch,
-          })
-        : ({ kind: 'failed' } as const);
+      const outcome = await relayForHost(toRelay, target, hostRelay);
       if (outcome.kind === 'served') return { served: outcome.response };
-
-      if (outcome.kind === 'declined') profiles.takeFromDecision(host, null, Date.now());
 
       log.warn('relay not served', { host, to: target.to, outcome: outcome.kind });
       return { fallback: await fallBack() };
@@ -177,14 +178,16 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
       return edited === null ? stepUnavailableResponse() : withEdgeHeader(edited, mode);
     };
 
-    if (local.kind === 'relay') {
-      const relayed = await relayInstead(request, local.target, async () =>
-        canFallBackToOrigin(request, local.target)
+    const serveLocalRelay = async (target: RelayTarget): Promise<Response> => {
+      const relayed = await relayInstead(request, target, async () =>
+        canFallBackToOrigin(request, target)
           ? withStanding(await originFetch(stripPaymentHeaders(request), env, ctx), 'fail-open')
           : relayUnavailableResponse()
       );
       return 'served' in relayed ? relayed.served : relayed.fallback;
-    }
+    };
+
+    if (local.kind === 'relay' && !refresh) return serveLocalRelay(local.target);
 
     // Cloudflare-specific, so core stays platform-free: the client IP comes from
     // cf-connecting-ip, and the client certificate and connection facts from the
@@ -278,6 +281,11 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
     ): Response => reportOutcome(mode, response, { originLatencyMs, steps });
 
     const answerFailedCall = async (): Promise<Response> => {
+      // The host's once-a-minute call failed, so the rule it stood in for answers.
+      if (refresh && local.kind === 'block') return localBlockResponse(local.ruleId);
+
+      if (refresh && local.kind === 'relay') return serveLocalRelay(local.target);
+
       // A paying request never falls open: the page is priced and the charge may
       // already have landed, so the answer is the same 502 the worker gives (ADR 0044).
       if (paying) {
@@ -383,10 +391,11 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
 
           const toOrigin = applyRequestSteps(forOrigin(), requestSteps).request;
           const { response, originLatencyMs } = await timedOriginFetch(originFetch, toOrigin, env, ctx);
-          const served = await runStanding(response);
-          return served === null
-            ? reportBuilt('fail-closed', stepUnavailableResponse(), failed)
-            : reportProxied('fail-open', withEdgeHeader(served, 'fail-open'), originLatencyMs, failed);
+          const served = plan?.standing === false ? response : await runStanding(response);
+          if (served === null) return reportBuilt('fail-closed', stepUnavailableResponse(), failed);
+
+          const receipted = withPaymentHeaders(withEdgeHeader(served, 'fail-open'), decision.payment);
+          return reportProxied('fail-open', receipted, originLatencyMs, failed);
         });
         if ('fallback' in relayed) return relayed.fallback;
 
@@ -406,6 +415,7 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
       ctx
     );
     const onResponse = replay ? responseRelayOf(responseSteps, fromOrigin) : null;
+    const unservedRelay = relayAt === null ? 'unsupported' : 'failed';
     if (replay && onResponse) {
       const relayed = await relayInstead(replay, onResponse, async () => fromOrigin);
       const responseOutcome = (outcome: StepResult['outcome']) => [
@@ -426,8 +436,11 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
       }
 
       if (onResponse.must) {
-        const outcome = relayAt === null ? 'unsupported' : 'failed';
-        return reportBuilt('fail-closed', stepUnavailableResponse(), reported(responseOutcome(outcome)));
+        return reportBuilt(
+          'fail-closed',
+          stepUnavailableResponse(),
+          reported(responseOutcome(unservedRelay))
+        );
       }
     }
 
@@ -438,7 +451,10 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
     }
 
     const edited = await applyResponseSteps(afterStanding, plan?.response ?? [], stepPowers);
-    const steps = reported([...requestResults, ...edited.results]);
+    const responseResults = onResponse
+      ? withStepOutcome(edited.results, onResponse.index, unservedRelay)
+      : edited.results;
+    const steps = reported([...requestResults, ...responseResults]);
     if (plan && mustStepFailed(plan.response, edited.results)) {
       void edited.response.body?.cancel().catch(() => undefined);
       return reportBuilt('fail-closed', stepUnavailableResponse(), steps);

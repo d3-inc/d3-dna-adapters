@@ -111,7 +111,11 @@ export function localOutcome(
  * A path no rule can read may be a priced path written another way (`/premium/%61`), so it is drawn at the highest
  * rate a sample rule could give it: one with a path test, or one whose other tests hold. Nothing else applies.
  */
-function unreadablePathOutcome(profile: Profile, facts: RequestFacts, switches: LocalRuleSwitches): LocalOutcome {
+function unreadablePathOutcome(
+  profile: Profile,
+  facts: RequestFacts,
+  switches: LocalRuleSwitches
+): LocalOutcome {
   let highest: Extract<ProfileRule, { then: 'sample' }> | null = null;
   for (const rule of profile.rules) {
     if (rule.then !== 'sample' || !isSwitchedOn(rule, switches)) continue;

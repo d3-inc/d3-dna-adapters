@@ -1703,6 +1703,24 @@ describe('profile', () => {
     }
   });
 
+  it('answers a blocked request locally when the once-a-minute call it took fails', async () => {
+    stubOutbound({ action: 'pass', profile: blocksEnv });
+    const clock = vi.spyOn(Date, 'now');
+    try {
+      clock.mockReturnValue(2_000_000);
+      await run(at('refresh-down.example', '/'));
+      const down = stubOutbound({ status: 503 });
+      clock.mockReturnValue(2_060_000);
+      const res = await run(at('refresh-down.example', '/.env'));
+
+      expect(res.status).toBe(403);
+      expect(res.headers.get('x-d3-edge')).toBe('local-block');
+      expect(down.originCalls).toHaveLength(0);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it('never answers a well-known path locally', async () => {
     const wellKnown = {
       id: 'p5',
@@ -1906,7 +1924,10 @@ describe('relay', () => {
         then: 'relay',
         to: 'markdown',
         onFail: 'origin',
-        match: { header: { accept: { op: 'contains', value: 'text/markdown' } } },
+        match: {
+          path: { op: 'prefix', value: '/pricing' },
+          header: { accept: { op: 'contains', value: 'text/markdown' } },
+        },
       },
     ],
   };
@@ -1952,6 +1973,53 @@ describe('relay', () => {
     expect(fellBack.headers.get('x-d3-edge')).toBe('fail-open');
     expect(next.headers.get('x-d3-edge')).toBe('pass');
     expect(log.policyCalls.at(-1)?.payload.profileId).toBeUndefined();
+  });
+
+  it('gives a relay rule the once-a-minute call, and relays as the rule says when that call fails', async () => {
+    const clock = vi.spyOn(Date, 'now');
+    try {
+      clock.mockReturnValue(3_000_000);
+      stubOutbound({ action: 'pass', profile: markdown });
+      await run(at('relay-refresh.example', '/'));
+      const asked = stubOutbound({ action: 'pass' });
+      stubRelay(new Response('# Page', { headers: { 'x-d3-relay': 'served' } }));
+      clock.mockReturnValue(3_060_000);
+      const called = await run(at('relay-refresh.example', '/pricing', { accept: 'text/markdown' }));
+      const down = stubOutbound({ status: 503 });
+      stubRelay(new Response('# Page', { headers: { 'x-d3-relay': 'served' } }));
+      clock.mockReturnValue(3_120_000);
+      const relayed = await run(at('relay-refresh.example', '/pricing', { accept: 'text/markdown' }));
+
+      expect(called.headers.get('x-d3-edge')).toBe('pass');
+      expect(asked.policyCalls).toHaveLength(1);
+      expect(relayed.headers.get('x-d3-edge')).toBe('relay');
+      expect(down.originCalls).toHaveLength(0);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('pauses relay rules for a minute after a relay fails, so the next request takes the call', async () => {
+    const clock = vi.spyOn(Date, 'now');
+    try {
+      clock.mockReturnValue(4_000_000);
+      const log = stubOutbound({ action: 'pass', profile: markdown });
+      await run(at('relay-paused.example', '/'));
+      const relayed = stubRelay('throw');
+      const fellBack = await run(at('relay-paused.example', '/pricing', { accept: 'text/markdown' }));
+      clock.mockReturnValue(4_030_000);
+      const paused = await run(at('relay-paused.example', '/pricing', { accept: 'text/markdown' }));
+      clock.mockReturnValue(4_061_000);
+      await run(at('relay-paused.example', '/pricing', { accept: 'text/markdown' }));
+
+      expect(fellBack.headers.get('x-d3-edge')).toBe('fail-open');
+      expect(paused.headers.get('x-d3-edge')).toBe('pass');
+      expect(log.policyCalls).toHaveLength(2);
+      expect(log.policyCalls[1].payload.profileId).toBe('relay');
+      expect(relayed).toHaveLength(2);
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it('relays where a plan ends in a relay, and answers 502 when it fails and may not fall back', async () => {
@@ -2076,6 +2144,38 @@ describe('relay', () => {
     expect(log.originCalls).toHaveLength(0);
     expect(response.status).toBe(502);
     expect(await response.json()).toEqual({ error: 'step_unavailable' });
+  });
+
+  it('carries the receipt onto the origin answer a failed request relay falls back to, without standing steps a plan turned off', async () => {
+    const profile = {
+      id: 'standing-off',
+      rules: [],
+      standing: [{ match: {}, response: [{ do: 'header.set', name: 'x-standing', value: '1' }] }],
+    };
+    stubOutbound({
+      action: 'pass',
+      profile,
+      payment: { headers: { 'payment-response': 'receipt' } },
+      plan: { request: [{ do: 'relay', to: 'markdown', onFail: 'origin' }], standing: false },
+    } as unknown as ClientDecision);
+    await run(at('relay-fallback-receipt.example', '/'));
+    stubRelay('throw');
+    const res = await run(at('relay-fallback-receipt.example', '/page'));
+
+    expect(res.headers.get('x-d3-edge')).toBe('fail-open');
+    expect(res.headers.get('payment-response')).toBe('receipt');
+    expect(res.headers.has('x-standing')).toBe(false);
+  });
+
+  it('reports a response relay that was not served as failed', async () => {
+    const log = stubOutbound({
+      action: 'pass',
+      plan: { response: [{ do: 'relay', to: 'llms', when: { status: [200] } }], report: true },
+    });
+    stubRelay('throw');
+    await run(at('response-relay-report.example', '/llms.txt'));
+
+    expect(log.reportCalls[0].report.steps).toEqual([{ phase: 'response', index: 0, outcome: 'failed' }]);
   });
 
   it('carries a settled payment receipt onto a relayed answer', async () => {

@@ -10,6 +10,20 @@ describe('parseProfile: the shared vectors', () => {
   }
 });
 
+describe('parseProfile without the standing mechanism: the shared vectors', () => {
+  const cases: { name: string; profile: unknown; valid: boolean; ignoredWithout?: string[] }[] =
+    vectors.cases;
+  for (const vector of cases) {
+    const valid = vector.ignoredWithout?.includes('standing') === true || vector.valid;
+    it(`${valid ? 'accepts' : 'refuses'} ${vector.name}`, () => {
+      const parsed = parseProfile(vector.profile, { standing: false });
+
+      expect(parsed !== null).toBe(valid);
+      expect(parsed?.standing).toBeUndefined();
+    });
+  }
+});
+
 describe('parseProfile', () => {
   it('gives a profile without a life the default one', () => {
     expect(parseProfile({ id: 'a', rules: [] })?.ttlSeconds).toBe(PROFILE_LIMITS.defaultTtlSeconds);

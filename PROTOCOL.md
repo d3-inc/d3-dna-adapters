@@ -578,31 +578,34 @@ gets one; any other build is never sent one.
 **All or nothing.** Refuse the whole profile, and drop the one you held,
 when any part of it is not exactly as this section says: an unknown
 field, test or action, a value past a limit, a name the endpoint cannot
-read, or more than 16 KB of UTF-8 in all.
+read, or more than 16 KB of UTF-8 in all. The one field a build may skip
+unread is `standing`, when it lacks that mechanism; its bytes still count.
 One skipped rule could be the rate-1 rule that keeps a priced path from
 being served free.
 
 ### Rules
 
-| `then`   | Also carries                        | You                                                                                                                               |
-| -------- | ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `block`  | —                                   | Answer the [`403`](#what-an-adapter-must-do) yourself with `ruleId`, tag it `local-block`, and never call.                        |
-| `sample` | `rate`                              | Draw the request at `rate`, exactly 1/n from `1` to `0.001`, in place of your own setting. Refuse a rate you would have to round. |
-| `relay`  | `to`, `budgetMs`, `onFail`, `carry` | Send the request to DNA's [relay](#relay) instead of calling, and serve its answer. Needs the `relay` mechanism.                  |
+| `then`   | Also carries                        | You                                                                                                                                            |
+| -------- | ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `block`  | —                                   | Answer the [`403`](#what-an-adapter-must-do) yourself with `ruleId`, tag it `local-block`, and never call.                                     |
+| `sample` | `rate`                              | Draw the request at `rate`, exactly 1/n from `1` to `0.001`, in place of your own setting. Refuse a rate you would have to round.              |
+| `relay`  | `to`, `budgetMs`, `onFail`, `carry` | Send the request to DNA's [relay](#relay) instead of calling, and serve its answer. A build without the `relay` mechanism refuses the profile. |
 
 A sample rule with an empty `match` sets the rate for every request that
 no rule before it matched. Local blocks are not reported to the
 endpoint.
 
-**A block rule must name paths.** It needs a `path` test, and one that
-covers every path makes the profile invalid: a `prefix` of `/`, or an
-`suffix` or `contains` of `/`. A block on every path would take the
-site down and stop the calls that could correct it.
+**A block or relay rule must name paths.** It needs a `path` test, and
+one that covers every path makes the profile invalid: a `prefix` of `/`,
+or a `suffix` or `contains` of `/`. A block or relay on every path would
+take the site down and stop the calls that could correct it.
 
 **Give the call one request a minute.** While you hold a profile for a
-host, a request a block rule matches still takes the call, drawn at 1,
-when the host has had no call for 60 seconds. One request claims the
-turn. A profile that blocks too much is then replaced within a minute.
+host, a request a block or relay rule matches still takes the call, drawn
+at 1, when the host has had no call for 60 seconds. One request claims the
+turn. A profile that blocks or relays too much is then replaced within a
+minute. When that call fails, answer as the rule would have: the `403`,
+or the relay.
 
 A `match` holds up to five tests, and every one present must hold:
 
@@ -749,8 +752,8 @@ needs, such as one a new `lift` reads:
    request's budget: 1,000 to 10,000 ms, or 5,000 to 25,000 ms for a
    paying request. Without a number, use the request's own budget. A
    budget the site set itself wins over `budgetMs`. A platform with a
-   deadline of its own (Vercel middleware: 25 s) gives the second call
-   only the time left before it.
+   deadline of its own (Vercel middleware: 25 s) gives each call, the
+   first one too, only the time left before it.
 4. Act on that second answer as on any decision.
 
 Honour `again` only when it is an object, on a `pass` with no `payment`;
@@ -799,8 +802,8 @@ decision's answer starts it: [relay by decision](#relay-by-decision).
 name, never an address; the endpoint maps it to the service. `budgetMs` is
 1,000 to 60,000, 30,000 when absent, and bounds the wait for the answer's
 headers; its body then streams. A platform with a deadline of its own
-(Vercel middleware: 25 s) cuts it to the time left. A relay rule needs at
-least one test.
+(Vercel middleware: 25 s) cuts it to the time left. A relay rule names
+paths, as a [block rule](#rules) does.
 
 ```http
 POST /v1/relay HTTP/1.1
@@ -833,12 +836,16 @@ X-D3-Real-Ip: 203.0.113.7
   `setCookies`. `X-D3-Relay: declined` means the endpoint will not relay
   this request: drop the profile you hold for the host, and treat it as a
   failed relay. Anything else, a timeout or a network error is a failed
-  relay.
+  relay, and pauses the host's relay rules for 60 seconds: skip them, as
+  under `DNA_RELAY=false`, and keep the profile. A relay service that is
+  down then costs one request a minute, not every page a rule names.
 
 **A failed relay.** A relay step marked `must` answers `502` with
 `{ "error": "step_unavailable" }` and `x-d3-edge: fail-closed`, whatever
 `onFail` says. Otherwise, with `onFail: "origin"`, on a `GET` or `HEAD`,
-send the request to the origin with `x-d3-edge: fail-open`, or answer
+send the request to the origin with `x-d3-edge: fail-open`, and give its
+answer what a pass would (for a relay a plan started, the `payment`
+headers and `setCookies`), or answer
 `502` with `{ "error": "relay_unavailable" }` and `x-d3-edge:
 fail-closed`. A response relay that fails keeps the origin's answer.
 
@@ -853,10 +860,22 @@ framing headers and `Proxy-Authorization` still never travel. DNA uses carried v
 that one request, only toward the same host, path and method.
 
 **Proxying a page.** DNA can fetch the site's own page to edit it, through
-a relay rule whose `match` holds an `absent` test on DNA's fetch header, so
-DNA's own fetch is not relayed again. Nothing else is asked of the adapter:
-the request takes the decision call as any other, and `onFail: "origin"`
-keeps a failed proxy from costing the page.
+a relay rule that names the pages and holds an `absent` test on DNA's fetch
+header, so DNA's own fetch is not relayed again:
+
+```json
+{
+  "id": "proxy",
+  "then": "relay",
+  "to": "edit",
+  "onFail": "origin",
+  "match": { "path": { "op": "prefix", "value": "/blog" }, "header": { "x-dna-fetch": { "op": "absent" } } }
+}
+```
+
+Nothing else is asked of the adapter: DNA's own fetch takes the decision
+call as any other request, and `onFail: "origin"` keeps a failed proxy from
+costing the page.
 
 **What the site keeps.** `DNA_RELAY=false` turns every relay off: relay
 rules are skipped, and a relay step is a step the build cannot run. One
@@ -1012,8 +1031,14 @@ failed open, and a failed relay that fell back to the origin. Never on a
 [well-known page](#on-any-doubt-nothing-matches). They run before the
 plan's response steps. A plan with `"standing": false` switches them off
 for its request. They need the `standing` mechanism, and each step its
-own. A build that cannot run a standing step marked `must` answers `502`
-`step_unavailable`, as it would for a plan's.
+own. A build with `standing` that cannot run a step marked `must` answers
+`502` `step_unavailable`, as it would for a plan's.
+
+A build without `standing` never reads the field: it neither checks nor
+runs it, `must` or not, and keeps the rest of the profile. A standing step
+changes no rule and no draw, so ignoring it costs only the edit, where
+refusing the profile would cost the rate-1 rules that keep priced paths out
+of the draw.
 
 ## Outcome reports (optional)
 

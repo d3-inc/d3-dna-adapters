@@ -85,11 +85,19 @@ const NAME_CHECKS: Record<'header' | 'query' | 'cookie', NameCheck> = {
   cookie: (name) => COOKIE_NAME.test(name) && !RESERVED_COOKIES.includes(name) && !isNamespaceCookie(name),
 };
 
+export interface ProfileReading {
+  /**
+   * False for a build without the `standing` mechanism: it never reads the field. Standing steps change no rule and
+   * no draw, so ignoring them costs the edit alone, where refusing the profile would cost its rate-1 rules.
+   */
+  standing: boolean;
+}
+
 /**
  * The profile a decision carried, or null when any part of it is not exactly what this build understands. A
  * profile is all or nothing: one dropped rule could be the rate-1 rule that keeps a priced path out of the draw.
  */
-export function parseProfile(raw: unknown): Profile | null {
+export function parseProfile(raw: unknown, reading: ProfileReading = { standing: true }): Profile | null {
   if (
     !isRecord(raw) ||
     !hasOnly(raw, ['id', 'ttlSeconds', 'rules', 'budgets', 'credentials', 'lift', 'standing'])
@@ -125,7 +133,9 @@ export function parseProfile(raw: unknown): Profile | null {
     return null;
   }
 
-  const standing = parseList(raw.standing, PROFILE_LIMITS.standing, parseStanding);
+  const standing = reading.standing
+    ? parseList(raw.standing, PROFILE_LIMITS.standing, parseStanding)
+    : undefined;
   if (standing === null) return null;
 
   return {
@@ -236,10 +246,7 @@ function parseRule(raw: unknown): ProfileRule | null {
   }
 
   if (raw.then === 'relay') {
-    if (
-      !hasOnly(raw, ['id', 'then', 'to', 'budgetMs', 'onFail', 'carry', 'match']) ||
-      Object.keys(match).length === 0
-    ) {
+    if (!hasOnly(raw, ['id', 'then', 'to', 'budgetMs', 'onFail', 'carry', 'match']) || !namesPaths(match)) {
       return null;
     }
 
@@ -257,7 +264,7 @@ function parseRule(raw: unknown): ProfileRule | null {
   return null;
 }
 
-/** A block on every path would take the site down, and would stop the calls that could correct it. */
+/** A block or relay on every path would take the site down, and would stop the calls that could correct it. */
 function namesPaths({ path }: RequestMatch): boolean {
   if (path === undefined) return false;
 

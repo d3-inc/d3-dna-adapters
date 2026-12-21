@@ -1,11 +1,14 @@
 import type { Profile } from '../types';
-import { parseProfile } from './profile';
+import { parseProfile, type ProfileReading } from './profile';
 
 /** One key may serve many hosts; past this many, the host held longest is dropped and takes the call again. */
 export const PROFILE_STORE_MAX_HOSTS = 256;
 
-/** How often a host's block rules give way to one call, so a rule that matches everything can still be corrected. */
+/** How often a host's block and relay rules give way to one call, so a rule that matches too much can still be corrected. */
 export const PROFILE_REFRESH_MS = 60_000;
+
+/** How long a host's relay rules give way after a relay fails, so a service that is down costs one request, not every page. */
+export const RELAY_PAUSE_MS = 60_000;
 
 interface HeldProfile {
   profile: Profile;
@@ -20,7 +23,19 @@ interface HeldProfile {
 export class ProfileStore {
   private readonly held = new Map<string, HeldProfile>();
 
-  constructor(private readonly maxHosts = PROFILE_STORE_MAX_HOSTS) {}
+  private readonly relaysPausedUntil = new Map<string, number>();
+
+  private readonly reading: ProfileReading;
+
+  private readonly maxHosts: number;
+
+  constructor({
+    standing = true,
+    maxHosts = PROFILE_STORE_MAX_HOSTS,
+  }: { standing?: boolean; maxHosts?: number } = {}) {
+    this.reading = { standing };
+    this.maxHosts = maxHosts;
+  }
 
   current(host: string, now: number): Profile | null {
     const entry = this.held.get(host);
@@ -37,7 +52,7 @@ export class ProfileStore {
   remember(host: string, profile: Profile, now: number): void {
     this.held.delete(host);
     this.held.set(host, { profile, expiresAt: now + profile.ttlSeconds * 1000, lastCallAt: now });
-    this.trim(this.held);
+    this.trim();
   }
 
   /**
@@ -52,7 +67,7 @@ export class ProfileStore {
       return 'dropped';
     }
 
-    const profile = parseProfile(raw);
+    const profile = parseProfile(raw, this.reading);
     if (profile === null) {
       this.held.delete(host);
       return 'refused';
@@ -77,12 +92,31 @@ export class ProfileStore {
     if (entry !== undefined) entry.lastCallAt = now;
   }
 
-  private trim(map: Map<string, unknown>): void {
-    while (map.size > this.maxHosts) {
-      const oldest = map.keys().next().value;
-      if (oldest === undefined) return;
+  /** A relay failed: the host's relay rules are skipped, as under `DNA_RELAY=false`, until the pause ends. */
+  pauseRelays(host: string, now: number): void {
+    this.relaysPausedUntil.delete(host);
+    this.relaysPausedUntil.set(host, now + RELAY_PAUSE_MS);
+    this.trim();
+  }
 
-      map.delete(oldest);
+  relaysPaused(host: string, now: number): boolean {
+    const until = this.relaysPausedUntil.get(host);
+    if (until === undefined) return false;
+
+    if (now < until) return true;
+
+    this.relaysPausedUntil.delete(host);
+    return false;
+  }
+
+  private trim(): void {
+    for (const map of [this.held, this.relaysPausedUntil]) {
+      while (map.size > this.maxHosts) {
+        const oldest = map.keys().next().value;
+        if (oldest === undefined) break;
+
+        map.delete(oldest);
+      }
     }
   }
 }

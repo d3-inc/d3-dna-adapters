@@ -1,5 +1,5 @@
 {
-  "about": "Profiles every adapter must accept or refuse whole. Run by packages/protocol and by each recipe's tests.",
+  "about": "Profiles every adapter must accept or refuse whole. Run by packages/protocol and by each recipe's tests. `needs` lists mechanisms a valid case uses: a build without one refuses the profile. `ignoredWithout` lists fields a build without that mechanism never reads: it accepts the profile whatever the field holds.",
   "cases": [
     {
       "name": "the smallest profile",
@@ -833,7 +833,15 @@
       "profile": {
         "id": "a",
         "rules": [],
-        "credentials": [{ "header": { "x-real-ip": { "op": "present" } } }]
+        "credentials": [
+          {
+            "header": {
+              "x-real-ip": {
+                "op": "present"
+              }
+            }
+          }
+        ]
       },
       "valid": false
     },
@@ -876,6 +884,10 @@
             "budgetMs": 5000,
             "onFail": "origin",
             "match": {
+              "path": {
+                "op": "prefix",
+                "value": "/docs"
+              },
               "header": {
                 "accept": {
                   "op": "contains",
@@ -885,7 +897,8 @@
             }
           }
         ]
-      }
+      },
+      "needs": ["relay"]
     },
     {
       "name": "a relay rule on every request",
@@ -903,6 +916,115 @@
       }
     },
     {
+      "name": "a relay rule on no path",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [
+          {
+            "id": "md",
+            "then": "relay",
+            "to": "markdown",
+            "match": {
+              "header": {
+                "accept": {
+                  "op": "contains",
+                  "value": "text/markdown"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a relay rule on one absent header alone",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [
+          {
+            "id": "proxy",
+            "then": "relay",
+            "to": "edit",
+            "onFail": "origin",
+            "match": {
+              "header": {
+                "x-dna-fetch": {
+                  "op": "absent"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a relay rule on every path by prefix",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [
+          {
+            "id": "proxy",
+            "then": "relay",
+            "to": "edit",
+            "match": {
+              "path": {
+                "op": "prefix",
+                "value": "/"
+              },
+              "method": ["GET"]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a relay rule on a method alone",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [
+          {
+            "id": "proxy",
+            "then": "relay",
+            "to": "edit",
+            "match": {
+              "method": ["GET"]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a proxying relay rule names a path beside its absent header",
+      "valid": true,
+      "profile": {
+        "id": "a",
+        "rules": [
+          {
+            "id": "proxy",
+            "then": "relay",
+            "to": "edit",
+            "onFail": "origin",
+            "match": {
+              "path": {
+                "op": "prefix",
+                "value": "/blog"
+              },
+              "header": {
+                "x-dna-fetch": {
+                  "op": "absent"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "needs": ["relay"]
+    },
+    {
       "name": "a relay to an address rather than a name",
       "valid": false,
       "profile": {
@@ -913,6 +1035,10 @@
             "then": "relay",
             "to": "https://evil.example",
             "match": {
+              "path": {
+                "op": "prefix",
+                "value": "/docs"
+              },
               "header": {
                 "accept": {
                   "op": "contains",
@@ -936,6 +1062,10 @@
             "to": "mcp",
             "budgetMs": 60001,
             "match": {
+              "path": {
+                "op": "prefix",
+                "value": "/docs"
+              },
               "header": {
                 "accept": {
                   "op": "contains",
@@ -959,6 +1089,10 @@
             "to": "mcp",
             "onFail": "retry",
             "match": {
+              "path": {
+                "op": "prefix",
+                "value": "/docs"
+              },
               "header": {
                 "accept": {
                   "op": "contains",
@@ -998,7 +1132,8 @@
             ]
           }
         ]
-      }
+      },
+      "ignoredWithout": ["standing"]
     },
     {
       "name": "a standing relay",
@@ -1017,7 +1152,8 @@
             ]
           }
         ]
-      }
+      },
+      "ignoredWithout": ["standing"]
     },
     {
       "name": "standing with no steps",
@@ -1031,7 +1167,8 @@
             "response": []
           }
         ]
-      }
+      },
+      "ignoredWithout": ["standing"]
     },
     {
       "name": "a relay that carries every header",
@@ -1045,6 +1182,10 @@
             "to": "markdown",
             "carry": "all",
             "match": {
+              "path": {
+                "op": "prefix",
+                "value": "/docs"
+              },
               "header": {
                 "accept": {
                   "op": "contains",
@@ -1054,7 +1195,8 @@
             }
           }
         ]
-      }
+      },
+      "needs": ["relay"]
     },
     {
       "name": "a carry that is not all",
@@ -1068,6 +1210,10 @@
             "to": "markdown",
             "carry": "cookies",
             "match": {
+              "path": {
+                "op": "prefix",
+                "value": "/docs"
+              },
               "header": {
                 "accept": {
                   "op": "contains",

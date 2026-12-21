@@ -12,6 +12,7 @@ import { forwardCookie } from './extract';
 import type { ForwardExclusions } from './forward-all';
 import { NEVER_FORWARDED_HEADERS } from './forwarding.constants';
 import { stepUnavailableResponse } from './plan';
+import type { ProfileStore } from './profile-store';
 import { RELAY_BUDGET_MS } from './relay-target';
 
 export const RELAY_PATH = '/v1/relay';
@@ -197,6 +198,33 @@ export async function relayToDna(
   } finally {
     clearTimeout(timer);
   }
+}
+
+export interface HostRelay {
+  /** Null when this build cannot relay: every relay is then a failed one. */
+  at: RelayEndpoint | null;
+  profiles: Pick<ProfileStore, 'takeFromDecision' | 'pauseRelays'>;
+  host: string;
+  ip?: string;
+  fetchImpl?: typeof fetch;
+}
+
+/**
+ * Relays in place of the origin and keeps the host's profile in step: a declined relay drops the profile that asked
+ * for it, and a failed one pauses the host's relay rules.
+ */
+export async function relayForHost(
+  request: Request,
+  target: RelayTarget,
+  relay: HostRelay
+): Promise<RelayOutcome> {
+  if (relay.at === null) return { kind: 'failed' };
+
+  const outcome = await relayToDna(request, relay.at, target, { ip: relay.ip, fetchImpl: relay.fetchImpl });
+  if (outcome.kind === 'declined') relay.profiles.takeFromDecision(relay.host, null, Date.now());
+  else if (outcome.kind === 'failed') relay.profiles.pauseRelays(relay.host, Date.now());
+
+  return outcome;
 }
 
 /** A served answer, minus hop-by-hop headers and our marker; a declined or unmarked one is never shown. */

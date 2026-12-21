@@ -644,6 +644,32 @@ describe('profile', () => {
     expect(h.policyCalls[1].body).toMatchObject({ profileId: 'p1' });
   });
 
+  it('answers a blocked request locally when the once-a-minute call it took fails', async () => {
+    const h = harness({ action: 'pass', profile });
+    let down = false;
+    const middleware = createD3Middleware(BASE_CONFIG, {
+      ...h.deps,
+      fetchImpl: (async (url: RequestInfo | URL, init?: RequestInit) =>
+        down && String(url) === URL
+          ? new Response('boom', { status: 503 })
+          : h.deps.fetchImpl!(url, init)) as typeof fetch,
+    });
+    const clock = vi.spyOn(Date, 'now');
+    try {
+      clock.mockReturnValue(2_000_000);
+      await middleware(siteRequest('https://ai.d3.com/'));
+      down = true;
+      clock.mockReturnValue(2_060_000);
+      const res = await middleware(siteRequest('https://ai.d3.com/.env'));
+
+      expect(res.status).toBe(403);
+      expect(res.headers.get('x-d3-edge')).toBe('local-block');
+      expect(h.nextCalls).toHaveLength(1);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it("draws at a sample rule's rate and states it on the call", async () => {
     const sampled = { id: 'p3', rules: [{ id: 'half', then: 'sample', rate: 0.5, match: {} }] };
     const h = harness({ action: 'pass', profile: sampled });
@@ -840,6 +866,26 @@ describe('profile additions: credentials, lift and again', () => {
     expect(res.status).toBe(502);
   });
 
+  it('gives a paying first call no more than the time left before the platform deadline', async () => {
+    vi.useFakeTimers();
+    try {
+      const h = harness('hang');
+      const middleware = createD3Middleware({ ...BASE_CONFIG, paymentTimeoutMs: 25_000 }, h.deps);
+      let settled = false;
+      const res = middleware(
+        new Request('https://ai.d3.com/paid', {
+          headers: { 'user-agent': 'GPTBot/1.0', 'payment-signature': 'x' },
+        })
+      ).finally(() => (settled = true));
+      await vi.advanceTimersByTimeAsync(23_000);
+
+      expect(settled).toBe(true);
+      expect((await res).status).toBe(502);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('gives the second call only the time left before the platform deadline', async () => {
     vi.useFakeTimers();
     try {
@@ -1034,6 +1080,21 @@ describe('relay', () => {
     expect(res.headers.get('payment-response')).toBe('receipt');
   });
 
+  it('carries a settled payment receipt onto the site answer a failed relay falls back to', async () => {
+    const h = harness({
+      action: 'pass',
+      payment: { headers: { 'payment-response': 'receipt' } },
+      plan: { request: [{ do: 'relay', to: 'markdown', onFail: 'origin' }] },
+    } as unknown as ClientDecision);
+    const { deps } = withRelay(h, () => {
+      throw new Error('unreachable');
+    });
+    const res = await createD3Middleware(BASE_CONFIG, deps)(siteRequest());
+
+    expect(res.headers.get('x-d3-edge')).toBe('fail-open');
+    expect(res.headers.get('payment-response')).toBe('receipt');
+  });
+
   it('with relay switched off, skips a plan relay to the site, and answers 502 for one marked must', async () => {
     const skip = harness({ action: 'pass', plan: { request: [{ do: 'relay', to: 'mcp' }] } });
     const skipped = await createD3Middleware({ ...BASE_CONFIG, relay: false }, skip.deps)(siteRequest());
@@ -1064,18 +1125,20 @@ describe('relay', () => {
 });
 
 describe('standing steps', () => {
-  it('answers 502 when the profile holds a must standing step, which next() can never run', async () => {
+  it('ignores standing steps, must or not, which are not its mechanism, and keeps the rules beside them', async () => {
     const profile = {
       id: 'standing',
-      rules: [],
-      standing: [{ match: {}, response: [{ do: 'header.set', name: 'x-a', value: '1', must: true }] }],
+      rules: [{ id: 'env', then: 'block', match: { path: { op: 'exact', value: '/.env' } } }],
+      standing: [{ match: {}, response: [{ do: 'html.insert', at: 'head-end', tag: 'nope', must: true }] }],
     };
     const h = harness({ action: 'pass', profile });
     const middleware = createD3Middleware(BASE_CONFIG, h.deps);
     await middleware(siteRequest('https://ai.d3.com/'));
-    const res = await middleware(siteRequest('https://ai.d3.com/page'));
+    const page = await middleware(siteRequest('https://ai.d3.com/page'));
+    const blocked = await middleware(siteRequest('https://ai.d3.com/.env'));
 
-    expect(res.status).toBe(502);
-    expect(await res.json()).toEqual({ error: 'step_unavailable' });
+    expect(page.headers.get('x-d3-edge')).toBe('pass');
+    expect(blocked.headers.get('x-d3-edge')).toBe('local-block');
+    expect(h.policyCalls[1].body).toMatchObject({ profileId: 'standing' });
   });
 });

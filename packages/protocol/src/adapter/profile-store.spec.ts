@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Profile } from '../types';
-import { PROFILE_REFRESH_MS, ProfileStore } from './profile-store';
+import { PROFILE_REFRESH_MS, ProfileStore, RELAY_PAUSE_MS } from './profile-store';
 
 const profile = (id: string, ttlSeconds = 60): Profile => ({ id, ttlSeconds, rules: [] });
 
@@ -39,7 +39,7 @@ describe('ProfileStore', () => {
   });
 
   it('drops the host held longest past its limit', () => {
-    const store = new ProfileStore(2);
+    const store = new ProfileStore({ maxHosts: 2 });
     store.remember('a.example', profile('a'), 0);
     store.remember('b.example', profile('b'), 0);
     store.remember('c.example', profile('c'), 0);
@@ -64,5 +64,22 @@ describe('ProfileStore', () => {
     store.noteCall('a.example', 50_000);
 
     expect(store.claimRefresh('a.example', PROFILE_REFRESH_MS)).toBe(false);
+  });
+
+  it("pauses a host's relays for a while after one fails, and for that host alone", () => {
+    const store = new ProfileStore();
+    store.pauseRelays('a.example', 0);
+
+    expect(store.relaysPaused('a.example', RELAY_PAUSE_MS - 1)).toBe(true);
+    expect(store.relaysPaused('b.example', 0)).toBe(false);
+    expect(store.relaysPaused('a.example', RELAY_PAUSE_MS)).toBe(false);
+  });
+
+  it('reads a profile without standing steps for a build that cannot run them', () => {
+    const store = new ProfileStore({ standing: false });
+    const raw = { id: 'p', rules: [], standing: [{ match: {}, response: [] }] };
+
+    expect(store.takeFromDecision('a.example', raw, 0)).toBe('taken');
+    expect(store.current('a.example', 0)?.standing).toBeUndefined();
   });
 });
