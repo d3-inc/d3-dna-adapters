@@ -5858,76 +5858,45 @@
       }
     }
   ],
-  "again": [
+  "asksAgain": [
     {
       "name": "a pass with no again is final",
       "decision": {
         "action": "pass"
       },
-      "paying": false,
-      "out": null
+      "out": false
     },
     {
-      "name": "a pass asking again within its bounds",
-      "decision": {
-        "action": "pass",
-        "again": {
-          "budgetMs": 3000
-        }
-      },
-      "paying": false,
-      "out": 3000
-    },
-    {
-      "name": "a budget held to the bounds",
-      "decision": {
-        "action": "pass",
-        "again": {
-          "budgetMs": 50
-        }
-      },
-      "paying": false,
-      "out": 1000
-    },
-    {
-      "name": "a paying budget held to its own",
-      "decision": {
-        "action": "pass",
-        "again": {
-          "budgetMs": 90000
-        }
-      },
-      "paying": true,
-      "out": 25000
-    },
-    {
-      "name": "a fraction rounded",
-      "decision": {
-        "action": "pass",
-        "again": {
-          "budgetMs": 2500.5
-        }
-      },
-      "paying": false,
-      "out": 2501
-    },
-    {
-      "name": "no number takes the request budget",
+      "name": "a pass asking again with an object",
       "decision": {
         "action": "pass",
         "again": {}
       },
-      "paying": false,
-      "out": 5000
+      "out": true
     },
     {
-      "name": "a null again still asks",
+      "name": "a null again is ignored",
       "decision": {
         "action": "pass",
         "again": null
       },
-      "paying": true,
-      "out": 15000
+      "out": false
+    },
+    {
+      "name": "a true again is ignored",
+      "decision": {
+        "action": "pass",
+        "again": true
+      },
+      "out": false
+    },
+    {
+      "name": "a list again is ignored",
+      "decision": {
+        "action": "pass",
+        "again": []
+      },
+      "out": false
     },
     {
       "name": "a block never asks",
@@ -5937,8 +5906,7 @@
           "budgetMs": 3000
         }
       },
-      "paying": false,
-      "out": null
+      "out": false
     },
     {
       "name": "a pass with a payment never asks",
@@ -5951,8 +5919,127 @@
           "headers": {}
         }
       },
+      "out": false
+    }
+  ],
+  "again": [
+    {
+      "name": "a pass asking again within its bounds",
+      "decision": {
+        "action": "pass",
+        "again": {
+          "budgetMs": 3000
+        }
+      },
       "paying": false,
-      "out": null
+      "chosenBySite": {
+        "timeoutMs": false,
+        "paymentTimeoutMs": false
+      },
+      "out": 3000
+    },
+    {
+      "name": "a budget held to the bounds",
+      "decision": {
+        "action": "pass",
+        "again": {
+          "budgetMs": 50
+        }
+      },
+      "paying": false,
+      "chosenBySite": {
+        "timeoutMs": false,
+        "paymentTimeoutMs": false
+      },
+      "out": 1000
+    },
+    {
+      "name": "a paying budget held to its own",
+      "decision": {
+        "action": "pass",
+        "again": {
+          "budgetMs": 90000
+        }
+      },
+      "paying": true,
+      "chosenBySite": {
+        "timeoutMs": false,
+        "paymentTimeoutMs": false
+      },
+      "out": 25000
+    },
+    {
+      "name": "a fraction rounded",
+      "decision": {
+        "action": "pass",
+        "again": {
+          "budgetMs": 2500.5
+        }
+      },
+      "paying": false,
+      "chosenBySite": {
+        "timeoutMs": false,
+        "paymentTimeoutMs": false
+      },
+      "out": 2501
+    },
+    {
+      "name": "no number takes the request budget",
+      "decision": {
+        "action": "pass",
+        "again": {}
+      },
+      "paying": false,
+      "chosenBySite": {
+        "timeoutMs": false,
+        "paymentTimeoutMs": false
+      },
+      "out": 5000
+    },
+    {
+      "name": "a budget the site set wins",
+      "decision": {
+        "action": "pass",
+        "again": {
+          "budgetMs": 3000
+        }
+      },
+      "paying": false,
+      "chosenBySite": {
+        "timeoutMs": true,
+        "paymentTimeoutMs": false
+      },
+      "out": 5000
+    },
+    {
+      "name": "a paying budget the site set wins",
+      "decision": {
+        "action": "pass",
+        "again": {
+          "budgetMs": 6000
+        }
+      },
+      "paying": true,
+      "chosenBySite": {
+        "timeoutMs": false,
+        "paymentTimeoutMs": true
+      },
+      "out": 15000
+    },
+    {
+      "name": "a site budget of the other kind does not",
+      "decision": {
+        "action": "pass",
+        "again": {
+          "budgetMs": 6000
+        }
+      },
+      "paying": true,
+      "chosenBySite": {
+        "timeoutMs": true,
+        "paymentTimeoutMs": false
+      },
+      "out": 6000
     }
   ],
   "sampleRateOf": [

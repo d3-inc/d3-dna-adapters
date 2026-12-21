@@ -257,9 +257,14 @@ for _, case in ipairs(parity.budgets) do
   same("decisionBudgets: " .. case.name, { timeoutMs = budgets.timeout_ms, paymentTimeoutMs = budgets.payment_timeout_ms }, case.out)
 end
 
+for _, case in ipairs(parity.asksAgain) do
+  same("asksAgain: " .. case.name, dna.asks_again(case.decision), case.out)
+end
+
 for _, case in ipairs(parity.again) do
+  local chosen = { timeout_ms = case.chosenBySite.timeoutMs, payment_timeout_ms = case.chosenBySite.paymentTimeoutMs }
   same("againBudgetMs: " .. case.name,
-    dna.again_budget_ms(case.decision, case.paying, { timeout_ms = 5000, payment_timeout_ms = 15000 }), case.out)
+    dna.again_budget_ms(case.decision, case.paying, { timeout_ms = 5000, payment_timeout_ms = 15000 }, chosen), case.out)
 end
 
 for _, case in ipairs(parity.sampleRateOf) do

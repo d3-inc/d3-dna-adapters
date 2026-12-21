@@ -128,7 +128,7 @@ corrected profile arrives.
 | -------------------------------------------- | ----------------------------------------------- |
 | `DNA_LOCAL_RULES=false`                      | every block rule                                |
 | `DNA_SAMPLE_RATE`                            | a sample rule with the same rate or a lower one |
-| `DNA_TIMEOUT_MS` or `DNA_PAYMENT_TIMEOUT_MS` | the profile's budget for it                     |
+| `DNA_TIMEOUT_MS` or `DNA_PAYMENT_TIMEOUT_MS` | the profile's budget for it, and an `again`'s   |
 
 Without the `lua_shared_dict` line each worker keeps its own profiles, and the
 error log says so once an hour. The install from before the include files
