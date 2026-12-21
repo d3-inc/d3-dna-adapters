@@ -91,7 +91,7 @@ export { ADAPTER_MECHANISMS, isAdapterMechanism } from './adapter/mechanisms';
 export type { AdapterMechanism } from './adapter/mechanisms';
 export { DEFAULT_DNA_ENDPOINT, isSwitchedOff, readAdapterSettings } from './adapter/adapter-settings';
 export { drawSampleRate, SAMPLE_RATE_HEADER, sampleRateFor } from './adapter/sampling';
-export { parseProfile, PROFILE_LIMITS, sampleRateOf } from './adapter/profile';
+export { isEverydayHeader, parseProfile, PROFILE_LIMITS, sampleRateOf } from './adapter/profile';
 export {
   canonicalLocalPath,
   isExemptPath,
@@ -102,6 +102,9 @@ export {
 export type { LocalOutcome, LocalRuleSwitches, RequestFacts } from './adapter/local-rules';
 export { PROFILE_REFRESH_MS, PROFILE_STORE_MAX_HOSTS, ProfileStore } from './adapter/profile-store';
 export { BUDGET_BOUNDS, decisionBudgets } from './adapter/budgets';
+export { againBudgetMs, decideAllowingOneAgain, RepeatedAgainError } from './adapter/again';
+export { presentsProfileCredential } from './adapter/credentials';
+export { LIFTED_VALUE_MAX_LENGTH, liftedValues, readPointer } from './adapter/lift';
 export type { DecisionBudgets, SiteBudgets } from './adapter/budgets';
 export {
   FORWARDED_MAX_TOTAL_LENGTH,

@@ -1,10 +1,12 @@
 import {
   ADAPTER_SET,
+  againBudgetMs,
   blockResponse,
   buildPaymentResponse,
   builtAnswerOf,
   configureEdgeLogging,
   createHttpPolicyClient,
+  decideAllowingOneAgain,
   decisionBudgets,
   drawSampleRate,
   edgeLogger,
@@ -22,6 +24,7 @@ import {
   pathOf,
   paymentEdgeMode,
   paymentUnavailableResponse,
+  presentsProfileCredential,
   sendReport,
   isSiteMcpOrigin,
   serveSiteMcp,
@@ -37,6 +40,7 @@ import {
   type AdapterSettingName,
   type AdapterSettings,
   type EdgeMode,
+  type Profile,
 } from '@d3-inc/d3-dna-protocol';
 import { ADAPTER_NAME } from './adapter-name';
 import type { Env } from './env';
@@ -96,8 +100,9 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
 
     const host = url.host;
     const profile = profiles.current(host, Date.now());
+    const facts = requestFacts(request, settings.exclude);
     const local = profile
-      ? localOutcome(profile, requestFacts(request, settings.exclude), {
+      ? localOutcome(profile, facts, {
           blocks: settings.localRules,
           siteSampleRate: settings.chosenBySite.sampleRate ? settings.sampleRate : null,
         })
@@ -111,36 +116,45 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
     // cf-connecting-ip, and the client certificate and connection facts from the
     // handshake this zone terminated (never from a header — see ExtractOptions).
     const cf = (request as Request<unknown, IncomingRequestCfProperties>).cf;
-    const { payload, mcp } = await extractEdgeRequest(request, {
-      ip: request.headers.get('cf-connecting-ip') ?? undefined,
-      handshake: handshakeFromTlsClientAuth(cf?.tlsClientAuth),
-      network: networkFactsFromCf(cf),
-      debugHeaders: settings.debugLogRawPayload,
-      // This adapter honours every revision: the forwarding, the MCP lift, strip and answer.
-      adapterSet: ADAPTER_SET,
-      exclude: settings.exclude,
-    });
-    if (supportsSiteMcp) payload.supportsSiteMcp = true;
+    const extractUnder = async (held: Profile | null) => {
+      const extracted = await extractEdgeRequest(request, {
+        ip: request.headers.get('cf-connecting-ip') ?? undefined,
+        handshake: handshakeFromTlsClientAuth(cf?.tlsClientAuth),
+        network: networkFactsFromCf(cf),
+        debugHeaders: settings.debugLogRawPayload,
+        // This adapter honours every revision: the forwarding, the MCP lift, strip and answer.
+        adapterSet: ADAPTER_SET,
+        exclude: settings.exclude,
+        lift: held?.lift,
+      });
+      if (supportsSiteMcp) extracted.payload.supportsSiteMcp = true;
 
-    if (profile) payload.profileId = profile.id;
+      if (held) extracted.payload.profileId = held.id;
+
+      return extracted;
+    };
+
+    const { payload, mcp } = await extractUnder(profile);
 
     // Presence of a credential is all the adapter needs to tell the two budgets
     // apart, and it never decodes one (ADR 0032 decision 1); one lifted from an
     // MCP call's body counts when the payload carries it.
-    const paying = edgeRequestPresentsPayment(request, payload);
+    const paying = edgeRequestPresentsPayment(request, payload) || presentsProfileCredential(profile, facts);
     const rate = refresh ? 1 : sampleRateFor(local, settings.sampleRate);
     const sampleRate = drawSampleRate(request, rate, paying);
     const budgets = decisionBudgets(settings, profile);
-    const client = createHttpPolicyClient(
-      {
-        url: policy.url,
-        bearer: policy.bearer,
-        timeoutMs: paying ? budgets.paymentTimeoutMs : budgets.timeoutMs,
-        adapterName: ADAPTER_NAME,
-        sampleRate: (settings.sampleRate < 1 || rate < 1) && sampleRate !== null ? sampleRate : undefined,
-      },
-      policy.fetch
-    );
+    const clientWithin = (timeoutMs: number) =>
+      createHttpPolicyClient(
+        {
+          url: policy.url,
+          bearer: policy.bearer,
+          timeoutMs,
+          adapterName: ADAPTER_NAME,
+          sampleRate: (settings.sampleRate < 1 || rate < 1) && sampleRate !== null ? sampleRate : undefined,
+        },
+        policy.fetch
+      );
+    const client = clientWithin(paying ? budgets.paymentTimeoutMs : budgets.timeoutMs);
     // The origin never sees a credential: not in a header, a cookie, the URL, or an MCP call's body.
     const forOrigin = () => mcpOriginRequest(stripPaymentHeaders(request), mcp);
     const requestId = crypto.randomUUID();
@@ -196,7 +210,17 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
     const policyStart = Date.now();
     profiles.noteCall(host, Date.now());
     try {
-      decision = await client.getDecision(payload);
+      const first = await client.getDecision(payload);
+      decision = await decideAllowingOneAgain(
+        first,
+        (answer) => againBudgetMs(answer, paying, budgets),
+        async (budgetMs) => {
+          profiles.takeFromDecision(host, first.profile, Date.now());
+          const { payload: again } = await extractUnder(profiles.current(host, Date.now()));
+          again.requestId = requestId;
+          return clientWithin(budgetMs).getDecision(again);
+        }
+      );
     } catch (err) {
       log.error('policy call failed', { err, elapsedMs: Date.now() - policyStart, paying });
       // A paying request never falls open: the page is priced and the charge may

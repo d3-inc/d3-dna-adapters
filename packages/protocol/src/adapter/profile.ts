@@ -1,6 +1,6 @@
 import { isNamespaceCookie, isNamespaceParam } from '../namespace';
 import { RESERVED_COOKIES } from '../pay-session';
-import type { PathTest, Profile, ProfileRule, RequestMatch, ValueTest } from '../types';
+import type { LiftRule, PathTest, Profile, ProfileRule, RequestMatch, ValueTest } from '../types';
 import { DNA_CREDENTIAL_HEADERS } from '../x402/payment-header';
 import { MCP_METHOD_HEADER, MCP_NAME_HEADER, NEVER_FORWARDED_HEADERS } from './forwarding.constants';
 
@@ -15,6 +15,9 @@ export const PROFILE_LIMITS = {
   inValues: 32,
   valueLength: 1024,
   nameLength: 256,
+  credentials: 8,
+  lifts: 8,
+  pointerLength: 256,
 } as const;
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
@@ -31,6 +34,27 @@ const UNREADABLE_HEADERS: ReadonlySet<string> = new Set([
   MCP_NAME_HEADER,
   'd3-visitor',
 ]);
+// Sent by nearly every client, so a credential named after one would make every request pay and fail closed.
+const EVERYDAY_HEADERS: ReadonlySet<string> = new Set([
+  'accept',
+  'accept-encoding',
+  'accept-language',
+  'cache-control',
+  'connection',
+  'content-length',
+  'content-type',
+  'dnt',
+  'origin',
+  'pragma',
+  'priority',
+  'referer',
+  'te',
+  'upgrade-insecure-requests',
+  'user-agent',
+  'via',
+]);
+const EVERYDAY_HEADER_PREFIXES = ['sec-', 'x-forwarded-', 'cf-', 'x-vercel-'];
+const LIFT_NAME = /^[a-z][a-z0-9.-]{0,63}$/;
 const METHOD = /^[A-Z]{1,16}$/;
 const VALUE_OPS = ['exact', 'prefix', 'suffix', 'contains'] as const;
 const PATH_OPS = ['exact', 'prefix', 'suffix', 'contains'] as const;
@@ -51,7 +75,9 @@ const NAME_CHECKS: Record<'header' | 'query' | 'cookie', NameCheck> = {
  * profile is all or nothing: one dropped rule could be the rate-1 rule that keeps a priced path out of the draw.
  */
 export function parseProfile(raw: unknown): Profile | null {
-  if (!isRecord(raw) || !hasOnly(raw, ['id', 'ttlSeconds', 'rules', 'budgets'])) return null;
+  if (!isRecord(raw) || !hasOnly(raw, ['id', 'ttlSeconds', 'rules', 'budgets', 'credentials', 'lift'])) {
+    return null;
+  }
 
   if (!fitsProfileSize(raw)) return null;
 
@@ -73,7 +99,85 @@ export function parseProfile(raw: unknown): Profile | null {
   const budgets = parseBudgets(raw.budgets);
   if (budgets === null) return null;
 
-  return { id: raw.id, ttlSeconds, rules, ...(budgets === undefined ? {} : { budgets }) };
+  const credentials = parseList(raw.credentials, PROFILE_LIMITS.credentials, parseCredential);
+  if (credentials === null) return null;
+
+  const lift = parseList(raw.lift, PROFILE_LIMITS.lifts, parseLift);
+  if (lift === null || (lift !== undefined && new Set(lift.map((each) => each.as)).size !== lift.length)) {
+    return null;
+  }
+
+  return {
+    id: raw.id,
+    ttlSeconds,
+    rules,
+    ...(budgets === undefined ? {} : { budgets }),
+    ...(credentials === undefined ? {} : { credentials }),
+    ...(lift === undefined ? {} : { lift }),
+  };
+}
+
+function parseList<T>(
+  raw: unknown,
+  max: number,
+  parseOne: (entry: unknown) => T | null
+): T[] | null | undefined {
+  if (raw === undefined) return undefined;
+
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > max) return null;
+
+  const parsed: T[] = [];
+  for (const entry of raw) {
+    const one = parseOne(entry);
+    if (one === null) return null;
+
+    parsed.push(one);
+  }
+
+  return parsed;
+}
+
+/** Exactly one present-style test on one header or cookie: a credential is something a request carries. */
+function parseCredential(raw: unknown): RequestMatch | null {
+  if (!isRecord(raw) || !hasOnly(raw, ['header', 'cookie']) || Object.keys(raw).length !== 1) return null;
+
+  const match = parseMatch(raw);
+  if (match === null) return null;
+
+  const tests = Object.entries(match.header ?? match.cookie ?? {});
+  if (tests.length !== 1) return null;
+
+  const [name, test] = tests[0];
+  if (test.op === 'absent') return null;
+
+  return match.header !== undefined && isEverydayHeader(name) ? null : match;
+}
+
+export function isEverydayHeader(name: string): boolean {
+  return EVERYDAY_HEADERS.has(name) || EVERYDAY_HEADER_PREFIXES.some((prefix) => name.startsWith(prefix));
+}
+
+function parseLift(raw: unknown): LiftRule | null {
+  if (!isRecord(raw) || !hasOnly(raw, ['match', 'pointer', 'as'])) return null;
+
+  const match = parseMatch(raw.match);
+  if (match === null || !namesPaths(match)) return null;
+
+  if (!isPointer(raw.pointer) || typeof raw.as !== 'string' || !LIFT_NAME.test(raw.as)) return null;
+
+  return { match, pointer: raw.pointer, as: raw.as };
+}
+
+/** RFC 6901: empty for the whole document is refused, since a lift reads one value. */
+function isPointer(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length > 1 &&
+    value.length <= PROFILE_LIMITS.pointerLength &&
+    value.startsWith('/') &&
+    /^[\x20-\x7e]+$/.test(value) &&
+    !/~[^01]|~$/.test(value)
+  );
 }
 
 function fitsProfileSize(raw: Raw): boolean {

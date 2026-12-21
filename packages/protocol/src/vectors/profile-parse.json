@@ -501,6 +501,349 @@
         ]
       },
       "valid": false
+    },
+    {
+      "name": "credentials on a header and a cookie",
+      "valid": true,
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "credentials": [
+          {
+            "header": {
+              "x-site-pay": {
+                "op": "present"
+              }
+            }
+          },
+          {
+            "cookie": {
+              "site-pass": {
+                "op": "prefix",
+                "value": "v1."
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a lift that names a path",
+      "valid": true,
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "lift": [
+          {
+            "match": {
+              "path": {
+                "op": "exact",
+                "value": "/mcp"
+              }
+            },
+            "pointer": "/params/name",
+            "as": "mcp.tool"
+          },
+          {
+            "match": {
+              "path": {
+                "op": "exact",
+                "value": "/mcp"
+              }
+            },
+            "pointer": "/params/arguments/a~1b",
+            "as": "mcp.arg"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a credential on a header every client sends",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "credentials": [
+          {
+            "header": {
+              "user-agent": {
+                "op": "present"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a credential on a sec- header",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "credentials": [
+          {
+            "header": {
+              "sec-fetch-mode": {
+                "op": "present"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a credential that tests for absence",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "credentials": [
+          {
+            "header": {
+              "x-paid": {
+                "op": "absent"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a credential with two names",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "credentials": [
+          {
+            "header": {
+              "x-a": {
+                "op": "present"
+              },
+              "x-b": {
+                "op": "present"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a credential with a path",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "credentials": [
+          {
+            "header": {
+              "x-a": {
+                "op": "present"
+              }
+            },
+            "path": {
+              "op": "exact",
+              "value": "/a"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a credential on a header and a cookie at once",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "credentials": [
+          {
+            "header": {
+              "x-a": {
+                "op": "present"
+              }
+            },
+            "cookie": {
+              "c": {
+                "op": "present"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "an empty credential list",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "credentials": []
+      }
+    },
+    {
+      "name": "a lift without a path",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "lift": [
+          {
+            "match": {
+              "method": ["POST"]
+            },
+            "pointer": "/a",
+            "as": "x"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a lift on every path",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "lift": [
+          {
+            "match": {
+              "path": {
+                "op": "prefix",
+                "value": "/"
+              }
+            },
+            "pointer": "/a",
+            "as": "x"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a lift of the whole document",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "lift": [
+          {
+            "match": {
+              "path": {
+                "op": "exact",
+                "value": "/mcp"
+              }
+            },
+            "pointer": "",
+            "as": "x"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a lift pointer with a bad escape",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "lift": [
+          {
+            "match": {
+              "path": {
+                "op": "exact",
+                "value": "/mcp"
+              }
+            },
+            "pointer": "/a~2",
+            "as": "x"
+          }
+        ]
+      }
+    },
+    {
+      "name": "two lifts under one name",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "lift": [
+          {
+            "match": {
+              "path": {
+                "op": "exact",
+                "value": "/mcp"
+              }
+            },
+            "pointer": "/a",
+            "as": "x"
+          },
+          {
+            "match": {
+              "path": {
+                "op": "exact",
+                "value": "/mcp"
+              }
+            },
+            "pointer": "/b",
+            "as": "x"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a lift name in capitals",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "lift": [
+          {
+            "match": {
+              "path": {
+                "op": "exact",
+                "value": "/mcp"
+              }
+            },
+            "pointer": "/a",
+            "as": "Tool"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a lift with an unknown field",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "lift": [
+          {
+            "match": {
+              "path": {
+                "op": "exact",
+                "value": "/mcp"
+              }
+            },
+            "pointer": "/a",
+            "as": "x",
+            "type": "application/json"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a credential on one of our own credential headers, which is built in",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "credentials": [
+          {
+            "header": {
+              "payment-signature": {
+                "op": "present"
+              }
+            }
+          }
+        ]
+      }
     }
   ]
 }

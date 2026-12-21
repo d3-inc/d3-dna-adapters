@@ -40,7 +40,7 @@ interface FetchLog {
 }
 
 function stubOutbound(
-  decision: ClientDecision | { status: number } | 'hang',
+  decision: ClientDecision | ClientDecision[] | { status: number } | 'hang',
   originBody: BodyInit = 'origin says hi',
   originHeaders?: Record<string, string>
 ): FetchLog {
@@ -62,7 +62,7 @@ function stubOutbound(
         });
       }
 
-      if ('status' in decision && !('action' in decision)) {
+      if (!Array.isArray(decision) && 'status' in decision && !('action' in decision)) {
         return new Response('boom', { status: decision.status });
       }
 
@@ -70,7 +70,10 @@ function stubOutbound(
         headers: request.headers,
         payload: (await request.json()) as RequestPayload,
       });
-      return Response.json(decision);
+      // A list answers each call in turn, and repeats its last answer.
+      return Response.json(
+        Array.isArray(decision) ? decision[Math.min(log.policyCalls.length, decision.length) - 1] : decision
+      );
     }
 
     log.originCalls.push(request);
@@ -1748,5 +1751,68 @@ describe('profile', () => {
     } finally {
       draw.mockRestore();
     }
+  });
+});
+
+describe('profile additions: credentials, lift and again', () => {
+  const at = (host: string, path: string, init?: RequestInit): IncomingRequest =>
+    siteRequest({ url: `https://${host}${path}`, ...init });
+  const toolCall = (host: string) =>
+    at(host, '/mcp', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'user-agent': 'GPTBot/1.0' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'search' } }),
+    });
+  const lifting = {
+    id: 'lift',
+    rules: [],
+    lift: [{ match: { path: { op: 'exact', value: '/mcp' } }, pointer: '/params/name', as: 'mcp.tool' }],
+  };
+
+  it('calls once more with the profile an again answer carries, and acts on that answer', async () => {
+    const log = stubOutbound([
+      { action: 'pass', again: { budgetMs: 3000 }, profile: lifting },
+      { action: 'block' },
+    ]);
+    const res = await run(toolCall('again.example'));
+
+    expect(res.status).toBe(403);
+    expect(log.policyCalls).toHaveLength(2);
+    expect(log.policyCalls[0].payload.lifted).toBeUndefined();
+    expect(log.policyCalls[1].payload.lifted).toEqual({ 'mcp.tool': 'search' });
+    expect(log.policyCalls[1].payload.profileId).toBe('lift');
+    expect(log.policyCalls[1].payload.requestId).toBe(log.policyCalls[0].payload.requestId);
+  });
+
+  it('lifts on the first call once it holds the profile', async () => {
+    const log = stubOutbound({ action: 'pass', profile: lifting });
+    await run(at('lift.example', '/'));
+    await run(toolCall('lift.example'));
+
+    expect(log.policyCalls[1].payload.lifted).toEqual({ 'mcp.tool': 'search' });
+  });
+
+  it('treats a second again as a failed call, which falls open', async () => {
+    const log = stubOutbound({ action: 'pass', again: {}, profile: lifting });
+    const res = await run(at('again-twice.example', '/page'));
+
+    expect(log.policyCalls).toHaveLength(2);
+    expect(res.headers.get('x-d3-edge')).toBe('fail-open');
+  });
+
+  it('fails closed on a failed call for a request carrying a credential the profile names', async () => {
+    const credentialed = {
+      id: 'cred',
+      rules: [],
+      credentials: [{ header: { 'x-site-pay': { op: 'present' } } }],
+    };
+    stubOutbound({ action: 'pass', profile: credentialed });
+    await run(at('credential.example', '/'));
+    stubOutbound({ status: 500 });
+    const paying = await run(at('credential.example', '/paid', { headers: { 'x-site-pay': 'token' } }));
+    const plain = await run(at('credential.example', '/paid'));
+
+    expect(paying.status).toBe(502);
+    expect(plain.headers.get('x-d3-edge')).toBe('fail-open');
   });
 });

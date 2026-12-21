@@ -88,6 +88,7 @@ build can do, and that site's visitors pay for it.
 | `adapterSet`                       | positive integer                | no       | What you do with the answer — see **Declaring what you can do**. Absent means nothing.                                                |
 | `supportsSiteMcp`                  | `true`                          | no       | This install can serve the [same-site MCP relay](#same-site-mcp-relay) on this origin.                                                |
 | `profileId`                        | string                          | no       | The id of the [profile](#the-profile) you hold for this host. Absent when you hold none.                                              |
+| `lifted`                           | object                          | no       | The values the profile's [`lift`](#lift) read from the body, by their `as` names. Absent when none was read.                          |
 | `cookies`                          | object                          | no       | From revision 2: every cookie by name — see **Forwarding everything**.                                                                |
 | `droppedHeaders`, `droppedCookies` | string[]                        | no       | Names sent but dropped for length.                                                                                                    |
 | `droppedUnlisted`                  | `{ headers, cookies }` booleans | no       | More drops than a list holds: any unlisted name may have been sent.                                                                   |
@@ -229,6 +230,7 @@ says.
 | `failOpen`     | boolean                          | Set when the endpoint itself fell back rather than evaluating.                  |
 | `payment`      | object                           | An answer to send instead of reaching the origin — [paid routes](#paid-routes). |
 | `profile`      | object \| `null`                 | Replaces the [profile](#the-profile) you hold for this host. `null` drops it.   |
+| `again`        | object                           | Call once more, with the profile this answer carries. See [`again`](#again).    |
 
 Treat any `action` that is neither `pass` nor `block` as a failure and
 apply your fail mode. Do not invent a default.
@@ -560,12 +562,14 @@ gets one; any other build is never sent one.
 }
 ```
 
-| Field        | Meaning                                                                                                                                                  |
-| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `id`         | 1 to 64 of `A-Z a-z 0-9 _ -`. Send it back as `profileId` on every call for the host.                                                                    |
-| `ttlSeconds` | 1 to 3600, default 300. Drop the profile once it has passed.                                                                                             |
-| `rules`      | Up to 64. Several may share an id: the site rule they come from, which the `403` names. The first rule that matches decides; with none, nothing changes. |
-| `budgets`    | Your decision budgets in ms, for an ordinary request and a paying one. Optional.                                                                         |
+| Field         | Meaning                                                                                                                                                  |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`          | 1 to 64 of `A-Z a-z 0-9 _ -`. Send it back as `profileId` on every call for the host.                                                                    |
+| `ttlSeconds`  | 1 to 3600, default 300. Drop the profile once it has passed.                                                                                             |
+| `rules`       | Up to 64. Several may share an id: the site rule they come from, which the `403` names. The first rule that matches decides; with none, nothing changes. |
+| `budgets`     | Your decision budgets in ms, for an ordinary request and a paying one. Optional.                                                                         |
+| `credentials` | More ways a request [pays](#credentials). Optional.                                                                                                      |
+| `lift`        | Values to [read from a JSON body](#lift) and send with the call. Optional.                                                                               |
 
 **All or nothing.** Refuse the whole profile, and drop the one you held,
 when any part of it is not exactly as this section says: an unknown
@@ -656,6 +660,78 @@ would not blocks a visitor the site never meant to. So:
   cookies for a cookie test), and 128 excluded names or fewer. Past that,
   forwarding may drop a name without naming it, and the endpoint no longer
   knows it was absent.
+
+### Credentials
+
+`credentials` lists up to 8 more ways a request presents a payment. A
+request any of them matches is paying, exactly as one carrying a built-in
+credential: the paying budget, never drawn out, and never failed open.
+
+```json
+"credentials": [
+  { "header": { "x-site-pay": { "op": "present" } } },
+  { "cookie": { "site-pass": { "op": "prefix", "value": "v1." } } }
+]
+```
+
+Each entry is a [`match`](#rules) with exactly one test, on one header or
+one cookie, read the same way. Refuse the profile when an entry:
+
+- tests for `absent`, or holds a path, method or query test;
+- names a header or cookie a `match` may not name;
+- names a header nearly every client sends: `accept`, `accept-encoding`,
+  `accept-language`, `cache-control`, `connection`, `content-length`,
+  `content-type`, `dnt`, `origin`, `pragma`, `priority`, `referer`, `te`,
+  `upgrade-insecure-requests`, `user-agent`, `via`, or any name starting
+  `sec-`, `x-forwarded-`, `cf-` or `x-vercel-`. Such a credential would
+  make every request pay, and fail closed while DNA is out of reach.
+
+### Lift
+
+`lift` lists up to 8 values to read from a request's JSON body and send on
+the call as `lifted`.
+
+```json
+"lift": [
+  { "match": { "path": { "op": "exact", "value": "/mcp" } }, "pointer": "/params/name", "as": "mcp.tool" }
+]
+```
+
+| Field     | Meaning                                                                                                 |
+| --------- | ------------------------------------------------------------------------------------------------------- |
+| `match`   | A [`match`](#rules) that names a path, refused like a block rule's when it covers every path            |
+| `pointer` | An [RFC 6901](https://www.rfc-editor.org/rfc/rfc6901) JSON Pointer, 2 to 256 printable ASCII characters |
+| `as`      | The name the value travels under: `a-z`, then up to 63 of `a-z 0-9 . -`. Unique in the list             |
+
+Read a value only from a request the `match` holds for, whose
+`Content-Type` is `application/json` or ends `+json`, and whose body is 1
+to 1,048,576 bytes and parses as JSON. Send a string, a finite number or a
+boolean as text, when it is 1 to 256 printable ASCII characters. Leave the
+name out for anything else: an object, an array, `null`, a missing member,
+an index past the end, `-`, or a member the object only inherits. The
+cases in `packages/protocol/src/vectors/lift.json` must read the same.
+
+A lift only reads. The origin gets the body unchanged.
+
+### Again
+
+A decision may answer `again` when the call lacked a value the endpoint
+needs, such as one a new `lift` reads:
+
+```json
+{ "action": "pass", "again": { "budgetMs": 3000 }, "profile": { "id": "7f3b", "rules": [], "lift": [ ... ] } }
+```
+
+1. Take the profile the answer carries, as from any decision.
+2. Build the call again under that profile, with the same `requestId`.
+3. Send it once, within `budgetMs`, held between the bounds of the
+   request's budget: 1,000 to 10,000 ms, or 5,000 to 25,000 ms for a
+   paying request. Without a number, use the request's own budget.
+4. Act on that second answer as on any decision.
+
+Honour `again` only on a `pass` with no `payment`. A second `again` in a
+row is a failed call: answer as you would when the endpoint cannot be
+reached.
 
 ### What the site keeps
 

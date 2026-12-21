@@ -1,0 +1,123 @@
+{
+  "about": "What a lift reads from a JSON body. Run by packages/protocol and by each recipe's tests. expect is the value sent, or null when the name is left out.",
+  "cases": [
+    {
+      "name": "a string",
+      "body": {
+        "params": {
+          "name": "search"
+        }
+      },
+      "pointer": "/params/name",
+      "expect": "search"
+    },
+    {
+      "name": "a number",
+      "body": {
+        "a": 12.5
+      },
+      "pointer": "/a",
+      "expect": "12.5"
+    },
+    {
+      "name": "a boolean",
+      "body": {
+        "a": false
+      },
+      "pointer": "/a",
+      "expect": "false"
+    },
+    {
+      "name": "an array index",
+      "body": {
+        "a": ["x", "y"]
+      },
+      "pointer": "/a/1",
+      "expect": "y"
+    },
+    {
+      "name": "an escaped slash and tilde",
+      "body": {
+        "a/b": {
+          "c~d": "v"
+        }
+      },
+      "pointer": "/a~1b/c~0d",
+      "expect": "v"
+    },
+    {
+      "name": "an object is not a value",
+      "body": {
+        "a": {
+          "b": 1
+        }
+      },
+      "pointer": "/a",
+      "expect": null
+    },
+    {
+      "name": "null is not a value",
+      "body": {
+        "a": null
+      },
+      "pointer": "/a",
+      "expect": null
+    },
+    {
+      "name": "a missing member",
+      "body": {
+        "a": 1
+      },
+      "pointer": "/b",
+      "expect": null
+    },
+    {
+      "name": "an index past the end",
+      "body": {
+        "a": [1]
+      },
+      "pointer": "/a/1",
+      "expect": null
+    },
+    {
+      "name": "a leading zero index",
+      "body": {
+        "a": [1, 2]
+      },
+      "pointer": "/a/01",
+      "expect": null
+    },
+    {
+      "name": "the append index",
+      "body": {
+        "a": [1]
+      },
+      "pointer": "/a/-",
+      "expect": null
+    },
+    {
+      "name": "an inherited member",
+      "body": {
+        "a": {}
+      },
+      "pointer": "/a/constructor",
+      "expect": null
+    },
+    {
+      "name": "a value past 256 characters",
+      "body": {
+        "a": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      },
+      "pointer": "/a",
+      "expect": null
+    },
+    {
+      "name": "a value outside printable ASCII",
+      "body": {
+        "a": "caf\u00e9"
+      },
+      "pointer": "/a",
+      "expect": null
+    }
+  ]
+}

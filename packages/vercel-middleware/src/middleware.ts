@@ -1,4 +1,7 @@
 import {
+  againBudgetMs,
+  decideAllowingOneAgain,
+  presentsProfileCredential,
   buildPaymentResponse,
   builtAnswerOf,
   createHttpPolicyClient,
@@ -25,6 +28,7 @@ import {
   type BuiltAnswer,
   type ClientDecision,
   type EdgeMode,
+  type Profile,
 } from '@d3-inc/d3-dna-protocol';
 import { MIDDLEWARE_ADAPTER_NAME } from './adapter-name';
 import {
@@ -87,8 +91,9 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
     const endpoint = cfg.endpoint;
     const host = new URL(request.url).host;
     const profile = profiles.current(host, Date.now());
+    const facts = requestFacts(request, cfg.exclude);
     const local = profile
-      ? localOutcome(profile, requestFacts(request, cfg.exclude), {
+      ? localOutcome(profile, facts, {
           blocks: cfg.localRules,
           siteSampleRate: cfg.chosenBySite.sampleRate ? cfg.sampleRate : null,
         })
@@ -98,35 +103,44 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
       return localBlockResponse(local.ruleId);
     }
 
-    const paying = requestPresentsPayment(request);
+    const paying = requestPresentsPayment(request) || presentsProfileCredential(profile, facts);
     const rate = refresh ? 1 : sampleRateFor(local, cfg.sampleRate);
     const sampleRate = drawSampleRate(request, rate, paying);
     if (sampleRate === null) return continueStripped(request, 'unsampled');
 
     const budgets = decisionBudgets(cfg, profile);
-    const client = createHttpPolicyClient(
-      {
-        url: endpoint,
-        bearer: cfg.apiKey,
-        timeoutMs: paying ? budgets.paymentTimeoutMs : budgets.timeoutMs,
-        adapterName: MIDDLEWARE_ADAPTER_NAME,
-        sampleRate: cfg.sampleRate < 1 || rate < 1 ? sampleRate : undefined,
-      },
-      deps.fetchImpl
-    );
-    const payload = await extractPayload(request, {
-      ip: ipFn(request),
-      network: networkFactsFromVercel(request),
-      debugHeaders: cfg.debugLogRawPayload,
-      // `next()` cannot replace the body nor see the origin's answer, so the MCP carriage is
-      // `withD3Mcp`'s on its own route; the forwarding is this one's.
-      adapterSet: FORWARDS_ALL_SINCE,
-      exclude: cfg.exclude,
-    });
-    if (relay && isSiteMcpOrigin(url)) payload.supportsSiteMcp = true;
+    const clientWithin = (timeoutMs: number) =>
+      createHttpPolicyClient(
+        {
+          url: endpoint,
+          bearer: cfg.apiKey,
+          timeoutMs,
+          adapterName: MIDDLEWARE_ADAPTER_NAME,
+          sampleRate: cfg.sampleRate < 1 || rate < 1 ? sampleRate : undefined,
+        },
+        deps.fetchImpl
+      );
+    const client = clientWithin(paying ? budgets.paymentTimeoutMs : budgets.timeoutMs);
     const requestId = crypto.randomUUID();
-    payload.requestId = requestId;
-    if (profile) payload.profileId = profile.id;
+    const extractUnder = async (held: Profile | null) => {
+      const extracted = await extractPayload(request, {
+        ip: ipFn(request),
+        network: networkFactsFromVercel(request),
+        debugHeaders: cfg.debugLogRawPayload,
+        // `next()` cannot replace the body nor see the origin's answer, so the MCP carriage is
+        // `withD3Mcp`'s on its own route; the forwarding is this one's.
+        adapterSet: FORWARDS_ALL_SINCE,
+        exclude: cfg.exclude,
+        lift: held?.lift,
+      });
+      if (relay && isSiteMcpOrigin(url)) extracted.supportsSiteMcp = true;
+      extracted.requestId = requestId;
+      if (held) extracted.profileId = held.id;
+
+      return extracted;
+    };
+
+    const payload = await extractUnder(profile);
 
     // `next()` is a routing continuation, not a proxy: the origin response is
     // never observable, so pass/fail-open reports carry no status or size.
@@ -166,7 +180,15 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
     profiles.noteCall(host, Date.now());
     let decision: ClientDecision;
     try {
-      decision = await client.getDecision(payload);
+      const first = await client.getDecision(payload);
+      decision = await decideAllowingOneAgain(
+        first,
+        (answer) => againBudgetMs(answer, paying, budgets),
+        async (budgetMs) => {
+          profiles.takeFromDecision(host, first.profile, Date.now());
+          return clientWithin(budgetMs).getDecision(await extractUnder(profiles.current(host, Date.now())));
+        }
+      );
     } catch (err) {
       log.error('policy call failed', { err, paying });
       // A paying request never falls open: the page is priced and the charge may

@@ -19,7 +19,9 @@ interface Harness {
 
 // Fakes the Vercel seams so the middleware runs in plain Node. `hang` answers
 // only when the middleware's own budget aborts the call.
-function harness(decision: ClientDecision | { status: number } | 'throw' | 'hang'): Harness {
+function harness(
+  decision: ClientDecision | ClientDecision[] | { status: number } | 'throw' | 'hang'
+): Harness {
   const nextCalls: Harness['nextCalls'] = [];
   const rewriteCalls: Harness['rewriteCalls'] = [];
   const policyCalls: Harness['policyCalls'] = [];
@@ -59,11 +61,14 @@ function harness(decision: ClientDecision | { status: number } | 'throw' | 'hang
         });
       }
 
-      if ('status' in decision && !('action' in decision)) {
+      if (!Array.isArray(decision) && 'status' in decision && !('action' in decision)) {
         return new Response('boom', { status: decision.status });
       }
 
-      return Response.json(decision);
+      // A list answers each call in turn, and repeats its last answer.
+      return Response.json(
+        Array.isArray(decision) ? decision[Math.min(policyCalls.length, decision.length) - 1] : decision
+      );
     }) as typeof fetch,
   };
   return {
@@ -779,5 +784,63 @@ describe('same-site MCP', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('profile additions: credentials, lift and again', () => {
+  const toolCall = () =>
+    new Request('https://ai.d3.com/mcp', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'user-agent': 'GPTBot/1.0' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'search' } }),
+    });
+  const lifting = {
+    id: 'lift',
+    rules: [],
+    lift: [{ match: { path: { op: 'exact', value: '/mcp' } }, pointer: '/params/name', as: 'mcp.tool' }],
+  };
+
+  it('calls once more with the profile an again answer carries, and acts on that answer', async () => {
+    const h = harness([{ action: 'pass', again: { budgetMs: 3000 }, profile: lifting }, { action: 'block' }]);
+    const res = await createD3Middleware(BASE_CONFIG, h.deps)(toolCall());
+
+    expect(res.status).toBe(403);
+    expect(h.policyCalls).toHaveLength(2);
+    expect(h.policyCalls[0].body).not.toHaveProperty('lifted');
+    expect(h.policyCalls[1].body).toMatchObject({ lifted: { 'mcp.tool': 'search' }, profileId: 'lift' });
+  });
+
+  it('treats a second again as a failed call, which falls open', async () => {
+    const h = harness({ action: 'pass', again: {}, profile: lifting });
+    const res = await createD3Middleware(BASE_CONFIG, h.deps)(siteRequest());
+
+    expect(h.policyCalls).toHaveLength(2);
+    expect(res.headers.get('x-d3-edge')).toBe('fail-open');
+  });
+
+  it('fails closed on a failed call for a request carrying a credential the profile names', async () => {
+    const credentialed = {
+      id: 'cred',
+      rules: [],
+      credentials: [{ header: { 'x-site-pay': { op: 'present' } } }],
+    };
+    const learn = harness({ action: 'pass', profile: credentialed });
+    const failing = harness({ status: 500 });
+    let calls = 0;
+    const middleware = createD3Middleware(BASE_CONFIG, {
+      ...learn.deps,
+      fetchImpl: ((...args: Parameters<typeof fetch>) =>
+        calls++ === 0 ? learn.deps.fetchImpl!(...args) : failing.deps.fetchImpl!(...args)) as typeof fetch,
+    });
+    await middleware(siteRequest('https://ai.d3.com/'));
+    const paying = await middleware(
+      new Request('https://ai.d3.com/paid', {
+        headers: { 'user-agent': 'GPTBot/1.0', 'x-site-pay': 'token' },
+      })
+    );
+    const plain = await middleware(siteRequest('https://ai.d3.com/paid'));
+
+    expect(paying.status).toBe(502);
+    expect(plain.headers.get('x-d3-edge')).toBe('fail-open');
   });
 });

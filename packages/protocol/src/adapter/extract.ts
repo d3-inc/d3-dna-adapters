@@ -10,12 +10,14 @@ import {
   readCookie,
 } from '../pay-session';
 import { PURPOSE_HEADERS } from '../purpose';
-import type { HandshakeAttestation, NetworkFacts, RequestPayload } from '../types';
+import type { HandshakeAttestation, LiftRule, NetworkFacts, RequestPayload } from '../types';
 import { PAYMENT_HEADER_CAPS, X402_PAYMENT_HEADERS } from '../x402/payment-header';
 import { debugHeadersOf } from './debug-headers';
 import { forwardAll, NO_EXCLUSIONS, withheldOf, type ForwardExclusions } from './forward-all';
 import { CARRIES_MCP_SINCE, FORWARDS_ALL_SINCE } from './forwarding.constants';
 import { liftedPaymentToForward, mcpCarriageOf, type McpCarriage } from './mcp';
+import { liftedValues } from './lift';
+import { requestFacts } from './local-rules';
 
 // The staple pair plus the Method-B DPoP proof. `Authorization` is never forwarded:
 // `ath` binds a token the worker must not see.
@@ -111,6 +113,8 @@ export interface ExtractOptions {
   adapterSet?: number;
   /** Names the site keeps back, from revision 2 on. */
   exclude?: ForwardExclusions;
+  /** The held profile's lifts: values to read from a JSON body and send with the call. */
+  lift?: readonly LiftRule[];
 }
 
 export interface EdgeRequest {
@@ -185,11 +189,29 @@ export async function extractEdgeRequest(request: Request, opts: ExtractOptions 
     ...(droppedCookies.length > 0 ? { droppedCookies } : {}),
     ...(forwardsAll ? withheldOf(exclude, droppedUnlisted) : {}),
     ...(mcp?.facts ? { mcp: mcp.facts } : {}),
+    ...liftedField(request, body, exclude, opts.lift),
     ...(opts.debugHeaders
       ? { debugHeaders: debugHeadersOf(entriesOf(request.headers), exclude.headers) }
       : {}),
   };
   return { payload, mcp };
+}
+
+function liftedField(
+  request: Request,
+  body: ArrayBuffer,
+  exclude: ForwardExclusions,
+  lift: readonly LiftRule[] | undefined
+): { lifted?: Record<string, string> } {
+  if (lift === undefined || lift.length === 0) return {};
+
+  const lifted = liftedValues(
+    lift,
+    requestFacts(request, exclude),
+    request.headers.get('content-type'),
+    body
+  );
+  return Object.keys(lifted).length > 0 ? { lifted } : {};
 }
 
 /** Below revision 2: the fixed list, each header under its cap. */

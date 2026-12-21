@@ -96,6 +96,8 @@ export interface RequestPayload {
   supportsSiteMcp?: true;
   /** The id of the profile this build holds for the host; absent when it holds none. */
   profileId?: string;
+  /** Values the profile's `lift` read from the body, by their `as` names. */
+  lifted?: Record<string, string>;
   /** Whether the visitor reached the site over HTTPS. Chrome sends client hints and `Sec-Fetch-*` only to a secure origin, so their absence means nothing without this. */
   secure?: boolean;
   /** Forwarded headers the adapter dropped for length: present on the wire, so their absence is the cap's, not the visitor's. */
@@ -337,6 +339,8 @@ export interface ClientDecision {
   mcpKeyArgument?: boolean;
   /** Replaces the profile the build holds for this host; `null` drops it. Unchecked: `parseProfile` reads it. */
   profile?: unknown;
+  /** Call once more, with the profile this answer carries, within `budgetMs`. Unchecked: `againOf` reads it. */
+  again?: unknown;
 }
 
 /** One test on a header, query parameter or cookie value. Meanings match the worker's access rules; names follow Envoy's string matcher. */
@@ -360,6 +364,15 @@ export interface RequestMatch {
   cookie?: Record<string, ValueTest>;
 }
 
+/** A value read from a JSON request body and sent with the call under `as`. */
+export interface LiftRule {
+  /** Names a path, so a lift never reads every body. */
+  match: RequestMatch;
+  /** RFC 6901 JSON Pointer. */
+  pointer: string;
+  as: string;
+}
+
 export type ProfileRule =
   | { id: string; then: 'block'; match: RequestMatch }
   | { id: string; then: 'sample'; rate: number; match: RequestMatch };
@@ -371,6 +384,9 @@ export interface Profile {
   /** First match wins. */
   rules: ProfileRule[];
   budgets?: { decisionMs?: number; payingMs?: number };
+  /** One header or cookie test each. A request any of them matches pays, as one presenting a built-in credential. */
+  credentials?: RequestMatch[];
+  lift?: LiftRule[];
 }
 
 /**
