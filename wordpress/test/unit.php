@@ -267,17 +267,19 @@ foreach ($parity->settings as $case) {
     $s = P::settings(function ($name) use ($env) {
         return $env[$name] ?? null;
     });
-    $want = to_array($case->out);
-    // This port does not sample: every request is sent, so it states no rate.
-    unset($want['sampleRate']);
-    // Nor does it hold a profile, so nothing a profile could change is read.
-    unset($want['localRules'], $want['chosenBySite']);
     same('readAdapterSettings: ' . $case->name, [
         'endpoint' => $s['endpoint'], 'apiKey' => $s['api_key'], 'failMode' => $s['fail_mode'],
         'timeoutMs' => $s['timeout_ms'], 'paymentTimeoutMs' => $s['payment_timeout_ms'],
         'debugLogRawPayload' => $s['debug_log_raw_payload'], 'exclude' => $s['exclude'],
-    ], $want);
+        'sampleRate' => $s['sample_rate'], 'localRules' => $s['local_rules'],
+        'chosenBySite' => [
+            'timeoutMs' => $s['chosen_by_site']['timeout_ms'], 'paymentTimeoutMs' => $s['chosen_by_site']['payment_timeout_ms'],
+            'sampleRate' => $s['chosen_by_site']['sample_rate'],
+        ],
+    ], $case->out);
 }
+
+require __DIR__ . '/profile.php';
 
 // ── The port's own ───────────────────────────────────────────────────────────
 

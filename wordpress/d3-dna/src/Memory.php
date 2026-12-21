@@ -1,6 +1,6 @@
 <?php
-// A few flags this server's PHP requests share, each for some seconds: APCu
-// where there is one, else a file's age in a temp directory PHP may write to.
+// A few flags and values this server's PHP requests share, each for some seconds:
+// APCu where there is one, else a file in a temp directory PHP may write to.
 // PHP keeps nothing between requests by itself, and most hosts have no APCu.
 
 namespace D3\Dna;
@@ -77,6 +77,42 @@ final class Memory
         fclose($handle);
 
         return $n;
+    }
+
+    /** Keeps a value for $seconds, replacing whatever was kept under the key. */
+    public static function remember($key, $value, $seconds)
+    {
+        $record = (time() + (int) $seconds) . "\n" . $value;
+        if (self::hasApcu()) {
+            apcu_store(self::id($key), $record, (int) $seconds);
+            return;
+        }
+
+        $file = self::file($key);
+        if ($file === null) return;
+
+        // Written aside and renamed into place, so a request reading it never sees half of it.
+        $aside = $file . '.' . bin2hex(random_bytes(4));
+        if (@file_put_contents($aside, $record) === strlen($record) && @rename($aside, $file)) return;
+
+        @unlink($aside);
+    }
+
+    /** The value kept under the key, or null once its time is up. */
+    public static function recall($key)
+    {
+        if (self::hasApcu()) {
+            $record = apcu_fetch(self::id($key));
+        } else {
+            $file = self::file($key);
+            $record = $file === null ? false : @file_get_contents($file);
+        }
+        if (!is_string($record)) return null;
+
+        $newline = strpos($record, "\n");
+        if ($newline === false || (int) substr($record, 0, $newline) <= time()) return null;
+
+        return (string) substr($record, $newline + 1);
     }
 
     public static function drop($key)
