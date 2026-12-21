@@ -387,6 +387,7 @@ async function profiles() {
     s.decisions.length === 2 && res.headers['x-d3-edge'] === 'fail-open',
     { n: s.decisions.length, edge: res.headers['x-d3-edge'] }
   );
+  check('again: that failed call is reported as fail-open', s.reports[0]?.mode === 'fail-open', s.reports);
 }
 
 // DNA_SAMPLE_RATE=0.001 and DNA_LOCAL_RULES=false: what the site set itself, over the profile.

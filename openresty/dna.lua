@@ -2427,7 +2427,7 @@ function M.access(revision, has_relay)
   local function ask(budget_ms)
     local res, err = with_deadline(budget_ms, post_decision, settings, payload, budget_ms, stated_rate)
     local decision = res and res.status >= 200 and res.status < 300 and M.json_decode(res.body) or nil
-    if is_decision(decision) then return decision end
+    if is_decision(decision) then return decision, res end
     return nil, res, err
   end
 
