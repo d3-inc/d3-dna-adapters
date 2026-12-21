@@ -122,12 +122,14 @@ describe('callsEndpoint', () => {
     expect(callsEndpoint('cloudflare', 'decision')).toBe(true);
     expect(callsEndpoint('cloudflare', 'fleet')).toBe(true);
     expect(callsEndpoint('caddy', 'forward-auth')).toBe(true);
+    expect(callsEndpoint('caddy-module', 'decision')).toBe(true);
   });
 
   it('refuses a type on a route it never calls', () => {
     expect(callsEndpoint('cloudflare', 'forward-auth')).toBe(false);
     expect(callsEndpoint('vercel-mcp', 'forward-auth')).toBe(false);
     expect(callsEndpoint('caddy', 'decision')).toBe(false);
+    expect(callsEndpoint('caddy-module', 'forward-auth')).toBe(false);
     expect(callsEndpoint('nginx', 'fleet')).toBe(false);
   });
 

@@ -40,14 +40,15 @@ const OWN_TESTS: Readonly<Record<AdapterType, readonly string[]>> = {
   openresty: ['openresty/test/'],
   wordpress: ['wordpress/test/'],
   caddy: ['caddy/test/'],
+  'caddy-module': ['caddy-module/'],
   nginx: ['nginx-auth-request/'],
 };
 
-const TEST_FILE = /(?:\.(?:spec|test)\.[cm]?[jt]s|\/test\/[^/]+)$/;
+const TEST_FILE = /(?:\.(?:spec|test)\.[cm]?[jt]s|_test\.go|\/test\/[^/]+)$/;
 
 // Anything that keeps a runner from running a test, or makes it pass on failure.
 const SKIPS =
-  /\bx(?:it|test|describe)\(|\b(?:it|test|describe)(?:\.\w+)*\.(?:skip|todo|fails|skipIf|runIf)\b/;
+  /\bx(?:it|test|describe)\(|\b(?:it|test|describe)(?:\.\w+)*\.(?:skip|todo|fails|skipIf|runIf)\b|\bt\.Skip(?:Now|f)?\(/;
 
 // What may open a cited title: a vitest test, a recipe runner's check, or a parity case's name.
 const OPENER = /(?:^|[^\w.])(?:it|test|check|ok)\($|\bname:$/;
@@ -82,8 +83,15 @@ export function citationProblem(citation: string, source: (file: string) => stri
   return null;
 }
 
-/** Whether some test call or case name takes `title` as its first argument, on its line or the one before. */
+/**
+ * Whether a Go test function is named `title`, or some test call or case name
+ * takes it as its first argument, on its line or the one before.
+ */
 function opensTest(lines: readonly string[], title: string): boolean {
+  const goTest =
+    /^Test\w+$/.test(title) && lines.some((line) => line.startsWith(`func ${title}(t *testing.T) {`));
+  if (goTest) return true;
+
   return lines.some((line, i) =>
     ["'", '"', '`'].some((quote) => {
       const at = line.indexOf(`${quote}${title}${quote}`);
