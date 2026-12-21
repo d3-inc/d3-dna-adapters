@@ -15,7 +15,7 @@
 import {
   FORWARDED_HEADER_SET,
   HEADER_LENGTH_CAPS,
-  forwardCookie,
+  ownCredentialHeaders,
   sha256ContentDigest,
 } from '../../packages/protocol/src/adapter/extract';
 import {
@@ -39,17 +39,10 @@ import {
   withPaymentHeaders,
 } from '../../packages/protocol/src/adapter/payment-response';
 import {
-  PAY_SESSION_COOKIE,
-  PAY_SESSION_HEADER,
-  PAY_SESSION_MAX_LENGTH,
-  PERSON_PASS_COOKIE,
-  PERSON_PASS_HEADER,
-  PERSON_PASS_MAX_LENGTH,
-} from '../../packages/protocol/src/pay-session';
-import {
   applyHeaderStep,
   applyRequestSteps,
   conditionHolds,
+  isHeaderStep,
   parsePlanWith,
   plannedRequestRelay,
   stepUnavailableResponse,
@@ -63,10 +56,10 @@ import {
   type RelayEndpoint,
 } from '../../packages/protocol/src/adapter/relay';
 import { SAMPLE_RATE_HEADER } from '../../packages/protocol/src/adapter/sampling';
+import { countableSampleRate, isSwitchedOff } from '../../packages/protocol/src/adapter/settings.utils';
 import type {
   BodyStep,
   ClientDecision,
-  HeaderStep,
   PaymentInstruction,
   Plan,
   RequestPayload,
@@ -131,10 +124,18 @@ export function createSnippet(config: SnippetConfig): { fetch(request: Request):
   const apiKey = config.apiKey || config.adapterKey;
   const endpoint = dnaEndpoint(config);
   const exclude = exclusionsOf(config);
-  const relayAt = endpoint ? relayEndpoint(endpoint, apiKey, exclude, !isSwitchedOff(config.relay)) : null;
+  const relayAt = endpoint
+    ? relayEndpoint({
+        decisionUrl: endpoint,
+        bearer: apiKey,
+        binding: false,
+        exclude,
+        enabled: !isSwitchedOff(config.relay),
+      })
+    : null;
+  // Unlike the Worker adapter there is no outcome report: Snippets have no
+  // waitUntil, so the request is logged at decision time and nothing more.
   return {
-    // Unlike the Worker adapter there is no outcome report: Snippets have no
-    // waitUntil, so the request is logged at decision time and nothing more.
     async fetch(request: Request): Promise<Response> {
       if (!endpoint) return withEdgeHeader(await fetch(request), 'disabled');
 
@@ -150,6 +151,7 @@ export function createSnippet(config: SnippetConfig): { fetch(request: Request):
       if (sampleRate === null) return fetch(stripPaymentHeaders(request));
 
       let decision: ClientDecision;
+      // Absent, `x-d3-sample-rate` reads as 1 at the endpoint, so a site that doesn't sample sends nothing new.
       try {
         const res = await fetch(endpoint, {
           method: 'POST',
@@ -157,7 +159,6 @@ export function createSnippet(config: SnippetConfig): { fetch(request: Request):
             'content-type': 'application/json',
             authorization: `Bearer ${apiKey}`,
             'dna-adapter': DNA_ADAPTER,
-            // Absent reads as 1 at the endpoint, so a site that doesn't sample sends nothing new.
             ...(config.sampleRate < 1 ? { [SAMPLE_RATE_HEADER]: String(sampleRate) } : {}),
           },
           body: JSON.stringify(await extractPayload(request, exclude)),
@@ -203,10 +204,6 @@ export function createSnippet(config: SnippetConfig): { fetch(request: Request):
   };
 }
 
-function isSwitchedOff(setting: unknown): boolean {
-  return String(setting).trim().toLowerCase() === 'false';
-}
-
 async function answerFailedCall(request: Request, paying: boolean, config: SnippetConfig): Promise<Response> {
   // The page is priced and the charge may already have landed, so falling
   // open here would serve a paid page free.
@@ -223,10 +220,6 @@ async function answerFailedCall(request: Request, paying: boolean, config: Snipp
 /** A Snippet runs no body step, so only its name and `must` are read: it is skipped, or answers 502. */
 function bodyStepItNeverRuns(raw: Record<string, unknown>): BodyStep {
   return raw as unknown as BodyStep;
-}
-
-function isHeaderStep(step: RequestStep | ResponseStep): step is HeaderStep {
-  return step.do === 'header.set' || step.do === 'header.append' || step.do === 'header.remove';
 }
 
 /**
@@ -273,7 +266,7 @@ async function relayInstead(
   console.error('d3-edge relay not served', outcome.kind);
   if (target.must) return stepUnavailableResponse();
 
-  if (!canFallBackToOrigin(request, target)) return relayUnavailableResponse();
+  if (!canFallBackToOrigin(request.method, target)) return relayUnavailableResponse();
 
   try {
     const toOrigin = applyRequestSteps(stripPaymentHeaders(request), steps).request;
@@ -303,9 +296,7 @@ function drawSampleRate(request: Request, config: SnippetConfig, paying: boolean
 
   if (config.alwaysSampleSigned && isSigned(request)) return 1;
 
-  // 1/n, at most 1/1000: the endpoint counts a call a whole number of times and reads a rate below 0.001 as 1.
-  const rate =
-    config.sampleRate > 0 ? 1 / Math.min(Math.round(1 / config.sampleRate), 1000) : config.sampleRate;
+  const rate = config.sampleRate > 0 ? countableSampleRate(config.sampleRate) : config.sampleRate;
   return Math.random() < rate ? rate : null;
 }
 
@@ -324,9 +315,7 @@ async function extractPayload(request: Request, exclude: ForwardExclusions): Pro
   const forwarded = forwardAll(request.headers, exclude, HEADER_LENGTH_CAPS);
   const { headers, droppedHeaders, cookies, droppedCookies, droppedUnlisted } = forwarded;
 
-  const cookie = request.headers.get('cookie');
-  forwardCookie(headers, cookie, PAY_SESSION_COOKIE, PAY_SESSION_HEADER, PAY_SESSION_MAX_LENGTH);
-  forwardCookie(headers, cookie, PERSON_PASS_COOKIE, PERSON_PASS_HEADER, PERSON_PASS_MAX_LENGTH);
+  Object.assign(headers, ownCredentialHeaders(request.headers.get('cookie')));
 
   // Overwrite content-digest with the real body's digest so a tampered body
   // fails verification downstream — never forward the client's claim. A body too

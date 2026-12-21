@@ -1,7 +1,17 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ClientDecision } from '../types';
-import { againBudgetMs, asksAgain, decideAllowingOneAgain, RepeatedAgainError } from './again';
+import {
+  againBudgetMs,
+  asksAgain,
+  decideAllowingOneAgain,
+  decideWithOneAgain,
+  RepeatedAgainError,
+  type AgainTerms,
+} from './again';
 import { BUDGET_BOUNDS } from './budgets';
+import { NO_EXCLUSIONS } from './forward-all';
+import { requestFacts } from './local-rules';
+import { ProfileStore } from './profile-store';
 
 const BUDGETS = { timeoutMs: 2_500, paymentTimeoutMs: 15_000 };
 const NOT_CHOSEN = { timeoutMs: false, paymentTimeoutMs: false };
@@ -90,5 +100,47 @@ describe('decideAllowingOneAgain', () => {
       RepeatedAgainError
     );
     expect(callAgain).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('decideWithOneAgain', () => {
+  const SITE = { ...BUDGETS, chosenBySite: NOT_CHOSEN };
+  const facts = requestFacts(
+    new Request('https://a.example/', { headers: { 'x-api-key': 'k' } }),
+    NO_EXCLUSIONS
+  );
+  const profile = {
+    id: 'p',
+    rules: [],
+    budgets: { payingMs: 20_000 },
+    credentials: [{ header: { 'x-api-key': { op: 'present' } } }],
+  };
+
+  it('calls again under the profile the first answer carried, paying by its credential', async () => {
+    const profiles = new ProfileStore();
+    const callAgain = vi.fn(async (_terms: AgainTerms) => ({ action: 'pass' }) as ClientDecision);
+
+    await decideWithOneAgain(
+      { action: 'pass', again: {}, profile },
+      { profiles, host: 'a.example', facts, settings: SITE, paying: false },
+      callAgain
+    );
+
+    const terms = callAgain.mock.calls[0][0];
+    expect(terms.profile?.id).toBe('p');
+    expect(terms.paying).toBe(true);
+    expect(terms.budgetMs).toBe(20_000);
+  });
+
+  it('never calls again for a final first answer', async () => {
+    const callAgain = vi.fn();
+
+    await decideWithOneAgain(
+      { action: 'pass', profile },
+      { profiles: new ProfileStore(), host: 'a.example', facts, settings: SITE, paying: false },
+      callAgain
+    );
+
+    expect(callAgain).not.toHaveBeenCalled();
   });
 });

@@ -1,5 +1,6 @@
 import {
   ADAPTER_SET,
+  blockResponse,
   buildPaymentResponse,
   builtAnswerOf,
   createHttpPolicyClient,
@@ -10,6 +11,7 @@ import {
   mcpOriginRequest,
   pathOf,
   paymentEdgeMode,
+  paymentUnavailableResponse,
   sendReport,
   stripPaymentHeaders,
   unreadableCallResponse,
@@ -21,7 +23,7 @@ import {
 } from '@d3-inc/d3-dna-protocol';
 import { MCP_ROUTE_ADAPTER_NAME } from './adapter-name';
 import { ipAddress as vercelIpAddress, waitUntil as vercelWaitUntil } from '@vercel/functions';
-import { blockResponse, networkFactsFromVercel, paymentUnavailableResponse } from './answers';
+import { networkFactsFromVercel } from './answers';
 import { resolveConfig, type D3MiddlewareConfig } from './env';
 
 const log = edgeLogger('vercel-mcp');

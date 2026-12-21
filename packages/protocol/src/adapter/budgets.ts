@@ -18,15 +18,26 @@ export interface SiteBudgets extends DecisionBudgets {
 
 export function decisionBudgets(site: SiteBudgets, profile: Profile | null): DecisionBudgets {
   return {
-    timeoutMs: site.chosenBySite.timeoutMs
-      ? site.timeoutMs
-      : bounded(profile?.budgets?.decisionMs, BUDGET_BOUNDS.decisionMs, site.timeoutMs),
-    paymentTimeoutMs: site.chosenBySite.paymentTimeoutMs
-      ? site.paymentTimeoutMs
-      : bounded(profile?.budgets?.payingMs, BUDGET_BOUNDS.payingMs, site.paymentTimeoutMs),
+    timeoutMs: budgetMs(
+      { ms: site.timeoutMs, chosenBySite: site.chosenBySite.timeoutMs },
+      profile?.budgets?.decisionMs,
+      BUDGET_BOUNDS.decisionMs
+    ),
+    paymentTimeoutMs: budgetMs(
+      { ms: site.paymentTimeoutMs, chosenBySite: site.chosenBySite.paymentTimeoutMs },
+      profile?.budgets?.payingMs,
+      BUDGET_BOUNDS.payingMs
+    ),
   };
 }
 
-function bounded(value: number | undefined, bounds: { min: number; max: number }, fallback: number): number {
-  return value === undefined ? fallback : Math.min(Math.max(value, bounds.min), bounds.max);
+/** A value the site chose wins; otherwise DNA's ask, within bounds, or the site's default when DNA asked nothing. */
+export function budgetMs(
+  own: { ms: number; chosenBySite: boolean },
+  askedMs: number | undefined,
+  bounds: { min: number; max: number }
+): number {
+  if (own.chosenBySite || askedMs === undefined) return own.ms;
+
+  return Math.min(Math.max(askedMs, bounds.min), bounds.max);
 }

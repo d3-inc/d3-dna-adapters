@@ -110,7 +110,13 @@ export {
 export { takeLocalTurn } from './adapter/local-turn';
 export type { LocalTurn, LocalTurnInput } from './adapter/local-turn';
 export { BUDGET_BOUNDS, decisionBudgets } from './adapter/budgets';
-export { againBudgetMs, decideAllowingOneAgain, RepeatedAgainError } from './adapter/again';
+export {
+  againBudgetMs,
+  decideAllowingOneAgain,
+  decideWithOneAgain,
+  RepeatedAgainError,
+} from './adapter/again';
+export type { AgainInput, AgainTerms } from './adapter/again';
 export { presentsProfileCredential } from './adapter/credentials';
 export { applyResponseSteps, mustStepFailed, standingStepsFor } from './adapter/response-steps';
 export type { HtmlInsert, HtmlInserter, ResponseStepPowers } from './adapter/response-steps';
@@ -128,7 +134,6 @@ export {
   FORWARD_AUTH_RELAY_FALLBACK_HEADER,
   FORWARD_AUTH_RELAY_HEADER,
   forwardAuthRelayAnswer,
-  isRelayed,
   RELAY_HEADER,
   RELAY_PATH,
   relayEndpoint,
@@ -137,9 +142,18 @@ export {
   relayRequestHeaders,
   relayToDna,
   relayUnavailableResponse,
+  servedByRelay,
 } from './adapter/relay';
-export type { HostRelay, RelayEndpoint, RelayOutcome, RelayOptions } from './adapter/relay';
+export type {
+  HostRelay,
+  RelayEndpoint,
+  RelayEndpointOptions,
+  RelayOutcome,
+  RelayOptions,
+} from './adapter/relay';
 export { parseRelayTarget, RELAY_BUDGET_MS } from './adapter/relay-target';
+export { runRequestRelay } from './adapter/request-relay';
+export type { RequestRelayTurn } from './adapter/request-relay';
 export {
   applyRequestSteps,
   conditionHolds,

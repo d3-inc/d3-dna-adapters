@@ -1,15 +1,7 @@
-import {
-  PAY_SESSION_COOKIE,
-  PAY_SESSION_HEADER,
-  PAY_SESSION_MAX_LENGTH,
-  PERSON_PASS_COOKIE,
-  PERSON_PASS_HEADER,
-  PERSON_PASS_MAX_LENGTH,
-  cookieHeaderWithout,
-  stripOwnCookies,
-} from '../pay-session';
+import { cookieHeaderWithout, stripOwnCookies } from '../pay-session';
 import type { RelayTarget } from '../types';
-import { forwardCookie } from './extract';
+import { ownCredentialHeaders } from './extract';
+import { failClosedResponse } from './edge-response';
 import type { ForwardExclusions } from './forward-all';
 import { HOP_BY_HOP_HEADERS, NEVER_FORWARDED_HEADERS } from './forwarding.constants';
 import { stepUnavailableResponse } from './plan';
@@ -46,15 +38,22 @@ export interface RelayOptions {
   fetchImpl?: typeof fetch;
 }
 
-/** `/v1/relay` beside the decision URL the adapter already calls, over HTTPS only; null when relay is switched off. */
-export function relayEndpoint(
-  decisionUrl: string,
-  bearer: string | undefined,
-  exclude: ForwardExclusions,
-  enabled: boolean,
-  carryAllowed = false
-): RelayEndpoint | null {
-  if (!enabled) return null;
+export interface RelayEndpointOptions {
+  decisionUrl: string;
+  bearer: string | undefined;
+  binding: boolean;
+  exclude: ForwardExclusions;
+  enabled: boolean;
+  carryAllowed?: boolean;
+}
+
+/**
+ * `/v1/relay` beside the decision URL the adapter already calls, over HTTPS only. Null when relay is switched off,
+ * or when nothing would authenticate the relay: no key and no service binding.
+ */
+export function relayEndpoint(options: RelayEndpointOptions): RelayEndpoint | null {
+  const { decisionUrl, bearer, binding, exclude, enabled, carryAllowed = false } = options;
+  if (!enabled || (!bearer && !binding)) return null;
 
   try {
     const url = new URL(RELAY_PATH, decisionUrl);
@@ -76,28 +75,60 @@ export function relayRequestHeaders(
   target: RelayTarget,
   ip?: string
 ): Headers {
-  const url = new URL(request.url);
   const carries = carriesSiteCredentials(target, endpoint);
-  const headers = new Headers();
-  request.headers.forEach((value, name) => {
-    if (isRelayed(name, endpoint.exclude, carries)) headers.append(name, value);
-  });
-  const siteCookies = headers.has('cookie') ? carriedCookie(headers.get('cookie')!, endpoint.exclude) : null;
-  if (siteCookies === null) headers.delete('cookie');
-  else headers.set('cookie', siteCookies);
-
-  const cookies: Record<string, string> = {};
-  const cookie = request.headers.get('cookie');
-  forwardCookie(cookies, cookie, PAY_SESSION_COOKIE, PAY_SESSION_HEADER, PAY_SESSION_MAX_LENGTH);
-  forwardCookie(cookies, cookie, PERSON_PASS_COOKIE, PERSON_PASS_HEADER, PERSON_PASS_MAX_LENGTH);
-  for (const [name, value] of Object.entries(cookies)) headers.set(name, value);
-
-  // The relay's own Authorization is the adapter key, so a carried one travels under a name only we set.
-  const visitorAuthorization = request.headers.get('authorization');
-  if (carries && visitorAuthorization !== null && !endpoint.exclude.headers.includes('authorization')) {
-    headers.set('x-d3-carry-authorization', visitorAuthorization);
+  const headers = visitorHeaders(request.headers, endpoint.exclude, carries);
+  keepCarriedCookies(headers, endpoint.exclude);
+  for (const [name, value] of Object.entries(ownCredentialHeaders(request.headers.get('cookie')))) {
+    headers.set(name, value);
   }
 
+  if (carries) carryAuthorization(headers, request.headers, endpoint.exclude);
+
+  setRelayHeaders(headers, request, endpoint, target, ip);
+  return headers;
+}
+
+function visitorHeaders(source: Headers, exclude: ForwardExclusions, carries: boolean): Headers {
+  const headers = new Headers();
+  source.forEach((value, name) => {
+    if (isRelayed(name, exclude, carries)) headers.append(name, value);
+  });
+  return headers;
+}
+
+function isRelayed(name: string, exclude: ForwardExclusions, carries: boolean): boolean {
+  if (HOP_BY_HOP_HEADERS.has(name) || exclude.headers.includes(name)) return false;
+
+  if (name.startsWith('x-d3-') || name.startsWith('d3pay-')) return false;
+
+  if (SITE_CREDENTIALS.has(name)) return carries;
+
+  return !NEVER_FORWARDED_HEADERS.has(name);
+}
+
+function keepCarriedCookies(headers: Headers, exclude: ForwardExclusions): void {
+  const cookie = headers.get('cookie');
+  const carried = cookie === null ? null : carriedCookie(cookie, exclude);
+  if (carried === null) headers.delete('cookie');
+  else headers.set('cookie', carried);
+}
+
+/** The relay's own Authorization is the adapter key, so a carried one travels under a name only we set. */
+function carryAuthorization(headers: Headers, source: Headers, exclude: ForwardExclusions): void {
+  const visitorAuthorization = source.get('authorization');
+  if (visitorAuthorization !== null && !exclude.headers.includes('authorization')) {
+    headers.set('x-d3-carry-authorization', visitorAuthorization);
+  }
+}
+
+function setRelayHeaders(
+  headers: Headers,
+  request: Request,
+  endpoint: RelayEndpoint,
+  target: RelayTarget,
+  ip: string | undefined
+): void {
+  const url = new URL(request.url);
   if (endpoint.bearer) headers.set('authorization', `Bearer ${endpoint.bearer}`);
   else headers.delete('authorization');
   headers.set('x-d3-relay-service', target.to);
@@ -105,8 +136,6 @@ export function relayRequestHeaders(
   headers.set('x-d3-host', url.host);
   headers.set('x-d3-uri', url.pathname + url.search);
   if (ip) headers.set('x-d3-real-ip', ip);
-
-  return headers;
 }
 
 /** The cookies a carry sends: never ours, which travel as their headers, nor one the site keeps back. */
@@ -119,23 +148,8 @@ export function carriesSiteCredentials(target: RelayTarget, endpoint: RelayEndpo
   return target.carry === 'all' && endpoint.carryAllowed;
 }
 
-export function isRelayed(name: string, exclude: ForwardExclusions, carries = false): boolean {
-  return (
-    !HOP_BY_HOP_HEADERS.has(name) &&
-    (carries || !SITE_CREDENTIALS.has(name)) &&
-    (SITE_CREDENTIALS.has(name) || !NEVER_FORWARDED_HEADERS.has(name)) &&
-    !name.startsWith('x-d3-') &&
-    !name.startsWith('d3pay-') &&
-    !exclude.headers.includes(name)
-  );
-}
-
 /** Whether a failed relay may fall back to the origin: only a request whose body was never sent. */
-export function canFallBackToOrigin(request: Request, target: RelayTarget): boolean {
-  return fallsBackToOrigin(request.method, target);
-}
-
-function fallsBackToOrigin(method: string, target: RelayTarget): boolean {
+export function canFallBackToOrigin(method: string, target: RelayTarget): boolean {
   return target.onFail === 'origin' && (method === 'GET' || method === 'HEAD');
 }
 
@@ -149,7 +163,7 @@ export function forwardAuthRelayAnswer(method: string, target: RelayTarget & { m
     ? stepUnavailableResponse()
     : new Response(null, { status: 200, headers: { 'x-d3-edge': 'pass' } });
   answer.headers.set(FORWARD_AUTH_RELAY_HEADER, target.to);
-  if (!target.must && fallsBackToOrigin(method, target)) {
+  if (!target.must && canFallBackToOrigin(method, target)) {
     answer.headers.set(FORWARD_AUTH_RELAY_FALLBACK_HEADER, 'origin');
   }
 
@@ -190,6 +204,7 @@ export interface HostRelay {
   host: string;
   ip?: string;
   fetchImpl?: typeof fetch;
+  notServed?: (to: string, outcome: 'declined' | 'failed') => void;
 }
 
 /**
@@ -208,6 +223,19 @@ export async function relayForHost(
   else if (outcome.kind === 'failed') relay.profiles.pauseRelays(relay.host, Date.now());
 
   return outcome;
+}
+
+/** `relayForHost`'s answer when DNA served it, or null. */
+export async function servedByRelay(
+  request: Request,
+  target: RelayTarget,
+  relay: HostRelay
+): Promise<Response | null> {
+  const outcome = await relayForHost(request, target, relay);
+  if (outcome.kind === 'served') return outcome.response;
+
+  relay.notServed?.(target.to, outcome.kind);
+  return null;
 }
 
 /** A served answer, minus hop-by-hop headers and our marker; a declined or unmarked one is never shown. */
@@ -234,12 +262,5 @@ export function relayOutcomeOf(response: Response): RelayOutcome {
 }
 
 export function relayUnavailableResponse(): Response {
-  return new Response(JSON.stringify({ error: 'relay_unavailable' }), {
-    status: 502,
-    headers: {
-      'content-type': 'application/json; charset=utf-8',
-      'cache-control': 'no-store',
-      'x-d3-edge': 'fail-closed',
-    },
-  });
+  return failClosedResponse('relay_unavailable');
 }

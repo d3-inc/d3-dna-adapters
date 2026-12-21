@@ -1,5 +1,8 @@
-import type { ClientDecision } from '../types';
-import { BUDGET_BOUNDS, type DecisionBudgets, type SiteBudgets } from './budgets';
+import type { ClientDecision, Profile } from '../types';
+import { BUDGET_BOUNDS, budgetMs, decisionBudgets, type DecisionBudgets, type SiteBudgets } from './budgets';
+import { presentsProfileCredential } from './credentials';
+import type { RequestFacts } from './local-rules';
+import type { ProfileStore } from './profile-store';
 
 /** A second `again` in a row: the worker asked twice, so the call is treated as failed rather than looped. */
 export class RepeatedAgainError extends Error {
@@ -27,14 +30,46 @@ export function againBudgetMs(
   budgets: DecisionBudgets,
   chosenBySite: SiteBudgets['chosenBySite']
 ): number {
-  const own = paying ? budgets.paymentTimeoutMs : budgets.timeoutMs;
-  if (paying ? chosenBySite.paymentTimeoutMs : chosenBySite.timeoutMs) return own;
-
   const asked = (decision.again as { budgetMs?: unknown }).budgetMs;
-  if (typeof asked !== 'number' || !Number.isFinite(asked)) return own;
+  return budgetMs(
+    paying
+      ? { ms: budgets.paymentTimeoutMs, chosenBySite: chosenBySite.paymentTimeoutMs }
+      : { ms: budgets.timeoutMs, chosenBySite: chosenBySite.timeoutMs },
+    typeof asked === 'number' && Number.isFinite(asked) ? Math.round(asked) : undefined,
+    paying ? BUDGET_BOUNDS.payingMs : BUDGET_BOUNDS.decisionMs
+  );
+}
 
-  const bounds = paying ? BUDGET_BOUNDS.payingMs : BUDGET_BOUNDS.decisionMs;
-  return Math.min(Math.max(Math.round(asked), bounds.min), bounds.max);
+export interface AgainInput {
+  profiles: Pick<ProfileStore, 'takeFromDecision' | 'current'>;
+  host: string;
+  facts: RequestFacts;
+  settings: SiteBudgets;
+  paying: boolean;
+}
+
+export interface AgainTerms {
+  profile: Profile | null;
+  paying: boolean;
+  budgetMs: number;
+}
+
+/** `decideAllowingOneAgain` under the profile the first answer carried, which may make the request pay. */
+export function decideWithOneAgain(
+  first: ClientDecision,
+  input: AgainInput,
+  callAgain: (terms: AgainTerms) => Promise<ClientDecision>
+): Promise<ClientDecision> {
+  return decideAllowingOneAgain(first, () => callAgain(againTerms(first, input)));
+}
+
+function againTerms(first: ClientDecision, input: AgainInput): AgainTerms {
+  const now = Date.now();
+  input.profiles.takeFromDecision(input.host, first.profile, now);
+  const profile = input.profiles.current(input.host, now);
+  const paying = input.paying || presentsProfileCredential(profile, input.facts);
+  const budgets = decisionBudgets(input.settings, profile);
+  return { profile, paying, budgetMs: againBudgetMs(first, paying, budgets, input.settings.chosenBySite) };
 }
 
 /**

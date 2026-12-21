@@ -145,10 +145,8 @@ export async function extractEdgeRequest(request: Request, opts: ExtractOptions 
       };
   const { headers, droppedHeaders, cookies, droppedCookies, droppedUnlisted } = forwarded;
 
-  // Our two cookies by name, each as a header of its own; the `Cookie` header itself is the site's and stays there.
-  const cookie = request.headers.get('cookie');
-  forwardCookie(headers, cookie, PAY_SESSION_COOKIE, PAY_SESSION_HEADER, PAY_SESSION_MAX_LENGTH);
-  forwardCookie(headers, cookie, PERSON_PASS_COOKIE, PERSON_PASS_HEADER, PERSON_PASS_MAX_LENGTH);
+  // The `Cookie` header itself is the site's and stays there.
+  Object.assign(headers, ownCredentialHeaders(request.headers.get('cookie')));
 
   // Overwrite content-digest with the real body's digest so a tampered body
   // fails verification downstream. Do it whenever there's a body OR a claimed
@@ -249,8 +247,15 @@ export async function sha256ContentDigest(body: ArrayBuffer): Promise<string> {
   return `sha-256=:${btoa(binary)}:`;
 }
 
-/** Lifts one of our cookies into the header it travels under, when it is there and under its cap. */
-export function forwardCookie(
+/** Our two cookies by name, each as the header it travels under, when it is there and under its cap. */
+export function ownCredentialHeaders(cookieHeader: string | null): Record<string, string> {
+  const headers: Record<string, string> = {};
+  forwardCookie(headers, cookieHeader, PAY_SESSION_COOKIE, PAY_SESSION_HEADER, PAY_SESSION_MAX_LENGTH);
+  forwardCookie(headers, cookieHeader, PERSON_PASS_COOKIE, PERSON_PASS_HEADER, PERSON_PASS_MAX_LENGTH);
+  return headers;
+}
+
+function forwardCookie(
   headers: Record<string, string>,
   cookie: string | null,
   name: string,

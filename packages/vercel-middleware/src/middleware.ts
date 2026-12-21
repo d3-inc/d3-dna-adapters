@@ -1,17 +1,18 @@
 import {
-  againBudgetMs,
   applyRequestSteps,
+  blockResponse,
   canFallBackToOrigin,
-  decideAllowingOneAgain,
+  decideWithOneAgain,
   parsePlan,
+  paymentUnavailableResponse,
   presentsProfileCredential,
   relayEndpoint,
-  relayForHost,
   RELAY_BUDGET_MS,
   relayUnavailableResponse,
+  runRequestRelay,
+  servedByRelay,
   stepUnavailableResponse,
   plannedRequestRelay,
-  withStepOutcome,
   uniformResults,
   buildPaymentResponse,
   builtAnswerOf,
@@ -39,6 +40,7 @@ import {
   type BuiltAnswer,
   type ClientDecision,
   type EdgeMode,
+  type HostRelay,
   type Profile,
   type RelayTarget,
   type RequestStep,
@@ -51,7 +53,7 @@ import {
   rewrite as vercelRewrite,
   waitUntil as vercelWaitUntil,
 } from '@vercel/functions';
-import { blockResponse, networkFactsFromVercel, paymentUnavailableResponse } from './answers';
+import { networkFactsFromVercel } from './answers';
 import { resolveConfig, type D3MiddlewareConfig } from './env';
 
 const log = edgeLogger('vercel-middleware');
@@ -123,9 +125,14 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
     const host = new URL(request.url).host;
     const profile = profiles.current(host, Date.now());
     const facts = requestFacts(request, cfg.exclude);
-    const relayAt = cfg.apiKey
-      ? relayEndpoint(endpoint, cfg.apiKey, cfg.exclude, cfg.relay, cfg.relayCarry)
-      : null;
+    const relayAt = relayEndpoint({
+      decisionUrl: endpoint,
+      bearer: cfg.apiKey,
+      binding: false,
+      exclude: cfg.exclude,
+      enabled: cfg.relay,
+      carryAllowed: cfg.relayCarry,
+    });
     const { outcome: local, refresh } = takeLocalTurn({
       profiles,
       host,
@@ -139,27 +146,24 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
       return localBlockResponse(local.ruleId);
     }
 
-    const hostRelay = { at: relayAt, profiles, host, ip: ipFn(request), fetchImpl: deps.fetchImpl };
-    // Sends `toRelay` to DNA instead of the site, or answers with `fallBack` when DNA does not serve it.
-    const relayInstead = async (
-      toRelay: Request,
-      target: RelayTarget,
-      fallBack: () => Response
-    ): Promise<{ served: Response } | { fallback: Response }> => {
-      const outcome = await relayForHost(toRelay, withinDeadline(target, startedAt), hostRelay);
-      if (outcome.kind === 'served') return { served: outcome.response };
-
-      log.warn('relay not served', { host, to: target.to, outcome: outcome.kind });
-      return { fallback: fallBack() };
+    const hostRelay: HostRelay = {
+      at: relayAt,
+      profiles,
+      host,
+      ip: ipFn(request),
+      fetchImpl: deps.fetchImpl,
+      notServed: (to, outcome) => log.warn('relay not served', { host, to, outcome }),
     };
+    const relayInstead = (toRelay: Request, target: RelayTarget) =>
+      servedByRelay(toRelay, withinDeadline(target, startedAt), hostRelay);
 
     const serveLocalRelay = async (target: RelayTarget): Promise<Response> => {
-      const relayed = await relayInstead(request, target, () =>
-        canFallBackToOrigin(request, target)
-          ? continueStripped(request, 'fail-open')
-          : relayUnavailableResponse()
-      );
-      return 'served' in relayed ? relayed.served : relayed.fallback;
+      const served = await relayInstead(request, target);
+      if (served !== null) return served;
+
+      return canFallBackToOrigin(request.method, target)
+        ? continueStripped(request, 'fail-open')
+        : relayUnavailableResponse();
     };
 
     if (local.kind === 'relay' && !refresh) return serveLocalRelay(local.target);
@@ -266,15 +270,16 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
     let decision: ClientDecision;
     try {
       const first = await client.getDecision(payload);
-      decision = await decideAllowingOneAgain(first, async () => {
-        profiles.takeFromDecision(host, first.profile, Date.now());
-        const held = profiles.current(host, Date.now());
-        paying ||= presentsProfileCredential(held, facts);
-        const asked = againBudgetMs(first, paying, decisionBudgets(cfg, held), cfg.chosenBySite);
-        return clientWithin(Math.min(asked, msLeftBeforeDeadline(startedAt))).getDecision(
-          await extractUnder(held)
-        );
-      });
+      decision = await decideWithOneAgain(
+        first,
+        { profiles, host, facts, settings: cfg, paying },
+        async (again) => {
+          paying = again.paying;
+          return clientWithin(Math.min(again.budgetMs, msLeftBeforeDeadline(startedAt))).getDecision(
+            await extractUnder(again.profile)
+          );
+        }
+      );
     } catch (err) {
       log.error('policy call failed', { err, paying });
       return answerFailedCall();
@@ -313,53 +318,44 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
 
     const requestSteps = plan?.request ?? [];
     const responseSteps = plan?.response ?? [];
+    const payment = decision.payment;
     const reported = (results: StepResult[]) => (plan?.report ? results : undefined);
+    const applied = uniformResults('request', requestSteps.length, 'applied');
     const requestRelay = plannedRequestRelay(requestSteps);
-    let requestResults = uniformResults('request', requestSteps.length, 'applied');
-    if (requestRelay) {
-      const relayOutcome = (outcome: StepResult['outcome']) => [
-        ...withStepOutcome(requestResults, requestRelay.index, outcome),
-        ...uniformResults('response', responseSteps.length, 'skipped'),
-      ];
-      if (relayAt === null) {
-        if (requestRelay.must) {
-          return reportBuilt('fail-closed', stepUnavailableResponse(), reported(relayOutcome('unsupported')));
-        }
-
-        requestResults = withStepOutcome(requestResults, requestRelay.index, 'unsupported');
-      } else {
-        // DNA reads our credentials, so a relay gets the request as the visitor sent it, with the plan's steps applied.
-        const toDna = applyRequestSteps(request, requestSteps).request;
-        const relayed = await relayInstead(toDna, requestRelay, () => {
-          const failed = reported(relayOutcome('failed'));
-          if (requestRelay.must) return reportBuilt('fail-closed', stepUnavailableResponse(), failed);
-
-          if (!canFallBackToOrigin(toDna, requestRelay)) {
-            return reportBuilt('fail-closed', relayUnavailableResponse(), failed);
-          }
-
-          const toOrigin = continueStripped(request, 'fail-open', requestSteps);
-          return reportOutcome('fail-open', withPaymentHeaders(toOrigin, decision.payment), {
-            steps: failed,
-          });
-        });
-        if ('fallback' in relayed) return relayed.fallback;
-
-        const served = withPaymentHeaders(relayed.served, decision.payment);
-        return reportOutcome('relay', served, {
-          status: served.status,
-          steps: reported(relayOutcome('applied')),
-        });
-      }
-    }
+    const relayed = requestRelay
+      ? await runRequestRelay({
+          relay: requestRelay,
+          method: request.method,
+          results: applied,
+          responseSteps: responseSteps.length,
+          payment,
+          ...(relayAt === null
+            ? {}
+            : {
+                // DNA reads our credentials, so a relay gets the request as the visitor sent it, with the plan's steps applied.
+                relayInstead: () =>
+                  relayInstead(applyRequestSteps(request, requestSteps).request, requestRelay),
+              }),
+          serveOrigin: async (failed) =>
+            reportOutcome(
+              'fail-open',
+              withPaymentHeaders(continueStripped(request, 'fail-open', requestSteps), payment),
+              { steps: reported(failed) }
+            ),
+          answerBuilt: (mode, response, failed) => reportBuilt(mode, response, reported(failed)),
+          answerRelayed: (response, results) =>
+            reportOutcome('relay', response, { status: response.status, steps: reported(results) }),
+        })
+      : { results: applied };
+    if ('answer' in relayed) return relayed.answer;
 
     const steps = reported([
-      ...requestResults,
+      ...relayed.results,
       ...uniformResults('response', responseSteps.length, 'unsupported'),
     ]);
     return reportOutcome(
       'pass',
-      withPaymentHeaders(continueStripped(request, 'pass', plan?.request), decision.payment),
+      withPaymentHeaders(continueStripped(request, 'pass', plan?.request), payment),
       { steps }
     );
   };
