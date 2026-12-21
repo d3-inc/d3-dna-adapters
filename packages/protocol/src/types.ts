@@ -294,6 +294,8 @@ export interface ResponseReport {
   contentLength?: number;
   /** The answer the adapter built itself (a 402, 302, 502 or 403); absent when the origin answered. */
   answer?: BuiltAnswer;
+  /** Each plan step's outcome, when the plan asked for a report. */
+  steps?: StepResult[];
 }
 
 /** Request attributes the policy engine matches on (beyond the verdict). */
@@ -339,8 +341,41 @@ export interface ClientDecision {
   mcpKeyArgument?: boolean;
   /** Replaces the profile the build holds for this host; `null` drops it. Unchecked: `parseProfile` reads it. */
   profile?: unknown;
-  /** Call once more, with the profile this answer carries, within `budgetMs`. Unchecked: `againOf` reads it. */
+  /** Call once more, with the profile this answer carries, within `budgetMs`. Unchecked: `againBudgetMs` reads it. */
   again?: unknown;
+  /** Steps for this request and its response. Unchecked: `parsePlan` reads it. */
+  plan?: unknown;
+}
+
+export type HeaderStep =
+  | { do: 'header.set' | 'header.append'; name: string; value: string; must?: boolean }
+  | { do: 'header.remove'; name: string; must?: boolean };
+
+export type RequestStep =
+  | HeaderStep
+  | { do: 'cookie.remove'; name: string; must?: boolean }
+  | { do: 'query.remove'; name: string; must?: boolean };
+
+/** Every part present must hold for a response step to run. `type` is the media type, lowercase, no parameters. */
+export interface StepCondition {
+  status?: number[];
+  type?: string[];
+}
+
+export type ResponseStep = HeaderStep & { when?: StepCondition };
+
+export interface Plan {
+  request: RequestStep[];
+  response: ResponseStep[];
+  /** Send each step's outcome on the outcome report. */
+  report: boolean;
+}
+
+/** `unsupported`: this build cannot run the step; a `must` step it cannot run answers 502 instead. */
+export interface StepResult {
+  phase: 'request' | 'response';
+  index: number;
+  outcome: 'applied' | 'skipped' | 'unsupported';
 }
 
 /** One test on a header, query parameter or cookie value. Meanings match the worker's access rules; names follow Envoy's string matcher. */

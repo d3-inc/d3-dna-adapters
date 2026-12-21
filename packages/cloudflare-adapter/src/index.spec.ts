@@ -1839,3 +1839,59 @@ describe('profile additions: credentials, lift and again', () => {
     expect(plain.headers.get('x-d3-edge')).toBe('fail-open');
   });
 });
+
+describe('plan', () => {
+  it('edits the request before the origin and the response after it, and reports each step', async () => {
+    const log = stubOutbound(
+      {
+        action: 'pass',
+        plan: {
+          request: [
+            { do: 'header.set', name: 'x-dna-agent', value: 'GPTBot' },
+            { do: 'query.remove', name: 'x' },
+          ],
+          response: [
+            { do: 'header.append', name: 'link', value: '</.well-known/poppy.json>; rel="alternate"' },
+            { do: 'header.set', name: 'x-json', value: '1', when: { type: ['application/json'] } },
+          ],
+          report: true,
+        },
+      },
+      '<p>page</p>',
+      { 'content-type': 'text/html' }
+    );
+    const res = await run(siteRequest());
+
+    expect(log.originCalls[0].headers.get('x-dna-agent')).toBe('GPTBot');
+    expect(new URL(log.originCalls[0].url).search).toBe('');
+    expect(res.headers.get('link')).toBe('</.well-known/poppy.json>; rel="alternate"');
+    expect(res.headers.has('x-json')).toBe(false);
+    expect(log.reportCalls[0].report.steps).toEqual([
+      { phase: 'request', index: 0, outcome: 'applied' },
+      { phase: 'request', index: 1, outcome: 'applied' },
+      { phase: 'response', index: 0, outcome: 'applied' },
+      { phase: 'response', index: 1, outcome: 'skipped' },
+    ]);
+  });
+
+  it('reports no steps unless the plan asks', async () => {
+    const log = stubOutbound({
+      action: 'pass',
+      plan: { response: [{ do: 'header.set', name: 'x-a', value: '1' }] },
+    });
+    await run(siteRequest());
+
+    expect(log.reportCalls[0].report.steps).toBeUndefined();
+  });
+
+  it('answers a plan it cannot read as a failed call, never running part of it', async () => {
+    const log = stubOutbound({
+      action: 'pass',
+      plan: { request: [{ do: 'header.set', name: 'authorization', value: 'Bearer forged' }] },
+    });
+    const res = await run(siteRequest());
+
+    expect(res.headers.get('x-d3-edge')).toBe('fail-open');
+    expect(log.originCalls[0].headers.has('authorization')).toBe(false);
+  });
+});

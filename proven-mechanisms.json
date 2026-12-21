@@ -164,6 +164,18 @@
           "packages/protocol/src/adapter/local-rules.spec.ts: never matches a cookie of ours, even on a profile built without the parser",
           "packages/cloudflare-adapter/src/index.spec.ts: gives one blocked request a minute the call, so a corrected profile can arrive",
           "packages/cloudflare-adapter/src/index.spec.ts: never answers a well-known path locally"
+        ],
+        "plan": [
+          "packages/cloudflare-adapter/src/index.spec.ts: reports no steps unless the plan asks",
+          "packages/cloudflare-adapter/src/index.spec.ts: answers a plan it cannot read as a failed call, never running part of it"
+        ],
+        "edit-request": [
+          "packages/cloudflare-adapter/src/index.spec.ts: edits the request before the origin and the response after it, and reports each step",
+          "packages/protocol/src/adapter/plan.spec.ts: edits headers, one cookie and one parameter, in order, and keeps the method and body"
+        ],
+        "edit-headers": [
+          "packages/cloudflare-adapter/src/index.spec.ts: edits the request before the origin and the response after it, and reports each step",
+          "packages/protocol/src/adapter/plan.spec.ts: runs a step whose when holds, and skips one whose when fails"
         ]
       }
     }
@@ -294,6 +306,12 @@
           "packages/vercel-middleware/src/middleware.spec.ts: blocks a request a profile rule matches, with no decision call, and sends its profile id on the next",
           "packages/vercel-middleware/src/middleware.spec.ts: ignores block rules when localRules is false",
           "packages/vercel-middleware/src/middleware.spec.ts: never answers a well-known path locally"
+        ],
+        "plan": [
+          "packages/vercel-middleware/src/middleware.spec.ts: answers 502 for a must response step it cannot run, and reports one it skips"
+        ],
+        "edit-request": [
+          "packages/vercel-middleware/src/middleware.spec.ts: runs the request steps on the request next() hands the site"
         ]
       }
     }

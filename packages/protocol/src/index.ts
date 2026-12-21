@@ -104,6 +104,17 @@ export { PROFILE_REFRESH_MS, PROFILE_STORE_MAX_HOSTS, ProfileStore } from './ada
 export { BUDGET_BOUNDS, decisionBudgets } from './adapter/budgets';
 export { againBudgetMs, decideAllowingOneAgain, RepeatedAgainError } from './adapter/again';
 export { presentsProfileCredential } from './adapter/credentials';
+export {
+  applyRequestSteps,
+  applyResponseSteps,
+  conditionHolds,
+  isProtectedHeader,
+  parsePlan,
+  PLAN_LIMITS,
+  stepUnavailableResponse,
+  uniformResults,
+} from './adapter/plan';
+export type { SteppedRequest } from './adapter/plan';
 export { LIFTED_VALUE_MAX_LENGTH, liftedValues, readPointer } from './adapter/lift';
 export type { DecisionBudgets, SiteBudgets } from './adapter/budgets';
 export {

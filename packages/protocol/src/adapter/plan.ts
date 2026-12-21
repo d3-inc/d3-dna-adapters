@@ -1,0 +1,319 @@
+import { isNamespaceCookie, isNamespaceParam } from '../namespace';
+import { RESERVED_COOKIES } from '../pay-session';
+import type { Plan, RequestStep, ResponseStep, StepCondition, StepResult } from '../types';
+import { DNA_CREDENTIAL_HEADERS } from '../x402/payment-header';
+import { MCP_METHOD_HEADER, MCP_NAME_HEADER } from './forwarding.constants';
+
+export const PLAN_LIMITS = {
+  bytes: 16_384,
+  stepsPerPhase: 32,
+  valueLength: 4096,
+  statuses: 16,
+  types: 8,
+} as const;
+
+const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9a-z-]{1,256}$/;
+const COOKIE_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,256}$/;
+const QUERY_NAME = /^[\x21-\x7e]{1,256}$/;
+const HEADER_VALUE = /^[\x20-\x7e\t]*$/;
+const MEDIA_TYPE = /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/;
+
+const FRAMING_HEADERS = [
+  'connection',
+  'content-length',
+  'host',
+  'keep-alive',
+  'proxy-authenticate',
+  'proxy-authorization',
+  'proxy-connection',
+  'te',
+  'trailer',
+  'transfer-encoding',
+  'upgrade',
+];
+
+// An instruction must never weaken what the site's own security headers promise, nor touch the body's framing.
+const PROTECTED_RESPONSE_HEADERS: ReadonlySet<string> = new Set([
+  ...FRAMING_HEADERS,
+  'content-encoding',
+  'content-security-policy',
+  'content-security-policy-report-only',
+  'cross-origin-embedder-policy',
+  'cross-origin-opener-policy',
+  'cross-origin-resource-policy',
+  'permissions-policy',
+  'referrer-policy',
+  'set-cookie',
+  'strict-transport-security',
+  'x-content-type-options',
+  'x-frame-options',
+  'x-d3-edge',
+]);
+
+// DNA must never hand the origin a credential it made up, nor one the adapter strips.
+const PROTECTED_REQUEST_HEADERS: ReadonlySet<string> = new Set([
+  ...FRAMING_HEADERS,
+  ...DNA_CREDENTIAL_HEADERS,
+  'authorization',
+  'cookie',
+  'content-digest',
+  'content-encoding',
+  MCP_METHOD_HEADER,
+  MCP_NAME_HEADER,
+]);
+
+export function isProtectedHeader(phase: 'request' | 'response', name: string): boolean {
+  if (name.startsWith('access-control-')) return phase === 'response';
+
+  return phase === 'request' ? PROTECTED_REQUEST_HEADERS.has(name) : PROTECTED_RESPONSE_HEADERS.has(name);
+}
+
+type Raw = Record<string, unknown>;
+
+/**
+ * The plan a decision carried, `undefined` when it carried none, or null when any part of it is not exactly what
+ * this build understands. A plan is all or nothing: a dropped step could be the one marked `must`.
+ */
+export function parsePlan(raw: unknown): Plan | null | undefined {
+  if (raw === undefined) return undefined;
+
+  if (!isRecord(raw) || !hasOnly(raw, ['request', 'response', 'report']) || !fits(raw)) return null;
+
+  if (raw.report !== undefined && typeof raw.report !== 'boolean') return null;
+
+  const request = parseSteps(raw.request, parseRequestStep);
+  const response = parseSteps(raw.response, parseResponseStep);
+  if (request === null || response === null) return null;
+
+  return { request, response, report: raw.report === true };
+}
+
+function fits(raw: Raw): boolean {
+  try {
+    return new TextEncoder().encode(JSON.stringify(raw)).length <= PLAN_LIMITS.bytes;
+  } catch {
+    return false;
+  }
+}
+
+function parseSteps<T>(raw: unknown, parseOne: (entry: unknown) => T | null): T[] | null {
+  if (raw === undefined) return [];
+
+  if (!Array.isArray(raw) || raw.length > PLAN_LIMITS.stepsPerPhase) return null;
+
+  const steps: T[] = [];
+  for (const entry of raw) {
+    const step = parseOne(entry);
+    if (step === null) return null;
+
+    steps.push(step);
+  }
+
+  return steps;
+}
+
+function parseRequestStep(raw: unknown): RequestStep | null {
+  if (!isRecord(raw) || (raw.must !== undefined && typeof raw.must !== 'boolean')) return null;
+
+  const must = raw.must === true ? { must: true } : {};
+  switch (raw.do) {
+    case 'cookie.remove':
+      return hasOnly(raw, ['do', 'name', 'must']) && isCookieName(raw.name)
+        ? { do: 'cookie.remove', name: raw.name, ...must }
+        : null;
+    case 'query.remove':
+      return hasOnly(raw, ['do', 'name', 'must']) && isQueryName(raw.name)
+        ? { do: 'query.remove', name: raw.name, ...must }
+        : null;
+    default:
+      return parseHeaderStep(raw, 'request', ['do', 'name', 'value', 'must']);
+  }
+}
+
+function parseResponseStep(raw: unknown): ResponseStep | null {
+  if (!isRecord(raw) || (raw.must !== undefined && typeof raw.must !== 'boolean')) return null;
+
+  const step = parseHeaderStep(raw, 'response', ['do', 'name', 'value', 'must', 'when']);
+  if (step === null) return null;
+
+  if (raw.when === undefined) return step;
+
+  const when = parseCondition(raw.when);
+  return when === null ? null : { ...step, when };
+}
+
+function parseHeaderStep(
+  raw: Raw,
+  phase: 'request' | 'response',
+  allowed: readonly string[]
+): (RequestStep & ResponseStep) | null {
+  if (!hasOnly(raw, allowed) || typeof raw.name !== 'string' || !HEADER_NAME.test(raw.name)) return null;
+
+  if (isProtectedHeader(phase, raw.name)) return null;
+
+  const must = raw.must === true ? { must: true } : {};
+  if (raw.do === 'header.remove') {
+    return raw.value === undefined ? { do: 'header.remove', name: raw.name, ...must } : null;
+  }
+
+  if (raw.do !== 'header.set' && raw.do !== 'header.append') return null;
+
+  return isHeaderValue(raw.value) ? { do: raw.do, name: raw.name, value: raw.value, ...must } : null;
+}
+
+function parseCondition(raw: unknown): StepCondition | null {
+  if (!isRecord(raw) || !hasOnly(raw, ['status', 'type'])) return null;
+
+  const condition: StepCondition = {};
+  if (raw.status !== undefined) {
+    const statuses = raw.status;
+    if (
+      !Array.isArray(statuses) ||
+      statuses.length === 0 ||
+      statuses.length > PLAN_LIMITS.statuses ||
+      !statuses.every((status) => Number.isInteger(status) && status >= 100 && status <= 599)
+    ) {
+      return null;
+    }
+
+    condition.status = statuses as number[];
+  }
+
+  if (raw.type !== undefined) {
+    const types = raw.type;
+    if (
+      !Array.isArray(types) ||
+      types.length === 0 ||
+      types.length > PLAN_LIMITS.types ||
+      !types.every((type) => typeof type === 'string' && MEDIA_TYPE.test(type))
+    ) {
+      return null;
+    }
+
+    condition.type = types as string[];
+  }
+
+  return condition;
+}
+
+export interface SteppedRequest {
+  request: Request;
+  results: StepResult[];
+}
+
+/** The origin request with every request step applied, in order. Each step's outcome is reported by index. */
+export function applyRequestSteps(request: Request, steps: readonly RequestStep[]): SteppedRequest {
+  if (steps.length === 0) return { request, results: [] };
+
+  const url = new URL(request.url);
+  const headers = new Headers(request.headers);
+  for (const step of steps) {
+    if (step.do === 'query.remove') url.searchParams.delete(step.name);
+    else if (step.do === 'cookie.remove') removeCookie(headers, step.name);
+    else applyHeaderStep(headers, step);
+  }
+
+  const results = steps.map((_, index): StepResult => ({ phase: 'request', index, outcome: 'applied' }));
+  return { request: new Request(url, new Request(request, { headers })), results };
+}
+
+/** The response with each step whose `when` holds applied, in order; a step whose `when` fails is skipped. */
+export function applyResponseSteps(
+  response: Response,
+  steps: readonly ResponseStep[]
+): { response: Response; results: StepResult[] } {
+  if (steps.length === 0) return { response, results: [] };
+
+  const headers = new Headers(response.headers);
+  const results = steps.map((step, index): StepResult => {
+    if (!conditionHolds(step.when, response)) return { phase: 'response', index, outcome: 'skipped' };
+
+    applyHeaderStep(headers, step);
+    return { phase: 'response', index, outcome: 'applied' };
+  });
+
+  return {
+    response: new Response(response.body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers,
+    }),
+    results,
+  };
+}
+
+/** The answer to a `must` step this build cannot run: the request never reaches the origin without it. */
+export function stepUnavailableResponse(): Response {
+  return new Response(JSON.stringify({ error: 'step_unavailable' }), {
+    status: 502,
+    headers: {
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-store',
+      'x-d3-edge': 'fail-closed',
+    },
+  });
+}
+
+/** One outcome for every step of a phase, as a build reports steps it ran, or could not run, without looking. */
+export function uniformResults(
+  phase: 'request' | 'response',
+  count: number,
+  outcome: StepResult['outcome']
+): StepResult[] {
+  return Array.from({ length: count }, (_, index): StepResult => ({ phase, index, outcome }));
+}
+
+export function conditionHolds(when: StepCondition | undefined, response: Response): boolean {
+  if (when === undefined) return true;
+
+  if (when.status !== undefined && !when.status.includes(response.status)) return false;
+
+  if (when.type === undefined) return true;
+
+  const type = (response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
+  return when.type.includes(type);
+}
+
+function applyHeaderStep(headers: Headers, step: RequestStep | ResponseStep): void {
+  if (step.do === 'header.set') headers.set(step.name, step.value);
+  else if (step.do === 'header.append') headers.append(step.name, step.value);
+  else if (step.do === 'header.remove') headers.delete(step.name);
+}
+
+function removeCookie(headers: Headers, name: string): void {
+  const cookie = headers.get('cookie');
+  if (cookie === null) return;
+
+  const kept = cookie
+    .split(';')
+    .filter((pair) => pair.split('=')[0].trim() !== name)
+    .map((pair) => pair.trim())
+    .filter((pair) => pair.length > 0);
+  if (kept.length === 0) headers.delete('cookie');
+  else headers.set('cookie', kept.join('; '));
+}
+
+function isCookieName(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    COOKIE_NAME.test(value) &&
+    !RESERVED_COOKIES.includes(value) &&
+    !isNamespaceCookie(value)
+  );
+}
+
+function isQueryName(value: unknown): value is string {
+  return typeof value === 'string' && QUERY_NAME.test(value) && !isNamespaceParam(value);
+}
+
+function isHeaderValue(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= PLAN_LIMITS.valueLength && HEADER_VALUE.test(value);
+}
+
+function isRecord(value: unknown): value is Raw {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function hasOnly(raw: Raw, allowed: readonly string[]): boolean {
+  return Object.keys(raw).every((key) => allowed.includes(key));
+}

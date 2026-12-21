@@ -1,6 +1,8 @@
 import {
   ADAPTER_SET,
   againBudgetMs,
+  applyRequestSteps,
+  applyResponseSteps,
   blockResponse,
   buildPaymentResponse,
   builtAnswerOf,
@@ -23,6 +25,7 @@ import {
   sampleRateFor,
   pathOf,
   paymentEdgeMode,
+  parsePlan,
   paymentUnavailableResponse,
   presentsProfileCredential,
   sendReport,
@@ -41,6 +44,7 @@ import {
   type AdapterSettings,
   type EdgeMode,
   type Profile,
+  type StepResult,
 } from '@d3-inc/d3-dna-protocol';
 import { ADAPTER_NAME } from './adapter-name';
 import type { Env } from './env';
@@ -164,7 +168,7 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
     const reportOutcome = (
       mode: EdgeMode,
       response: Response,
-      extra: { originLatencyMs?: number; answer?: Promise<BuiltAnswer | undefined> }
+      extra: { originLatencyMs?: number; answer?: Promise<BuiltAnswer | undefined>; steps?: StepResult[] }
     ): Response => {
       const { response: counted, bodyBytes } = withBodyByteCount(response);
       ctx.waitUntil(
@@ -182,6 +186,7 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
               contentType: response.headers.get('content-type') ?? undefined,
               contentLength,
               answer,
+              ...(extra.steps === undefined ? {} : { steps: extra.steps }),
             },
             { url: policy.url, bearer: policy.bearer },
             policy.fetch
@@ -195,8 +200,30 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
     // before the byte counter locks the stream; losing it loses the answer, not the report.
     const reportBuilt = (mode: EdgeMode, response: Response): Response =>
       reportOutcome(mode, response, { answer: builtAnswerOf(response).catch(() => undefined) });
-    const reportProxied = (mode: EdgeMode, response: Response, originLatencyMs: number): Response =>
-      reportOutcome(mode, response, { originLatencyMs });
+    const reportProxied = (
+      mode: EdgeMode,
+      response: Response,
+      originLatencyMs: number,
+      steps?: StepResult[]
+    ): Response => reportOutcome(mode, response, { originLatencyMs, steps });
+
+    const answerFailedCall = async (): Promise<Response> => {
+      // A paying request never falls open: the page is priced and the charge may
+      // already have landed, so the answer is the same 502 the worker gives (ADR 0044).
+      if (paying) {
+        return reportBuilt('fail-closed', paymentUnavailableResponse());
+      }
+
+      // Enforcement failure must never take the site down (§8), unless opted into fail-closed.
+      if (settings.failMode === 'closed') {
+        return reportBuilt('fail-closed', blockResponse({ action: 'block', failOpen: false }, 'fail-closed'));
+      }
+
+      // Stripped here too: an endpoint we could not reach is no reason to hand
+      // the origin a credential, or put a browser-check answer in its access log.
+      const { response, originLatencyMs } = await timedOriginFetch(originFetch, forOrigin(), env, ctx);
+      return reportProxied('fail-open', withEdgeHeader(response, 'fail-open'), originLatencyMs);
+    };
 
     if (mcp?.unreadableCredential) {
       return reportBuilt('fail-closed', unreadableCallResponse(mcp.unreadableReason));
@@ -222,21 +249,7 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
       });
     } catch (err) {
       log.error('policy call failed', { err, elapsedMs: Date.now() - policyStart, paying });
-      // A paying request never falls open: the page is priced and the charge may
-      // already have landed, so the answer is the same 502 the worker gives (ADR 0044).
-      if (paying) {
-        return reportBuilt('fail-closed', paymentUnavailableResponse());
-      }
-
-      // Enforcement failure must never take the site down (§8), unless opted into fail-closed.
-      if (settings.failMode === 'closed') {
-        return reportBuilt('fail-closed', blockResponse({ action: 'block', failOpen: false }, 'fail-closed'));
-      }
-
-      // Stripped here too: an endpoint we could not reach is no reason to hand
-      // the origin a credential, or put a browser-check answer in its access log.
-      const { response, originLatencyMs } = await timedOriginFetch(originFetch, forOrigin(), env, ctx);
-      return reportProxied('fail-open', withEdgeHeader(response, 'fail-open'), originLatencyMs);
+      return answerFailedCall();
     }
 
     log.info('policy-call', { elapsedMs: Date.now() - policyStart, action: decision.action });
@@ -258,10 +271,25 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
       return reportBuilt(mode, buildPaymentResponse(decision.payment, mode, mcp?.rpc?.id));
     }
 
+    // A plan this build cannot read may hold a `must` step, so it is answered as a call that failed.
+    const plan = parsePlan(decision.plan);
+    if (plan === null) {
+      log.warn('plan refused', { host });
+      return answerFailedCall();
+    }
+
+    const stepped = applyRequestSteps(forOrigin(), plan?.request ?? []);
     // The origin sees the receipt on its response and never the credential.
-    const { response, originLatencyMs } = await timedOriginFetch(originFetch, forOrigin(), env, ctx);
+    const { response: fromOrigin, originLatencyMs } = await timedOriginFetch(
+      originFetch,
+      stepped.request,
+      env,
+      ctx
+    );
+    const edited = applyResponseSteps(fromOrigin, plan?.response ?? []);
+    const steps = plan?.report ? [...stepped.results, ...edited.results] : undefined;
     // A settled payment carries its receipt onto the origin's own response, and into an MCP result's `_meta`.
-    const receipted = withPaymentHeaders(withEdgeHeader(response, 'pass'), decision.payment);
+    const receipted = withPaymentHeaders(withEdgeHeader(edited.response, 'pass'), decision.payment);
     const passed = mcp?.rpc
       ? await withMcpResult(receipted, {
           method: mcp.rpc.method,
@@ -269,7 +297,7 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
           keyArgument: keyArgument.isOn(host),
         })
       : receipted;
-    return reportProxied('pass', passed, originLatencyMs);
+    return reportProxied('pass', passed, originLatencyMs, steps);
   };
 }
 

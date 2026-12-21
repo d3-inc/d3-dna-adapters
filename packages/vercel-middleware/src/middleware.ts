@@ -1,7 +1,11 @@
 import {
   againBudgetMs,
+  applyRequestSteps,
   decideAllowingOneAgain,
+  parsePlan,
   presentsProfileCredential,
+  stepUnavailableResponse,
+  uniformResults,
   buildPaymentResponse,
   builtAnswerOf,
   createHttpPolicyClient,
@@ -29,6 +33,8 @@ import {
   type ClientDecision,
   type EdgeMode,
   type Profile,
+  type RequestStep,
+  type StepResult,
 } from '@d3-inc/d3-dna-protocol';
 import { MIDDLEWARE_ADAPTER_NAME } from './adapter-name';
 import {
@@ -155,7 +161,7 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
     const reportOutcome = (
       mode: EdgeMode,
       response: Response,
-      extra: { status?: number; answer?: Promise<BuiltAnswer | undefined> } = {}
+      extra: { status?: number; answer?: Promise<BuiltAnswer | undefined>; steps?: StepResult[] } = {}
     ): Response => {
       waitUntilFn(
         Promise.resolve(extra.answer).then((answer) =>
@@ -169,6 +175,7 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
               mode,
               status: extra.status,
               answer,
+              ...(extra.steps === undefined ? {} : { steps: extra.steps }),
             },
             { url: endpoint, bearer: cfg.apiKey },
             deps.fetchImpl
@@ -185,6 +192,21 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
         answer: builtAnswerOf(response).catch(() => undefined),
       });
 
+    const answerFailedCall = (): Response => {
+      // A paying request never falls open: the page is priced and the charge may
+      // already have landed, so the answer is the same 502 the worker gives (ADR 0044).
+      if (paying) return reportBuilt('fail-closed', paymentUnavailableResponse());
+
+      // Enforcement failure must never take the site down (§8), unless opted into fail-closed.
+      if (cfg.failMode === 'closed') {
+        return reportBuilt('fail-closed', blockResponse({ action: 'block', failOpen: false }, 'fail-closed'));
+      }
+
+      // Stripped here too: an endpoint we could not reach is no reason to hand
+      // the origin a credential, or put a browser-check answer in its access log.
+      return reportOutcome('fail-open', continueStripped(request, 'fail-open'));
+    };
+
     profiles.noteCall(host, Date.now());
     let decision: ClientDecision;
     try {
@@ -200,18 +222,7 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
       });
     } catch (err) {
       log.error('policy call failed', { err, paying });
-      // A paying request never falls open: the page is priced and the charge may
-      // already have landed, so the answer is the same 502 the worker gives (ADR 0044).
-      if (paying) return reportBuilt('fail-closed', paymentUnavailableResponse());
-
-      // Enforcement failure must never take the site down (§8), unless opted into fail-closed.
-      if (cfg.failMode === 'closed') {
-        return reportBuilt('fail-closed', blockResponse({ action: 'block', failOpen: false }, 'fail-closed'));
-      }
-
-      // Stripped here too: an endpoint we could not reach is no reason to hand
-      // the origin a credential, or put a browser-check answer in its access log.
-      return reportOutcome('fail-open', continueStripped(request, 'fail-open'));
+      return answerFailedCall();
     }
 
     if (profiles.takeFromDecision(host, decision.profile, Date.now()) === 'refused') {
@@ -227,13 +238,35 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
       return reportBuilt(mode, buildPaymentResponse(decision.payment, mode));
     }
 
-    return reportOutcome('pass', withPaymentHeaders(continueStripped(request, 'pass'), decision.payment));
+    // A plan this build cannot read may hold a `must` step, so it is answered as a call that failed.
+    const plan = parsePlan(decision.plan);
+    if (plan === null) {
+      log.warn('plan refused', { host });
+      return answerFailedCall();
+    }
+
+    // `next()` never sees the origin's response, so a response step cannot run here.
+    if (plan?.response.some((step) => step.must)) {
+      return reportBuilt('fail-closed', stepUnavailableResponse());
+    }
+
+    const steps = plan?.report
+      ? [
+          ...uniformResults('request', plan.request.length, 'applied'),
+          ...uniformResults('response', plan.response.length, 'unsupported'),
+        ]
+      : undefined;
+    return reportOutcome(
+      'pass',
+      withPaymentHeaders(continueStripped(request, 'pass', plan?.request), decision.payment),
+      { steps }
+    );
   };
 
   // Unconditional, unlike the budget: `requestPresentsPayment` is false for an
   // oversized value, and that value must still not reach the origin.
-  function continueStripped(request: Request, mode: string): Response {
-    const clean = stripPaymentHeaders(request);
+  function continueStripped(request: Request, mode: string, steps: readonly RequestStep[] = []): Response {
+    const clean = applyRequestSteps(stripPaymentHeaders(request), steps).request;
     const init = { headers: { 'x-d3-edge': mode }, request: { headers: clean.headers } };
     // A redeemed handoff rides the query string, and `next()` cannot drop it: only a
     // rewrite changes the URL the site is served on.

@@ -896,3 +896,41 @@ describe('profile additions: credentials, lift and again', () => {
     expect(plain.headers.get('x-d3-edge')).toBe('fail-open');
   });
 });
+
+describe('plan', () => {
+  it('runs the request steps on the request next() hands the site', async () => {
+    const h = harness({
+      action: 'pass',
+      plan: { request: [{ do: 'header.set', name: 'x-dna-agent', value: 'GPTBot' }], report: true },
+    });
+    await createD3Middleware(BASE_CONFIG, h.deps)(siteRequest());
+    await h.flushReports();
+
+    expect(h.rewriteCalls.length + h.nextCalls.length).toBe(1);
+    const handed = h.nextCalls[0]?.request?.headers ?? h.rewriteCalls[0]?.request?.headers;
+    expect(handed?.get('x-dna-agent')).toBe('GPTBot');
+    expect(h.reportCalls[0].report.steps).toEqual([{ phase: 'request', index: 0, outcome: 'applied' }]);
+  });
+
+  it('answers 502 for a must response step it cannot run, and reports one it skips', async () => {
+    const must = harness({
+      action: 'pass',
+      plan: { response: [{ do: 'header.set', name: 'x-a', value: '1', must: true }] },
+    });
+    const refused = await createD3Middleware(BASE_CONFIG, must.deps)(siteRequest());
+
+    const optional = harness({
+      action: 'pass',
+      plan: { response: [{ do: 'header.set', name: 'x-a', value: '1' }], report: true },
+    });
+    await createD3Middleware(BASE_CONFIG, optional.deps)(siteRequest());
+    await optional.flushReports();
+
+    expect(refused.status).toBe(502);
+    expect(await refused.json()).toEqual({ error: 'step_unavailable' });
+    expect(must.nextCalls).toHaveLength(0);
+    expect(optional.reportCalls[0].report.steps).toEqual([
+      { phase: 'response', index: 0, outcome: 'unsupported' },
+    ]);
+  });
+});

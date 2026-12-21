@@ -1,0 +1,442 @@
+{
+  "about": "Plans every adapter must accept or refuse whole. Run by packages/protocol and by each recipe's tests.",
+  "cases": [
+    {
+      "name": "an empty plan",
+      "valid": true,
+      "plan": {}
+    },
+    {
+      "name": "every step kind",
+      "valid": true,
+      "plan": {
+        "request": [
+          {
+            "do": "header.set",
+            "name": "x-dna-agent",
+            "value": "GPTBot"
+          },
+          {
+            "do": "header.append",
+            "name": "x-tag",
+            "value": "a"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-debug",
+            "must": true
+          },
+          {
+            "do": "cookie.remove",
+            "name": "tracking"
+          },
+          {
+            "do": "query.remove",
+            "name": "utm_source"
+          }
+        ],
+        "response": [
+          {
+            "do": "header.append",
+            "name": "link",
+            "value": "</.well-known/poppy.json>; rel=\"alternate\""
+          },
+          {
+            "do": "header.set",
+            "name": "x-robots-tag",
+            "value": "noai",
+            "when": {
+              "status": [200],
+              "type": ["text/html"]
+            }
+          },
+          {
+            "do": "header.remove",
+            "name": "x-powered-by"
+          }
+        ],
+        "report": true
+      }
+    },
+    {
+      "name": "an unknown field",
+      "valid": false,
+      "plan": {
+        "request": [],
+        "extra": 1
+      }
+    },
+    {
+      "name": "an unknown step",
+      "valid": false,
+      "plan": {
+        "request": [
+          {
+            "do": "body.replace",
+            "value": "x"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a header name in capitals",
+      "valid": false,
+      "plan": {
+        "request": [
+          {
+            "do": "header.remove",
+            "name": "X-Debug"
+          }
+        ]
+      }
+    },
+    {
+      "name": "setting the origin's authorization",
+      "valid": false,
+      "plan": {
+        "request": [
+          {
+            "do": "header.set",
+            "name": "authorization",
+            "value": "Bearer x"
+          }
+        ]
+      }
+    },
+    {
+      "name": "setting the origin's cookie header",
+      "valid": false,
+      "plan": {
+        "request": [
+          {
+            "do": "header.set",
+            "name": "cookie",
+            "value": "a=1"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a payment header for the origin",
+      "valid": false,
+      "plan": {
+        "request": [
+          {
+            "do": "header.set",
+            "name": "payment-signature",
+            "value": "x"
+          }
+        ]
+      }
+    },
+    {
+      "name": "changing the host",
+      "valid": false,
+      "plan": {
+        "request": [
+          {
+            "do": "header.set",
+            "name": "host",
+            "value": "evil.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "removing a content security policy",
+      "valid": false,
+      "plan": {
+        "response": [
+          {
+            "do": "header.remove",
+            "name": "content-security-policy"
+          }
+        ]
+      }
+    },
+    {
+      "name": "setting a cookie on the response",
+      "valid": false,
+      "plan": {
+        "response": [
+          {
+            "do": "header.append",
+            "name": "set-cookie",
+            "value": "a=1"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a CORS header on the response",
+      "valid": false,
+      "plan": {
+        "response": [
+          {
+            "do": "header.set",
+            "name": "access-control-allow-origin",
+            "value": "*"
+          }
+        ]
+      }
+    },
+    {
+      "name": "removing HSTS",
+      "valid": false,
+      "plan": {
+        "response": [
+          {
+            "do": "header.remove",
+            "name": "strict-transport-security"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a value with a line break",
+      "valid": false,
+      "plan": {
+        "response": [
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "a\r\nx-b: c"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a remove with a value",
+      "valid": false,
+      "plan": {
+        "response": [
+          {
+            "do": "header.remove",
+            "name": "x-a",
+            "value": "b"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a when on a request step",
+      "valid": false,
+      "plan": {
+        "request": [
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "b",
+            "when": {
+              "status": [200]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a status out of range",
+      "valid": false,
+      "plan": {
+        "response": [
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "b",
+            "when": {
+              "status": [99]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a media type with parameters",
+      "valid": false,
+      "plan": {
+        "response": [
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "b",
+            "when": {
+              "type": ["text/html; charset=utf-8"]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "removing one of our own cookies",
+      "valid": false,
+      "plan": {
+        "request": [
+          {
+            "do": "cookie.remove",
+            "name": "__Host-d3pay"
+          }
+        ]
+      }
+    },
+    {
+      "name": "must that is not a boolean",
+      "valid": false,
+      "plan": {
+        "request": [
+          {
+            "do": "header.remove",
+            "name": "x-a",
+            "must": "yes"
+          }
+        ]
+      }
+    },
+    {
+      "name": "report that is not a boolean",
+      "valid": false,
+      "plan": {
+        "report": "yes"
+      }
+    },
+    {
+      "name": "too many steps",
+      "valid": false,
+      "plan": {
+        "request": [
+          {
+            "do": "header.remove",
+            "name": "x-0"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-1"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-2"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-3"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-4"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-5"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-6"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-7"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-8"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-9"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-10"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-11"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-12"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-13"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-14"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-15"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-16"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-17"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-18"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-19"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-20"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-21"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-22"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-23"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-24"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-25"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-26"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-27"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-28"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-29"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-30"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-31"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-32"
+          }
+        ]
+      }
+    }
+  ]
+}

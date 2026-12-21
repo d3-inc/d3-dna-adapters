@@ -231,6 +231,7 @@ says.
 | `payment`      | object                           | An answer to send instead of reaching the origin — [paid routes](#paid-routes). |
 | `profile`      | object \| `null`                 | Replaces the [profile](#the-profile) you hold for this host. `null` drops it.   |
 | `again`        | object                           | Call once more, with the profile this answer carries. See [`again`](#again).    |
+| `plan`         | object                           | Steps for this request and its response. See [the plan](#the-plan).             |
 
 Treat any `action` that is neither `pass` nor `block` as a failure and
 apply your fail mode. Do not invent a default.
@@ -772,6 +773,80 @@ The rules in `packages/protocol/src/vectors/` are the cases an adapter must
 answer the same way: `local-rules.json` for matching, `profile-parse.json`
 for what to accept.
 
+## The plan
+
+A plan rides on one `pass` and applies to that request alone. Only a
+build whose `dna-adapter` lists `plan` gets one, and only steps of the
+mechanisms it lists: `edit-request` for request steps, `edit-headers` for
+response steps.
+
+```json
+"plan": {
+  "request": [
+    { "do": "header.set", "name": "x-dna-agent", "value": "GPTBot" },
+    { "do": "query.remove", "name": "utm_source" }
+  ],
+  "response": [
+    { "do": "header.append", "name": "link", "value": "</.well-known/poppy.json>; rel=\"alternate\"" },
+    { "do": "header.set", "name": "x-robots-tag", "value": "noai", "when": { "status": [200], "type": ["text/html"] } }
+  ],
+  "report": true
+}
+```
+
+| Step            | Phase   | Carries         | Does                                                      |
+| --------------- | ------- | --------------- | --------------------------------------------------------- |
+| `header.set`    | both    | `name`, `value` | Replaces every value of the header with one               |
+| `header.append` | both    | `name`, `value` | Adds a value beside any it has                            |
+| `header.remove` | both    | `name`          | Removes the header                                        |
+| `cookie.remove` | request | `name`          | Removes the cookie from `Cookie`, and `Cookie` once empty |
+| `query.remove`  | request | `name`          | Removes every value of the query parameter                |
+
+The three header steps mean what the Gateway API
+[header modifier](https://gateway-api.sigs.k8s.io/guides/http-header-modifier/)'s
+`set`, `add` and `remove` mean. `query.remove` means what Envoy's
+`ext_authz` `query_parameters_to_remove` means.
+
+Run request steps in order on the request the origin gets, after you
+strip our credentials. Run response steps in order on the origin's
+response, before you add anything of your own. A response step with
+`when` runs only when every part holds: `status` lists the statuses,
+`type` the media types, lowercase and without parameters.
+
+**All or nothing.** Refuse the whole plan when any part of it is not
+exactly as this section says: an unknown field or step, more than 32 steps
+in a phase, more than 16 KB in all, a header name that is not lowercase, a
+value over 4,096 characters or outside printable ASCII and tab, or a
+protected name. Answer a plan you refuse as a decision call that failed:
+it may hold a `must` step.
+
+**Protected names.** A step never names:
+
+- on either phase: `connection`, `content-length`, `host`, `keep-alive`,
+  `proxy-authenticate`, `proxy-authorization`, `proxy-connection`, `te`,
+  `trailer`, `transfer-encoding`, `upgrade`, `content-encoding`;
+- on the request: `authorization`, `cookie`, `content-digest`,
+  `mcp-method`, `mcp-name`, and our credential headers;
+- on the response: `content-security-policy`,
+  `content-security-policy-report-only`, `cross-origin-embedder-policy`,
+  `cross-origin-opener-policy`, `cross-origin-resource-policy`,
+  `permissions-policy`, `referrer-policy`, `set-cookie`,
+  `strict-transport-security`, `x-content-type-options`,
+  `x-frame-options`, `x-d3-edge`, and any `access-control-*`.
+
+A cookie or query step never names a cookie or parameter of ours.
+
+**`must`.** A step marked `"must": true` that your build cannot run
+answers `502` with `{ "error": "step_unavailable" }` and
+`x-d3-edge: fail-closed`; the origin is not called. A step without `must`
+that you cannot run is skipped. A build that never sees the origin's
+response, such as Vercel middleware, cannot run response steps.
+
+**`report`.** With `"report": true`, send each step's outcome as `steps`
+on the [outcome report](#outcome-reports-optional): `{ "phase", "index",
+"outcome" }`, where `outcome` is `applied`, `skipped` for a `when` that
+failed, or `unsupported`.
+
 ## Outcome reports (optional)
 
 An adapter that proxies the response — as opposed to one that only
@@ -785,8 +860,9 @@ Authorization: Bearer <your adapter key>
 
 Body: `requestId` (matching the decision), `ts` (epoch ms), `host`,
 `path`, `method`, `mode` (the `x-d3-edge` value), and optionally
-`status`, `originLatencyMs`, `contentType`, `contentLength`. Failures are
-logged and swallowed — a report never affects a response.
+`status`, `originLatencyMs`, `contentType`, `contentLength`, and `steps`
+when a [plan](#the-plan) asked for them. Failures are logged and
+swallowed — a report never affects a response.
 
 Adapters that cannot defer work past the response (Cloudflare Snippets,
 config-only proxies) simply skip this. Enforcement does not depend on it.

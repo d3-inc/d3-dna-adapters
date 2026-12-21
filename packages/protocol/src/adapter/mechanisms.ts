@@ -19,6 +19,12 @@ export const ADAPTER_MECHANISMS = [
   'profile',
   // Answers 403 itself for a request a profile block rule matches.
   'local-rules',
+  // Reads a decision's plan, reports each step's outcome when asked, and answers 502 for a `must` step it cannot run.
+  'plan',
+  // Runs the plan's request steps: header, cookie and query edits before the origin.
+  'edit-request',
+  // Runs the plan's response header steps, with their `when` conditions.
+  'edit-headers',
 ] as const;
 
 export type AdapterMechanism = (typeof ADAPTER_MECHANISMS)[number];
