@@ -50,13 +50,7 @@ export {
   isNamespaceParam,
 } from './namespace';
 
-export {
-  LOG_ROOT,
-  clipErrorMessage,
-  configureEdgeLogging,
-  edgeLogger,
-  silenceEdgeLogging,
-} from './logging/logger';
+export { clipErrorMessage, configureEdgeLogging, edgeLogger, silenceEdgeLogging } from './logging/logger';
 export type { Logger, LogLevel } from './logging/logger';
 
 export {
@@ -75,7 +69,6 @@ export {
 } from './x402/payment-header';
 
 export {
-  ADAPTER_NAME_MAX_LENGTH,
   ADAPTER_TYPE_ENDPOINTS,
   DNA_ADAPTER_HEADER,
   adapterNameOf,
@@ -87,7 +80,7 @@ export {
   sourceBuildVersion,
 } from './adapter/adapter-name';
 export type { AdapterEndpoint, AdapterName, AdapterType } from './adapter/adapter-name';
-export { ADAPTER_MECHANISMS, isAdapterMechanism } from './adapter/mechanisms';
+export { isAdapterMechanism } from './adapter/mechanisms';
 export type { AdapterMechanism } from './adapter/mechanisms';
 export { DEFAULT_DNA_ENDPOINT, readAdapterSettings } from './adapter/adapter-settings';
 export { isSwitchedOff } from './adapter/settings.utils';
@@ -110,25 +103,11 @@ export {
 export { takeLocalTurn } from './adapter/local-turn';
 export type { LocalTurn, LocalTurnInput } from './adapter/local-turn';
 export { BUDGET_BOUNDS, decisionBudgets } from './adapter/budgets';
-export {
-  againBudgetMs,
-  decideAllowingOneAgain,
-  decideWithOneAgain,
-  RepeatedAgainError,
-} from './adapter/again';
+export { againBudgetMs, decideAllowingOneAgain, decideWithOneAgain } from './adapter/again';
 export type { AgainInput, AgainTerms } from './adapter/again';
 export { presentsProfileCredential } from './adapter/credentials';
 export { applyResponseSteps, mustStepFailed, standingStepsFor } from './adapter/response-steps';
 export type { HtmlInsert, HtmlInserter, ResponseStepPowers } from './adapter/response-steps';
-export { BODY_STEP_LIMITS, isOwnScript, parseBodyStep } from './adapter/body-steps';
-export {
-  applyJsonPatch,
-  EDIT_BODY_MAX_BYTES,
-  editableBody,
-  editedHeaders,
-  renderTag,
-  SCRIPT_SOURCE_PREFIX,
-} from './adapter/edit-body';
 export {
   canFallBackToOrigin,
   FORWARD_AUTH_RELAY_FALLBACK_HEADER,
@@ -137,9 +116,6 @@ export {
   RELAY_HEADER,
   RELAY_PATH,
   relayEndpoint,
-  relayOutcomeOf,
-  relayForHost,
-  relayRequestHeaders,
   relayToDna,
   relayUnavailableResponse,
   servedByRelay,
@@ -157,9 +133,7 @@ export type { RequestRelayTurn } from './adapter/request-relay';
 export {
   applyRequestSteps,
   conditionHolds,
-  isProtectedHeader,
   parsePlan,
-  PLAN_LIMITS,
   responseRelayOf,
   plannedRequestRelay,
   withStepOutcome,
@@ -201,13 +175,7 @@ export {
   unreadCallNamesCredential,
 } from './adapter/mcp';
 export type { McpCarriage, UnreadableReason } from './adapter/mcp';
-export {
-  McpKeyArgumentMemory,
-  MCP_KEY_ARGUMENT_MEMORY_MS,
-  readMcpRelayBody,
-  unreadableCallResponse,
-  withMcpResult,
-} from './adapter/mcp-response';
+export { McpKeyArgumentMemory, unreadableCallResponse, withMcpResult } from './adapter/mcp-response';
 export type { AdapterSettingName, AdapterSettings, SettingLookup } from './adapter/adapter-settings';
 export {
   DEFAULT_PAYMENT_TIMEOUT_MS,
@@ -233,14 +201,11 @@ export {
   withPaymentHeaders,
 } from './adapter/payment-response';
 export {
-  ACCEPT_MAX_LENGTH,
   ADAPTER_SET,
   ANS_HEADERS,
   FORWARDED_HEADERS,
   FORWARDED_HEADER_SET,
   HEADER_LENGTH_CAPS,
-  HINT_HEADERS,
-  NAVIGATION_HEADERS,
   extractEdgeRequest,
   extractPayload,
   sha256ContentDigest,
