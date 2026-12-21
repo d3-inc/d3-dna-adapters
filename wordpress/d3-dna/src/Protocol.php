@@ -1793,6 +1793,9 @@ final class Protocol
 
     const NO_LOCAL_OUTCOME = ['kind' => 'none'];
 
+    // WHATWG URL parsing escapes these in a path, so the worker reads them with a `%` that no rule reads.
+    const URL_ESCAPED_PATH_CHARS = '"<>^`{}';
+
     /**
      * requestFacts: what a profile rule reads of a request, read as the payload
      * names it. `path` is null when the worker might read it another way.
@@ -1843,7 +1846,7 @@ final class Protocol
      */
     public static function canonicalLocalPath($path)
     {
-        if (!self::startsWith($path, '/') || preg_match('/^[\x21-\x7e]*$/D', $path) !== 1 || strpbrk($path, '%\\;#?') !== false) {
+        if (!self::startsWith($path, '/') || preg_match('/^[\x21-\x7e]*$/D', $path) !== 1 || strpbrk($path, '%\\;#?' . self::URL_ESCAPED_PATH_CHARS) !== false) {
             return null;
         }
 
@@ -2074,6 +2077,12 @@ final class Protocol
         }
 
         return strlen($text) <= self::LIFTED_VALUE_MAX_LENGTH && preg_match(self::PRINTABLE, $text) === 1 ? $text : null;
+    }
+
+    /** The profile a host holds once a decision is taken: the one it carried, none if refused or dropped, else the one held. */
+    public static function profileAfterDecision($decision, $held)
+    {
+        return self::has($decision, 'profile') ? self::parseProfile($decision->profile) : $held;
     }
 
     /** The payload under a profile: its id, and what its lifts read. Rebuilt whole for a second call under a new profile. */
