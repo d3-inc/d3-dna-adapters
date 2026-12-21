@@ -105,6 +105,8 @@ PHP's environment. A constant wins. Nothing is stored in the database.
 | `DNA_EXCLUDE_COOKIES`       | unset                                 | Comma-separated cookie names that never leave your server. Up to 128, likewise.                       |
 | `DNA_DEBUG_LOG_RAW_PAYLOAD` | unset                                 | `true` stores every request header on DNA's record, except excluded ones and credentials. Debug only. |
 | `DNA_HOSTS`                 | unset                                 | Comma-separated hosts your rules are for. A request naming another is decided as the first.           |
+| `DNA_SAMPLE_RATE`           | `1`                                   | The share of requests sent to DNA, as 1/n. See [Sampling](#sampling).                                 |
+| `DNA_LOCAL_RULES`           | unset                                 | `false` ignores the block rules DNA sends ahead, so every request asks DNA.                           |
 | `DNA_ENDPOINT`              | `https://edge-api.d3.com/v1/decision` | Leave unset unless we give you another.                                                               |
 
 `DNA_HOSTS` matters because the `Host` header is the visitor's to write: on a
@@ -116,6 +118,35 @@ every domain the site serves (a multisite network's, a multilingual plugin's).
 
 PHP opens a new connection to DNA for each request, and every page waits on
 it. On PHP 8.5 the connection is kept between requests.
+
+## Sampling
+
+`DNA_SAMPLE_RATE` sends only a share of requests for a decision, as 1/n
+(`0.25` sends 1 in 4; `0.3` is read as 1 in 3). The rest go to WordPress with
+DNA's credentials stripped, tagged `x-d3-edge: unsampled`, and nothing is
+reported for them. A request that pays, a signed one, `/.well-known/d3/*` and
+`/.well-known/poppy.json` are always sent. Each call states its rate in
+`x-d3-sample-rate`, so DNA scales its counts back up
+([protocol](../PROTOCOL.md#sampling)).
+
+## Rules DNA sends ahead
+
+From 1.3.0 the plugin keeps the [profile](../PROTOCOL.md#the-profile) DNA
+sends for each host, for as long as DNA says, in the same place as its other
+flags (see [Outcome reports](#outcome-reports)):
+
+| Part of the profile | What the plugin does                                                                                     |
+| ------------------- | -------------------------------------------------------------------------------------------------------- |
+| Block rules         | Answer `403` before WordPress loads, with no call to DNA, tagged `x-d3-edge: local-block`.               |
+| Sample rules        | Set the share sent to DNA per path, header, query parameter or cookie.                                   |
+| Credentials         | Treat a request carrying your own payment header or cookie as paying: always sent, never served on fail. |
+| Lift                | Read a value from a JSON body, up to 1 MB, for DNA. WordPress gets the body unchanged.                   |
+
+Once a minute per host, one request a block rule matches asks DNA instead, so a
+corrected profile arrives. `DNA_LOCAL_RULES=false` ignores the block rules. A
+`DNA_SAMPLE_RATE` you set wins over every sample rule that would lower it, and a
+`DNA_TIMEOUT_MS` or `DNA_PAYMENT_TIMEOUT_MS` you set wins over the profile's
+budgets.
 
 ## What leaves your server
 
@@ -133,10 +164,10 @@ sent.
 
 ## Response shape
 
-Every response carries `x-d3-edge`: `pass`, `block`, `fail-open`,
-`fail-closed`, `disabled`, or for a priced route `payment-required`,
-`payment-redirect` or `payment-stub`. A blocked request gets a `403`, and
-WordPress never runs:
+Every response carries `x-d3-edge`: `pass`, `block`, `local-block`,
+`unsampled`, `fail-open`, `fail-closed`, `disabled`, or for a priced route
+`payment-required`, `payment-redirect` or `payment-stub`. A blocked request
+gets a `403`, and WordPress never runs:
 
 ```json
 { "blocked": true, "ruleId": "…", "tier": "…", "identity": "…" }
@@ -185,12 +216,14 @@ Failures are logged to PHP's error log once per kind every few seconds, not
 once per request. When DNA times out five times in ten seconds, requests that
 don't pay skip it for ten seconds and are served as `DNA_FAIL_MODE` says, so a
 slow DNA doesn't hold every PHP worker; a paying request still asks. The plugin
-keeps its log throttle, this count, and the MCP key argument a decision turned
-on in APCu where PHP has it, otherwise as small files in PHP's temp directory.
+keeps its log throttle, this count, the MCP key argument a decision turned on
+and DNA's profiles in APCu where PHP has it, otherwise as small files in PHP's
+temp directory, at most 256 profiles of up to 16 KB.
 
 ## Testing
 
 `wordpress/test/run.sh` runs the plugin in real WordPress (Docker), under
 PHP-FPM with nginx and under Apache on PHP 8.3 and 7.4, against a mock DNA. It
 first checks the port against the protocol package's own answers
-(`openresty/test/parity.json`) on PHP 7.4 and 8.3.
+(`openresty/test/parity.json`, and the profile cases in
+`packages/protocol/src/vectors`) on PHP 7.4, 8.3 and 8.5.

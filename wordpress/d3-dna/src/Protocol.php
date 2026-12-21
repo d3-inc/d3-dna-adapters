@@ -103,6 +103,8 @@ final class Protocol
         'debug' => ['DNA_DEBUG_LOG_RAW_PAYLOAD', 'DEBUG_LOG_RAW_PAYLOAD'],
         'exclude_headers' => ['DNA_EXCLUDE_HEADERS'],
         'exclude_cookies' => ['DNA_EXCLUDE_COOKIES'],
+        'sample_rate' => ['DNA_SAMPLE_RATE'],
+        'local_rules' => ['DNA_LOCAL_RULES'],
     ];
 
     public static function mcpKeyArgumentSchema()
@@ -195,7 +197,7 @@ final class Protocol
     /** dnaEndpoint: DNA_ENABLED=false, an empty endpoint, or no DNA_API_KEY is off. */
     public static function dnaEndpoint($endpoint, $hasDnaApiKey, $enabled)
     {
-        if ($enabled !== null && strtolower(self::trim($enabled)) === 'false') return null;
+        if (self::isSwitchedOff($enabled)) return null;
 
         if ($endpoint !== null) return $endpoint === '' ? null : $endpoint;
 
@@ -247,7 +249,26 @@ final class Protocol
                 'headers' => self::parseExclusionList($read($names['exclude_headers']), true),
                 'cookies' => self::parseExclusionList($read($names['exclude_cookies']), false),
             ],
+            'sample_rate' => self::siteSampleRate($read($names['sample_rate'])),
+            'local_rules' => !self::isSwitchedOff($read($names['local_rules'])),
+            'chosen_by_site' => [
+                'timeout_ms' => $read($names['timeout_ms']) !== null,
+                'payment_timeout_ms' => $read($names['payment_timeout_ms']) !== null,
+                'sample_rate' => $read($names['sample_rate']) !== null,
+            ],
         ];
+    }
+
+    public static function isSwitchedOff($value)
+    {
+        return $value !== null && strtolower(self::trim($value)) === 'false';
+    }
+
+    /** sampleRate: 1/n, at most 1/1000; anything unusable sends every request, so a typo never drops traffic. */
+    public static function siteSampleRate($raw)
+    {
+        $n = self::positiveNumber($raw, 0);
+        return $n > 0 && $n <= 1 ? 1.0 / min((int) round(1 / $n), 1000) : 1.0;
     }
 
     /** exclusionOverflowWarning: what to tell a site whose list is longer than DNA is sent. */
@@ -1337,6 +1358,794 @@ final class Protocol
         if (!$hasMeta && !$listsTools) return null;
 
         return ['meta' => $hasMeta ? $meta : null, 'lists_tools' => $listsTools];
+    }
+
+    // ── The profile (profile.ts) ─────────────────────────────────────────────
+
+    const PROFILE_MAX_BYTES = 16384;
+    const PROFILE_MAX_RULES = 64;
+    const PROFILE_DEFAULT_TTL_S = 300;
+    const PROFILE_MAX_TTL_S = 3600;
+    const PROFILE_NAMES_PER_KIND = 16;
+    const PROFILE_MAX_METHODS = 16;
+    const PROFILE_MAX_IN_VALUES = 32;
+    const PROFILE_VALUE_MAX_LENGTH = 1024;
+    const PROFILE_NAME_MAX_LENGTH = 256;
+    const PROFILE_MAX_CREDENTIALS = 8;
+    const PROFILE_MAX_LIFTS = 8;
+    const PROFILE_POINTER_MAX_LENGTH = 256;
+    const PROFILE_BUDGET_MAX_MS = 600000;
+
+    const PROFILE_ID = '/^[A-Za-z0-9_-]{1,64}$/D';
+    const PROFILE_LIFT_NAME = '/^[a-z][a-z0-9.-]{0,63}$/D';
+    const PROFILE_METHOD = '/^[A-Z]{1,16}$/D';
+    const PROFILE_HEADER_NAME = "/^[!#$%&'*+.^_`|~0-9a-z-]+$/D";
+    const PROFILE_COOKIE_NAME = "/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/D";
+    const PROFILE_QUERY_NAME = '/^[\x21-\x7e]+$/D';
+    const PRINTABLE = '/^[\x20-\x7e]+$/D';
+
+    const PROFILE_PATH_OPS = ['exact', 'prefix', 'suffix', 'contains'];
+    const PROFILE_VALUE_OPS = ['exact', 'prefix', 'suffix', 'contains'];
+
+    // The worker never reads these, or reads a value the adapter wrote: a rule on one could match locally only.
+    const PROFILE_UNREADABLE_HEADERS = [
+        'payment-authorization', 'd3pay-session', 'd3pay-person', 'payment-signature', 'x-payment',
+        'content-digest', 'mcp-method', 'mcp-name', 'd3-visitor',
+    ];
+
+    // Sent by nearly every client: a credential named after one would make every request pay, and fail closed.
+    const EVERYDAY_HEADERS = [
+        'accept', 'accept-encoding', 'accept-language', 'cache-control', 'connection', 'content-length',
+        'content-type', 'dnt', 'origin', 'pragma', 'priority', 'referer', 'te', 'upgrade-insecure-requests',
+        'user-agent', 'via',
+    ];
+    const EVERYDAY_HEADER_PREFIXES = ['sec-', 'x-forwarded-', 'cf-', 'x-vercel-'];
+
+    /**
+     * parseProfile: the profile a decision carried, as arrays, or null when any
+     * part of it is not exactly what this build reads. All or nothing: one
+     * skipped rule could be the rate-1 rule that keeps a priced path out of the draw.
+     */
+    public static function parseProfile($raw)
+    {
+        if (!self::isRecord($raw) || !self::hasOnly($raw, ['id', 'ttlSeconds', 'rules', 'budgets', 'credentials', 'lift'])) {
+            return null;
+        }
+        if (!self::fitsProfileSize($raw)) return null;
+
+        $id = self::prop($raw, 'id');
+        if (!is_string($id) || preg_match(self::PROFILE_ID, $id) !== 1) return null;
+
+        $ttl = self::has($raw, 'ttlSeconds')
+            ? self::wholeNumber($raw->ttlSeconds, 1, self::PROFILE_MAX_TTL_S)
+            : self::PROFILE_DEFAULT_TTL_S;
+        if ($ttl === null) return null;
+
+        $rules = self::parseList(self::prop($raw, 'rules'), 0, self::PROFILE_MAX_RULES, [self::class, 'parseRule']);
+        if ($rules === null) return null;
+
+        $profile = ['id' => $id, 'ttlSeconds' => $ttl, 'rules' => $rules];
+        if (self::has($raw, 'budgets')) {
+            $budgets = self::parseBudgets($raw->budgets);
+            if ($budgets === null) return null;
+            $profile['budgets'] = $budgets;
+        }
+
+        if (self::has($raw, 'credentials')) {
+            $credentials = self::parseList($raw->credentials, 1, self::PROFILE_MAX_CREDENTIALS, [self::class, 'parseCredential']);
+            if ($credentials === null) return null;
+            $profile['credentials'] = $credentials;
+        }
+
+        if (self::has($raw, 'lift')) {
+            $lift = self::parseList($raw->lift, 1, self::PROFILE_MAX_LIFTS, [self::class, 'parseLift']);
+            if ($lift === null || count(array_unique(array_column($lift, 'as'))) !== count($lift)) return null;
+            $profile['lift'] = $lift;
+        }
+
+        return $profile;
+    }
+
+    /** Each entry parsed, or null when the list is not a list, its length is out of bounds, or any entry is refused. */
+    private static function parseList($raw, $min, $max, callable $parseOne)
+    {
+        if (!is_array($raw) || count($raw) < $min || count($raw) > $max) return null;
+
+        $parsed = [];
+        foreach ($raw as $entry) {
+            $one = $parseOne($entry);
+            if ($one === null) return null;
+            $parsed[] = $one;
+        }
+
+        return $parsed;
+    }
+
+    /** Serialized as JSON.stringify writes it: one profile never costs a host more than this in memory. */
+    private static function fitsProfileSize($raw)
+    {
+        $json = self::jsJson($raw);
+        return $json !== null && strlen($json) <= self::PROFILE_MAX_BYTES;
+    }
+
+    /** JSON.stringify of a decoded value: the length the worker measures, which PHP's own encoder writes differently for numbers. */
+    public static function jsJson($value)
+    {
+        if (self::isRecord($value)) {
+            $members = [];
+            foreach (get_object_vars($value) as $name => $inner) {
+                $key = self::jsJson((string) $name);
+                $json = self::jsJson($inner);
+                if ($key === null || $json === null) return null;
+                $members[] = $key . ':' . $json;
+            }
+            return '{' . implode(',', $members) . '}';
+        }
+        if (is_array($value)) {
+            $items = [];
+            foreach ($value as $inner) {
+                $json = self::jsJson($inner);
+                if ($json === null) return null;
+                $items[] = $json;
+            }
+            return '[' . implode(',', $items) . ']';
+        }
+        if (is_int($value) || is_float($value)) return is_finite((float) $value) ? self::jsNumberText($value) : 'null';
+        if (is_string($value)) {
+            $json = json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_LINE_TERMINATORS);
+            return $json === false ? null : $json;
+        }
+        if (is_bool($value)) return $value ? 'true' : 'false';
+
+        return $value === null ? 'null' : null;
+    }
+
+    /**
+     * A number as JavaScript's String(n) writes it, from the shortest digits that
+     * read back as the same double: `1e-7` and `0.00001`, never `1.0e-7` or `1.0e-5`.
+     */
+    public static function jsNumberText($n)
+    {
+        if (is_int($n) && abs($n) <= 9007199254740992) return (string) $n;
+
+        $n = (float) $n;
+        if ($n == 0) return '0';
+
+        $previous = ini_get('serialize_precision');
+        ini_set('serialize_precision', '-1');
+        try {
+            $shortest = var_export(abs($n), true);
+        } finally {
+            ini_set('serialize_precision', $previous);
+        }
+        if (preg_match('/^(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/D', $shortest, $m) !== 1) return $shortest;
+
+        $digits = $m[1] . ($m[2] ?? '');
+        $point = strlen($m[1]) + (int) ($m[3] ?? 0);
+        $leading = strspn($digits, '0');
+        $digits = rtrim(substr($digits, $leading), '0');
+        $point -= $leading;
+        $k = strlen($digits);
+        $sign = $n < 0 ? '-' : '';
+
+        if ($k <= $point && $point <= 21) return $sign . $digits . str_repeat('0', $point - $k);
+        if (0 < $point && $point <= 21) return $sign . substr($digits, 0, $point) . '.' . substr($digits, $point);
+        if (-6 < $point && $point <= 0) return $sign . '0.' . str_repeat('0', -$point) . $digits;
+
+        $exponent = $point - 1;
+        $mantissa = $k === 1 ? $digits : $digits[0] . '.' . substr($digits, 1);
+        return $sign . $mantissa . 'e' . ($exponent < 0 ? '-' : '+') . abs($exponent);
+    }
+
+    /** A whole number JSON wrote, as an int, or null: `300.0` is whole, as Number.isInteger reads it. */
+    private static function wholeNumber($value, $min, $max)
+    {
+        $whole = is_int($value) || (is_float($value) && is_finite($value) && floor($value) === $value);
+        return $whole && $value >= $min && $value <= $max ? (int) $value : null;
+    }
+
+    private static function hasOnly($record, array $names)
+    {
+        foreach (array_keys(get_object_vars($record)) as $name) {
+            if (!in_array((string) $name, $names, true)) return false;
+        }
+
+        return true;
+    }
+
+    private static function parseRule($raw)
+    {
+        $id = self::prop($raw, 'id');
+        if (!is_string($id) || preg_match(self::PROFILE_ID, $id) !== 1) return null;
+
+        $match = self::parseMatch(self::prop($raw, 'match'));
+        if ($match === null) return null;
+
+        $then = self::prop($raw, 'then');
+        if ($then === 'block') {
+            if (!self::hasOnly($raw, ['id', 'then', 'match']) || !self::namesPaths($match)) return null;
+
+            return ['id' => $id, 'then' => 'block', 'match' => $match];
+        }
+
+        if ($then === 'sample') {
+            if (!self::hasOnly($raw, ['id', 'then', 'rate', 'match'])) return null;
+
+            $rate = self::sampleRateOf(self::prop($raw, 'rate'));
+            return $rate === null ? null : ['id' => $id, 'then' => 'sample', 'rate' => $rate, 'match' => $match];
+        }
+
+        return null;
+    }
+
+    /** A block on every path would take the site down, and would stop the calls that could correct it. */
+    private static function namesPaths(array $match)
+    {
+        if (!isset($match['path'])) return false;
+
+        $path = $match['path'];
+        return $path['op'] === 'prefix' ? $path['value'] !== '/' : $path['op'] === 'exact' || $path['value'] !== '/';
+    }
+
+    /** sampleRateOf: exactly 1/n from 1/1 to 1/1000, as a float, or null for a rate this build would have to round. */
+    public static function sampleRateOf($raw)
+    {
+        if (!(is_int($raw) || is_float($raw)) || !is_finite((float) $raw) || $raw <= 0 || $raw > 1) return null;
+
+        $n = (int) round(1 / $raw);
+        return $n >= 1 && $n <= 1000 && 1.0 / $n === (float) $raw ? (float) $raw : null;
+    }
+
+    private static function parseMatch($raw)
+    {
+        if (!self::isRecord($raw) || !self::hasOnly($raw, ['path', 'method', 'header', 'query', 'cookie'])) return null;
+
+        $match = [];
+        if (self::has($raw, 'path')) {
+            $path = self::parsePathTest($raw->path);
+            if ($path === null) return null;
+            $match['path'] = $path;
+        }
+
+        if (self::has($raw, 'method')) {
+            $methods = self::parseMethods($raw->method);
+            if ($methods === null) return null;
+            $match['method'] = $methods;
+        }
+
+        foreach (['header', 'query', 'cookie'] as $kind) {
+            if (!self::has($raw, $kind)) continue;
+
+            $tests = self::parseNamedTests($raw->{$kind}, $kind);
+            if ($tests === null) return null;
+            $match[$kind] = $tests;
+        }
+
+        return $match;
+    }
+
+    private static function parsePathTest($raw)
+    {
+        if (!self::isRecord($raw) || !self::hasOnly($raw, ['op', 'value'])) return null;
+
+        $op = self::prop($raw, 'op');
+        $value = self::prop($raw, 'value');
+        if (!in_array($op, self::PROFILE_PATH_OPS, true) || !self::isTestValue($value)) return null;
+        if (($op === 'exact' || $op === 'prefix') && $value[0] !== '/') return null;
+
+        return ['op' => $op, 'value' => $value];
+    }
+
+    private static function parseMethods($raw)
+    {
+        if (!is_array($raw) || $raw === [] || count($raw) > self::PROFILE_MAX_METHODS) return null;
+
+        foreach ($raw as $method) {
+            if (!is_string($method) || preg_match(self::PROFILE_METHOD, $method) !== 1) return null;
+        }
+
+        return $raw;
+    }
+
+    /** name => test. Each name as the worker can read it: a header name in capitals would never match, so it is refused. */
+    private static function parseNamedTests($raw, $kind)
+    {
+        if (!self::isRecord($raw)) return null;
+
+        $named = get_object_vars($raw);
+        if ($named === [] || count($named) > self::PROFILE_NAMES_PER_KIND) return null;
+
+        $tests = [];
+        foreach ($named as $name => $inner) {
+            $name = (string) $name;
+            if (strlen($name) > self::PROFILE_NAME_MAX_LENGTH || !self::isReadableName($kind, $name)) return null;
+
+            $test = self::parseValueTest($inner);
+            if ($test === null) return null;
+            $tests[$name] = $test;
+        }
+
+        return $tests;
+    }
+
+    private static function isReadableName($kind, $name)
+    {
+        if ($kind === 'header') {
+            return preg_match(self::PROFILE_HEADER_NAME, $name) === 1
+                && !in_array($name, self::NEVER_FORWARDED_HEADERS, true)
+                && !in_array($name, self::PROFILE_UNREADABLE_HEADERS, true);
+        }
+        if ($kind === 'query') {
+            return preg_match(self::PROFILE_QUERY_NAME, $name) === 1 && strpbrk($name, '%+&=;#') === false
+                && !self::isNamespaceParam($name);
+        }
+
+        return preg_match(self::PROFILE_COOKIE_NAME, $name) === 1 && !self::isReservedCookie($name)
+            && !self::isNamespaceCookie($name);
+    }
+
+    private static function parseValueTest($raw)
+    {
+        if (!self::isRecord($raw)) return null;
+
+        $op = self::prop($raw, 'op');
+        if ($op === 'present' || $op === 'absent') return self::hasOnly($raw, ['op']) ? ['op' => $op] : null;
+
+        if ($op === 'in') {
+            $values = self::prop($raw, 'values');
+            if (!self::hasOnly($raw, ['op', 'values']) || !is_array($values)) return null;
+            if ($values === [] || count($values) > self::PROFILE_MAX_IN_VALUES) return null;
+            foreach ($values as $value) {
+                if (!self::isTestValue($value)) return null;
+            }
+
+            return ['op' => 'in', 'values' => $values];
+        }
+
+        if (!in_array($op, self::PROFILE_VALUE_OPS, true) || !self::hasOnly($raw, ['op', 'value'])) return null;
+
+        $value = self::prop($raw, 'value');
+        return self::isTestValue($value) ? ['op' => $op, 'value' => $value] : null;
+    }
+
+    /** Printable ASCII only: a value a header table could not hold is never compared as the worker compares it. */
+    private static function isTestValue($value)
+    {
+        return is_string($value) && strlen($value) <= self::PROFILE_VALUE_MAX_LENGTH
+            && preg_match(self::PRINTABLE, $value) === 1;
+    }
+
+    private static function parseBudgets($raw)
+    {
+        if (!self::isRecord($raw) || !self::hasOnly($raw, ['decisionMs', 'payingMs'])) return null;
+
+        $budgets = [];
+        foreach (['decisionMs', 'payingMs'] as $name) {
+            if (!self::has($raw, $name)) continue;
+
+            $ms = self::wholeNumber($raw->{$name}, 1, self::PROFILE_BUDGET_MAX_MS);
+            if ($ms === null) return null;
+            $budgets[$name] = $ms;
+        }
+
+        return $budgets;
+    }
+
+    /** Exactly one present-style test on one header or cookie: a credential is something a request carries. */
+    private static function parseCredential($raw)
+    {
+        if (!self::isRecord($raw) || !self::hasOnly($raw, ['header', 'cookie']) || count(get_object_vars($raw)) !== 1) {
+            return null;
+        }
+
+        $match = self::parseMatch($raw);
+        if ($match === null) return null;
+
+        $tests = $match['header'] ?? $match['cookie'];
+        if (count($tests) !== 1) return null;
+
+        $name = (string) array_keys($tests)[0];
+        if ($tests[$name]['op'] === 'absent') return null;
+
+        return isset($match['header']) && self::isEverydayHeader($name) ? null : $match;
+    }
+
+    public static function isEverydayHeader($name)
+    {
+        if (in_array($name, self::EVERYDAY_HEADERS, true)) return true;
+
+        foreach (self::EVERYDAY_HEADER_PREFIXES as $prefix) {
+            if (self::startsWith($name, $prefix)) return true;
+        }
+
+        return false;
+    }
+
+    private static function parseLift($raw)
+    {
+        if (!self::isRecord($raw) || !self::hasOnly($raw, ['match', 'pointer', 'as'])) return null;
+
+        $match = self::parseMatch(self::prop($raw, 'match'));
+        if ($match === null || !self::namesPaths($match)) return null;
+
+        $pointer = self::prop($raw, 'pointer');
+        $as = self::prop($raw, 'as');
+        if (!self::isPointer($pointer) || !is_string($as) || preg_match(self::PROFILE_LIFT_NAME, $as) !== 1) return null;
+
+        return ['match' => $match, 'pointer' => $pointer, 'as' => $as];
+    }
+
+    /** RFC 6901, refusing the empty pointer: a lift reads one value, never the whole document. */
+    private static function isPointer($value)
+    {
+        return is_string($value) && strlen($value) > 1 && strlen($value) <= self::PROFILE_POINTER_MAX_LENGTH
+            && $value[0] === '/' && preg_match(self::PRINTABLE, $value) === 1 && preg_match('/~[^01]|~$/D', $value) !== 1;
+    }
+
+    // ── Local rules (local-rules.ts) ─────────────────────────────────────────
+
+    // The worker's own well-known pages, which its rules can exempt: no local rule may answer for them.
+    const EXEMPT_PATHS = [
+        '/robots.txt', '/llms.txt', '/llms-full.txt', '/favicon.ico', '/manifest.json', '/site.webmanifest',
+        '/ads.txt', '/app-ads.txt', '/security.txt', '/humans.txt',
+    ];
+    const EXEMPT_PATTERNS = ['~^/sitemap[^/]*\.xml$~D', '~^/apple-touch-icon[^/]*\.png$~D'];
+
+    const NO_LOCAL_OUTCOME = ['kind' => 'none'];
+
+    /**
+     * requestFacts: what a profile rule reads of a request, read as the payload
+     * names it. `path` is null when the worker might read it another way.
+     */
+    public static function requestFacts($method, $target, array $entries, array $exclude)
+    {
+        $byName = self::lookup($entries);
+        $cookies = [];
+        foreach (self::cookiesOf($byName['cookie'] ?? null) as $cookie) {
+            if (!array_key_exists($cookie[0], $cookies)) $cookies[$cookie[0]] = $cookie[1];
+        }
+        $query = strpos($target, '?');
+
+        return [
+            'path' => self::canonicalLocalPath(self::pathOf($target)),
+            'method' => $method,
+            'headers' => $byName,
+            'query' => self::queryValues($query === false ? '' : (string) substr($target, $query + 1)),
+            'cookies' => $cookies,
+            'exclude' => $exclude,
+            // Few enough names that forwarding drops none unnamed, so one missing is known to be absent.
+            'absence_known' => [
+                'headers' => count($entries) <= self::FORWARDED_MAX_NAMES && count($exclude['headers']) <= self::FORWARDED_MAX_NAMES,
+                'cookies' => count($cookies) <= self::FORWARDED_MAX_NAMES && count($exclude['cookies']) <= self::FORWARDED_MAX_NAMES,
+            ],
+        ];
+    }
+
+    /** Every value of each parameter, by name, decoded as URLSearchParams decodes them. */
+    public static function queryValues($query)
+    {
+        $values = [];
+        foreach (explode('&', $query) as $pair) {
+            if ($pair === '') continue;
+
+            $eq = strpos($pair, '=');
+            $name = self::unescape($eq === false ? $pair : substr($pair, 0, $eq));
+            $values[$name][] = self::unescape($eq === false ? '' : (string) substr($pair, $eq + 1));
+        }
+
+        return $values;
+    }
+
+    /**
+     * canonicalLocalPath: the worker's canonical path, or null. Every path the
+     * worker would decode, refuse or read two ways is null here, so a local rule
+     * can match less than the worker's rule and never more.
+     */
+    public static function canonicalLocalPath($path)
+    {
+        if (!self::startsWith($path, '/') || preg_match('/^[\x21-\x7e]*$/D', $path) !== 1 || strpbrk($path, '%\\;#?') !== false) {
+            return null;
+        }
+
+        $segments = [];
+        foreach (explode('/', $path) as $segment) {
+            if ($segment === '' || $segment === '.') continue;
+
+            if ($segment === '..') {
+                array_pop($segments);
+            } else {
+                $segments[] = $segment;
+            }
+        }
+
+        return '/' . implode('/', $segments);
+    }
+
+    /** localOutcome: the first rule switched on that matches, as block, sample or none. */
+    public static function localOutcome(array $profile, array $facts, array $switches)
+    {
+        if ($facts['path'] === null || self::isExemptPath($facts['path'])) return self::NO_LOCAL_OUTCOME;
+
+        foreach ($profile['rules'] as $rule) {
+            if (!self::isSwitchedOn($rule, $switches) || !self::matchesRequest($rule['match'], $facts)) continue;
+
+            return $rule['then'] === 'block'
+                ? ['kind' => 'block', 'ruleId' => $rule['id']]
+                : ['kind' => 'sample', 'ruleId' => $rule['id'], 'rate' => $rule['rate']];
+        }
+
+        return self::NO_LOCAL_OUTCOME;
+    }
+
+    /** DNA's paths, certificate renewals and every other well-known page always reach the call. */
+    public static function isExemptPath($path)
+    {
+        if ($path === '/.well-known' || self::startsWith($path, '/.well-known/')) return true;
+        if (in_array($path, self::EXEMPT_PATHS, true)) return true;
+
+        foreach (self::EXEMPT_PATTERNS as $pattern) {
+            if (preg_match($pattern, $path) === 1) return true;
+        }
+
+        return false;
+    }
+
+    /** `blocks` is false under DNA_LOCAL_RULES=false; a sample rule applies only where it raises the site's own rate. */
+    private static function isSwitchedOn(array $rule, array $switches)
+    {
+        if ($rule['then'] === 'block') return $switches['blocks'];
+
+        return $switches['site_sample_rate'] === null || $rule['rate'] > $switches['site_sample_rate'];
+    }
+
+    /** matchesRequest: every test present holds, and on any doubt none does. */
+    public static function matchesRequest(array $match, array $facts)
+    {
+        if (isset($match['path']) && ($facts['path'] === null || !self::pathHolds($match['path'], $facts['path']))) return false;
+
+        if (isset($match['method']) && !in_array($facts['method'], $match['method'], true)) return false;
+
+        foreach ($match['header'] ?? [] as $name => $test) {
+            $name = (string) $name;
+            if (in_array($name, $facts['exclude']['headers'], true)) return false;
+            if ($test['op'] === 'absent' && !$facts['absence_known']['headers']) return false;
+
+            $value = $facts['headers'][$name] ?? null;
+            if (!self::valueHolds($test, $value === null ? [] : [$value])) return false;
+        }
+
+        foreach ($match['query'] ?? [] as $name => $test) {
+            $name = (string) $name;
+            if (self::isNamespaceParam($name)) return false;
+
+            if (!self::valueHolds($test, $facts['query'][$name] ?? [])) return false;
+        }
+
+        foreach ($match['cookie'] ?? [] as $name => $test) {
+            $name = (string) $name;
+            if (self::isNamespaceCookie($name) || in_array($name, $facts['exclude']['cookies'], true)) return false;
+            if ($test['op'] === 'absent' && !$facts['absence_known']['cookies']) return false;
+
+            $value = $facts['cookies'][$name] ?? null;
+            // The worker compares the decoded value, so an escape could make the two disagree.
+            if ($value !== null && strpos($value, '%') !== false) return false;
+
+            if (!self::valueHolds($test, $value === null ? [] : [$value])) return false;
+        }
+
+        return true;
+    }
+
+    private static function pathHolds(array $test, $path)
+    {
+        $value = $test['value'];
+        switch ($test['op']) {
+            case 'exact':
+                return $path === $value;
+            case 'prefix':
+                return $value === '/' || $path === $value || self::startsWith($path, $value . '/');
+            case 'suffix':
+                return self::endsWith($path, $value);
+            default:
+                return strpos($path, $value) !== false;
+        }
+    }
+
+    /** Any present value satisfying the test is enough, as in the worker; `absent` holds only on none. */
+    private static function valueHolds(array $test, array $present)
+    {
+        if ($test['op'] === 'present') return $present !== [];
+        if ($test['op'] === 'absent') return $present === [];
+
+        foreach ($present as $value) {
+            $value = (string) $value;
+            switch ($test['op']) {
+                case 'in':
+                    $holds = in_array($value, $test['values'], true);
+                    break;
+                case 'exact':
+                    $holds = $value === $test['value'];
+                    break;
+                case 'prefix':
+                    $holds = self::startsWith($value, $test['value']);
+                    break;
+                case 'suffix':
+                    $holds = self::endsWith($value, $test['value']);
+                    break;
+                default:
+                    $holds = strpos($value, $test['value']) !== false;
+            }
+            if ($holds) return true;
+        }
+
+        return false;
+    }
+
+    private static function endsWith($s, $suffix)
+    {
+        return strlen($s) >= strlen($suffix) && substr($s, -strlen($suffix)) === $suffix;
+    }
+
+    /** presentsProfileCredential: whether the request carries a credential the profile names. */
+    public static function presentsProfileCredential($profile, array $facts)
+    {
+        foreach ($profile['credentials'] ?? [] as $credential) {
+            if (self::matchesRequest($credential, $facts)) return true;
+        }
+
+        return false;
+    }
+
+    /** localBlockResponse: the same 403 for a rule the profile matched, tagged so the site can tell DNA was never asked. */
+    public static function localBlockAnswer($ruleId)
+    {
+        return self::blockAnswer((object) ['ruleId' => $ruleId], 'local-block');
+    }
+
+    // ── Lift (lift.ts) ───────────────────────────────────────────────────────
+
+    const LIFTED_VALUE_MAX_LENGTH = 256;
+
+    /**
+     * liftedValues: what each matching lift reads from a JSON body, by `as`. Only
+     * a scalar under its cap travels; anything else leaves the name out. `$body`
+     * is null when PHP did not hold the body whole.
+     */
+    public static function liftedValues(array $lift, array $facts, $contentType, $body)
+    {
+        $wanted = [];
+        foreach ($lift as $rule) {
+            if (self::matchesRequest($rule['match'], $facts)) $wanted[] = $rule;
+        }
+        if ($wanted === [] || !self::isJsonType($contentType) || !is_string($body)) return [];
+        if ($body === '' || strlen($body) > self::MCP_BODY_MAX_BYTES) return [];
+
+        // As arrays: an object whose keys are 0..n-1 reads like a list, and a pointer reads both the same.
+        $document = json_decode(strncmp($body, "\xEF\xBB\xBF", 3) === 0 ? substr($body, 3) : $body, true);
+        if (json_last_error() !== JSON_ERROR_NONE) return [];
+
+        $lifted = [];
+        foreach ($wanted as $rule) {
+            list($found, $value) = self::readPointer($document, $rule['pointer']);
+            $text = $found ? self::liftableText($value) : null;
+            if ($text !== null) $lifted[$rule['as']] = $text;
+        }
+
+        return $lifted;
+    }
+
+    /** readPointer over a document decoded as arrays: [found, value]. A missing member, an index past the end or `-` is not found. */
+    public static function readPointer($document, $pointer)
+    {
+        $node = $document;
+        foreach (explode('/', substr($pointer, 1)) as $token) {
+            $key = str_replace('~0', '~', str_replace('~1', '/', $token));
+            if (!is_array($node)) return [false, null];
+
+            if (self::isListArray($node)) {
+                if (preg_match('/^(0|[1-9][0-9]{0,17})$/D', $key) !== 1 || (int) $key >= count($node)) return [false, null];
+                $node = $node[(int) $key];
+            } elseif (array_key_exists($key, $node)) {
+                $node = $node[$key];
+            } else {
+                return [false, null];
+            }
+        }
+
+        return [true, $node];
+    }
+
+    private static function isListArray(array $a)
+    {
+        return $a === [] || array_keys($a) === range(0, count($a) - 1);
+    }
+
+    /** A string, a finite number or a boolean as text, when it is 1 to 256 printable ASCII characters. */
+    private static function liftableText($value)
+    {
+        if (is_string($value)) {
+            $text = $value;
+        } elseif ((is_int($value) || is_float($value)) && is_finite((float) $value)) {
+            $text = self::jsNumberText($value);
+        } elseif (is_bool($value)) {
+            $text = $value ? 'true' : 'false';
+        } else {
+            return null;
+        }
+
+        return strlen($text) <= self::LIFTED_VALUE_MAX_LENGTH && preg_match(self::PRINTABLE, $text) === 1 ? $text : null;
+    }
+
+    /** The payload under a profile: its id, and what its lifts read. Rebuilt whole for a second call under a new profile. */
+    public static function withProfile(array $payload, $profile, array $facts, $contentType, $body)
+    {
+        unset($payload['profileId'], $payload['lifted']);
+        if ($profile === null) return $payload;
+
+        $payload['profileId'] = $profile['id'];
+        $lifted = self::liftedValues($profile['lift'] ?? [], $facts, $contentType, $body);
+        if ($lifted !== []) $payload['lifted'] = $lifted;
+
+        return $payload;
+    }
+
+    // ── Sampling, budgets and again (sampling.ts, budgets.ts, again.ts) ──────
+
+    const SAMPLE_RATE_HEADER = 'x-d3-sample-rate';
+    const DECISION_BUDGET_BOUNDS = [1000, 10000];
+    const PAYING_BUDGET_BOUNDS = [5000, 25000];
+
+    /**
+     * drawSampleRate: the rate to state for a request sent, 1 for one always sent,
+     * or null to skip it. `$draw` is uniform in [0, 1). A paying request is never
+     * skipped, nor a signed one, nor a request for DNA's own endpoints.
+     */
+    public static function drawSampleRate($rate, $paying, array $byName, $path, $draw)
+    {
+        if ($rate >= 1 || $paying || isset($byName['signature']) || isset($byName['signature-input'])) return 1.0;
+        if (self::startsWith($path, '/.well-known/d3/') || $path === '/.well-known/poppy.json') return 1.0;
+
+        return $draw < $rate ? (float) $rate : null;
+    }
+
+    public static function sampleRateFor(array $outcome, $siteRate)
+    {
+        return $outcome['kind'] === 'sample' ? $outcome['rate'] : $siteRate;
+    }
+
+    /** decisionBudgets: a value the site set itself is never moved; DNA's is held within bounds. */
+    public static function decisionBudgets(array $settings, $profile)
+    {
+        $site = $settings['chosen_by_site'];
+        return [
+            'timeout_ms' => $site['timeout_ms']
+                ? $settings['timeout_ms']
+                : self::boundedBudget($profile['budgets']['decisionMs'] ?? null, self::DECISION_BUDGET_BOUNDS, $settings['timeout_ms']),
+            'payment_timeout_ms' => $site['payment_timeout_ms']
+                ? $settings['payment_timeout_ms']
+                : self::boundedBudget($profile['budgets']['payingMs'] ?? null, self::PAYING_BUDGET_BOUNDS, $settings['payment_timeout_ms']),
+        ];
+    }
+
+    private static function boundedBudget($ms, array $bounds, $fallback)
+    {
+        return $ms === null ? $fallback : min(max($ms, $bounds[0]), $bounds[1]);
+    }
+
+    /** againBudgetMs: how long the one extra call may take, or null when the decision is final. Only a pass with no payment asks again. */
+    public static function againBudgetMs($decision, $paying, array $budgets)
+    {
+        if (!self::has($decision, 'again') || self::prop($decision, 'action') !== 'pass' || self::has($decision, 'payment')) {
+            return null;
+        }
+
+        $bounds = $paying ? self::PAYING_BUDGET_BOUNDS : self::DECISION_BUDGET_BOUNDS;
+        $fallback = $paying ? $budgets['payment_timeout_ms'] : $budgets['timeout_ms'];
+        $asked = self::prop($decision->again, 'budgetMs');
+        if (!is_int($asked) && !is_float($asked)) return $fallback;
+        if (!is_finite((float) $asked)) return $fallback;
+
+        return (int) min(max(floor($asked + 0.5), $bounds[0]), $bounds[1]);
     }
 
     // ── The report (types.ts ResponseReport) ─────────────────────────────────

@@ -113,7 +113,7 @@ async function core(label, { port, reports }) {
   check(`${label}: pass: the key as a bearer`, s.decisions[0]?.auth === 'Bearer test-key');
   check(
     `${label}: pass: names this plugin, never the visitor's dna-adapter`,
-    s.decisions[0]?.adapter === 'wordpress:1.2.0',
+    s.decisions[0]?.adapter === 'wordpress:1.3.0',
     s.decisions[0]?.adapter
   );
   check(
@@ -1280,6 +1280,202 @@ async function unloaded() {
   );
 }
 
+// ── The profile, from profile-mock.mjs ───────────────────────────────────────
+
+const PROFILE_MOCK = 'http://127.0.0.1:9021';
+
+async function profileCalls(id) {
+  await sleep(300);
+  const { decisions } = await (await fetch(`${PROFILE_MOCK}/__log`)).json();
+  return decisions.filter((d) => d.payload.url.includes(`t=${id}`));
+}
+
+/** A request and the decision calls it made. */
+async function sendSeen(path, options) {
+  const id = tag();
+  const at = path.includes('?') ? '&' : '?';
+  const res = await send(SITES.fpm.port, `${path}${at}t=${id}`, options);
+  return { res, calls: await profileCalls(id) };
+}
+
+/** Ages every flag and value the plugin keeps in FPM's temp directory, as time passing would. */
+function ageMemory(seconds) {
+  execFileSync('docker', [
+    'compose',
+    '-f',
+    'compose.yml',
+    'exec',
+    '-T',
+    'fpm',
+    'sh',
+    '-c',
+    `touch -d "@$(( $(date +%s) - ${seconds} ))" /tmp/d3-dna-*`,
+  ]);
+}
+
+async function profile() {
+  let { res, calls } = await sendSeen('/page?scenario=profile');
+  check(
+    'profile: the first request takes the call, with no profile to name',
+    res.headers['x-d3-edge'] === 'pass' && calls.length === 1 && calls[0].payload.profileId === undefined,
+    calls
+  );
+  check(
+    'profile: names the build that holds one',
+    calls[0]?.adapter === 'wordpress:1.3.0',
+    calls[0]?.adapter
+  );
+
+  ({ res, calls } = await sendSeen('/premium/a'));
+  check(
+    'profile: sends the id of the profile it holds on the next call',
+    calls.length === 1 && calls[0].payload.profileId === 'p1',
+    calls
+  );
+  check(
+    'profile: a rate-1 rule keeps a priced path out of the draw, and states no rate',
+    res.headers['x-d3-edge'] === 'pass' && calls[0]?.sampleRate === undefined,
+    { edge: res.headers['x-d3-edge'], rate: calls[0]?.sampleRate }
+  );
+
+  ({ res, calls } = await sendSeen('/blocked'));
+  check(
+    'profile: blocks a request a block rule matches, with no decision call',
+    res.status === 403 &&
+      res.headers['x-d3-edge'] === 'local-block' &&
+      res.json?.blocked === true &&
+      res.json?.ruleId === 'blocked-rule' &&
+      calls.length === 0,
+    { status: res.status, edge: res.headers['x-d3-edge'], body: res.text, calls: calls.length }
+  );
+
+  ({ res, calls } = await sendSeen('/.well-known/d3/x'));
+  check(
+    'profile: never answers a well-known path locally',
+    res.headers['x-d3-edge'] === 'pass' && calls.length === 1,
+    { edge: res.headers['x-d3-edge'], calls: calls.length }
+  );
+
+  const draws = [];
+  for (let i = 0; i < 5; i++) {
+    draws.push(await sendSeen('/page', { headers: { cookie: '__Host-d3person=pass1; a=1' } }));
+  }
+
+  const drawnOut = draws.filter(
+    ({ res: r, calls: c }) => r.headers['x-d3-edge'] === 'unsampled' && c.length === 0
+  );
+  check(
+    "profile: draws at a sample rule's rate and states it on the call",
+    drawnOut.length >= 1 &&
+      draws.every((d) => drawnOut.includes(d) || (d.calls.length === 1 && d.calls[0].sampleRate === '0.001')),
+    draws.map((d) => [d.res.headers['x-d3-edge'], d.calls.map((c) => c.sampleRate)])
+  );
+  check(
+    'profile: a request drawn out is served without ours',
+    drawnOut.every(({ res: r }) => r.json?.origin && r.json?.headers.cookie === 'a=1'),
+    drawnOut.map(({ res: r }) => r.json?.headers.cookie)
+  );
+
+  ({ res, calls } = await sendSeen('/page?scenario=slowish', { headers: { 'x-site-pay': '1' } }));
+  check(
+    'profile: a profile credential pays: never drawn out, and given the paying budget',
+    res.headers['x-d3-edge'] === 'pass' && res.json?.origin && calls.length === 1,
+    { edge: res.headers['x-d3-edge'], calls: calls.length }
+  );
+  ({ res } = await sendSeen('/page?scenario=error500', { headers: { 'x-site-pay': '1' } }));
+  check(
+    'profile: a profile credential never falls open',
+    res.status === 502 && res.json?.error === 'payment_unavailable',
+    res.text
+  );
+
+  const call = rpc('tools/call', { name: 'search', arguments: { q: 'x' } });
+  ({ res, calls } = await sendSeen('/premium/lift', { method: 'POST', headers: JSON_TYPE, body: call }));
+  check(
+    'lift: the value a lift reads travels as lifted',
+    calls[0]?.payload.lifted?.['mcp.tool'] === 'search',
+    calls[0]?.payload.lifted
+  );
+  check('lift: WordPress reads the body unchanged', res.json?.body === call, res.json?.body);
+
+  ageMemory(120);
+  ({ res, calls } = await sendSeen('/blocked'));
+  check(
+    'profile: gives one blocked request a minute the call, so a corrected profile can arrive',
+    res.headers['x-d3-edge'] === 'pass' && calls.length === 1 && calls[0].payload.profileId === 'p1',
+    { edge: res.headers['x-d3-edge'], calls }
+  );
+  ({ res, calls } = await sendSeen('/blocked'));
+  check(
+    'profile: and blocks locally again once that turn is taken',
+    res.headers['x-d3-edge'] === 'local-block' && calls.length === 0,
+    { edge: res.headers['x-d3-edge'], calls: calls.length }
+  );
+
+  const named = JSON.stringify({ params: { name: 'search' } });
+  ({ res, calls } = await sendSeen('/premium/again?scenario=again', {
+    method: 'POST',
+    headers: JSON_TYPE,
+    body: named,
+  }));
+  check(
+    'again: calls once more, with the same requestId, under the profile the answer carried',
+    calls.length === 2 &&
+      calls[0].payload.requestId === calls[1].payload.requestId &&
+      calls[0].payload.lifted === undefined &&
+      calls[1].payload.profileId === 'p-again' &&
+      calls[1].payload.lifted?.['again.tool'] === 'search',
+    calls.map((c) => c.payload)
+  );
+  check(
+    'again: acts on the second answer',
+    res.headers['x-d3-edge'] === 'pass' && res.json?.origin,
+    res.headers
+  );
+
+  ({ res, calls } = await sendSeen('/premium/a?scenario=againtwice'));
+  check(
+    'again: a second again in a row is a failed call',
+    calls.length === 2 && res.headers['x-d3-edge'] === 'fail-open',
+    { edge: res.headers['x-d3-edge'], calls: calls.length }
+  );
+
+  await sendSeen('/premium/a?scenario=unreadable');
+  ({ res, calls } = await sendSeen('/blocked'));
+  check(
+    'profile: drops the profile it holds when a decision carries one it cannot read',
+    res.headers['x-d3-edge'] === 'pass' && calls.length === 1 && calls[0].payload.profileId === undefined,
+    { edge: res.headers['x-d3-edge'], calls }
+  );
+  check('profile: says so in the error log', /a profile this build cannot read/.test(phpLog()));
+
+  await sendSeen('/page?scenario=profile');
+  await sendSeen('/premium/a?scenario=drop');
+  ({ res, calls } = await sendSeen('/blocked'));
+  check(
+    'profile: a null profile drops the one held',
+    res.headers['x-d3-edge'] === 'pass' && calls.length === 1 && calls[0].payload.profileId === undefined,
+    { edge: res.headers['x-d3-edge'], calls }
+  );
+}
+
+/** Run with DNA_LOCAL_RULES=false and DNA_SAMPLE_RATE=1: what the site set wins over the profile. */
+async function profileSite() {
+  await sendSeen('/page?scenario=profile');
+  let { res, calls } = await sendSeen('/blocked');
+  check(
+    'site: ignores block rules under DNA_LOCAL_RULES=false, so the request takes the call',
+    res.headers['x-d3-edge'] === 'pass' && calls.length === 1 && calls[0].payload.profileId === 'p1',
+    { edge: res.headers['x-d3-edge'], calls }
+  );
+  ({ res, calls } = await sendSeen('/page'));
+  check(
+    'site: its own DNA_SAMPLE_RATE wins over every sample rule that would lower it',
+    res.headers['x-d3-edge'] === 'pass' && calls.length === 1 && calls[0].sampleRate === undefined,
+    { edge: res.headers['x-d3-edge'], calls }
+  );
+}
+
 const PHASES = {
   live,
   dead,
@@ -1289,6 +1485,8 @@ const PHASES = {
   plugin: () => fromPlugin('plugin'),
   unloaded,
   prefix,
+  profile,
+  'profile-site': profileSite,
 };
 await PHASES[phase]();
 console.log(`${phase}: ${passed} passed, ${failed} failed`);
