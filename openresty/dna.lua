@@ -2130,7 +2130,9 @@ local function presents_held_credential(revision, entries, exclude)
 end
 
 -- For dna_access.lua once M.access has raised: strips the request, returns whether it may pay.
-function M.contain_access_error(revision)
+-- The revision is read as dna_access.lua reads it, since the 1.3.0 file passes none.
+function M.contain_access_error()
+  local revision = ngx.ctx.dna_revision or M.ADAPTER_SET
   local entries = M.header_entries(ngx.req.get_headers(0))
   local by_name = M.lookup(entries)
   local body = M.read_body(ngx.req.get_method(), by_name["content-type"])
