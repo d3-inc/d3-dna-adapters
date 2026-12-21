@@ -76,13 +76,15 @@ only when DNA marks it served, with `x-d3-edge: relay`.
 
 | The relay                   | The visitor gets                                                 |
 | --------------------------- | ---------------------------------------------------------------- |
-| Answers                     | DNA's answer                                                     |
+| Answers                     | DNA's answer, with the receipt and cookies a pass would add      |
 | Fails, on a `GET` or `HEAD` | Your page with `x-d3-edge: fail-open`, when DNA's rule allows it |
 | Fails, any other way        | `502` with `{"error":"relay_unavailable"}`, never your page      |
+| Fails, and DNA requires it  | `502` with `{"error":"step_unavailable"}`, never your page       |
 
 The budget is 30 s. Caddy relays only over HTTPS: with an `http://`
 `DNA_ENDPOINT`, every relay fails. Set `DNA_RELAY=false` in Caddy's environment
-to turn relay off: Caddy then serves your page, or the `502`, as DNA's rule says.
+to turn relay off: Caddy then serves your page, or the `502` when DNA requires
+the relay.
 
 ## What each answer looks like
 
@@ -163,9 +165,12 @@ To DNA:
   (`claimed`, reason `body-unattested`); `GET` and `HEAD` are unaffected.
 
 To DNA's relay, only for a request DNA relays: the visitor's method, body and
-headers, minus `Authorization`, `Proxy-Authorization`, `Cookie` and any
-`x-d3-*` or `d3pay-*` header. The names in `DNA_EXCLUDE_HEADERS` still travel,
-and DNA drops them on arrival.
+headers, minus `Authorization`, `Proxy-Authorization`, `Cookie`, the platform
+credentials DNA is never sent (`Mcp-Param-Dna-Key`, `X-Vercel-Oidc-Token`,
+`Cf-Access-Jwt-Assertion`, `Cf-Access-Client-Id`, `Cf-Access-Client-Secret`)
+and any `x-d3-*` or `d3pay-*` header. Our two cookies travel as
+their headers, and payment headers as on the check. The names in
+`DNA_EXCLUDE_HEADERS` still travel, and DNA drops them on arrival.
 
 Caddy removes DNA's payment headers and cookies before forwarding the request
 to your origin. It adds the receipt and DNA's `Set-Cookie` to the response.

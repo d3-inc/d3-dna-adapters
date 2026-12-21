@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { FORWARD_AUTH_SET_COOKIE_HEADERS } from '../../packages/protocol/src/adapter/payment-response.ts';
+import { NEVER_FORWARDED_HEADERS } from '../../packages/protocol/src/adapter/forwarding.constants.ts';
 import { FORWARD_AUTH_RELAY_HEADER } from '../../packages/protocol/src/adapter/relay.ts';
 
 const recipe = readFileSync(new URL('../dna.caddy', import.meta.url), 'utf8').toLowerCase();
@@ -15,6 +16,15 @@ describe('caddy/dna.caddy', () => {
     expect(recipe).toContain(`header ${FORWARD_AUTH_RELAY_HEADER} *`);
     expect(recipe).toContain(`{rp.header.${FORWARD_AUTH_RELAY_HEADER}}`);
     expect(recipe).not.toContain(`{http.request.header.${FORWARD_AUTH_RELAY_HEADER}}`);
+  });
+
+  it('drops every header the protocol never forwards from the relay call', () => {
+    const relayBlock = recipe.slice(recipe.indexOf('(dna_relay) {'), recipe.indexOf('&(dna) {'));
+    const framing = new Set(['connection', 'transfer-encoding', 'content-length', 'host']);
+
+    for (const name of [...NEVER_FORWARDED_HEADERS].filter((n) => !framing.has(n))) {
+      expect(relayBlock).toContain(`header_up -${name}\n`);
+    }
   });
 
   const draws = [...recipe.matchAll(/^\t\t\t(0\.\d+) ([0-9a-f]{8})-$/gm)];

@@ -230,31 +230,41 @@ describe('carry', () => {
 });
 
 describe('forwardAuthRelayAnswer', () => {
-  it('is a 200 pass naming the service only for a bodiless request that may fall back to the origin', async () => {
-    for (const method of ['GET', 'HEAD']) {
-      const answer = forwardAuthRelayAnswer(method, { to: 'markdown', onFail: 'origin' });
+  it('passes a relay a build cannot run to the origin, naming the service for one that can', async () => {
+    for (const [method, target] of [
+      ['POST', { to: 'markdown', onFail: 'origin' as const }],
+      ['GET', { to: 'markdown' }],
+      ['GET', { to: 'markdown', onFail: 'error' as const }],
+    ] as const) {
+      const answer = forwardAuthRelayAnswer(method, target);
 
       expect(answer.status).toBe(200);
       expect(answer.headers.get('x-d3-edge')).toBe('pass');
       expect(answer.headers.get('x-d3-relay-to')).toBe('markdown');
+      expect(answer.headers.has('x-d3-relay-fallback')).toBe(false);
       expect(await answer.text()).toBe('');
     }
   });
 
-  it.each([
-    ['POST', { to: 'markdown', onFail: 'origin' as const }],
-    ['GET', { to: 'markdown' }],
-    ['GET', { to: 'markdown', onFail: 'error' as const }],
-  ])(
-    'refuses %s with %j as a 502 relay_unavailable, so a build that cannot relay never serves it',
-    async (method, target) => {
-      const answer = forwardAuthRelayAnswer(method, target);
+  it('lets a failed relay fall back to the origin only for a bodiless request whose step allows it', () => {
+    for (const method of ['GET', 'HEAD']) {
+      const answer = forwardAuthRelayAnswer(method, { to: 'markdown', onFail: 'origin' });
+
+      expect(answer.status).toBe(200);
+      expect(answer.headers.get('x-d3-relay-fallback')).toBe('origin');
+    }
+  });
+
+  it('answers a must relay 502 step_unavailable, which a build that cannot relay returns as it came', async () => {
+    for (const method of ['GET', 'POST']) {
+      const answer = forwardAuthRelayAnswer(method, { to: 'markdown', onFail: 'origin', must: true });
 
       expect(answer.status).toBe(502);
       expect(answer.headers.get('x-d3-edge')).toBe('fail-closed');
       expect(answer.headers.get('cache-control')).toBe('no-store');
       expect(answer.headers.get('x-d3-relay-to')).toBe('markdown');
-      expect(await answer.json()).toEqual({ error: 'relay_unavailable' });
+      expect(answer.headers.has('x-d3-relay-fallback')).toBe(false);
+      expect(await answer.json()).toEqual({ error: 'step_unavailable' });
     }
-  );
+  });
 });

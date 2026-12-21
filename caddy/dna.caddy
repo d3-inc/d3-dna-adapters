@@ -23,6 +23,31 @@
 	respond `{"error":"relay_unavailable"}` 502
 }
 
+(dna_step_unavailable) {
+	header Content-Type "application/json; charset=utf-8"
+	header Cache-Control no-store
+	header x-d3-edge fail-closed
+	respond `{"error":"step_unavailable"}` 502
+}
+
+# What a pass puts on the page it serves, read from DNA's answer: vars, not
+# request headers, so a receipt or our Set-Cookie never reaches the origin.
+(dna_pass_vars) {
+	vars {
+		d3_edge {rp.header.X-D3-Edge}
+		d3_receipt {rp.header.Payment-Receipt}
+		d3_x402 {rp.header.Payment-Response}
+		d3_x402_v1 {rp.header.X-Payment-Response}
+		d3_cookie {rp.header.Set-Cookie}
+		# One placeholder joins repeated values into one line, so each cookie
+		# past the first comes on a header of its own (PROTOCOL.md, Revision 2).
+		d3_cookie_1 {rp.header.X-D3-Set-Cookie-1}
+		d3_cookie_2 {rp.header.X-D3-Set-Cookie-2}
+		d3_expose {rp.header.Access-Control-Expose-Headers}
+		d3_cc {rp.header.Cache-Control}
+	}
+}
+
 # An answer DNA did not give, or gave because it failed: an unpaid request
 # reads it as DNA being down; a paying one is never served free.
 (dna_degrade) {
@@ -117,8 +142,9 @@ http://:8114 {
 }
 
 # The visitor's method, headers and streamed body go to DNA's relay, never the
-# site's credentials or a name claiming to be ours. Nothing before this may read
-# the body: Caddy streams it once.
+# site's credentials, a name never forwarded, or a name claiming to be ours.
+# Nothing before this may read the body: Caddy streams it once. The answer gets
+# what a pass puts on the page, from the header directives before this.
 (dna_relay) {
 	reverse_proxy 127.0.0.1:8114 {
 		rewrite /v1/relay?
@@ -126,6 +152,11 @@ http://:8114 {
 		header_up -Authorization
 		header_up -Proxy-Authorization
 		header_up -Cookie
+		header_up -Mcp-Param-Dna-Key
+		header_up -X-Vercel-Oidc-Token
+		header_up -Cf-Access-Jwt-Assertion
+		header_up -Cf-Access-Client-Id
+		header_up -Cf-Access-Client-Secret
 		header_up -Dna-Adapter
 		header_up -X-D3-*
 		header_up -D3pay-*
@@ -143,28 +174,35 @@ http://:8114 {
 		@served header X-D3-Relay served
 		handle_response @served {
 			route {
+				vars d3_edge relay
 				header {
 					-X-D3-Relay
-					X-D3-Edge relay
 					defer
 				}
 				copy_response
 			}
 		}
-		# Anything else is a failed relay. Only a request with no body may still
-		# reach the origin: the relay has read it.
+		# Anything else is a failed relay. A must step answers 502 step_unavailable.
+		# Only a request with no body may still reach the origin: the relay has
+		# read it.
 		handle_response {
 			route {
+				@must vars d3_relay_status 502
+				route @must {
+					vars d3_edge fail-closed
+					import dna_step_unavailable
+				}
 				@to_origin {
 					method GET HEAD
-					vars d3_relay_failure 200
+					vars d3_relay_fallback origin
 				}
 				vars @to_origin d3_edge fail-open
 				@refused not {
 					method GET HEAD
-					vars d3_relay_failure 200
+					vars d3_relay_fallback origin
 				}
 				route @refused {
+					vars d3_edge fail-closed
 					import dna_relay_unavailable
 				}
 			}
@@ -393,29 +431,29 @@ http://:8114 {
 			header_up -Upgrade
 			header_up -Connection
 
-			# DNA names a service to answer in place of the origin. The status says
-			# what to do if the relay fails: 200 serve the origin, 502 answer it. A
-			# build that cannot relay does exactly that, as an older one already does.
+			# DNA names a service to answer in place of the origin. The status is
+			# what a build that cannot relay does: 200 serve the origin as a pass, a
+			# must step's 502 answer as it came. x-d3-relay-fallback: origin lets a
+			# failed relay still serve the origin. The relay runs below, once the
+			# pass's headers are in place.
 			@relay_to {
 				status 200 502
 				header X-D3-Relay-To *
 			}
 			handle_response @relay_to {
 				route {
+					import dna_pass_vars
 					vars {
-						d3_relay_service {rp.header.X-D3-Relay-To}
-						d3_relay_failure {rp.status_code}
+						d3_relay_status {rp.status_code}
+						d3_relay_fallback {rp.header.X-D3-Relay-Fallback}
 					}
 					@relay_off vars_regexp {env.DNA_RELAY} "(?i)^\s*false\s*$"
 					route @relay_off {
-						@refused vars d3_relay_failure 502
-						copy_response @refused
-						vars d3_edge {rp.header.X-D3-Edge}
+						@must vars d3_relay_status 502
+						copy_response @must
 					}
 					@relay_on not vars_regexp {env.DNA_RELAY} "(?i)^\s*false\s*$"
-					route @relay_on {
-						import dna_relay
-					}
+					vars @relay_on d3_relay_service {rp.header.X-D3-Relay-To}
 				}
 			}
 
@@ -446,50 +484,12 @@ http://:8114 {
 				import dna_degrade
 			}
 
-			# Any other 2xx continues to the origin. vars, not request headers, so a
-			# receipt or our Set-Cookie never reaches the origin.
+			# Any other 2xx continues to the origin.
 			@pass status 2xx
 			handle_response @pass {
-				vars {
-					d3_edge {rp.header.X-D3-Edge}
-					d3_receipt {rp.header.Payment-Receipt}
-					d3_x402 {rp.header.Payment-Response}
-					d3_x402_v1 {rp.header.X-Payment-Response}
-					d3_cookie {rp.header.Set-Cookie}
-					# One placeholder joins repeated values into one line, so each cookie
-					# past the first comes on a header of its own (PROTOCOL.md, Revision 2).
-					d3_cookie_1 {rp.header.X-D3-Set-Cookie-1}
-					d3_cookie_2 {rp.header.X-D3-Set-Cookie-2}
-					d3_expose {rp.header.Access-Control-Expose-Headers}
-					d3_cc {rp.header.Cache-Control}
-				}
+				import dna_pass_vars
 			}
 			# Every other status (403, 402, 302, 502) is returned as it came.
-		}
-
-		# No payment header, neither cookie, and no handoff, auth check or
-		# browser-check answer on the URL reaches the origin.
-		request_header -Payment-Signature
-		request_header -X-Payment
-		request_header -Payment-Authorization
-		request_header -D3pay-Session
-		request_header -D3pay-Person
-		request_header -Mcp-Param-Dna-Key
-		# Every cookie of ours, the visitor id included. Spaces before `=` too, and
-		# the `=` itself optional: Caddy's cookie reader trims the one and the
-		# package treats a bare name as a cookie, so a name DNA was handed must not
-		# survive here under a spelling the regex skipped.
-		request_header Cookie "(^|;\s*)__(?:Host|Secure)-d3[a-z][^=;]*(\s*=[^;]*)?" ""
-		request_header Cookie "^;\s*" ""
-		# Only when ours are present: `uri query` re-encodes and reorders the query.
-		# By name, not by prefix: a Caddyfile cannot match `d3pay_*`, so a new
-		# parameter of ours needs a line in both this list and the matcher above.
-		@ours expression `query({'d3pay_handoff': '*'}) || query({'d3pay_check': '*'}) || query({'d3pay_browser': '*'}) || query({'d3pay_answer': '*'})`
-		uri @ours query {
-			-d3pay_handoff
-			-d3pay_check
-			-d3pay_browser
-			-d3pay_answer
 		}
 
 		# Set-Cookie and the CORS list are appended, so the site keeps its own.
@@ -555,6 +555,37 @@ http://:8114 {
 			Cache-Control "(?i)^private, ((?:.*,)?\s*(?:private|no-store)\s*(?:,.*)?)$" "${1}"
 			Cache-Control "(?i)^private, ((?:.*?,)??\s*)public(\s*(?:,.*)?)$" "${1}private${2}"
 			defer
+		}
+
+		# Before the strips below: the relay gets our credentials, as DNA does.
+		@relaying not vars {vars.d3_relay_service} ""
+		route @relaying {
+			import dna_relay
+		}
+
+		# No payment header, neither cookie, and no handoff, auth check or
+		# browser-check answer on the URL reaches the origin.
+		request_header -Payment-Signature
+		request_header -X-Payment
+		request_header -Payment-Authorization
+		request_header -D3pay-Session
+		request_header -D3pay-Person
+		request_header -Mcp-Param-Dna-Key
+		# Every cookie of ours, the visitor id included. Spaces before `=` too, and
+		# the `=` itself optional: Caddy's cookie reader trims the one and the
+		# package treats a bare name as a cookie, so a name DNA was handed must not
+		# survive here under a spelling the regex skipped.
+		request_header Cookie "(^|;\s*)__(?:Host|Secure)-d3[a-z][^=;]*(\s*=[^;]*)?" ""
+		request_header Cookie "^;\s*" ""
+		# Only when ours are present: `uri query` re-encodes and reorders the query.
+		# By name, not by prefix: a Caddyfile cannot match `d3pay_*`, so a new
+		# parameter of ours needs a line in both this list and the matcher above.
+		@ours expression `query({'d3pay_handoff': '*'}) || query({'d3pay_check': '*'}) || query({'d3pay_browser': '*'}) || query({'d3pay_answer': '*'})`
+		uri @ours query {
+			-d3pay_handoff
+			-d3pay_check
+			-d3pay_browser
+			-d3pay_answer
 		}
 	}
 }

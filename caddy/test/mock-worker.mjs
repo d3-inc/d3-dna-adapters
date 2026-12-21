@@ -133,13 +133,32 @@ const SCENARIOS = {
   infra431: () => [431, { 'content-type': 'text/plain' }, 'headers too large'],
   // DNA's own failure, answered the way /v1/forward-auth does today.
   worker_fail_open: () => [200, { 'x-d3-edge': 'fail-open', 'x-d3-reason': 'internal-error' }, ''],
-  // A relay by decision: what to do if it fails is the status, 502 or the origin.
-  relay: () => [
+  // A relay by decision, as forwardAuthRelayAnswer builds it: a 200 pass a build
+  // that cannot relay serves, a fallback to the origin when the relay fails, or a
+  // must step's 502.
+  relay: () => [200, { 'x-d3-edge': 'pass', 'x-d3-relay-to': 'markdown' }, ''],
+  relay_or_origin: () => [
+    200,
+    { 'x-d3-edge': 'pass', 'x-d3-relay-to': 'markdown', 'x-d3-relay-fallback': 'origin' },
+    '',
+  ],
+  relay_must: () => [
     502,
     { ...json, 'x-d3-edge': 'fail-closed', 'x-d3-relay-to': 'markdown' },
-    '{"error":"relay_unavailable"}',
+    '{"error":"step_unavailable"}',
   ],
-  relay_or_origin: () => [200, { 'x-d3-edge': 'pass', 'x-d3-relay-to': 'markdown' }, ''],
+  relay_paid: () => [
+    200,
+    {
+      'x-d3-edge': 'pass',
+      'x-d3-relay-to': 'markdown',
+      'x-d3-relay-fallback': 'origin',
+      'payment-receipt': 'eyJzdGF0dXMiOiJzdWNjZXNzIn0=',
+      'set-cookie': '__Host-d3pay=ROTATED; Path=/; Secure; HttpOnly; SameSite=Lax',
+      'x-d3-set-cookie-1': '__Host-d3visitor=VISITOR; Path=/; Secure',
+    },
+    '',
+  ],
   paid_x402_v1: () => [
     200,
     {

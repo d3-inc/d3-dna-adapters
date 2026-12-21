@@ -848,11 +848,15 @@
           "caddy/test/run.mjs: relay: the visitor's method and body reach it whole",
           "caddy/test/run.mjs: relay: the key as bearer, never the visitor's Authorization or Cookie",
           "caddy/test/run.mjs: relay: no x-d3-*, dna-relay-* or forwarding name the visitor sent",
+          "caddy/test/run.mjs: relay: no header the protocol never forwards",
+          "caddy/test/run.mjs: relay served after a paid pass: the pass's receipt and cookies on it, kept private",
+          "caddy/test/run.mjs: must relay ${kind}: 502 step_unavailable, never the origin",
           "caddy/test/run.mjs: relay ${kind}: 502 relay_unavailable, never the relay's answer",
           "caddy/test/run.mjs: relay failed, GET answered 200: the origin, fail-open, with the site's own credentials",
           "caddy/test/run.mjs: relay failed, POST answered 200: 502, the body never offered twice",
           "caddy/test/run.mjs: a pass without X-D3-Relay-To: the origin, and no relay call",
-          "caddy/test/run.mjs: relay off, answered 502: the answer as DNA sent it",
+          "caddy/test/run.mjs: relay off, a POST with no fallback: the origin as a pass, the step skipped",
+          "caddy/test/run.mjs: relay off, a must step: 502 step_unavailable as DNA sent it",
           "caddy/test/run.mjs: relay over plain HTTP: DNA relay never called"
         ]
       }

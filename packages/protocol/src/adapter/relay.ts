@@ -11,6 +11,7 @@ import type { RelayTarget } from '../types';
 import { forwardCookie } from './extract';
 import type { ForwardExclusions } from './forward-all';
 import { NEVER_FORWARDED_HEADERS } from './forwarding.constants';
+import { stepUnavailableResponse } from './plan';
 import { RELAY_BUDGET_MS } from './relay-target';
 
 export const RELAY_PATH = '/v1/relay';
@@ -20,6 +21,9 @@ export const RELAY_HEADER = 'x-d3-relay';
 
 /** Names the service on a forward-auth answer that relays; a build that cannot relay never reads it. */
 export const FORWARD_AUTH_RELAY_HEADER = 'x-d3-relay-to';
+
+/** On a forward-auth answer that relays: a failed relay may serve the origin. Absent, it answers 502. */
+export const FORWARD_AUTH_RELAY_FALLBACK_HEADER = 'x-d3-relay-fallback';
 
 const HOP_BY_HOP = new Set([
   'connection',
@@ -152,14 +156,19 @@ function fallsBackToOrigin(method: string, target: RelayTarget): boolean {
 }
 
 /**
- * The forward-auth answer that relays. Its status is what the proxy does when the relay fails, and what a build
- * that cannot relay does instead: a 200 pass serves the origin, a 502 answers `relay_unavailable`.
+ * The forward-auth answer that relays. Its status is what a build that cannot relay does: a 200 pass serves the
+ * origin, as for any step it cannot run, and a `must` step's 502 is returned as it came. A relay that fails falls back
+ * to the origin only under `x-d3-relay-fallback: origin`.
  */
-export function forwardAuthRelayAnswer(method: string, target: RelayTarget): Response {
-  const answer = fallsBackToOrigin(method, target)
-    ? new Response(null, { status: 200, headers: { 'x-d3-edge': 'pass' } })
-    : relayUnavailableResponse();
+export function forwardAuthRelayAnswer(method: string, target: RelayTarget & { must?: boolean }): Response {
+  const answer = target.must
+    ? stepUnavailableResponse()
+    : new Response(null, { status: 200, headers: { 'x-d3-edge': 'pass' } });
   answer.headers.set(FORWARD_AUTH_RELAY_HEADER, target.to);
+  if (!target.must && fallsBackToOrigin(method, target)) {
+    answer.headers.set(FORWARD_AUTH_RELAY_FALLBACK_HEADER, 'origin');
+  }
+
   return answer;
 }
 
