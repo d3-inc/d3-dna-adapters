@@ -307,6 +307,14 @@ async function profiles() {
     res.status === 502 && res.headers['x-d3-edge'] === 'fail-closed',
     res.status
   );
+  res = await at(`/contained/x?t=${tag()}`, { headers: { 'x-site-pay': '1' } });
+  check(
+    'profile: a request carrying a credential it names pays once M.access has raised',
+    res.headers['x-test-paying'] === 'true',
+    res.headers
+  );
+  res = await at(`/contained/x?t=${tag()}`);
+  check('profile: one without it does not', res.headers['x-test-paying'] === 'false', res.headers);
 
   // ── Lift ──────────────────────────────────────────────────────────────────
   id = tag();
