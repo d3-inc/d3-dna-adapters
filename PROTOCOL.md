@@ -650,7 +650,10 @@ would not blocks a visitor the site never meant to. So:
 - **Read the path the endpoint's way, or not at all.** Take the URL's
   path, resolve `.` and `..` segments and drop empty ones. A path holding
   `%`, `\`, `;`, `#`, `?`, or anything outside printable ASCII is read
-  by no rule.
+  by no rule. Draw it at the highest rate a sample rule could give it: one
+  with a path test, or one whose other tests hold. A priced path written
+  `/premium/%61` then stays out of the draw. With no such rule, your own
+  rate applies.
 - **Never match a well-known page.** That is anything under
   `/.well-known/`, `/robots.txt`, `/sitemap*.xml`, `/llms.txt`,
   `/llms-full.txt`, `/favicon.ico`, `/apple-touch-icon*.png`,

@@ -87,7 +87,9 @@ export function localOutcome(
   facts: RequestFacts,
   switches: LocalRuleSwitches
 ): LocalOutcome {
-  if (facts.path === null || isExemptPath(facts.path)) return { kind: 'none' };
+  if (facts.path === null) return unreadablePathOutcome(profile, facts, switches);
+
+  if (isExemptPath(facts.path)) return { kind: 'none' };
 
   for (const rule of profile.rules) {
     if (!isSwitchedOn(rule, switches) || !matchesRequest(rule.match, facts)) continue;
@@ -103,6 +105,23 @@ export function localOutcome(
   }
 
   return { kind: 'none' };
+}
+
+/**
+ * A path no rule can read may be a priced path written another way (`/premium/%61`), so it is drawn at the highest
+ * rate a sample rule could give it: one with a path test, or one whose other tests hold. Nothing else applies.
+ */
+function unreadablePathOutcome(profile: Profile, facts: RequestFacts, switches: LocalRuleSwitches): LocalOutcome {
+  let highest: Extract<ProfileRule, { then: 'sample' }> | null = null;
+  for (const rule of profile.rules) {
+    if (rule.then !== 'sample' || !isSwitchedOn(rule, switches)) continue;
+
+    if (rule.match.path === undefined && !matchesRequest(rule.match, facts)) continue;
+
+    if (highest === null || rule.rate > highest.rate) highest = rule;
+  }
+
+  return highest === null ? { kind: 'none' } : { kind: 'sample', ruleId: highest.id, rate: highest.rate };
 }
 
 /** DNA's paths, certificate renewals and every other well-known page always reach the call. */

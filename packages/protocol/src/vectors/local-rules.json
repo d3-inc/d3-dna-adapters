@@ -568,12 +568,25 @@
           }
         },
         {
-          "name": "an encoded path takes no rule at all",
+          "name": "an encoded path is drawn at the highest rate a rule could give it",
           "request": {
-            "url": "https://example.com/blog%2Fx"
+            "url": "https://example.com/premium/%61"
           },
           "expect": {
-            "kind": "none"
+            "kind": "sample",
+            "ruleId": "priced",
+            "rate": 1
+          }
+        },
+        {
+          "name": "a path parameter is drawn at the highest rate too",
+          "request": {
+            "url": "https://example.com/premium;x=1"
+          },
+          "expect": {
+            "kind": "sample",
+            "ruleId": "priced",
+            "rate": 1
           }
         },
         {
@@ -612,6 +625,131 @@
           "switches": {
             "blocks": true,
             "siteSampleRate": 0.25
+          },
+          "expect": {
+            "kind": "none"
+          }
+        },
+        {
+          "name": "under the site's own rate, an encoded path still takes the rule that raises it",
+          "request": {
+            "url": "https://example.com/blog%2Fx"
+          },
+          "switches": {
+            "blocks": true,
+            "siteSampleRate": 0.25
+          },
+          "expect": {
+            "kind": "sample",
+            "ruleId": "priced",
+            "rate": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "an unreadable path",
+      "profile": {
+        "id": "p4",
+        "ttlSeconds": 300,
+        "rules": [
+          {
+            "id": "env",
+            "then": "block",
+            "match": {
+              "path": {
+                "op": "exact",
+                "value": "/.env"
+              }
+            }
+          },
+          {
+            "id": "assets",
+            "then": "sample",
+            "rate": 0.01,
+            "match": {
+              "path": {
+                "op": "prefix",
+                "value": "/assets"
+              }
+            }
+          },
+          {
+            "id": "api",
+            "then": "sample",
+            "rate": 0.5,
+            "match": {
+              "method": ["POST"]
+            }
+          },
+          {
+            "id": "default",
+            "then": "sample",
+            "rate": 0.1,
+            "match": {}
+          }
+        ]
+      },
+      "cases": [
+        {
+          "name": "no block applies to it",
+          "request": {
+            "url": "https://example.com/%2Eenv"
+          },
+          "expect": {
+            "kind": "sample",
+            "ruleId": "default",
+            "rate": 0.1
+          }
+        },
+        {
+          "name": "a rule without a path test counts only when its other tests hold",
+          "request": {
+            "method": "POST",
+            "url": "https://example.com/a%2Fb"
+          },
+          "expect": {
+            "kind": "sample",
+            "ruleId": "api",
+            "rate": 0.5
+          }
+        },
+        {
+          "name": "a readable path takes its rule as before",
+          "request": {
+            "url": "https://example.com/assets/a.css"
+          },
+          "expect": {
+            "kind": "sample",
+            "ruleId": "assets",
+            "rate": 0.01
+          }
+        }
+      ]
+    },
+    {
+      "name": "an unreadable path with no sample rule",
+      "profile": {
+        "id": "p5",
+        "ttlSeconds": 300,
+        "rules": [
+          {
+            "id": "env",
+            "then": "block",
+            "match": {
+              "path": {
+                "op": "exact",
+                "value": "/.env"
+              }
+            }
+          }
+        ]
+      },
+      "cases": [
+        {
+          "name": "is left to the site's own rate",
+          "request": {
+            "url": "https://example.com/%2Eenv"
           },
           "expect": {
             "kind": "none"
