@@ -237,7 +237,7 @@ function parseRule(raw: unknown): ProfileRule | null {
 
   if (raw.then === 'relay') {
     if (
-      !hasOnly(raw, ['id', 'then', 'to', 'budgetMs', 'onFail', 'match']) ||
+      !hasOnly(raw, ['id', 'then', 'to', 'budgetMs', 'onFail', 'carry', 'match']) ||
       Object.keys(match).length === 0
     ) {
       return null;

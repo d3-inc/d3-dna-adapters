@@ -106,6 +106,7 @@ describe('readAdapterSettings', () => {
       sampleRate: 1,
       localRules: true,
       relay: true,
+      relayCarry: false,
       chosenBySite: { timeoutMs: true, paymentTimeoutMs: true, sampleRate: false },
     });
   });
@@ -148,6 +149,7 @@ describe('readAdapterSettings', () => {
       sampleRate: 1,
       localRules: true,
       relay: true,
+      relayCarry: false,
       chosenBySite: { timeoutMs: true, paymentTimeoutMs: true, sampleRate: false },
     });
   });

@@ -123,7 +123,9 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
     const host = new URL(request.url).host;
     const profile = profiles.current(host, Date.now());
     const facts = requestFacts(request, cfg.exclude);
-    const relayAt = cfg.apiKey ? relayEndpoint(endpoint, cfg.apiKey, cfg.exclude, cfg.relay) : null;
+    const relayAt = cfg.apiKey
+      ? relayEndpoint(endpoint, cfg.apiKey, cfg.exclude, cfg.relay, cfg.relayCarry)
+      : null;
     const local = profile
       ? localOutcome(profile, facts, {
           blocks: cfg.localRules,

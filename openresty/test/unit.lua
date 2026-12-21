@@ -199,6 +199,7 @@ for _, case in ipairs(parity.settings) do
   want.localRules = nil
   -- Nor relay anything to DNA but its own MCP path.
   want.relay = nil
+  want.relayCarry = nil
   want.chosenBySite = nil
   same("readAdapterSettings: " .. case.name, {
     endpoint = s.endpoint, apiKey = s.api_key, failMode = s.fail_mode, timeoutMs = s.timeout_ms,

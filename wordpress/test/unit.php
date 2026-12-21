@@ -271,7 +271,7 @@ foreach ($parity->settings as $case) {
     // This port does not sample: every request is sent, so it states no rate.
     unset($want['sampleRate']);
     // Nor does it hold a profile, so nothing a profile could change is read.
-    unset($want['localRules'], $want['relay'], $want['chosenBySite']);
+    unset($want['localRules'], $want['relay'], $want['relayCarry'], $want['chosenBySite']);
     same('readAdapterSettings: ' . $case->name, [
         'endpoint' => $s['endpoint'], 'apiKey' => $s['api_key'], 'failMode' => $s['fail_mode'],
         'timeoutMs' => $s['timeout_ms'], 'paymentTimeoutMs' => $s['payment_timeout_ms'],

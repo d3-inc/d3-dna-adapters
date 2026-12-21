@@ -144,3 +144,41 @@ describe('canFallBackToOrigin', () => {
     expect(canFallBackToOrigin(visit(), { to: 'x', onFail: 'origin' })).toBe(false);
   });
 });
+
+describe('carry', () => {
+  const locked = relayEndpoint('https://edge-api.d3.com/v1/decision', 'k', NO_EXCLUSIONS, true, false)!;
+  const open = relayEndpoint('https://edge-api.d3.com/v1/decision', 'k', NO_EXCLUSIONS, true, true)!;
+
+  it("sends the site's Authorization and cookies only with both locks open", () => {
+    const carried = relayRequestHeaders(visit(), open, { to: 'markdown', carry: 'all' });
+
+    expect(carried.get('cookie')).toBe('session=abc; __Host-d3pay=pay123');
+    expect(relayRequestHeaders(visit(), open, { to: 'markdown' }).has('cookie')).toBe(false);
+    expect(relayRequestHeaders(visit(), locked, { to: 'markdown', carry: 'all' }).has('cookie')).toBe(false);
+  });
+
+  it('carries the visitor Authorization under its own name, beside our key', () => {
+    const headers = relayRequestHeaders(visit(), open, { to: 'markdown', carry: 'all' });
+
+    expect(headers.get('authorization')).toBe('Bearer k');
+    expect(headers.get('x-d3-carry-authorization')).toBe('Basic c2l0ZTpwYXNz');
+    expect(relayRequestHeaders(visit(), open, { to: 'markdown' }).has('x-d3-carry-authorization')).toBe(
+      false
+    );
+  });
+
+  it('still keeps back framing and excluded names when it carries', () => {
+    const kept = relayEndpoint(
+      'https://edge-api.d3.com/v1/decision',
+      'k',
+      { headers: ['cookie'], cookies: [] },
+      true,
+      true
+    )!;
+    const headers = relayRequestHeaders(visit(), kept, { to: 'markdown', carry: 'all' });
+
+    expect(headers.has('cookie')).toBe(false);
+    expect(headers.has('connection')).toBe(false);
+    expect(headers.get('authorization')).toBe('Bearer k');
+  });
+});

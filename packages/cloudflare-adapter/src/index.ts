@@ -118,7 +118,13 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
     const host = url.host;
     const profile = profiles.current(host, Date.now());
     const facts = requestFacts(request, settings.exclude);
-    const relayAt = relayEndpoint(policy.url, policy.bearer, settings.exclude, settings.relay);
+    const relayAt = relayEndpoint(
+      policy.url,
+      policy.bearer,
+      settings.exclude,
+      settings.relay,
+      settings.relayCarry
+    );
     const local = profile
       ? localOutcome(profile, facts, {
           blocks: settings.localRules,

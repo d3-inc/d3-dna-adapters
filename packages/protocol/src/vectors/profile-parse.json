@@ -1032,6 +1032,52 @@
           }
         ]
       }
+    },
+    {
+      "name": "a relay that carries every header",
+      "valid": true,
+      "profile": {
+        "id": "a",
+        "rules": [
+          {
+            "id": "md",
+            "then": "relay",
+            "to": "markdown",
+            "carry": "all",
+            "match": {
+              "header": {
+                "accept": {
+                  "op": "contains",
+                  "value": "text/markdown"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a carry that is not all",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [
+          {
+            "id": "md",
+            "then": "relay",
+            "to": "markdown",
+            "carry": "cookies",
+            "match": {
+              "header": {
+                "accept": {
+                  "op": "contains",
+                  "value": "text/markdown"
+                }
+              }
+            }
+          }
+        ]
+      }
     }
   ]
 }

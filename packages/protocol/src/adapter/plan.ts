@@ -160,7 +160,7 @@ function parseRequestStep(raw: unknown): RequestStep | null {
         ? { do: 'query.remove', name: raw.name, ...must }
         : null;
     case 'relay': {
-      if (!hasOnly(raw, ['do', 'to', 'budgetMs', 'onFail', 'must'])) return null;
+      if (!hasOnly(raw, ['do', 'to', 'budgetMs', 'onFail', 'carry', 'must'])) return null;
 
       const target = parseRelayTarget(raw);
       return target === null ? null : { do: 'relay', ...target, ...must };
@@ -179,7 +179,7 @@ export function parseResponseStep(raw: unknown): ResponseStep | null {
 
   const conditioned = when === undefined ? {} : { when };
   if (raw.do === 'relay') {
-    if (!hasOnly(raw, ['do', 'to', 'budgetMs', 'must', 'when'])) return null;
+    if (!hasOnly(raw, ['do', 'to', 'budgetMs', 'carry', 'must', 'when'])) return null;
 
     const target = parseRelayTarget(raw);
     return target === null
@@ -314,6 +314,7 @@ function relayTargetOf(step: RelayTarget & { must?: boolean }, index: number): P
     index,
     ...(step.budgetMs === undefined ? {} : { budgetMs: step.budgetMs }),
     ...(step.onFail === undefined ? {} : { onFail: step.onFail }),
+    ...(step.carry === undefined ? {} : { carry: step.carry }),
   };
 }
 

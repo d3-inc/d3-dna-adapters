@@ -835,6 +835,21 @@ send the request to the origin with `x-d3-edge: fail-open`, or answer
 `502` with `{ "error": "relay_unavailable" }` and `x-d3-edge:
 fail-closed`. A response relay that fails keeps the origin's answer.
 
+**`carry: "all"`.** A relay target may ask to carry the visitor's own
+credentials, so DNA can fetch the page that visitor would get, signed in.
+Send them only when the site also set `DNA_RELAY_CARRY=true`; it is off
+by default. Both locks open, send the visitor's cookies as `Cookie`, and
+their `Authorization` as `X-D3-Carry-Authorization`, since the relay's own
+`Authorization` is your key. A name the site keeps back, framing headers
+and `Proxy-Authorization` still never travel. DNA uses carried values for
+that one request, only toward the same host, path and method.
+
+**Proxying a page.** DNA can fetch the site's own page to edit it, through
+a relay rule whose `match` holds an `absent` test on DNA's fetch header, so
+DNA's own fetch is not relayed again. Nothing else is asked of the adapter:
+the request takes the decision call as any other, and `onFail: "origin"`
+keeps a failed proxy from costing the page.
+
 **What the site keeps.** `DNA_RELAY=false` turns every relay off: relay
 rules are skipped, and a relay step is a step the build cannot run. One
 marked `must` answers `502` `step_unavailable`; any other is skipped,

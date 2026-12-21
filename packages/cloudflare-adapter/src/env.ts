@@ -33,6 +33,8 @@ export interface Env {
   DNA_LOCAL_RULES?: string;
   /** `false` never sends a request to DNA in place of the origin, whatever DNA's profile or plan asks. */
   DNA_RELAY?: string;
+  /** `true` lets a relay DNA marks `carry: "all"` send the visitor's `Authorization` and cookies. Off by default. */
+  DNA_RELAY_CARRY?: string;
   /** @deprecated DNA_ENDPOINT. Unlike DNA_API_KEY, the old key names need this set to switch DNA on. */
   POLICY_WORKER_URL?: string;
   /** @deprecated DNA_API_KEY */

@@ -358,6 +358,8 @@ export interface RelayTarget {
   budgetMs?: number;
   /** `origin` is honoured only for a request without a body, which can still be sent on. */
   onFail?: 'error' | 'origin';
+  /** `all` also sends the site's `Authorization` and cookies, and only where the site's own setting allows it. */
+  carry?: 'all';
 }
 
 export type RequestStep =
@@ -391,7 +393,7 @@ export type BodyStep =
 export type ResponseStep =
   | (HeaderStep & { when?: StepCondition })
   | (BodyStep & { must?: boolean; when?: StepCondition })
-  | { do: 'relay'; to: string; budgetMs?: number; must?: boolean; when?: StepCondition };
+  | { do: 'relay'; to: string; budgetMs?: number; carry?: 'all'; must?: boolean; when?: StepCondition };
 
 /** Response steps the profile keeps for every matching request that reaches the origin, with or without a plan. */
 export interface StandingSteps {

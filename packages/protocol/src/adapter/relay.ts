@@ -39,6 +39,8 @@ export interface RelayEndpoint {
   /** Absent on a service binding, which the worker authenticates by itself. */
   bearer?: string;
   exclude: ForwardExclusions;
+  /** The site's own lock on `carry`: off unless `DNA_RELAY_CARRY=true`. */
+  carryAllowed: boolean;
 }
 
 export type RelayOutcome = { kind: 'served'; response: Response } | { kind: 'declined' } | { kind: 'failed' };
@@ -53,7 +55,8 @@ export function relayEndpoint(
   decisionUrl: string,
   bearer: string | undefined,
   exclude: ForwardExclusions,
-  enabled: boolean
+  enabled: boolean,
+  carryAllowed = false
 ): RelayEndpoint | null {
   if (!enabled) return null;
 
@@ -61,7 +64,7 @@ export function relayEndpoint(
     const url = new URL(RELAY_PATH, decisionUrl);
     if (url.protocol !== 'https:' || url.username || url.password) return null;
 
-    return { url: url.href, ...(bearer ? { bearer } : {}), exclude };
+    return { url: url.href, ...(bearer ? { bearer } : {}), exclude, carryAllowed };
   } catch {
     return null;
   }
@@ -78,9 +81,10 @@ export function relayRequestHeaders(
   ip?: string
 ): Headers {
   const url = new URL(request.url);
+  const carries = carriesSiteCredentials(target, endpoint);
   const headers = new Headers();
   request.headers.forEach((value, name) => {
-    if (isRelayed(name, endpoint.exclude)) headers.append(name, value);
+    if (isRelayed(name, endpoint.exclude, carries)) headers.append(name, value);
   });
 
   const cookies: Record<string, string> = {};
@@ -89,7 +93,14 @@ export function relayRequestHeaders(
   forwardCookie(cookies, cookie, PERSON_PASS_COOKIE, PERSON_PASS_HEADER, PERSON_PASS_MAX_LENGTH);
   for (const [name, value] of Object.entries(cookies)) headers.set(name, value);
 
+  // The relay's own Authorization is the adapter key, so a carried one travels under a name only we set.
+  const visitorAuthorization = request.headers.get('authorization');
+  if (carries && visitorAuthorization !== null && !endpoint.exclude.headers.includes('authorization')) {
+    headers.set('x-d3-carry-authorization', visitorAuthorization);
+  }
+
   if (endpoint.bearer) headers.set('authorization', `Bearer ${endpoint.bearer}`);
+  else headers.delete('authorization');
   headers.set('x-d3-relay-service', target.to);
   headers.set('x-d3-method', request.method);
   headers.set('x-d3-host', url.host);
@@ -99,11 +110,16 @@ export function relayRequestHeaders(
   return headers;
 }
 
-export function isRelayed(name: string, exclude: ForwardExclusions): boolean {
+/** Both locks open: DNA asked for `carry: "all"` and the site's setting allows it. */
+export function carriesSiteCredentials(target: RelayTarget, endpoint: RelayEndpoint): boolean {
+  return target.carry === 'all' && endpoint.carryAllowed;
+}
+
+export function isRelayed(name: string, exclude: ForwardExclusions, carries = false): boolean {
   return (
     !HOP_BY_HOP.has(name) &&
-    !SITE_CREDENTIALS.has(name) &&
-    !NEVER_FORWARDED_HEADERS.has(name) &&
+    (carries || !SITE_CREDENTIALS.has(name)) &&
+    (SITE_CREDENTIALS.has(name) || !NEVER_FORWARDED_HEADERS.has(name)) &&
     !name.startsWith('x-d3-') &&
     !name.startsWith('d3pay-') &&
     !exclude.headers.includes(name)

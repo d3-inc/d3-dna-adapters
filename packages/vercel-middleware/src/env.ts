@@ -33,6 +33,8 @@ export interface D3MiddlewareConfig {
   localRules?: boolean;
   /** `false` never sends a request to DNA in place of the site, whatever DNA's profile or plan asks. */
   relay?: boolean;
+  /** `true` lets a relay DNA marks `carry: "all"` send the visitor's `Authorization` and cookies. Off by default. */
+  relayCarry?: boolean;
   /** @deprecated `endpoint`. Unlike `apiKey`, the old key names need this set to switch DNA on. */
   policyWorkerUrl?: string;
   /** @deprecated `apiKey` */
@@ -64,6 +66,7 @@ function configLookup(config: D3MiddlewareConfig): SettingLookup {
     DNA_SAMPLE_RATE: config.sampleRate?.toString(),
     DNA_LOCAL_RULES: config.localRules?.toString(),
     DNA_RELAY: config.relay?.toString(),
+    DNA_RELAY_CARRY: config.relayCarry?.toString(),
   };
   return (name) => byName[name];
 }
