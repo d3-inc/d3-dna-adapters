@@ -1782,6 +1782,41 @@ function M.read_pointer(document, pointer)
   return node
 end
 
+-- A visitor's body, read only if JSON.parse would read it. cjson also takes hex, NaN and Infinity unless told
+-- not to, and even then a bare `1.`, a raw control character in a string and anything after a NUL.
+local strict_json = cjson.new()
+strict_json.decode_array_with_array_mt(true)
+strict_json.decode_invalid_numbers(false)
+
+local function json_parse_refuses_text(text)
+  if string.find(text, "[%z\1-\8\11\12\14-\31]") then return true end
+
+  local from = 1
+  while true do
+    local quote = string.find(text, '"', from, true)
+    local between_strings = string.sub(text, from, quote and quote - 1 or -1)
+    if string.find(between_strings .. " ", "%d%.[^%d]") then return true end
+    if quote == nil then return false end
+
+    local at = quote + 1
+    repeat
+      local stop = string.find(text, '["\\\t\n\r]', at)
+      if stop == nil then return false end
+
+      local c = string.sub(text, stop, stop)
+      if c == "\t" or c == "\n" or c == "\r" then return true end
+      at = stop + (c == "\\" and 2 or 1)
+    until c == '"'
+    from = at
+  end
+end
+
+function M.json_parse_body(body)
+  if string.sub(body, 1, 3) == "\239\187\191" then body = string.sub(body, 4) end
+  if json_parse_refuses_text(body) then return nil end
+  return strict_json.decode(body)
+end
+
 -- cjson reads every integer literal past int64 as 2^63, so a number there may not be the body's.
 local CJSON_INTEGER_CLAMP = 2 ^ 63
 
@@ -1809,7 +1844,7 @@ function M.lifted_values(lift, facts, content_type, body)
   if #wanted == 0 or not is_json_type(content_type) then return {} end
   if body == nil or #body == 0 or #body > M.MCP_BODY_MAX_BYTES then return {} end
 
-  local document = M.json_decode(body)
+  local document = M.json_parse_body(body)
   if document == nil then return {} end
 
   local lifted = {}
