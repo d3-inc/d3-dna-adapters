@@ -31,9 +31,18 @@ up 127.0.0.1:8080; up 127.0.0.1:8085
 
 node run.mjs live; live=$?
 kill "$caddy"; wait "$caddy" 2>/dev/null
-DNA_RELAY=false caddy run --config site.Caddyfile --adapter caddyfile >>caddy.log 2>&1 & caddy=$!; pids+=($caddy)
+# Spelled as a site might: the switch reads it trimmed, in any case.
+DNA_RELAY=' False' caddy run --config site.Caddyfile --adapter caddyfile >>caddy.log 2>&1 & caddy=$!; pids+=($caddy)
 up 127.0.0.1:8080
 node run.mjs relay-off; off=$?
 kill "$worker"; wait "$worker" 2>/dev/null
 node run.mjs dead; dead=$?
-exit $(( live || off || dead ))
+kill "$caddy"; wait "$caddy" 2>/dev/null
+# DNA over plain HTTP: the decision works, the relay never leaves.
+plain=http://127.0.0.1:$((MOCK_PORT + 1))
+TEST_KEY= MOCK_PORT=$((MOCK_PORT + 1)) node mock-worker.mjs & pids+=($!)
+up "$plain/__log"
+DNA_ENDPOINT=$plain caddy run --config site.Caddyfile --adapter caddyfile >>caddy.log 2>&1 & pids+=($!)
+up 127.0.0.1:8080
+DNA_ENDPOINT=$plain node run.mjs relay-insecure; insecure=$?
+exit $(( live || off || dead || insecure ))

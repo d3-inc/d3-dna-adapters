@@ -1,5 +1,6 @@
 // Revision-2 checks against real Caddy. `node run.mjs live` with the mock worker
-// up, `node run.mjs relay-off` under DNA_RELAY=false, `node run.mjs dead` with it stopped.
+// up, `node run.mjs relay-off` under DNA_RELAY=false, `node run.mjs dead` with it stopped,
+// `node run.mjs relay-insecure` with DNA on plain HTTP.
 import { createHash } from 'node:crypto';
 import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
@@ -1016,6 +1017,27 @@ if (process.argv[2] === 'dead') {
   ok(
     'MCP: dead endpoint stays closed',
     dead.status === 503 && !dead.text && dead.headers['cache-control'] === 'no-store'
+  );
+}
+
+if (process.argv[2] === 'relay-insecure') {
+  console.log('\n=== DNA on plain HTTP');
+  await reset();
+  let r = await visit('/a', { scenario: 'relay_or_origin' });
+  ok(
+    'relay over plain HTTP, answered 200: the origin, fail-open',
+    served(r) && h(r, 'x-d3-edge') === 'fail-open',
+    `status=${r.res.status} edge=${h(r, 'x-d3-edge')}`
+  );
+  r = await visit('/a', { scenario: 'relay', method: 'POST', body: 'secret' });
+  ok(
+    'relay over plain HTTP, answered 502: 502 relay_unavailable',
+    r.res.status === 502 && r.json?.error === 'relay_unavailable' && h(r, 'x-d3-edge') === 'fail-closed',
+    `status=${r.res.status}`
+  );
+  ok(
+    'relay over plain HTTP: DNA relay never called',
+    !(await subrequests()).some((s) => s.url === '/v1/relay')
   );
 }
 

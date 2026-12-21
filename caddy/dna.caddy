@@ -76,6 +76,12 @@ http://:8114 {
 	# One hop cannot set an x-d3-* name and delete the visitor's: Caddy deletes
 	# after it sets. The site hop deletes theirs, and this one sets ours.
 	@relay_by_decision path /v1/relay
+	# Never over plain HTTP: the visitor's headers and body would cross in the clear.
+	@relay_insecure {
+		path /v1/relay
+		not expression `"{$DNA_ENDPOINT:https://edge-api.d3.com}".startsWith("https://")`
+	}
+	respond @relay_insecure 502
 	reverse_proxy @relay_by_decision {$DNA_ENDPOINT:https://edge-api.d3.com} {
 		header_up Host {$DNA_ENDPOINT_HOST:edge-api.d3.com}
 		header_up -X-Forwarded-*
@@ -400,13 +406,13 @@ http://:8114 {
 						d3_relay_service {rp.header.X-D3-Relay-To}
 						d3_relay_failure {rp.status_code}
 					}
-					@relay_off expression `{env.DNA_RELAY} == "false"`
+					@relay_off vars_regexp {env.DNA_RELAY} "(?i)^\s*false\s*$"
 					route @relay_off {
 						@refused vars d3_relay_failure 502
 						copy_response @refused
 						vars d3_edge {rp.header.X-D3-Edge}
 					}
-					@relay_on expression `{env.DNA_RELAY} != "false"`
+					@relay_on not vars_regexp {env.DNA_RELAY} "(?i)^\s*false\s*$"
 					route @relay_on {
 						import dna_relay
 					}
