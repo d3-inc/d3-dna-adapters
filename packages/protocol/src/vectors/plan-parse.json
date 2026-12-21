@@ -519,6 +519,294 @@
       }
     },
     {
+      "name": "every body step",
+      "valid": true,
+      "plan": {
+        "response": [
+          {
+            "do": "html.insert",
+            "at": "head-end",
+            "tag": "script",
+            "attrs": {
+              "src": "/.well-known/d3/tag.js",
+              "async": ""
+            },
+            "when": {
+              "status": [200],
+              "type": ["text/html"]
+            }
+          },
+          {
+            "do": "html.insert",
+            "at": "head-end",
+            "tag": "link",
+            "attrs": {
+              "rel": "alternate",
+              "href": "/.well-known/poppy.json",
+              "type": "application/json"
+            }
+          },
+          {
+            "do": "html.insert",
+            "at": "head-start",
+            "tag": "meta",
+            "attrs": {
+              "name": "dna",
+              "content": "1"
+            }
+          },
+          {
+            "do": "html.insert",
+            "at": "body-end",
+            "tag": "json",
+            "json": {
+              "@context": "https://schema.org"
+            }
+          },
+          {
+            "do": "json.patch",
+            "ops": [
+              {
+                "op": "add",
+                "path": "/tools/-",
+                "value": {
+                  "name": "dna_pay"
+                }
+              }
+            ],
+            "must": true
+          },
+          {
+            "do": "text.append",
+            "at": "end",
+            "text": "User-agent: GPTBot\nDisallow: /private"
+          }
+        ],
+        "standing": false
+      }
+    },
+    {
+      "name": "a script from another host",
+      "valid": false,
+      "plan": {
+        "response": [
+          {
+            "do": "html.insert",
+            "at": "head-end",
+            "tag": "script",
+            "attrs": {
+              "src": "https://evil.example/x.js"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a script outside DNA's prefix",
+      "valid": false,
+      "plan": {
+        "response": [
+          {
+            "do": "html.insert",
+            "at": "head-end",
+            "tag": "script",
+            "attrs": {
+              "src": "/app.js"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a script path that climbs out of the prefix",
+      "valid": false,
+      "plan": {
+        "response": [
+          {
+            "do": "html.insert",
+            "at": "head-end",
+            "tag": "script",
+            "attrs": {
+              "src": "/.well-known/d3/../../app.js"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "an inline script",
+      "valid": false,
+      "plan": {
+        "response": [
+          {
+            "do": "html.insert",
+            "at": "head-end",
+            "tag": "script",
+            "attrs": {
+              "src": "/.well-known/d3/a.js"
+            },
+            "html": "alert(1)"
+          }
+        ]
+      }
+    },
+    {
+      "name": "an event handler attribute",
+      "valid": false,
+      "plan": {
+        "response": [
+          {
+            "do": "html.insert",
+            "at": "head-end",
+            "tag": "script",
+            "attrs": {
+              "src": "/.well-known/d3/a.js",
+              "onload": "x()"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a stylesheet link",
+      "valid": false,
+      "plan": {
+        "response": [
+          {
+            "do": "html.insert",
+            "at": "head-end",
+            "tag": "link",
+            "attrs": {
+              "rel": "stylesheet",
+              "href": "/a.css"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a link to a plain http address",
+      "valid": false,
+      "plan": {
+        "response": [
+          {
+            "do": "html.insert",
+            "at": "head-end",
+            "tag": "link",
+            "attrs": {
+              "rel": "alternate",
+              "href": "http://a.example/"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a meta refresh",
+      "valid": false,
+      "plan": {
+        "response": [
+          {
+            "do": "html.insert",
+            "at": "head-end",
+            "tag": "meta",
+            "attrs": {
+              "name": "refresh",
+              "content": "0;url=https://evil.example"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a tag not on the list",
+      "valid": false,
+      "plan": {
+        "response": [
+          {
+            "do": "html.insert",
+            "at": "head-end",
+            "tag": "iframe",
+            "attrs": {
+              "src": "/a"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "an anchor not on the list",
+      "valid": false,
+      "plan": {
+        "response": [
+          {
+            "do": "html.insert",
+            "at": "after-title",
+            "tag": "meta",
+            "attrs": {
+              "name": "a",
+              "content": "b"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a patch operation not supported",
+      "valid": false,
+      "plan": {
+        "response": [
+          {
+            "do": "json.patch",
+            "ops": [
+              {
+                "op": "move",
+                "from": "/a",
+                "path": "/b"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "a patch that removes the whole document",
+      "valid": false,
+      "plan": {
+        "response": [
+          {
+            "do": "json.patch",
+            "ops": [
+              {
+                "op": "remove",
+                "path": ""
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "text with a carriage return",
+      "valid": false,
+      "plan": {
+        "response": [
+          {
+            "do": "text.append",
+            "at": "end",
+            "text": "a\r\nb"
+          }
+        ]
+      }
+    },
+    {
+      "name": "standing that is not a boolean",
+      "valid": false,
+      "plan": {
+        "standing": "no"
+      }
+    },
+    {
       "name": "a request step on the MCP key header the adapter strips",
       "valid": false,
       "plan": { "request": [{ "do": "header.set", "name": "mcp-param-dna-key", "value": "x" }] }

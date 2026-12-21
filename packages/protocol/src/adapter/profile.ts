@@ -1,8 +1,17 @@
 import { isNamespaceCookie, isNamespaceParam } from '../namespace';
 import { RESERVED_COOKIES } from '../pay-session';
-import type { LiftRule, PathTest, Profile, ProfileRule, RequestMatch, ValueTest } from '../types';
+import type {
+  LiftRule,
+  PathTest,
+  Profile,
+  ProfileRule,
+  RequestMatch,
+  StandingSteps,
+  ValueTest,
+} from '../types';
 import { DNA_CREDENTIAL_HEADERS } from '../x402/payment-header';
 import { MCP_METHOD_HEADER, MCP_NAME_HEADER, NEVER_FORWARDED_HEADERS } from './forwarding.constants';
+import { parseResponseStep } from './plan';
 import { parseRelayTarget } from './relay-target';
 
 export const PROFILE_LIMITS = {
@@ -18,6 +27,8 @@ export const PROFILE_LIMITS = {
   nameLength: 256,
   credentials: 8,
   lifts: 8,
+  standing: 8,
+  standingSteps: 16,
   pointerLength: 256,
 } as const;
 
@@ -79,7 +90,10 @@ const NAME_CHECKS: Record<'header' | 'query' | 'cookie', NameCheck> = {
  * profile is all or nothing: one dropped rule could be the rate-1 rule that keeps a priced path out of the draw.
  */
 export function parseProfile(raw: unknown): Profile | null {
-  if (!isRecord(raw) || !hasOnly(raw, ['id', 'ttlSeconds', 'rules', 'budgets', 'credentials', 'lift'])) {
+  if (
+    !isRecord(raw) ||
+    !hasOnly(raw, ['id', 'ttlSeconds', 'rules', 'budgets', 'credentials', 'lift', 'standing'])
+  ) {
     return null;
   }
 
@@ -111,6 +125,9 @@ export function parseProfile(raw: unknown): Profile | null {
     return null;
   }
 
+  const standing = parseList(raw.standing, PROFILE_LIMITS.standing, parseStanding);
+  if (standing === null) return null;
+
   return {
     id: raw.id,
     ttlSeconds,
@@ -118,7 +135,21 @@ export function parseProfile(raw: unknown): Profile | null {
     ...(budgets === undefined ? {} : { budgets }),
     ...(credentials === undefined ? {} : { credentials }),
     ...(lift === undefined ? {} : { lift }),
+    ...(standing === undefined ? {} : { standing }),
   };
+}
+
+/** Steps for every matching request that reaches the origin. A relay replaces the origin, so it is never standing. */
+function parseStanding(raw: unknown): StandingSteps | null {
+  if (!isRecord(raw) || !hasOnly(raw, ['match', 'response'])) return null;
+
+  const match = parseMatch(raw.match);
+  const steps = parseList(raw.response, PROFILE_LIMITS.standingSteps, parseResponseStep);
+  if (match === null || steps === null || steps === undefined || steps.some((step) => step.do === 'relay')) {
+    return null;
+  }
+
+  return { match, response: steps };
 }
 
 function parseList<T>(

@@ -372,18 +372,46 @@ export interface StepCondition {
   type?: string[];
 }
 
+/** RFC 6902, the three operations a body edit needs. */
+export type JsonPatchOp =
+  { op: 'add' | 'replace'; path: string; value: unknown } | { op: 'remove'; path: string };
+
+/** A tag from the closed list `html.insert` may add. `json` is a `<script type="application/ld+json">` block. */
+export type HtmlTag =
+  | { tag: 'script' | 'link' | 'meta'; attrs: Record<string, string> }
+  | { tag: 'json'; json: unknown; attrs?: Record<string, string> };
+
+export type HtmlAnchor = 'head-start' | 'head-end' | 'body-start' | 'body-end';
+
+export type BodyStep =
+  | ({ do: 'html.insert'; at: HtmlAnchor } & HtmlTag)
+  | { do: 'json.patch'; ops: JsonPatchOp[] }
+  | { do: 'text.append'; at: 'start' | 'end'; text: string };
+
 export type ResponseStep =
   | (HeaderStep & { when?: StepCondition })
+  | (BodyStep & { must?: boolean; when?: StepCondition })
   | { do: 'relay'; to: string; budgetMs?: number; must?: boolean; when?: StepCondition };
+
+/** Response steps the profile keeps for every matching request that reaches the origin, with or without a plan. */
+export interface StandingSteps {
+  match: RequestMatch;
+  response: ResponseStep[];
+}
 
 export interface Plan {
   request: RequestStep[];
   response: ResponseStep[];
   /** Send each step's outcome on the outcome report. */
   report: boolean;
+  /** False switches the profile's standing steps off for this request. */
+  standing: boolean;
 }
 
-/** `unsupported`: this build cannot run the step; a `must` step it cannot run answers 502 instead. */
+/**
+ * `skipped`: its `when` failed or its body kind did not fit. `unsupported`: this build cannot run it. `failed`: it
+ * could not apply, as a patch whose path is missing. A `must` step that is unsupported or failed answers 502.
+ */
 export interface StepResult {
   phase: 'request' | 'response';
   index: number;
@@ -435,6 +463,7 @@ export interface Profile {
   /** One header or cookie test each. A request any of them matches pays, as one presenting a built-in credential. */
   credentials?: RequestMatch[];
   lift?: LiftRule[];
+  standing?: StandingSteps[];
 }
 
 /**

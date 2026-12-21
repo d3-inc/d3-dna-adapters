@@ -27,6 +27,14 @@ export const ADAPTER_MECHANISMS = [
   'edit-headers',
   // Sends a request to DNA's `/v1/relay` in place of the origin, by a profile rule or a plan step, and streams the answer.
   'relay',
+  // Adds a tag from the closed list at a head or body anchor, as the page streams.
+  'edit-html',
+  // Applies RFC 6902 add, replace and remove to a JSON body of up to 4 MiB, all or nothing.
+  'edit-json',
+  // Adds lines at the start or end of a text body of up to 4 MiB.
+  'edit-text',
+  // Runs a profile's standing response steps on every matching answer from the origin.
+  'standing',
 ] as const;
 
 export type AdapterMechanism = (typeof ADAPTER_MECHANISMS)[number];

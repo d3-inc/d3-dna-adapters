@@ -2077,3 +2077,60 @@ describe('relay', () => {
     expect(res.headers.get('payment-response')).toBe('receipt');
   });
 });
+
+describe('body edits and standing steps', () => {
+  const PAGE = '<html><head><title>t</title></head><body>hi</body></html>';
+  const tag = {
+    do: 'html.insert',
+    at: 'head-end',
+    tag: 'script',
+    attrs: { src: '/.well-known/d3/tag.js', async: '' },
+    when: { status: [200], type: ['text/html'] },
+  };
+  const at = (host: string, path = '/'): IncomingRequest => siteRequest({ url: `https://${host}${path}` });
+
+  it('inserts a tag into the page as it streams, from a plan', async () => {
+    stubOutbound({ action: 'pass', plan: { response: [tag] } }, PAGE, {
+      'content-type': 'text/html; charset=utf-8',
+    });
+    const res = await run(at('insert.example'));
+
+    expect(await res.text()).toBe(
+      '<html><head><title>t</title><script src="/.well-known/d3/tag.js" async></script></head><body>hi</body></html>'
+    );
+  });
+
+  it('runs standing steps on a request the draw skipped, and a plan can turn them off', async () => {
+    const profile = { id: 'standing', rules: [], standing: [{ match: {}, response: [tag] }] };
+    stubOutbound({ action: 'pass', profile }, PAGE, { 'content-type': 'text/html' });
+    await run(at('standing.example'));
+    const draw = vi.spyOn(Math, 'random');
+    try {
+      draw.mockReturnValue(0.99);
+      const unsampled = await run(at('standing.example', '/a'), { DNA_SAMPLE_RATE: '0.5' });
+      expect(unsampled.headers.get('x-d3-edge')).toBe('unsampled');
+      expect(await unsampled.text()).toContain('/.well-known/d3/tag.js');
+    } finally {
+      draw.mockRestore();
+    }
+
+    stubOutbound({ action: 'pass', plan: { standing: false } }, PAGE, { 'content-type': 'text/html' });
+    const off = await run(at('standing.example', '/b'));
+    expect(await off.text()).toBe(PAGE);
+  });
+
+  it('answers 502 when a must patch cannot apply, and never shows the half-edited body', async () => {
+    stubOutbound(
+      {
+        action: 'pass',
+        plan: { response: [{ do: 'json.patch', ops: [{ op: 'remove', path: '/missing' }], must: true }] },
+      },
+      '{"a":1}',
+      { 'content-type': 'application/json' }
+    );
+    const res = await run(at('must-patch.example', '/api'));
+
+    expect(res.status).toBe(502);
+    expect(await res.json()).toEqual({ error: 'step_unavailable' });
+  });
+});

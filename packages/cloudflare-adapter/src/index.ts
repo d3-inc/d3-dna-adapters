@@ -21,6 +21,7 @@ import {
   localBlockResponse,
   localOutcome,
   ProfileStore,
+  mustStepFailed,
   readAdapterSettings,
   relayEndpoint,
   relayToDna,
@@ -38,9 +39,10 @@ import {
   serveSiteMcp,
   SITE_MCP_PATH,
   siteMcpRelay,
+  plannedRequestRelay,
+  standingStepsFor,
   stepUnavailableResponse,
   uniformResults,
-  plannedRequestRelay,
   withStepOutcome,
   stripPaymentHeaders,
   unreadableCallResponse,
@@ -56,6 +58,7 @@ import {
   type RelayTarget,
   type StepResult,
 } from '@d3-inc/d3-dna-protocol';
+import { insertHtmlWithRewriter } from './edit-html';
 import { ADAPTER_NAME } from './adapter-name';
 import type { Env } from './env';
 import { handshakeFromTlsClientAuth } from './handshake';
@@ -146,6 +149,19 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
 
       log.warn('relay not served', { host, to: target.to, outcome: outcome.kind });
       return { fallback: await fallBack() };
+    };
+
+    // The profile's standing steps run on every answer from the origin, called or not, unless a plan turns them off.
+    const standing = standingStepsFor(profile, facts);
+    const stepPowers = { method: request.method, decoded: true, insertHtml: insertHtmlWithRewriter };
+    const withStanding = async (response: Response): Promise<Response> => {
+      if (standing.length === 0) return response;
+
+      const edited = await applyResponseSteps(response, standing, stepPowers);
+      if (!mustStepFailed(standing, edited.results)) return edited.response;
+
+      void edited.response.body?.cancel().catch(() => undefined);
+      return stepUnavailableResponse();
     };
 
     if (local.kind === 'relay') {
@@ -263,7 +279,11 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
       // Stripped here too: an endpoint we could not reach is no reason to hand
       // the origin a credential, or put a browser-check answer in its access log.
       const { response, originLatencyMs } = await timedOriginFetch(originFetch, forOrigin(), env, ctx);
-      return reportProxied('fail-open', withEdgeHeader(response, 'fail-open'), originLatencyMs);
+      return reportProxied(
+        'fail-open',
+        withEdgeHeader(await withStanding(response), 'fail-open'),
+        originLatencyMs
+      );
     };
 
     if (mcp?.unreadableCredential) {
@@ -271,7 +291,9 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
     }
 
     // No decision and no report: an unsampled request costs what the adapter costs uninstalled.
-    if (sampleRate === null) return withEdgeHeader(await originFetch(forOrigin(), env, ctx), 'unsampled');
+    if (sampleRate === null) {
+      return withEdgeHeader(await withStanding(await originFetch(forOrigin(), env, ctx)), 'unsampled');
+    }
 
     let decision: ClientDecision;
     // I/O unfreezes the Workers clock, so Date.now() advances across the fetch.
@@ -394,8 +416,14 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
       }
     }
 
-    const edited = applyResponseSteps(fromOrigin, plan?.response ?? []);
+    const afterStanding = plan?.standing === false ? fromOrigin : await withStanding(fromOrigin);
+    const edited = await applyResponseSteps(afterStanding, plan?.response ?? [], stepPowers);
     const steps = reported([...requestResults, ...edited.results]);
+    if (plan && mustStepFailed(plan.response, edited.results)) {
+      void edited.response.body?.cancel().catch(() => undefined);
+      return reportBuilt('fail-closed', stepUnavailableResponse(), steps);
+    }
+
     // A settled payment carries its receipt onto the origin's own response, and into an MCP result's `_meta`.
     const receipted = withPaymentHeaders(withEdgeHeader(edited.response, 'pass'), decision.payment);
     const passed = mcp?.rpc

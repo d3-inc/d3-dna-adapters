@@ -63,7 +63,8 @@ export default defineConfig(
   {
     // The generated Worker, linted for the same reason and without the paste's CONFIG.
     files: ['cloudflare-worker-bundle/worker.js'],
-    languageOptions: { globals: globals.serviceworker },
+    // HTMLRewriter is the Workers runtime's own, beyond the service worker globals; `html.insert` streams through it.
+    languageOptions: { globals: { ...globals.serviceworker, HTMLRewriter: 'readonly' } },
     rules: {
       ...generatedFileRules,
       // The adapter asks whether a build defined its version; here esbuild has answered `true`.

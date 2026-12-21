@@ -104,6 +104,17 @@ export { PROFILE_REFRESH_MS, PROFILE_STORE_MAX_HOSTS, ProfileStore } from './ada
 export { BUDGET_BOUNDS, decisionBudgets } from './adapter/budgets';
 export { againBudgetMs, decideAllowingOneAgain, RepeatedAgainError } from './adapter/again';
 export { presentsProfileCredential } from './adapter/credentials';
+export { applyResponseSteps, mustStepFailed, standingStepsFor } from './adapter/response-steps';
+export type { HtmlInsert, HtmlInserter, ResponseStepPowers } from './adapter/response-steps';
+export { BODY_STEP_LIMITS, isOwnScript, parseBodyStep } from './adapter/body-steps';
+export {
+  applyJsonPatch,
+  EDIT_BODY_MAX_BYTES,
+  editableBody,
+  editedHeaders,
+  renderTag,
+  SCRIPT_SOURCE_PREFIX,
+} from './adapter/edit-body';
 export {
   canFallBackToOrigin,
   isRelayed,
@@ -119,7 +130,6 @@ export type { RelayEndpoint, RelayOutcome, RelayOptions } from './adapter/relay'
 export { parseRelayTarget, RELAY_BUDGET_MS } from './adapter/relay-target';
 export {
   applyRequestSteps,
-  applyResponseSteps,
   conditionHolds,
   isProtectedHeader,
   parsePlan,

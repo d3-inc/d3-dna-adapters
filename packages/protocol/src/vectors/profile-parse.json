@@ -969,6 +969,69 @@
           }
         ]
       }
+    },
+    {
+      "name": "standing steps",
+      "valid": true,
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "standing": [
+          {
+            "match": {
+              "method": ["GET"]
+            },
+            "response": [
+              {
+                "do": "html.insert",
+                "at": "head-end",
+                "tag": "script",
+                "attrs": {
+                  "src": "/.well-known/d3/tag.js",
+                  "async": ""
+                },
+                "when": {
+                  "status": [200],
+                  "type": ["text/html"]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "a standing relay",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "standing": [
+          {
+            "match": {},
+            "response": [
+              {
+                "do": "relay",
+                "to": "llms"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "standing with no steps",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "standing": [
+          {
+            "match": {},
+            "response": []
+          }
+        ]
+      }
     }
   ]
 }

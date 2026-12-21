@@ -3,6 +3,7 @@ import { RESERVED_COOKIES } from '../pay-session';
 import type { Plan, RelayTarget, RequestStep, ResponseStep, StepCondition, StepResult } from '../types';
 import { DNA_CREDENTIAL_HEADERS } from '../x402/payment-header';
 import { MCP_METHOD_HEADER, MCP_NAME_HEADER, NEVER_FORWARDED_HEADERS } from './forwarding.constants';
+import { isBodyStepName, parseBodyStep } from './body-steps';
 import { parseRelayTarget } from './relay-target';
 
 export const PLAN_LIMITS = {
@@ -102,9 +103,13 @@ type Raw = Record<string, unknown>;
 export function parsePlan(raw: unknown): Plan | null | undefined {
   if (raw === undefined) return undefined;
 
-  if (!isRecord(raw) || !hasOnly(raw, ['request', 'response', 'report']) || !fits(raw)) return null;
+  if (!isRecord(raw) || !hasOnly(raw, ['request', 'response', 'report', 'standing']) || !fits(raw)) {
+    return null;
+  }
 
   if (raw.report !== undefined && typeof raw.report !== 'boolean') return null;
+
+  if (raw.standing !== undefined && typeof raw.standing !== 'boolean') return null;
 
   const request = parseSteps(raw.request, parseRequestStep);
   const response = parseSteps(raw.response, parseResponseStep);
@@ -114,7 +119,7 @@ export function parsePlan(raw: unknown): Plan | null | undefined {
   const relays = request.filter((step) => step.do === 'relay').length;
   if (relays > 1 || (relays === 1 && request[request.length - 1].do !== 'relay')) return null;
 
-  return { request, response, report: raw.report === true };
+  return { request, response, report: raw.report === true, standing: raw.standing !== false };
 }
 
 function fits(raw: Raw): boolean {
@@ -166,7 +171,7 @@ function parseRequestStep(raw: unknown): RequestStep | null {
   }
 }
 
-function parseResponseStep(raw: unknown): ResponseStep | null {
+export function parseResponseStep(raw: unknown): ResponseStep | null {
   if (!isRecord(raw) || (raw.must !== undefined && typeof raw.must !== 'boolean')) return null;
 
   const when = raw.when === undefined ? undefined : parseCondition(raw.when);
@@ -180,6 +185,11 @@ function parseResponseStep(raw: unknown): ResponseStep | null {
     return target === null
       ? null
       : { do: 'relay', ...target, ...(raw.must === true ? { must: true } : {}), ...conditioned };
+  }
+
+  if (isBodyStepName(raw.do)) {
+    const body = parseBodyStep(raw);
+    return body === null ? null : { ...body, ...(raw.must === true ? { must: true } : {}), ...conditioned };
   }
 
   const step = parseHeaderStep(raw, 'response', ['do', 'name', 'value', 'must', 'when']);
@@ -307,40 +317,6 @@ function relayTargetOf(step: RelayTarget & { must?: boolean }, index: number): P
   };
 }
 
-/**
- * The response with each step whose `when` holds applied, in order; a step whose `when` fails is skipped. A protocol
- * switch passes untouched: its socket rides the response, and a rebuilt one would lose it.
- */
-export function applyResponseSteps(
-  response: Response,
-  steps: readonly ResponseStep[]
-): { response: Response; results: StepResult[] } {
-  if (steps.length === 0) return { response, results: [] };
-
-  if (response.status === 101) {
-    return { response, results: uniformResults('response', steps.length, 'skipped') };
-  }
-
-  const headers = new Headers(response.headers);
-  const results = steps.map((step, index): StepResult => {
-    if (step.do === 'relay' || !conditionHolds(step.when, response)) {
-      return { phase: 'response', index, outcome: 'skipped' };
-    }
-
-    applyHeaderStep(headers, step);
-    return { phase: 'response', index, outcome: 'applied' };
-  });
-
-  return {
-    response: new Response(response.body, {
-      status: response.status,
-      statusText: response.statusText,
-      headers,
-    }),
-    results,
-  };
-}
-
 /** The answer to a `must` step this build cannot run: the request never reaches the origin without it. */
 export function stepUnavailableResponse(): Response {
   return new Response(JSON.stringify({ error: 'step_unavailable' }), {
@@ -373,7 +349,10 @@ export function conditionHolds(when: StepCondition | undefined, response: Respon
   return when.type.includes(type);
 }
 
-function applyHeaderStep(headers: Headers, step: Extract<RequestStep, { do: `header.${string}` }>): void {
+export function applyHeaderStep(
+  headers: Headers,
+  step: Extract<RequestStep, { do: `header.${string}` }>
+): void {
   if (step.do === 'header.set') headers.set(step.name, step.value);
   else if (step.do === 'header.append') headers.append(step.name, step.value);
   else if (step.do === 'header.remove') headers.delete(step.name);

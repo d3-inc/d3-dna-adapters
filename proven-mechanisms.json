@@ -175,12 +175,23 @@
         ],
         "edit-headers": [
           "packages/cloudflare-adapter/src/index.spec.ts: edits the request before the origin and the response after it, and reports each step",
-          "packages/protocol/src/adapter/plan.spec.ts: runs a step whose when holds, and skips one whose when fails"
+          "packages/protocol/src/adapter/response-steps.spec.ts: runs a header step whose when holds, and skips one whose when fails"
         ],
         "relay": [
           "packages/cloudflare-adapter/src/index.spec.ts: relays a request a profile rule names to DNA, with no decision call and no origin",
           "packages/cloudflare-adapter/src/index.spec.ts: relays where a plan ends in a relay, and answers 502 when it fails and may not fall back",
           "packages/protocol/src/adapter/relay.spec.ts: keeps the site's credentials and framing headers back, and replaces any of ours the visitor sent"
+        ],
+        "edit-html": [
+          "packages/cloudflare-adapter/src/index.spec.ts: inserts a tag into the page as it streams, from a plan"
+        ],
+        "edit-json": [
+          "packages/protocol/src/adapter/response-steps.spec.ts: patches a JSON body all or nothing, and drops what described the old bytes",
+          "packages/cloudflare-adapter/src/index.spec.ts: answers 502 when a must patch cannot apply, and never shows the half-edited body"
+        ],
+        "edit-text": ["packages/protocol/src/adapter/response-steps.spec.ts: appends lines to a text body"],
+        "standing": [
+          "packages/cloudflare-adapter/src/index.spec.ts: runs standing steps on a request the draw skipped, and a plan can turn them off"
         ]
       }
     }

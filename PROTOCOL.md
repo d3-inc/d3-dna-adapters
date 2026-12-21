@@ -572,6 +572,7 @@ gets one; any other build is never sent one.
 | `budgets`     | Your decision budgets in ms, for an ordinary request and a paying one. Optional.                                                                         |
 | `credentials` | More ways a request [pays](#credentials). Optional.                                                                                                      |
 | `lift`        | Values to [read from a JSON body](#lift) and send with the call. Optional.                                                                               |
+| `standing`    | Response steps for every matching answer from the origin. See [standing steps](#standing-steps). Optional.                                               |
 
 **All or nothing.** Refuse the whole profile, and drop the one you held,
 when any part of it is not exactly as this section says: an unknown
@@ -863,14 +864,17 @@ never run.
 }
 ```
 
-| Step            | Phase   | Carries                                           | Does                                                                                         |
-| --------------- | ------- | ------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| `header.set`    | both    | `name`, `value`                                   | Replaces every value of the header with one                                                  |
-| `header.append` | both    | `name`, `value`                                   | Adds a value beside any it has                                                               |
-| `header.remove` | both    | `name`                                            | Removes the header                                                                           |
-| `cookie.remove` | request | `name`                                            | Removes the cookie from `Cookie`, and `Cookie` once empty                                    |
-| `query.remove`  | request | `name`                                            | Removes every value of the query parameter                                                   |
-| `relay`         | both    | `to`, `budgetMs`, `onFail` (request only), `must` | Sends the request to DNA's [relay](#relay) in place of the origin, or of the origin's answer |
+| Step            | Phase    | Carries                                           | Does                                                                                         |
+| --------------- | -------- | ------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `header.set`    | both     | `name`, `value`                                   | Replaces every value of the header with one                                                  |
+| `header.append` | both     | `name`, `value`                                   | Adds a value beside any it has                                                               |
+| `header.remove` | both     | `name`                                            | Removes the header                                                                           |
+| `cookie.remove` | request  | `name`                                            | Removes the cookie from `Cookie`, and `Cookie` once empty                                    |
+| `query.remove`  | request  | `name`                                            | Removes every value of the query parameter                                                   |
+| `relay`         | both     | `to`, `budgetMs`, `onFail` (request only), `must` | Sends the request to DNA's [relay](#relay) in place of the origin, or of the origin's answer |
+| `html.insert`   | response | `at`, `tag`, `attrs` or `json`                    | Adds one tag from the closed list at an anchor. Needs `edit-html`                            |
+| `json.patch`    | response | `ops`                                             | Applies RFC 6902 `add`, `replace` and `remove` to a JSON body. Needs `edit-json`             |
+| `text.append`   | response | `at`, `text`                                      | Adds lines at the `start` or `end` of a text body. Needs `edit-text`                         |
 
 `query.remove` matches a parameter by its decoded name and leaves every
 other byte of the query as the visitor sent it.
@@ -935,6 +939,44 @@ on the [outcome report](#outcome-reports-optional): `{ "phase", "index",
 failed or a step that never ran, `failed` for a relay that was not
 served, or `unsupported`. A `502` for a `must` step reports every step
 too.
+
+### Body steps
+
+A body step edits the origin's answer, never DNA's. It runs only on a
+whole `200` to a method other than `HEAD`, without `Content-Range`, and
+without `no-transform` in `Cache-Control`. Run it only on a body your
+platform hands you decoded, or one sent without a `Content-Encoding`.
+After an edit, drop `Content-Length`, `ETag`, `Content-Digest`,
+`Repr-Digest` and `Content-MD5`. A step that does not fit a response is
+`skipped`.
+
+| Step          | Runs on                                    | Rules                                                                                                                            |
+| ------------- | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
+| `html.insert` | `text/html`, streamed                      | `at` is `head-start`, `head-end`, `body-start` or `body-end`                                                                     |
+| `json.patch`  | `application/json` or `+json`, up to 4 MiB | 1 to 32 [RFC 6902](https://www.rfc-editor.org/rfc/rfc6902) operations, all or nothing. `remove` of the whole document is refused |
+| `text.append` | `text/*` but HTML, up to 4 MiB             | `at` is `start` or `end`; 1 to 8,192 characters of printable ASCII, tab and newline                                              |
+
+The tags `html.insert` may add, with every value escaped:
+
+| `tag`    | May carry                                      | Must hold                                                                                            |
+| -------- | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `script` | `src`, `async`, `defer`, `type`, `crossorigin` | `src` under `/.well-known/d3/`, a path with no `..`; `type` only `module`; `async` and `defer` empty |
+| `link`   | `rel`, `href`, `type`, `title`, `hreflang`     | `href` a site path or an `https` URL; `rel` never `stylesheet` or `import`                           |
+| `meta`   | `name` or `property`, `content`                | exactly one of `name` and `property`; never `refresh`                                                |
+| `json`   | `json`                                         | any JSON up to 8 KB, written as `<script type="application/ld+json">` with `<`, `>` and `&` escaped  |
+
+A JSON or text body past 4 MiB, or not UTF-8, passes untouched and the
+step is `failed`, as is a patch whose operation cannot apply. A `must`
+step that is `failed` or `unsupported` answers `502` `step_unavailable`.
+
+### Standing steps
+
+`standing` lists up to 8 entries, each a [`match`](#rules) and 1 to 16
+response steps, never a relay. Run them on every matching answer from the
+origin: a passed decision, a request the draw skipped, and a request that
+failed open. They run before the plan's response steps. A plan with
+`"standing": false` switches them off for its request. They need the
+`standing` mechanism, and each step its own.
 
 ## Outcome reports (optional)
 
