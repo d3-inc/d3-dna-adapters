@@ -117,6 +117,8 @@ export {
 } from './adapter/edit-body';
 export {
   canFallBackToOrigin,
+  FORWARD_AUTH_RELAY_HEADER,
+  forwardAuthRelayAnswer,
   isRelayed,
   RELAY_HEADER,
   RELAY_PATH,

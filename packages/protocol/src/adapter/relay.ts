@@ -18,6 +18,9 @@ export const RELAY_PATH = '/v1/relay';
 /** The endpoint marks an answer it means the visitor to see; anything else is an error of the relay itself. */
 export const RELAY_HEADER = 'x-d3-relay';
 
+/** Names the service on a forward-auth answer that relays; a build that cannot relay never reads it. */
+export const FORWARD_AUTH_RELAY_HEADER = 'x-d3-relay-to';
+
 const HOP_BY_HOP = new Set([
   'connection',
   'content-length',
@@ -141,7 +144,23 @@ export function isRelayed(name: string, exclude: ForwardExclusions, carries = fa
 
 /** Whether a failed relay may fall back to the origin: only a request whose body was never sent. */
 export function canFallBackToOrigin(request: Request, target: RelayTarget): boolean {
-  return target.onFail === 'origin' && (request.method === 'GET' || request.method === 'HEAD');
+  return fallsBackToOrigin(request.method, target);
+}
+
+function fallsBackToOrigin(method: string, target: RelayTarget): boolean {
+  return target.onFail === 'origin' && (method === 'GET' || method === 'HEAD');
+}
+
+/**
+ * The forward-auth answer that relays. Its status is what the proxy does when the relay fails, and what a build
+ * that cannot relay does instead: a 200 pass serves the origin, a 502 answers `relay_unavailable`.
+ */
+export function forwardAuthRelayAnswer(method: string, target: RelayTarget): Response {
+  const answer = fallsBackToOrigin(method, target)
+    ? new Response(null, { status: 200, headers: { 'x-d3-edge': 'pass' } })
+    : relayUnavailableResponse();
+  answer.headers.set(FORWARD_AUTH_RELAY_HEADER, target.to);
+  return answer;
 }
 
 /** Sends the request to DNA's relay and streams the answer back; the origin is not called. */

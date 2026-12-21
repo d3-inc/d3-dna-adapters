@@ -7,12 +7,20 @@
 # Sends DNA every header and cookie but Authorization and Proxy-Authorization;
 # DNA ignores the names in DNA_EXCLUDE_HEADERS and DNA_EXCLUDE_COOKIES. Serves
 # every rule: Let in, Block, Charge, Require a human, Charge or require a human.
+# Relays a request to DNA when DNA's answer says so; DNA_RELAY=false turns it off.
 
 (dna_payment_unavailable) {
 	header Content-Type "application/json; charset=utf-8"
 	header Cache-Control no-store
 	header x-d3-edge fail-closed
 	respond `{"error":"payment_unavailable"}` 502
+}
+
+(dna_relay_unavailable) {
+	header Content-Type "application/json; charset=utf-8"
+	header Cache-Control no-store
+	header x-d3-edge fail-closed
+	respond `{"error":"relay_unavailable"}` 502
 }
 
 # An answer DNA did not give, or gave because it failed: an unpaid request
@@ -65,6 +73,29 @@ http://:8114 {
 			compression off
 		}
 	}
+	# One hop cannot set an x-d3-* name and delete the visitor's: Caddy deletes
+	# after it sets. The site hop deletes theirs, and this one sets ours.
+	@relay_by_decision path /v1/relay
+	reverse_proxy @relay_by_decision {$DNA_ENDPOINT:https://edge-api.d3.com} {
+		header_up Host {$DNA_ENDPOINT_HOST:edge-api.d3.com}
+		header_up -X-Forwarded-*
+		header_up Authorization "Bearer {env.DNA_API_KEY}"
+		header_up X-D3-Relay-Service {http.request.header.Dna-Relay-Service}
+		header_up X-D3-Method {http.request.header.Dna-Relay-Method}
+		header_up X-D3-Host {http.request.header.Dna-Relay-Host}
+		header_up X-D3-Uri {http.request.header.Dna-Relay-Uri}
+		header_up X-D3-Real-Ip {http.request.header.Dna-Relay-Ip}
+		header_up D3pay-Session {http.request.header.Dna-Relay-Session}
+		header_up D3pay-Person {http.request.header.Dna-Relay-Person}
+		# Caddy cannot drop a listed name, so DNA drops these on arrival.
+		header_up X-D3-Excluded-Headers "{env.DNA_EXCLUDE_HEADERS}"
+		header_up -Dna-Relay-*
+		transport http {
+			response_header_timeout 30s
+			read_timeout 30s
+			compression off
+		}
+	}
 	reverse_proxy {$DNA_ENDPOINT:https://edge-api.d3.com} {
 		header_up Host {$DNA_ENDPOINT_HOST:edge-api.d3.com}
 		transport http {
@@ -74,7 +105,64 @@ http://:8114 {
 	}
 	handle_errors {
 		respond @relay 503
+		respond @relay_by_decision 502
 		import dna_payment_unavailable
+	}
+}
+
+# The visitor's method, headers and streamed body go to DNA's relay, never the
+# site's credentials or a name claiming to be ours. Nothing before this may read
+# the body: Caddy streams it once.
+(dna_relay) {
+	reverse_proxy 127.0.0.1:8114 {
+		rewrite /v1/relay?
+		header_up Host 127.0.0.1
+		header_up -Authorization
+		header_up -Proxy-Authorization
+		header_up -Cookie
+		header_up -Dna-Adapter
+		header_up -X-D3-*
+		header_up -D3pay-*
+		header_up Dna-Relay-Service {vars.d3_relay_service}
+		header_up Dna-Relay-Method {http.request.orig_method}
+		header_up Dna-Relay-Host {http.request.hostport}
+		header_up Dna-Relay-Uri {http.request.orig_uri}
+		header_up Dna-Relay-Ip {client_ip}
+		header_up Dna-Relay-Session {http.request.cookie.__Host-d3pay}
+		header_up Dna-Relay-Person {http.request.cookie.__Host-d3person}
+		transport http {
+			compression off
+		}
+
+		@served header X-D3-Relay served
+		handle_response @served {
+			route {
+				header {
+					-X-D3-Relay
+					X-D3-Edge relay
+					defer
+				}
+				copy_response
+			}
+		}
+		# Anything else is a failed relay. Only a request with no body may still
+		# reach the origin: the relay has read it.
+		handle_response {
+			route {
+				@to_origin {
+					method GET HEAD
+					vars d3_relay_failure 200
+				}
+				vars @to_origin d3_edge fail-open
+				@refused not {
+					method GET HEAD
+					vars d3_relay_failure 200
+				}
+				route @refused {
+					import dna_relay_unavailable
+				}
+			}
+		}
 	}
 }
 
@@ -261,7 +349,7 @@ http://:8114 {
 			header_up X-Forwarded-Proto {scheme}
 			header_up x-d3-adapter-set 2
 			# Our build of this file, by its own version. A copy you change sends a type of its own (PROTOCOL.md, Naming your adapter).
-			header_up dna-adapter caddy:1.4.0
+			header_up dna-adapter caddy:1.5.0
 			header_up x-d3-adapter-key {env.DNA_API_KEY}
 			# The pinned client IP: the endpoint never trusts X-Forwarded-For.
 			# The relay bit must precede both visitor fields. Older recipes copy arbitrary headers and queries.
@@ -298,6 +386,32 @@ http://:8114 {
 			# refuses an Upgrade header, and the failed call would serve the page.
 			header_up -Upgrade
 			header_up -Connection
+
+			# DNA names a service to answer in place of the origin. The status says
+			# what to do if the relay fails: 200 serve the origin, 502 answer it. A
+			# build that cannot relay does exactly that, as an older one already does.
+			@relay_to {
+				status 200 502
+				header X-D3-Relay-To *
+			}
+			handle_response @relay_to {
+				route {
+					vars {
+						d3_relay_service {rp.header.X-D3-Relay-To}
+						d3_relay_failure {rp.status_code}
+					}
+					@relay_off expression `{env.DNA_RELAY} == "false"`
+					route @relay_off {
+						@refused vars d3_relay_failure 502
+						copy_response @refused
+						vars d3_edge {rp.header.X-D3-Edge}
+					}
+					@relay_on expression `{env.DNA_RELAY} != "false"`
+					route @relay_on {
+						import dna_relay
+					}
+				}
+			}
 
 			# Pay copy in place of the page: a 200 that must not reach the origin.
 			@stub header X-D3-Edge payment-stub

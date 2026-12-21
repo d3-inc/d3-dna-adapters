@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { FORWARD_AUTH_SET_COOKIE_HEADERS } from '../../packages/protocol/src/adapter/payment-response.ts';
+import { FORWARD_AUTH_RELAY_HEADER } from '../../packages/protocol/src/adapter/relay.ts';
 
 const recipe = readFileSync(new URL('../dna.caddy', import.meta.url), 'utf8').toLowerCase();
 
@@ -8,6 +9,12 @@ describe('caddy/dna.caddy', () => {
   it.each(FORWARD_AUTH_SET_COOKIE_HEADERS)("reads %s off DNA's answer, never off the request", (name) => {
     expect(recipe).toContain(`{rp.header.${name}}`);
     expect(recipe).not.toContain(`{http.request.header.${name}}`);
+  });
+
+  it("relays by the service DNA's answer names, never one the request names", () => {
+    expect(recipe).toContain(`header ${FORWARD_AUTH_RELAY_HEADER} *`);
+    expect(recipe).toContain(`{rp.header.${FORWARD_AUTH_RELAY_HEADER}}`);
+    expect(recipe).not.toContain(`{http.request.header.${FORWARD_AUTH_RELAY_HEADER}}`);
   });
 
   const draws = [...recipe.matchAll(/^\t\t\t(0\.\d+) ([0-9a-f]{8})-$/gm)];

@@ -25,7 +25,7 @@ export const ADAPTER_MECHANISMS = [
   'edit-request',
   // Runs the plan's response header steps, with their `when` conditions.
   'edit-headers',
-  // Sends a request to DNA's `/v1/relay` in place of the origin, by a profile rule or a plan step, and streams the answer.
+  // Sends a request to DNA's `/v1/relay` in place of the origin, by a profile rule, a plan step or a forward-auth answer, and streams the answer.
   'relay',
   // Adds a tag from the closed list at a head or body anchor, as the page streams.
   'edit-html',
