@@ -80,6 +80,13 @@ func budgetsUnder(site siteBudgets, p *profile) decisionBudgets {
 	return budgets
 }
 
+func (s siteBudgets) chosenFor(paying bool) bool {
+	if paying {
+		return s.payingChosen
+	}
+	return s.decisionChosen
+}
+
 func (b budgetBounds) clamp(d time.Duration) time.Duration {
 	return min(max(d, b.min), b.max)
 }
