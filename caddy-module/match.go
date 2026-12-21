@@ -112,7 +112,13 @@ func isExemptPath(path string) bool {
 }
 
 func outcomeOf(p *profile, facts requestFacts, switches localRuleSwitches) localOutcome {
-	if p == nil || !facts.hasLocalPath || isExemptPath(facts.path) {
+	if p == nil {
+		return localOutcome{}
+	}
+	if !facts.hasLocalPath {
+		return unreadablePathOutcome(p, facts, switches)
+	}
+	if isExemptPath(facts.path) {
 		return localOutcome{}
 	}
 	for _, rule := range p.rules {
@@ -125,6 +131,27 @@ func outcomeOf(p *profile, facts requestFacts, switches localRuleSwitches) local
 		return localOutcome{kind: outcomeSample, ruleID: rule.id, rate: rule.rate}
 	}
 	return localOutcome{}
+}
+
+// unreadablePathOutcome draws a path no rule can read at the highest rate a sample rule could give it, since it may be
+// a priced path written another way (`/premium/%61`). No block applies to it.
+func unreadablePathOutcome(p *profile, facts requestFacts, switches localRuleSwitches) localOutcome {
+	var highest *profileRule
+	for i, rule := range p.rules {
+		if rule.block || !isSwitchedOn(rule, switches) {
+			continue
+		}
+		if rule.match.path == nil && !matchesRequest(rule.match, facts) {
+			continue
+		}
+		if highest == nil || rule.rate > highest.rate {
+			highest = &p.rules[i]
+		}
+	}
+	if highest == nil {
+		return localOutcome{}
+	}
+	return localOutcome{kind: outcomeSample, ruleID: highest.id, rate: highest.rate}
 }
 
 func isSwitchedOn(rule profileRule, switches localRuleSwitches) bool {

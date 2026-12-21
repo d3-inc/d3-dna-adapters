@@ -98,9 +98,10 @@ type profile struct {
 }
 
 // parseProfile takes a profile whole or not at all: one skipped rule could be the rate-1 rule on a priced path.
+// This build has no standing mechanism, so it never reads `standing`: those steps change no rule and no draw.
 func parseProfile(raw any) *profile {
 	record, ok := isRecord(raw)
-	if !ok || !hasOnly(record, "id", "ttlSeconds", "rules", "budgets", "credentials", "lift") {
+	if !ok || !hasOnly(record, "id", "ttlSeconds", "rules", "budgets", "credentials", "lift", "standing") {
 		return nil
 	}
 	if jsonStringifiedSize(record) > profileMaxBytes {

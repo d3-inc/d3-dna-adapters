@@ -58,6 +58,21 @@ func TestGivesABlockedHostOneCallAMinute(t *testing.T) {
 	}
 }
 
+func TestAnswersTheLocalBlockWhenTheRefreshCallFails(t *testing.T) {
+	endpoint := newFakeEndpoint(t, answered(blockEnvProfile), endpointAnswer{status: http.StatusServiceUnavailable})
+	site := newTestSite(t, Handler{}, endpoint)
+	site.get("https://shop.example/")
+	site.clock.advance(61 * time.Second)
+
+	response := site.get("https://shop.example/.env")
+
+	expectEdge(t, response, http.StatusForbidden, modeLocalBlock)
+	expectJSON(t, response, `{"blocked":true,"ruleId":"env"}`)
+	if len(endpoint.recorded()) != 2 || len(site.reached) != 1 {
+		t.Fatalf("calls %d, origin reached %d times", len(endpoint.recorded()), len(site.reached))
+	}
+}
+
 func TestDropsTheProfileWhenItsLifeRunsOut(t *testing.T) {
 	endpoint := newFakeEndpoint(t, answered(blockEnvProfile), answered(passAnswer))
 	site := newTestSite(t, Handler{}, endpoint)
@@ -112,6 +127,19 @@ func TestDrawsAtTheProfileRate(t *testing.T) {
 
 	expectEdge(t, site.get("https://shop.example/premium/a"), http.StatusOK, modePass)
 	expectEdge(t, site.get("https://shop.example/blog"), http.StatusOK, modeUnsampled)
+	if got := endpoint.recorded()[1].header.Get(sampleRateHeader); got != "1" {
+		t.Fatalf("rate %q", got)
+	}
+}
+
+func TestDrawsAnUnreadablePathAtTheHighestRuleRate(t *testing.T) {
+	endpoint := newFakeEndpoint(t, answered(sampleProfile), answered(passAnswer))
+	site := newTestSite(t, Handler{SampleRate: ptr(0.5)}, endpoint)
+	site.draw = 0.1
+	site.get("https://shop.example/")
+	site.draw = 0.9
+
+	expectEdge(t, site.get("https://shop.example/premium/%61"), http.StatusOK, modePass)
 	if got := endpoint.recorded()[1].header.Get(sampleRateHeader); got != "1" {
 		t.Fatalf("rate %q", got)
 	}

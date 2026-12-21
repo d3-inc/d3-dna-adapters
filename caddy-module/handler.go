@@ -28,8 +28,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 	local := outcomeOf(held, facts, h.switches)
 	refresh := local.kind == outcomeBlock && h.profiles.claimRefresh(host, now)
 	if local.kind == outcomeBlock && !refresh {
-		writeBlock(w, blockBody{RuleID: local.ruleID}, modeLocalBlock)
-		return nil
+		return answerLocalBlock(w, local)
 	}
 
 	paying := presentsPayment(r.Header, target.rawQuery) || presentsProfileCredential(held, facts)
@@ -54,7 +53,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 	}
 	answer, err := call.decideAllowingOneAgain(held)
 	if err != nil {
-		return h.failedCall(w, r, next, err, call.paying)
+		h.logFailedCall(err, call.paying)
+		if refresh {
+			return answerLocalBlock(w, local)
+		}
+		return h.answerFailedCall(w, r, next, call.paying)
 	}
 
 	switch {
@@ -89,8 +92,14 @@ func (h *Handler) reportedSampleRate(rate, drawn float64) string {
 	return formatSampleRate(drawn)
 }
 
-func (h *Handler) failedCall(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler, err error, paying bool) error {
-	h.logFailedCall(err, paying)
+// answerLocalBlock is also the answer when the host's once-a-minute call stood in for the block and failed: a failed
+// call must not open a path the held profile blocks.
+func answerLocalBlock(w http.ResponseWriter, local localOutcome) error {
+	writeBlock(w, blockBody{RuleID: local.ruleID}, modeLocalBlock)
+	return nil
+}
+
+func (h *Handler) answerFailedCall(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler, paying bool) error {
 	switch {
 	case paying:
 		writePaymentUnavailable(w)

@@ -31,13 +31,34 @@ func decodedProfile(t *testing.T, raw json.RawMessage) any {
 	return document
 }
 
+// This build has neither the relay nor the standing mechanism.
+var buildMechanisms = map[string]bool{}
+
+type profileParseVector struct {
+	Name           string          `json:"name"`
+	Profile        json.RawMessage `json:"profile"`
+	Valid          bool            `json:"valid"`
+	Needs          []string        `json:"needs"`
+	IgnoredWithout []string        `json:"ignoredWithout"`
+}
+
+func (v profileParseVector) acceptedHere() bool {
+	for _, mechanism := range v.Needs {
+		if !buildMechanisms[mechanism] {
+			return false
+		}
+	}
+	for _, mechanism := range v.IgnoredWithout {
+		if !buildMechanisms[mechanism] {
+			return true
+		}
+	}
+	return v.Valid
+}
+
 func TestProfileParseVectors(t *testing.T) {
 	var file struct {
-		Cases []struct {
-			Name    string          `json:"name"`
-			Profile json.RawMessage `json:"profile"`
-			Valid   bool            `json:"valid"`
-		} `json:"cases"`
+		Cases []profileParseVector `json:"cases"`
 	}
 	readVectors(t, "profile-parse.json", &file)
 	if len(file.Cases) == 0 {
@@ -46,8 +67,8 @@ func TestProfileParseVectors(t *testing.T) {
 	for _, vector := range file.Cases {
 		t.Run(vector.Name, func(t *testing.T) {
 			parsed := parseProfile(decodedProfile(t, vector.Profile))
-			if (parsed != nil) != vector.Valid {
-				t.Fatalf("valid = %v, want %v", parsed != nil, vector.Valid)
+			if want := vector.acceptedHere(); (parsed != nil) != want {
+				t.Fatalf("valid = %v, want %v", parsed != nil, want)
 			}
 		})
 	}
@@ -139,6 +160,7 @@ func TestLiftVectors(t *testing.T) {
 		Cases []struct {
 			Name    string          `json:"name"`
 			Body    json.RawMessage `json:"body"`
+			Raw     *string         `json:"raw"`
 			Pointer string          `json:"pointer"`
 			Expect  *string         `json:"expect"`
 		} `json:"cases"`
@@ -148,7 +170,11 @@ func TestLiftVectors(t *testing.T) {
 		t.Run(vector.Name, func(t *testing.T) {
 			lift := liftRule{match: requestMatch{path: &pathTest{op: "exact", value: "/a"}}, pointer: vector.Pointer, as: "x"}
 			r := httptest.NewRequest(http.MethodPost, "https://ai.d3.com/a", nil)
-			lifted := liftedValues([]liftRule{lift}, factsOf(r, targetOf(r), exclusions{}), "application/json", vector.Body)
+			body := []byte(vector.Body)
+			if vector.Raw != nil {
+				body = []byte(*vector.Raw)
+			}
+			lifted := liftedValues([]liftRule{lift}, factsOf(r, targetOf(r), exclusions{}), "application/json", body)
 			got, ok := lifted["x"]
 			switch {
 			case vector.Expect == nil && ok:
