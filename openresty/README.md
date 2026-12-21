@@ -122,7 +122,7 @@ sends for each host, in `lua_shared_dict dna_profiles` so every nginx worker
 holds the same one. Its block rules answer `403` with no call, tagged
 `x-d3-edge: local-block`, and its sample rules set the rate per path or header.
 Once a minute a request a block rule matches takes the call instead, so a
-corrected profile arrives.
+corrected profile arrives. If that call fails, the block answers.
 
 | You set                                      | It wins over                                    |
 | -------------------------------------------- | ----------------------------------------------- |

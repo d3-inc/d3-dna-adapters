@@ -1293,7 +1293,8 @@ local EVERYDAY_HEADERS = set_of({
 })
 local EVERYDAY_HEADER_PREFIXES = { "sec-", "x-forwarded-", "cf-", "x-vercel-" }
 
-local PROFILE_KEYS = set_of({ "id", "ttlSeconds", "rules", "budgets", "credentials", "lift" })
+-- `standing` is allowed but never read: this build has no standing steps, and they change no rule and no draw.
+local PROFILE_KEYS = set_of({ "id", "ttlSeconds", "rules", "budgets", "credentials", "lift", "standing" })
 local MATCH_KEYS   = set_of({ "path", "method", "header", "query", "cookie" })
 local BLOCK_KEYS   = set_of({ "id", "then", "match" })
 local SAMPLE_KEYS  = set_of({ "id", "then", "rate", "match" })
@@ -1536,7 +1537,7 @@ local function has_unique_names(lift)
   return true
 end
 
--- Re-encoded, which is exactly as long as JSON.stringify for anything this parser accepts.
+-- Re-encoded, which is exactly as long as JSON.stringify for anything this parser accepts, unread `standing` too.
 local function fits_profile_size(raw)
   local ok, text = pcall(M.json_encode, raw)
   return ok and #text <= LIMITS.bytes
@@ -1638,14 +1639,20 @@ local function first_of_each_cookie(header)
   return cookies, count
 end
 
+-- The canonical path of the raw request target, or nil. nginx and the worker's URL parser may split a target
+-- holding a raw `#` differently, so none is read from one.
+function M.local_path_of(request_uri)
+  if string.find(request_uri, "#", 1, true) then return nil end
+  return M.canonical_local_path(string.match(request_uri, "^[^?]*"))
+end
+
 -- requestFacts: what a profile rule can read of a request, from the original request target.
 function M.request_facts(method, request_uri, entries, exclude)
   local headers = entry_lookup(entries)
-  local target = string.match(request_uri, "^[^#]*")
-  local path, query = string.match(target, "^([^?]*)%??(.*)$")
+  local query = string.match(request_uri, "^[^#?]*%??([^#]*)")
   local cookies, cookie_count = first_of_each_cookie(headers["cookie"])
   return {
-    path = M.canonical_local_path(path),
+    path = M.local_path_of(request_uri),
     method = method,
     headers = headers,
     query = query_values(query),
@@ -1725,9 +1732,26 @@ end
 
 M.NO_LOCAL_OUTCOME = { kind = "none" }
 
+-- unreadablePathOutcome: a path no rule can read may be a priced path written another way (`/premium/%61`), so it
+-- is drawn at the highest rate a sample rule could give it: one with a path test, or one whose other tests hold.
+function M.unreadable_path_outcome(profile, facts, switches)
+  local highest = nil
+  for _, rule in ipairs(profile.rules) do
+    if rule["then"] == "sample" and is_switched_on(rule, switches)
+      and (rule.match.path ~= nil or M.matches_request(rule.match, facts))
+      and (highest == nil or rule.rate > highest.rate) then
+      highest = rule
+    end
+  end
+
+  if highest == nil then return M.NO_LOCAL_OUTCOME end
+  return { kind = "sample", ruleId = highest.id, rate = highest.rate }
+end
+
 -- localOutcome: { kind = "block", ruleId }, { kind = "sample", ruleId, rate } or { kind = "none" }.
 function M.local_outcome(profile, facts, switches)
-  if facts.path == nil or M.is_exempt_path(facts.path) then return M.NO_LOCAL_OUTCOME end
+  if facts.path == nil then return M.unreadable_path_outcome(profile, facts, switches) end
+  if M.is_exempt_path(facts.path) then return M.NO_LOCAL_OUTCOME end
 
   for _, rule in ipairs(profile.rules) do
     if is_switched_on(rule, switches) and M.matches_request(rule.match, facts) then
@@ -1750,6 +1774,15 @@ end
 
 function M.local_block_answer(rule_id)
   return M.block_answer({ ruleId = rule_id }, "local-block")
+end
+
+-- The answer when the decision call fails, or nil to fall open. A request that took the host's once-a-minute
+-- call in place of its local block gets that block; a paying one never falls open.
+function M.failed_call_answer(refreshed_block_rule, paying, fail_mode)
+  if refreshed_block_rule then return M.local_block_answer(refreshed_block_rule) end
+  if paying then return M.payment_unavailable_answer() end
+  if fail_mode == "closed" then return M.block_answer(nil, "fail-closed") end
+  return nil
 end
 
 -- presentsProfileCredential: a request any of the profile's credentials matches is paying.
@@ -1787,6 +1820,8 @@ end
 local strict_json = cjson.new()
 strict_json.decode_array_with_array_mt(true)
 strict_json.decode_invalid_numbers(false)
+-- JSON.parse sets no depth. No limit of our own, then: LuaJIT's stack stops cjson near 4,000 nested objects.
+strict_json.decode_max_depth(M.MCP_BODY_MAX_BYTES)
 
 local function json_parse_refuses_text(text)
   if string.find(text, "[%z\1-\8\11\12\14-\31]") then return true end
@@ -1811,21 +1846,79 @@ local function json_parse_refuses_text(text)
   end
 end
 
+-- cjson clamps an integer literal past int64 to 2^63. With 19 digits or more it is read as a decimal, which
+-- cjson rounds to the nearest double as JSON.parse does.
+local function long_integers_as_decimals(outside_strings)
+  return (string.gsub(outside_strings, "%f[%w%.%+%-]%-?[1-9]%d*%f[^%w%.%+%-]", function(integer)
+    if #string.match(integer, "%d+") >= 19 then return integer .. ".0" end
+  end))
+end
+
+-- cjson refuses a lone surrogate escape that JSON.parse reads. U+FFFD in its place changes no lift: a string
+-- holding either is not printable ASCII, so no value or pointer can be one.
+local function without_lone_surrogates(literal)
+  if not string.find(literal, "\\u[dD][89a-fA-F]") then return literal end
+
+  local parts, from, at = {}, 1, 1
+  while true do
+    local slash = string.find(literal, "\\", at, true)
+    if slash == nil then break end
+
+    local unit = string.match(literal, "^u([dD][89a-fA-F]%x%x)", slash + 1)
+    if unit == nil then
+      at = slash + 2
+    elseif tonumber(unit, 16) < 0xDC00 and string.find(literal, "^\\u[dD][c-fC-F]%x%x", slash + 6) then
+      at = slash + 12
+    else
+      parts[#parts + 1] = string.sub(literal, from, slash - 1) .. "\\ufffd"
+      from, at = slash + 6, slash + 6
+    end
+  end
+  parts[#parts + 1] = string.sub(literal, from)
+  return table.concat(parts)
+end
+
+local function closing_quote(text, open)
+  local at = open + 1
+  while true do
+    local stop = string.find(text, '["\\]', at)
+    if stop == nil or string.sub(text, stop, stop) == '"' then return stop end
+    at = stop + 2
+  end
+end
+
+-- The body rewritten so cjson reads every value a lift can send as JSON.parse reads it.
+function M.as_json_parse_reads(text)
+  local long_integer = string.find(text, "%d%d%d%d%d%d%d%d%d%d%d%d%d%d%d%d%d%d%d")
+  if not long_integer and not string.find(text, "\\u[dD][89a-fA-F]") then
+    return text
+  end
+
+  local parts, from = {}, 1
+  while true do
+    local open = string.find(text, '"', from, true)
+    parts[#parts + 1] = long_integers_as_decimals(string.sub(text, from, open and open - 1 or -1))
+    if open == nil then break end
+
+    local close = closing_quote(text, open)
+    parts[#parts + 1] = without_lone_surrogates(string.sub(text, open, close or -1))
+    if close == nil then break end
+    from = close + 1
+  end
+  return table.concat(parts)
+end
+
 function M.json_parse_body(body)
   if string.sub(body, 1, 3) == "\239\187\191" then body = string.sub(body, 4) end
   if json_parse_refuses_text(body) then return nil end
-  return strict_json.decode(body)
+  return strict_json.decode(M.as_json_parse_reads(body))
 end
-
--- cjson reads every integer literal past int64 as 2^63, so a number there may not be the body's.
-local CJSON_INTEGER_CLAMP = 2 ^ 63
 
 local function liftable_value(value)
   local text
   if type(value) == "string" then
     text = value
-  elseif type(value) == "number" and value == value and math.abs(value) < math.huge
-    and math.abs(value) ~= CJSON_INTEGER_CLAMP then
+  elseif type(value) == "number" and value == value and math.abs(value) < math.huge then
     text = js_number_string(value)
   elseif type(value) == "boolean" then
     text = tostring(value)
@@ -2460,9 +2553,11 @@ function M.access(revision, has_relay)
       "dna: decision call failed (", reason, "), and again until this stops")
     -- Nothing to report to an endpoint that could not be reached at all.
     if res == nil and err ~= "timeout" and err ~= "deadline" then state.no_report = true end
-    -- A paying request never falls open: the page is priced and the charge may already have landed.
-    if paying then return send(M.payment_unavailable_answer()) end
-    if settings.fail_mode == "closed" then return send(M.block_answer(nil, "fail-closed")) end
+    local failed = M.failed_call_answer(refresh and outcome.ruleId, paying, settings.fail_mode)
+    if failed then
+      if failed.mode == "local-block" then state.no_report = true end
+      return send(failed)
+    end
 
     to_origin()
     state.mode = "fail-open"

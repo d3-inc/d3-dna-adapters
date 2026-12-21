@@ -259,6 +259,14 @@ async function profiles() {
   id = tag();
   res = await at(`/%2Eenv?t=${id}`);
   check('profile: an encoded path is left to DNA', res.headers['x-d3-edge'] !== 'local-block', res.headers);
+  id = tag();
+  res = await at(`/.env?t=${id}#x`);
+  s = await seen(id);
+  check(
+    'profile: a raw # in the target reads no path, so no block applies and the call is made',
+    res.headers['x-d3-edge'] !== 'local-block' && s.decisions.length === 1,
+    { edge: res.headers['x-d3-edge'], n: s.decisions.length }
+  );
 
   // ── Sample rules ──────────────────────────────────────────────────────────
   const coins = await sendAll(at, Array(12).fill('/coin'), {
@@ -432,6 +440,13 @@ async function site() {
         c.decisions[0].payload.profileId === 'p1'
     ),
     priced.map((c) => c.decisions.map((d) => d.sampleRate))
+  );
+
+  const encoded = await sendAll(at, ['/premium/%61', '/premium;x=1', '/premium/%61']);
+  check(
+    "site: an unreadable path is drawn at the profile's highest rate, not the site's own",
+    encoded.every((c) => c.decisions.length === 1 && c.decisions[0].sampleRate === '1'),
+    encoded.map((c) => c.decisions.map((d) => d.sampleRate))
   );
 
   const blocked = await sendAll(at, ['/.env', '/.env', '/.env']);

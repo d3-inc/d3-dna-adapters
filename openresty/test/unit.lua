@@ -226,9 +226,22 @@ local function facts_of(request, exclude)
   return dna.request_facts(request.method or "GET", target, entries_of(headers), exclude or NO_EXCLUSIONS)
 end
 
+-- This build has neither relay rules nor standing steps: it refuses a profile that needs one,
+-- and never reads `standing`.
+local function valid_in_this_build(case)
+  for _, mechanism in ipairs(case.needs or {}) do
+    if mechanism == "relay" or mechanism == "standing" then return false end
+  end
+  for _, field in ipairs(case.ignoredWithout or {}) do
+    if field == "standing" then return true end
+  end
+  return case.valid
+end
+
 for _, case in ipairs(vectors("profile-parse.json").cases) do
-  same((case.valid and "parseProfile accepts " or "parseProfile refuses ") .. case.name,
-    dna.parse_profile(case.profile) ~= nil, case.valid)
+  local valid = valid_in_this_build(case)
+  same((valid and "parseProfile accepts " or "parseProfile refuses ") .. case.name,
+    dna.parse_profile(case.profile) ~= nil, valid)
 end
 
 for _, group in ipairs(vectors("local-rules.json").groups) do
@@ -246,7 +259,7 @@ end
 for _, case in ipairs(vectors("lift.json").cases) do
   local rule = { match = { path = { op = "exact", value = "/a" } }, pointer = case.pointer, as = "x" }
   local facts = facts_of({ method = "POST", url = "https://ai.d3.com/a" })
-  local lifted = dna.lifted_values({ rule }, facts, "application/json", cjson.encode(case.body))
+  local lifted = dna.lifted_values({ rule }, facts, "application/json", case.raw or cjson.encode(case.body))
   same("liftedValues: " .. case.name, lifted.x, case.expect)
 end
 
@@ -529,6 +542,17 @@ for _, raw in ipairs({ "/a\\b", '/a"b', "/a<b", "/a`b", "/a{b", "/a^b", "/%2e", 
   check("canonical path: nothing read from " .. raw, dna.canonical_local_path(raw) == nil)
 end
 
+same("raw #: a path is read from a target without one", dna.local_path_of("/a/../.env?x=1"), "/.env")
+for _, raw in ipairs({ "/.env#x", "/.env?t=1#x", "/a#x?token=1", "#/.env" }) do
+  check("raw #: no path read from " .. raw, dna.local_path_of(raw) == nil)
+end
+local hashed = dna.request_facts("GET", "/.env#x", entries_of({}), NO_EXCLUSIONS)
+local env_and_rate = dna.parse_profile(cjson.decode([[{"id":"h","rules":[
+  {"id":"env","then":"block","match":{"path":{"op":"exact","value":"/.env"}}},
+  {"id":"priced","then":"sample","rate":1,"match":{"path":{"op":"prefix","value":"/premium"}}}]}]]))
+same("raw #: no block applies; the request is drawn as an unreadable path",
+  dna.local_outcome(env_and_rate, hashed, { blocks = true }), { kind = "sample", ruleId = "priced", rate = 1 })
+
 local query_facts = dna.request_facts("GET", "/p?a+b=c%20d&a%20b=e&&f#x=1", entries_of({}), NO_EXCLUSIONS)
 same("query: names and values decoded, every value kept", query_facts.query["a b"], { "c d", "e" })
 same("query: a bare name has the empty value", query_facts.query.f, { "" })
@@ -566,6 +590,24 @@ same("local block: a 403 naming the rule, tagged local-block",
   { blocked_here.status, cjson.decode(blocked_here.body), headers_object(blocked_here.headers)["x-d3-edge"] },
   { 403, { blocked = true, ruleId = "env" }, "local-block" })
 
+local refreshed = dna.failed_call_answer("env", true, "closed")
+same("failed call: the refresh turn's request gets its local block, paying or not",
+  { refreshed.status, cjson.decode(refreshed.body), headers_object(refreshed.headers) },
+  { blocked_here.status, cjson.decode(blocked_here.body), headers_object(blocked_here.headers) })
+same("failed call: a paying request gets the 502", dna.failed_call_answer(false, true, "open").status, 502)
+same("failed call: fail-closed answers 403", dna.failed_call_answer(false, false, "closed").mode, "fail-closed")
+same("failed call: otherwise it falls open", dna.failed_call_answer(false, false, "open"), nil)
+
+local function profile_with_standing(standing)
+  return { id = "st", rules = dna.array(), standing = standing }
+end
+check("standing: never read, so steps this build cannot check are no reason to refuse",
+  dna.parse_profile(profile_with_standing({ unknown = true, [1] = "x" })) ~= nil)
+local read_without_standing = dna.parse_profile(profile_with_standing(dna.array()))
+check("standing: left off the profile it reads", read_without_standing ~= nil and read_without_standing.standing == nil)
+check("standing: its bytes still count toward the 16 KB cap",
+  dna.parse_profile(profile_with_standing(string.rep("s", dna.PROFILE_LIMITS.bytes))) == nil)
+
 local site_set = dna.settings(function(name)
   return ({ DNA_API_KEY = "k", DNA_SAMPLE_RATE = "0.25", DNA_LOCAL_RULES = "false" })[name]
 end)
@@ -581,9 +623,31 @@ check("draw: outside it is skipped", dna.draw_sample_rate(0.25, false, false, fu
 check("always sent: a signature", dna.always_sent({ ["signature-input"] = "x" }, { "/a" }))
 check("always sent: DNA's endpoints", dna.always_sent({}, { "/x", "/.well-known/d3/pay" }) and dna.always_sent({}, { "/.well-known/poppy.json" }))
 check("always sent: not an ordinary page", not dna.always_sent({}, { "/a", "/a" }))
--- What cjson does past int64 is the one place the port parses a body differently.
-same("lift: an integer literal past int64 is left out, since cjson reads it as 2^63",
-  dna.lifted_values({ lift_rule }, mcp_facts, "application/json", '{"params":{"name":123456789012345680000}}'), {})
+-- Read as JSON.parse reads them, where cjson alone would not.
+local function lifted_name(body)
+  return dna.lifted_values({ lift_rule }, mcp_facts, "application/json", body)["mcp.tool"]
+end
+same("lift: an integer literal past int64 is read as a double, not cjson's 2^63",
+  lifted_name('{"params":{"name":123456789012345680000}}'), "123456789012345680000")
+same("lift: a negative one too", lifted_name('{"params":{"name":-18446744073709551616}}'), "-18446744073709552000")
+same("lift: the largest int64 rounds as JSON.parse rounds it",
+  lifted_name('{"params":{"name":9223372036854775807}}'), "9223372036854776000")
+same("lift: a long integer with an exponent is left to cjson",
+  lifted_name('{"params":{"name":12345678901234567890e2}}'), "1.2345678901234568e+21")
+same("lift: digits inside a string are not rewritten",
+  lifted_name('{"x":"12345678901234567890","params":{"name":"12345678901234567890"}}'), "12345678901234567890")
+same("lift: a lone low surrogate elsewhere is read", lifted_name('{"x":"\\udc00","params":{"name":"v"}}'), "v")
+same("lift: a high surrogate before a non-surrogate escape is read",
+  lifted_name('{"x":"\\ud800\\u0041","params":{"name":"v"}}'), "v")
+same("lift: an escaped backslash before u is not an escape", lifted_name('{"params":{"name":"\\\\ud800"}}'), "\\ud800")
+same("lift: a value holding a lone surrogate is never sent", lifted_name('{"params":{"name":"\\ud800"}}'), nil)
+same("lift: a member named by a lone surrogate leaves the rest readable",
+  lifted_name('{"params":{"\\ud800":"x","name":"v"}}'), "v")
+local too_deep = string.rep('{"a":', 5000) .. "1" .. string.rep("}", 5000)
+same("lift: a document nested past LuaJIT's stack leaves the name out, never another value",
+  lifted_name('{"params":{"name":"v"},"deep":' .. too_deep .. "}"), nil)
+same("JSON text without a long integer or surrogate escape is read unchanged",
+  dna.as_json_parse_reads('{"a":"\\\\u0041","n":123456789012345678}'), '{"a":"\\\\u0041","n":123456789012345678}')
 same("the stated rate is written as JS writes it", { dna.js_number_string(1 / 3), dna.js_number_string(0.25), dna.js_number_string(1) },
   { "0.3333333333333333", "0.25", "1" })
 
