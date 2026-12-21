@@ -197,11 +197,10 @@ final class Runtime
 
         if ($decision === null) {
             self::logDecisionFailure($res);
-            // An endpoint that did not answer at all is not asked again for the report.
-            if ($res['status'] === null) self::$state['no_report'] = true;
-            // A paying request never falls open: the page is priced and the charge may already have landed.
-            if ($paying) self::send(Protocol::paymentUnavailableAnswer());
-            if ($settings['fail_mode'] === 'closed') self::send(Protocol::blockAnswer(null, 'fail-closed'));
+            // An endpoint that did not answer at all is not asked again for the report, nor told of a local block.
+            if ($res['status'] === null || $refresh) self::$state['no_report'] = true;
+            $answer = Protocol::failedCallAnswer($refresh ? $local['ruleId'] : null, $paying, $settings['fail_mode']);
+            if ($answer !== null) self::send($answer);
 
             self::toOrigin($mcp);
             self::passOn('fail-open');
@@ -950,7 +949,7 @@ final class Runtime
     /** The host's profile, read again as it arrived each time: a file in a shared temp directory is never trusted unread. */
     public static function heldProfile($host)
     {
-        $held = Protocol::jsonDecode(Memory::recall('profile ' . self::profileSlot($host)));
+        $held = Protocol::jsonDecode(Memory::recall('profile ' . self::profileSlot($host), Protocol::PROFILE_MAX_TTL_S));
         if (!Protocol::isRecord($held) || ($held->host ?? null) !== strtolower($host)) return null;
 
         return Protocol::parseProfile($held->profile ?? null);

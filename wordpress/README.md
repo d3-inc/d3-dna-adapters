@@ -141,12 +141,16 @@ flags (see [Outcome reports](#outcome-reports)):
 | Sample rules        | Set the share sent to DNA per path, header, query parameter or cookie.                                   |
 | Credentials         | Treat a request carrying your own payment header or cookie as paying: always sent, never served on fail. |
 | Lift                | Read a value from a JSON body, up to 1 MB, for DNA. WordPress gets the body unchanged.                   |
+| Standing steps      | Ignored: this build runs none.                                                                           |
+| Relay rules         | Not in this build: a profile with one is refused, so every request takes the call.                       |
 
-Once a minute per host, one request a block rule matches asks DNA instead, so a
-corrected profile arrives. `DNA_LOCAL_RULES=false` ignores the block rules. A
-`DNA_SAMPLE_RATE` you set wins over every sample rule that would lower it, and a
-`DNA_TIMEOUT_MS` or `DNA_PAYMENT_TIMEOUT_MS` you set wins over the profile's
-budgets and over the budget of DNA's one extra call.
+A path no rule can read, such as `/premium/%61`, is sent at the highest rate a
+sample rule could give it, and no block rule applies to it. Once a minute per
+host, one request a block rule matches asks DNA instead, so a corrected profile
+arrives; if that call fails, the block rule answers. `DNA_LOCAL_RULES=false`
+ignores the block rules. A `DNA_SAMPLE_RATE` you set wins over every sample rule
+that would lower it, and a `DNA_TIMEOUT_MS` or `DNA_PAYMENT_TIMEOUT_MS` you set
+wins over the profile's budgets and over the budget of DNA's one extra call.
 
 ## What leaves your server
 
@@ -217,8 +221,9 @@ once per request. When DNA times out five times in ten seconds, requests that
 don't pay skip it for ten seconds and are served as `DNA_FAIL_MODE` says, so a
 slow DNA doesn't hold every PHP worker; a paying request still asks. The plugin
 keeps its log throttle, this count, the MCP key argument a decision turned on
-and DNA's profiles in APCu where PHP has it, otherwise as small files in PHP's
-temp directory, at most 256 profiles of up to 16 KB.
+and DNA's profiles in APCu where PHP has it, otherwise as small files in a
+directory of its own inside PHP's temp directory, readable by PHP's user alone:
+at most 256 profiles of up to 16 KB. A file another user owns is never read.
 
 ## Testing
 

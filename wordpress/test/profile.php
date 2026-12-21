@@ -30,11 +30,15 @@ function facts_of($request, $exclude = null)
 }
 
 const ALL_ON = ['blocks' => true, 'site_sample_rate' => null];
+// Mechanisms this build lacks: a profile that `needs` one is refused, a field `ignoredWithout` one is never read.
+const BUILD_LACKS = ['relay', 'standing'];
 
 // ── The shared vectors ───────────────────────────────────────────────────────
 
 foreach (vectors('profile-parse.json')->cases as $case) {
-    check(($case->valid ? 'accepts ' : 'refuses ') . $case->name, (P::parseProfile($case->profile) !== null) === $case->valid);
+    $valid = $case->valid && array_intersect($case->needs ?? [], BUILD_LACKS) === [];
+    if (array_intersect($case->ignoredWithout ?? [], BUILD_LACKS) !== []) $valid = true;
+    check(($valid ? 'accepts ' : 'refuses ') . $case->name, (P::parseProfile($case->profile) !== null) === $valid);
 }
 
 foreach (vectors('local-rules.json')->groups as $group) {
@@ -53,7 +57,7 @@ foreach (vectors('local-rules.json')->groups as $group) {
 $liftFacts = facts_of((object) ['url' => 'https://ai.d3.com/a', 'method' => 'POST']);
 foreach (vectors('lift.json')->cases as $case) {
     $rule = ['match' => ['path' => ['op' => 'exact', 'value' => '/a']], 'pointer' => $case->pointer, 'as' => 'x'];
-    $lifted = P::liftedValues([$rule], $liftFacts, 'application/json', json_encode($case->body));
+    $lifted = P::liftedValues([$rule], $liftFacts, 'application/json', $case->raw ?? json_encode($case->body));
     same("lift: $case->name", $lifted['x'] ?? null, $case->expect);
 }
 
@@ -147,6 +151,12 @@ same('lift: reads nothing from a body past the cap', P::liftedValues($priced['li
 same('lift: reads nothing from a body that is not JSON', P::liftedValues($priced['lift'], $at([]), 'application/json', '{"params":'), []);
 same('lift: reads nothing from a body PHP did not hold whole', P::liftedValues($priced['lift'], $at([]), 'application/json', null), []);
 same('lift: reads past a byte-order mark, as TextDecoder drops it', P::liftedValues($priced['lift'], $at([]), 'application/json', "\xEF\xBB\xBF" . $call), ['mcp.tool' => 'search']);
+same('lift: reads a body holding bytes that are not UTF-8, as TextDecoder replaces them', P::liftedValues($priced['lift'], $at([]), 'application/json',
+    "{\"params\":{\"name\":\"search\",\"pad\":\"\xff\xfe\"}}"), ['mcp.tool' => 'search']);
+same('lift: an escaped backslash before a u is no surrogate escape', P::readJsonAsJs('{"a":"\\\\ud800","b":"\\ud800"}'), ['a' => '\\ud800', 'b' => "\u{fffd}"]);
+same('lift: a lone low surrogate escape reads, and a pair stays the character it names', P::readJsonAsJs('{"a":"\\udc00","b":"\\ud83d\\ude00"}'), ['a' => "\u{fffd}", 'b' => "\u{1f600}"]);
+same('lift: a document past the depth PHP reads leaves the name out', P::liftedValues($priced['lift'], $at([]), 'application/json',
+    '{"params":{"name":"search"},"pad":' . str_repeat('[', 20000) . str_repeat(']', 20000) . '}'), []);
 same('lift: reads RFC 6901 escapes in order, so ~01 is ~1 and not /', P::readPointer(['~1' => 'tilde-one', '/' => 'slash'], '/~01'), [true, 'tilde-one']);
 same('lift: an object keyed 0..n reads as the list it looks like', P::readPointer(json_decode('{"a":{"0":"x","1":"y"}}', true), '/a/1'), [true, 'y']);
 same('lift: a huge index is past the end, never a wrapped one', P::readPointer(['a' => ['x']], '/a/99999999999999999999'), [false, null]);
@@ -167,6 +177,10 @@ check('sampling: a paying request is never skipped', P::drawSampleRate(0.001, tr
 check('sampling: a signed request is never skipped', P::drawSampleRate(0.001, false, ['signature-input' => 'x'], '/a', 0.99) === 1.0);
 check('sampling: DNA\'s own endpoints are never skipped', P::drawSampleRate(0.001, false, [], '/.well-known/d3/check', 0.99) === 1.0
     && P::drawSampleRate(0.001, false, [], '/.well-known/poppy.json', 0.99) === 1.0);
+check('sampling: DNA\'s own endpoints behind dot segments are never skipped', P::drawSampleRate(0.001, false, [], '/x/../.well-known/poppy.json', 0.99) === 1.0
+    && P::drawSampleRate(0.001, false, [], '/a/./..//.well-known/d3/check', 0.99) === 1.0);
+check('sampling: nor one URL parsing would leave escaped', P::drawSampleRate(0.001, false, [], '/.well-known/d3/%61', 0.99) === 1.0);
+check('sampling: a path that only names DNA\'s endpoint deeper is drawn', P::drawSampleRate(0.001, false, [], '/x/.well-known/poppy.json', 0.99) === null);
 check('sampling: a sample rule sets the rate, nothing else leaves the site\'s', P::sampleRateFor(['kind' => 'sample', 'ruleId' => 'r', 'rate' => 0.5], 1.0) === 0.5
     && P::sampleRateFor(['kind' => 'none'], 0.25) === 0.25);
 
@@ -216,6 +230,16 @@ check('store: one this build cannot read is refused, and the old one goes too',
 Runtime::takeProfile($host, $decision('{"action":"pass","profile":{"id":"p3","rules":[]}}'));
 check('store: a null profile drops the one held', Runtime::takeProfile($host, $decision('{"action":"pass","profile":null}')) === 'dropped' && Runtime::heldProfile($host) === null);
 
+$answerOf = function ($answer) {
+    return $answer === null ? null : [$answer['status'], $answer['mode'], json_decode((string) $answer['body'], true)['ruleId'] ?? null];
+};
+same('failed call: a refresh turn that fails answers the block it stood in for', $answerOf(P::failedCallAnswer('blocked-rule', false, 'open')), [403, 'local-block', 'blocked-rule']);
+check('failed call: the same 403 a local block gives', P::failedCallAnswer('blocked-rule', false, 'open') === P::localBlockAnswer('blocked-rule'));
+same('failed call: even on a paying request, as the rule answers before any call', $answerOf(P::failedCallAnswer('blocked-rule', true, 'open')), [403, 'local-block', 'blocked-rule']);
+same('failed call: a paying request never falls open', $answerOf(P::failedCallAnswer(null, true, 'open')), [502, 'fail-closed', null]);
+same('failed call: fail-closed blocks', $answerOf(P::failedCallAnswer(null, false, 'closed'))[1], 'fail-closed');
+check('failed call: otherwise WordPress serves it', P::failedCallAnswer(null, false, 'open') === null);
+
 $heldBefore = P::parseProfile(P::jsonDecode('{"id":"old","rules":[]}'));
 check('again: the second call goes under the profile the answer carried, not one read back from storage',
     P::profileAfterDecision($decision('{"action":"pass","again":{},"profile":{"id":"new","rules":[]}}'), $heldBefore)['id'] === 'new');
@@ -226,7 +250,52 @@ check('again: under none when the answer dropped it or sent one this build refus
 
 $kept = 'unit memory ' . uniqid();
 Memory::remember($kept, "two\nlines", 60);
-check('memory: a value is kept whole for its seconds', Memory::recall($kept) === "two\nlines");
+check('memory: a value is kept whole for its seconds', Memory::recall($kept, 60) === "two\nlines");
 Memory::remember($kept, 'gone', -1);
-check('memory: a value past its seconds is gone', Memory::recall($kept) === null);
-check('memory: a value never kept is null', Memory::recall("$kept never") === null);
+check('memory: a value past its seconds is gone', Memory::recall($kept, 60) === null);
+check('memory: a value never kept is null', Memory::recall("$kept never", 60) === null);
+
+// The CLI has no APCu, so these are the files a shared temp directory holds. Run as root, as in Docker.
+$privateMethod = function ($class, $name) {
+    $method = new ReflectionMethod($class, $name);
+    if (PHP_VERSION_ID < 80100) $method->setAccessible(true);
+    return $method;
+};
+$fileOf = function ($key) use ($privateMethod) {
+    return $privateMethod(Memory::class, 'file')->invoke(null, $key);
+};
+$otherUser = 4242;
+Memory::remember($kept, 'mine', 60);
+check('memory: a value is kept in a file only this user reads', (fileperms($fileOf($kept)) & 0777) === 0600, decoct(fileperms($fileOf($kept)) & 0777));
+check('memory: in a directory of its own only this user enters', Memory::isPrivateDirectory(dirname($fileOf($kept))), dirname($fileOf($kept)));
+check('memory: never in the shared temp directory itself', dirname($fileOf($kept)) !== rtrim(sys_get_temp_dir(), '/'));
+$shared = sys_get_temp_dir() . '/d3-dna-unit-' . uniqid();
+mkdir($shared, 0777);
+chmod($shared, 0777);
+check('memory: a directory others may write is not private', !Memory::isPrivateDirectory($shared));
+chmod($shared, 0700);
+chown($shared, $otherUser);
+check('memory: nor one another user owns', !Memory::isPrivateDirectory($shared));
+rmdir($shared);
+chown($fileOf($kept), $otherUser);
+clearstatcache();
+check('memory: a value in a file another user owns is never read', Memory::recall($kept, 60) === null);
+check('memory: nor is a flag', !Memory::holds($kept, 60));
+file_put_contents($fileOf($kept), (time() + 86400) . "\nplanted");
+chown($fileOf($kept), 0);
+clearstatcache();
+check('memory: a value claiming more time than it may hold is never read', Memory::recall($kept, 3600) === null);
+Memory::drop($kept);
+
+$planted = 'planted-' . uniqid() . '.example';
+Runtime::takeProfile($planted, $decision('{"action":"pass","profile":{"id":"real","ttlSeconds":60,"rules":[]}}'));
+$profileFile = $fileOf('profile ' . $privateMethod(Runtime::class, 'profileSlot')->invoke(null, $planted));
+$record = file_get_contents($profileFile);
+check('store: the profile held, read back', Runtime::heldProfile($planted)['id'] === 'real');
+file_put_contents($profileFile, (time() + 86400) . substr($record, strpos($record, "\n")));
+check('store: a profile file claiming a life past the longest ttl is not the held profile', Runtime::heldProfile($planted) === null);
+file_put_contents($profileFile, $record);
+chown($profileFile, $otherUser);
+clearstatcache();
+check('store: nor a profile file another user owns', Runtime::heldProfile($planted) === null);
+@unlink($profileFile);

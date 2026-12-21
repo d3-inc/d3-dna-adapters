@@ -1405,10 +1405,11 @@ final class Protocol
      * parseProfile: the profile a decision carried, as arrays, or null when any
      * part of it is not exactly what this build reads. All or nothing: one
      * skipped rule could be the rate-1 rule that keeps a priced path out of the draw.
+     * `standing` is never read: this build runs no standing steps, and they change no rule or draw.
      */
     public static function parseProfile($raw)
     {
-        if (!self::isRecord($raw) || !self::hasOnly($raw, ['id', 'ttlSeconds', 'rules', 'budgets', 'credentials', 'lift'])) {
+        if (!self::isRecord($raw) || !self::hasOnly($raw, ['id', 'ttlSeconds', 'rules', 'budgets', 'credentials', 'lift', 'standing'])) {
             return null;
         }
         if (!self::fitsProfileSize($raw)) return null;
@@ -1867,7 +1868,9 @@ final class Protocol
     /** localOutcome: the first rule switched on that matches, as block, sample or none. */
     public static function localOutcome(array $profile, array $facts, array $switches)
     {
-        if ($facts['path'] === null || self::isExemptPath($facts['path'])) return self::NO_LOCAL_OUTCOME;
+        if ($facts['path'] === null) return self::unreadablePathOutcome($profile, $facts, $switches);
+
+        if (self::isExemptPath($facts['path'])) return self::NO_LOCAL_OUTCOME;
 
         foreach ($profile['rules'] as $rule) {
             if (!self::isSwitchedOn($rule, $switches) || !self::matchesRequest($rule['match'], $facts)) continue;
@@ -1878,6 +1881,25 @@ final class Protocol
         }
 
         return self::NO_LOCAL_OUTCOME;
+    }
+
+    /**
+     * unreadablePathOutcome: a path no rule can read may be a priced path written another way (`/premium/%61`),
+     * so it is drawn at the highest rate a sample rule could give it: one with a path test, or one whose other
+     * tests hold. No block applies.
+     */
+    private static function unreadablePathOutcome(array $profile, array $facts, array $switches)
+    {
+        $highest = null;
+        foreach ($profile['rules'] as $rule) {
+            if ($rule['then'] !== 'sample' || !self::isSwitchedOn($rule, $switches)) continue;
+
+            if (!isset($rule['match']['path']) && !self::matchesRequest($rule['match'], $facts)) continue;
+
+            if ($highest === null || $rule['rate'] > $highest['rate']) $highest = $rule;
+        }
+
+        return $highest === null ? self::NO_LOCAL_OUTCOME : ['kind' => 'sample', 'ruleId' => $highest['id'], 'rate' => $highest['rate']];
     }
 
     /** DNA's paths, certificate renewals and every other well-known page always reach the call. */
@@ -2023,9 +2045,8 @@ final class Protocol
         if ($wanted === [] || !self::isJsonType($contentType) || !is_string($body)) return [];
         if ($body === '' || strlen($body) > self::MCP_BODY_MAX_BYTES) return [];
 
-        // As arrays: an object whose keys are 0..n-1 reads like a list, and a pointer reads both the same.
-        $document = json_decode(strncmp($body, "\xEF\xBB\xBF", 3) === 0 ? substr($body, 3) : $body, true);
-        if (json_last_error() !== JSON_ERROR_NONE) return [];
+        $document = self::readJsonAsJs($body);
+        if ($document === null) return [];
 
         $lifted = [];
         foreach ($wanted as $rule) {
@@ -2035,6 +2056,40 @@ final class Protocol
         }
 
         return $lifted;
+    }
+
+    // PHP's parser stops near 5,000 levels by itself, so this lifts only json_decode's default of 512.
+    const JSON_READ_DEPTH = 2147483647;
+
+    /**
+     * readJsonAsJs: a JSON text read as TextDecoder and JSON.parse read it, as arrays, or null when PHP cannot.
+     * As arrays, an object keyed 0..n-1 reads like a list, and a pointer reads both the same.
+     */
+    public static function readJsonAsJs($text)
+    {
+        if (strncmp($text, "\xEF\xBB\xBF", 3) === 0) $text = substr($text, 3);
+
+        $document = json_decode($text, true, self::JSON_READ_DEPTH, JSON_INVALID_UTF8_SUBSTITUTE);
+        if (json_last_error() === JSON_ERROR_UTF16) {
+            $document = json_decode(self::withoutLoneSurrogates($text), true, self::JSON_READ_DEPTH, JSON_INVALID_UTF8_SUBSTITUTE);
+        }
+
+        return json_last_error() === JSON_ERROR_NONE ? $document : null;
+    }
+
+    /**
+     * Each lone surrogate escape, which JSON.parse keeps and json_decode refuses, as `\ufffd`. Neither is
+     * printable ASCII, so no pointer names one and no lifted value carries one: the swap changes no lift.
+     */
+    private static function withoutLoneSurrogates($text)
+    {
+        return preg_replace_callback(
+            '/\\\\(u[dD][89abAB][0-9a-fA-F]{2}\\\\u[dD][c-fC-F][0-9a-fA-F]{2}|u[dD][89a-fA-F][0-9a-fA-F]{2}|.)/s',
+            function ($m) {
+                return strlen($m[1]) === 5 ? '\\ufffd' : $m[0];
+            },
+            $text
+        );
     }
 
     /** readPointer over a document decoded as arrays: [found, value]. A missing member, an index past the end or `-` is not found. */
@@ -2112,9 +2167,27 @@ final class Protocol
     public static function drawSampleRate($rate, $paying, array $byName, $path, $draw)
     {
         if ($rate >= 1 || $paying || isset($byName['signature']) || isset($byName['signature-input'])) return 1.0;
-        if (self::startsWith($path, '/.well-known/d3/') || $path === '/.well-known/poppy.json') return 1.0;
+        if (self::isDnaEndpoint($path) || self::isDnaEndpoint(self::canonicalLocalPath($path))) return 1.0;
 
         return $draw < $rate ? (float) $rate : null;
+    }
+
+    /** Read raw and dot-resolved: `/x/../.well-known/poppy.json` reaches DNA's endpoint, as URL parsing resolves it. */
+    private static function isDnaEndpoint($path)
+    {
+        return is_string($path) && (self::startsWith($path, '/.well-known/d3/') || $path === '/.well-known/poppy.json');
+    }
+
+    /**
+     * The answer to a request whose decision call failed, or null to serve WordPress as fail-open. A refresh
+     * turn stood in for a local block, so that rule answers; a paying request never falls open.
+     */
+    public static function failedCallAnswer($refreshedRuleId, $paying, $failMode)
+    {
+        if ($refreshedRuleId !== null) return self::localBlockAnswer($refreshedRuleId);
+        if ($paying) return self::paymentUnavailableAnswer();
+
+        return $failMode === 'closed' ? self::blockAnswer(null, 'fail-closed') : null;
     }
 
     public static function sampleRateFor(array $outcome, $siteRate)

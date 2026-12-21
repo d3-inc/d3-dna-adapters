@@ -1298,7 +1298,7 @@ async function sendSeen(path, options) {
   return { res, calls: await profileCalls(id) };
 }
 
-/** Ages every flag and value the plugin keeps in FPM's temp directory, as time passing would. */
+/** Ages every flag and value the plugin keeps in its directory in FPM's temp directory, as time passing would. */
 function ageMemory(seconds) {
   execFileSync('docker', [
     'compose',
@@ -1309,7 +1309,7 @@ function ageMemory(seconds) {
     'fpm',
     'sh',
     '-c',
-    `touch -d "@$(( $(date +%s) - ${seconds} ))" /tmp/d3-dna-*`,
+    `touch -d "@$(( $(date +%s) - ${seconds} ))" /tmp/d3-dna-*/*`,
   ]);
 }
 
@@ -1410,6 +1410,17 @@ async function profile() {
     'profile: and blocks locally again once that turn is taken',
     res.headers['x-d3-edge'] === 'local-block' && calls.length === 0,
     { edge: res.headers['x-d3-edge'], calls: calls.length }
+  );
+
+  ageMemory(120);
+  ({ res, calls } = await sendSeen('/blocked?scenario=error500'));
+  check(
+    'profile: a refresh turn whose call fails answers the local block, never WordPress',
+    res.status === 403 &&
+      res.headers['x-d3-edge'] === 'local-block' &&
+      res.json?.ruleId === 'blocked-rule' &&
+      calls.length === 1,
+    { status: res.status, edge: res.headers['x-d3-edge'], body: res.text, calls: calls.length }
   );
 
   const named = JSON.stringify({ params: { name: 'search' } });
