@@ -969,6 +969,16 @@ step, so `must` does not apply to it.
 
 A cookie or query step never names a cookie or parameter of ours.
 
+**`link` values.** A header step on `link` never gives a link the
+relation `stylesheet`, `import`, `canonical`, `preload` or
+`modulepreload`, by `rel` or `rel*`, in any case: those are what the
+[`link` tag](#body-steps) may not add either. Refuse the plan that holds
+one. Any other relation, such as the `alternate` above, is a hint.
+
+`x-robots-tag` is not protected: DNA may set it to tell crawlers how to
+use a page, as the example above does. A `meta` tag naming a crawler is
+refused instead, so that is the one way in.
+
 **`must`.** A step marked `"must": true` that your build cannot run
 answers `502` with `{ "error": "step_unavailable" }` and
 `x-d3-edge: fail-closed`; the origin is not called. A step without `must`
@@ -997,19 +1007,19 @@ headers, so an earlier header step never changes it.
 A `json.patch` or `text.append` reads the whole body before the visitor
 gets any of it, so never aim one at an answer that streams.
 
-| Step          | Runs on                                                  | Rules                                                                                                                            |
-| ------------- | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `html.insert` | `text/html`, streamed                                    | `at` is `head-start`, `head-end`, `body-start` or `body-end`                                                                     |
-| `json.patch`  | `application/json` or `+json`, up to 4 MiB               | 1 to 32 [RFC 6902](https://www.rfc-editor.org/rfc/rfc6902) operations, all or nothing. `remove` of the whole document is refused |
-| `text.append` | `text/plain`, `text/markdown` or `text/csv`, up to 4 MiB | `at` is `start` or `end`; 1 to 8,192 characters of printable ASCII, tab and newline                                              |
+| Step          | Runs on                                                  | Rules                                                                                                                                                              |
+| ------------- | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `html.insert` | `text/html`, streamed                                    | `at` is `head-start`, `head-end`, `body-start` or `body-end`                                                                                                       |
+| `json.patch`  | `application/json` or `+json`, up to 4 MiB               | 1 to 32 [RFC 6902](https://www.rfc-editor.org/rfc/rfc6902) operations, all or nothing. `remove` of the whole document, and a path through `__proto__`, are refused |
+| `text.append` | `text/plain`, `text/markdown` or `text/csv`, up to 4 MiB | `at` is `start` or `end`; 1 to 8,192 characters of printable ASCII, tab and newline                                                                                |
 
 The tags `html.insert` may add, with every value escaped:
 
 | `tag`    | May carry                                      | Must hold                                                                                                                   |
 | -------- | ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
 | `script` | `src`, `async`, `defer`, `type`, `crossorigin` | `src` under `/.well-known/d3/`, a path with no `..`, `%2e`, `%2f` or `%5c`; `type` only `module`; `async` and `defer` empty |
-| `link`   | `rel`, `href`, `type`, `title`, `hreflang`     | `href` a site path or an `https` URL; `rel` never `stylesheet`, `import` or `canonical`                                     |
-| `meta`   | `name` or `property`, `content`                | exactly one of `name` and `property`; `name` never `http-equiv`, `refresh`, `referrer`, `robots` or one ending `bot`        |
+| `link`   | `rel`, `href`, `type`, `title`, `hreflang`     | `href` a site path or an `https` URL; `rel` never `stylesheet`, `import`, `canonical`, `preload` or `modulepreload`         |
+| `meta`   | `name` or `property`, `content`                | exactly one of `name` and `property`; `name` never `http-equiv`, `refresh`, `referrer`, `robots` or one holding `bot`       |
 | `json`   | `json`                                         | any JSON up to 8 KB, written as `<script type="application/ld+json">` with `<`, `>` and `&` escaped                         |
 
 A JSON or text body past 4 MiB, or not UTF-8, passes untouched and the

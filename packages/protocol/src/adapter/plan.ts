@@ -1,5 +1,5 @@
 import { isNamespaceCookie, isNamespaceParam } from '../namespace';
-import { RESERVED_COOKIES } from '../pay-session';
+import { cookieHeaderWithout, RESERVED_COOKIES } from '../pay-session';
 import type {
   BodyStep,
   Plan,
@@ -10,8 +10,14 @@ import type {
   StepResult,
 } from '../types';
 import { DNA_CREDENTIAL_HEADERS } from '../x402/payment-header';
-import { MCP_METHOD_HEADER, MCP_NAME_HEADER, NEVER_FORWARDED_HEADERS } from './forwarding.constants';
+import {
+  HOP_BY_HOP_HEADERS,
+  MCP_METHOD_HEADER,
+  MCP_NAME_HEADER,
+  NEVER_FORWARDED_HEADERS,
+} from './forwarding.constants';
 import { isBodyStepName, parseBodyStep } from './body-steps';
+import { linkHeaderNamesForbiddenRel } from './link-rel';
 import { parseRelayTarget } from './relay-target';
 
 export const PLAN_LIMITS = {
@@ -28,23 +34,9 @@ const QUERY_NAME = /^[\x21-\x7e]{1,256}$/;
 const HEADER_VALUE = /^[\x20-\x7e\t]*$/;
 const MEDIA_TYPE = /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/;
 
-const FRAMING_HEADERS = [
-  'connection',
-  'content-length',
-  'host',
-  'keep-alive',
-  'proxy-authenticate',
-  'proxy-authorization',
-  'proxy-connection',
-  'te',
-  'trailer',
-  'transfer-encoding',
-  'upgrade',
-];
-
 // An instruction must never weaken what the site's own security headers promise, nor touch the body's framing.
 const PROTECTED_RESPONSE_HEADERS: ReadonlySet<string> = new Set([
-  ...FRAMING_HEADERS,
+  ...HOP_BY_HOP_HEADERS,
   'content-encoding',
   'content-security-policy',
   'content-security-policy-report-only',
@@ -72,7 +64,7 @@ const PROTECTED_RESPONSE_HEADERS: ReadonlySet<string> = new Set([
 // DNA must never hand the origin a credential it made up, nor one the adapter strips or never forwards, nor
 // rewrite who the visitor is, where the request came from, or what it asks for.
 const PROTECTED_REQUEST_HEADERS: ReadonlySet<string> = new Set([
-  ...FRAMING_HEADERS,
+  ...HOP_BY_HOP_HEADERS,
   ...DNA_CREDENTIAL_HEADERS,
   ...NEVER_FORWARDED_HEADERS,
   'content-digest',
@@ -232,7 +224,9 @@ function parseHeaderStep(
 
   if (raw.do !== 'header.set' && raw.do !== 'header.append') return null;
 
-  return isHeaderValue(raw.value) ? { do: raw.do, name: raw.name, value: raw.value, ...must } : null;
+  if (!isHeaderValue(raw.value) || isForbiddenLink(raw.name, raw.value)) return null;
+
+  return { do: raw.do, name: raw.name, value: raw.value, ...must };
 }
 
 function parseCondition(raw: unknown): StepCondition | null {
@@ -399,13 +393,9 @@ function removeCookie(headers: Headers, name: string): void {
   const cookie = headers.get('cookie');
   if (cookie === null) return;
 
-  const kept = cookie
-    .split(';')
-    .filter((pair) => pair.split('=')[0].trim() !== name)
-    .map((pair) => pair.trim())
-    .filter((pair) => pair.length > 0);
-  if (kept.length === 0) headers.delete('cookie');
-  else headers.set('cookie', kept.join('; '));
+  const kept = cookieHeaderWithout(cookie, (each) => each === name);
+  if (kept === null) headers.delete('cookie');
+  else headers.set('cookie', kept);
 }
 
 function isCookieName(value: unknown): value is string {
@@ -419,6 +409,10 @@ function isCookieName(value: unknown): value is string {
 
 function isQueryName(value: unknown): value is string {
   return typeof value === 'string' && QUERY_NAME.test(value) && !isNamespaceParam(value);
+}
+
+function isForbiddenLink(name: string, value: string): boolean {
+  return name === 'link' && linkHeaderNamesForbiddenRel(value);
 }
 
 function isHeaderValue(value: unknown): value is string {

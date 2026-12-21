@@ -33,48 +33,48 @@ const CONFIG = {
 };
 
 // packages/protocol/src/ans.ts
-var j = 1398104;
-var se = 8192;
+var X = 1398104;
+var ae = 8192;
 
 // packages/protocol/src/namespace.ts
-var Qe = /^__(?:Host|Secure)-d3[a-z]/;
-var et = 'd3pay_';
-var ie = 8;
-var ae = 4096;
-var le = 256;
+var tt = /^__(?:Host|Secure)-d3[a-z]/;
+var nt = 'd3pay_';
+var le = 8;
+var ue = 4096;
+var ce = 256;
 function g(e) {
-  return Qe.test(e);
+  return tt.test(e);
 }
-function b(e) {
-  return e.startsWith(et);
+function O(e) {
+  return e.startsWith(nt);
 }
 
 // packages/protocol/src/pay-session.ts
 var _ = 'payment-authorization';
-var ce = 4096;
+var pe = 4096;
 var R = '__Host-d3pay';
 var h = 'd3pay-session';
 var m = 4096;
 var S = '__Host-d3person';
 var y = 'd3pay-person';
-var O = 4096;
-var tt = '__Secure-d3visitor';
-var nt = '__Host-d3visitor';
-var rt = 'd3pay_handoff';
-var ot = 22;
-var st = 43;
-var ue = /^[A-Za-z0-9_-]+$/;
-function it(e) {
+var P = 4096;
+var rt = '__Secure-d3visitor';
+var ot = '__Host-d3visitor';
+var st = 'd3pay_handoff';
+var it = 22;
+var at = 43;
+var de = /^[A-Za-z0-9_-]+$/;
+function lt(e) {
   const t = e.indexOf('.');
-  if (t !== ot) return null;
+  if (t !== it) return null;
   const n = e.slice(0, t);
   const r = e.slice(t + 1);
-  if (r.length !== st || !ue.test(n) || !ue.test(r)) {
+  if (r.length !== at || !de.test(n) || !de.test(r)) {
     return null;
   }
   return { id: n, signature: r };
 }
-function at(e) {
+function ut(e) {
   return e
     .split('=', 1)[0]
     .replaceAll('+', ' ')
@@ -86,72 +86,85 @@ function at(e) {
       }
     });
 }
-function de(e) {
+function fe(e) {
   const t = e.indexOf('?');
   if (t === -1) return null;
-  const n = new URLSearchParams(e.slice(t + 1)).get(rt);
-  return n !== null && it(n) ? n : null;
+  const n = new URLSearchParams(e.slice(t + 1)).get(st);
+  return n !== null && lt(n) ? n : null;
 }
-function pe(e) {
+function ge(e) {
   const t = e.indexOf('?');
   if (t === -1) return e;
   const n = e
     .slice(t + 1)
     .split('&')
-    .filter((r) => !b(at(r)));
+    .filter((r) => !O(ut(r)));
   return n.length > 0 ? `${e.slice(0, t)}?${n.join('&')}` : e.slice(0, t);
 }
-function C(e) {
+function M(e) {
   const t = e.indexOf('=');
   return (t === -1 ? e : e.slice(0, t)).trim();
 }
-function q(e, t) {
+function $(e, t) {
   if (!e) return null;
   for (const n of e.split(';')) {
     const r = n.indexOf('=');
-    if (r !== -1 && C(n) === t) return n.slice(r + 1).trim();
+    if (r !== -1 && M(n) === t) return n.slice(r + 1).trim();
   }
   return null;
 }
-function fe(e) {
-  return q(e, R);
+function he(e) {
+  return $(e, R);
 }
-function Y(e) {
+function W(e) {
   if (!e) return [];
   const t = [];
   for (const n of e.split(';')) {
     const r = n.indexOf('=');
     if (r === -1) continue;
-    const o = C(n);
+    const o = M(n);
     if (o !== '') t.push([o, n.slice(r + 1).trim()]);
   }
   return t;
 }
-var X = [R, S];
-var D = [...X, tt, nt];
-function lt(e, t) {
+var G = [R, S];
+var I = [...G, rt, ot];
+function H(e, t) {
   const n = e
     .split(';')
     .map((r) => r.trim())
-    .filter((r) => r.length > 0 && !t(C(r)));
+    .filter((r) => r.length > 0 && !t(M(r)));
   return n.length > 0 ? n.join('; ') : null;
 }
-function M(e) {
-  return lt(e, g);
+function L(e) {
+  return H(e, g);
 }
-function ge(e) {
-  return e.split(';').some((t) => g(C(t.trim())));
+function me(e) {
+  return e.split(';').some((t) => g(M(t.trim())));
 }
 
 // packages/protocol/src/purpose.ts
-var he = ['sec-purpose', 'x-purpose', 'purpose'];
+var ye = ['sec-purpose', 'x-purpose', 'purpose'];
 
 // packages/protocol/src/adapter/forwarding.constants.ts
-var me = 256;
+var Re = 256;
 var f = 128;
-var $ = 'mcp-method';
-var G = 'mcp-name';
-var I = 'mcp-param-dna-key';
+var x = /* @__PURE__ */ new Set([
+  'connection',
+  'content-length',
+  'host',
+  'keep-alive',
+  'proxy-authenticate',
+  'proxy-authorization',
+  'proxy-connection',
+  'te',
+  'trailer',
+  'transfer-encoding',
+  'upgrade',
+]);
+var K = 'mcp-method';
+var J = 'mcp-name';
+var F = 'mcp-param-dna-key';
 var E = /* @__PURE__ */ new Set([
   'connection',
   'transfer-encoding',
@@ -160,7 +173,7 @@ var E = /* @__PURE__ */ new Set([
   'authorization',
   'proxy-authorization',
   'cookie',
-  I,
+  F,
   'x-vercel-oidc-token',
   'cf-access-jwt-assertion',
   'cf-access-client-id',
@@ -168,36 +181,36 @@ var E = /* @__PURE__ */ new Set([
 ]);
 
 // packages/protocol/src/x402/payment-header.ts
-var Re = 'payment-signature';
-var ut = 'x-payment';
-var P = [Re, ut];
-var Ee = [_, h, y, ...P];
-var ct = 4096;
-var L = new Map([...P.map((e) => [e, ct]), [_, ce], [h, m]]);
-var dt = [...L.keys()];
-var ye = [...dt, y, I];
-function Ae(e) {
-  return pt(e.headers) || de(e.url) !== null;
+var Ae = 'payment-signature';
+var ct = 'x-payment';
+var T = [Ae, ct];
+var _e = [_, h, y, ...T];
+var dt = 4096;
+var v = new Map([...T.map((e) => [e, dt]), [_, pe], [h, m]]);
+var pt = [...v.keys()];
+var Ee = [...pt, y, F];
+function Se(e) {
+  return ft(e.headers) || fe(e.url) !== null;
 }
-function pt(e) {
+function ft(e) {
   const t = (r) => (e instanceof Headers ? e.get(r) : (e[r] ?? null));
-  for (const [r, o] of L) {
+  for (const [r, o] of v) {
     const s = t(r);
     if (s !== null && s.length > 0 && s.length <= o) return true;
   }
-  const n = e instanceof Headers ? fe(e.get('cookie')) : null;
+  const n = e instanceof Headers ? he(e.get('cookie')) : null;
   return n !== null && n.length > 0 && n.length <= m;
 }
-function T(e) {
+function N(e) {
   const t = e.headers.get('cookie');
-  const n = t !== null && ge(t);
-  const r = pe(e.url);
-  const o = ye.some((l) => e.headers.has(l));
+  const n = t !== null && me(t);
+  const r = ge(e.url);
+  const o = Ee.some((l) => e.headers.has(l));
   if (!n && !o && r === e.url) return e;
   const s = new Headers(e.headers);
-  for (const l of ye) s.delete(l);
+  for (const l of Ee) s.delete(l);
   if (n) {
-    const l = M(t);
+    const l = L(t);
     if (l === null) s.delete('cookie');
     else s.set('cookie', l);
   }
@@ -215,10 +228,10 @@ function T(e) {
 }
 
 // packages/protocol/src/adapter/forward-all.ts
-var Se = 2048;
-var _e = 16384;
-var W = { headers: [], cookies: [] };
-function K(e, { lowercase: t }) {
+var ke = 2048;
+var xe = 16384;
+var V = { headers: [], cookies: [] };
+function z(e, { lowercase: t }) {
   const n = (e ?? '')
     .split(',')
     .map((r) => r.trim())
@@ -226,7 +239,7 @@ function K(e, { lowercase: t }) {
     .map((r) => (t ? r.toLowerCase() : r));
   return [...new Set(n)];
 }
-function ft(e) {
+function gt(e) {
   return {
     excluded: {
       headers: e.headers.slice(0, f),
@@ -238,7 +251,7 @@ function ft(e) {
     },
   };
 }
-function xe(e) {
+function be(e) {
   const t = ['headers', 'cookies']
     .filter((n) => e[n].length > f)
     .map(
@@ -247,8 +260,8 @@ function xe(e) {
     );
   return t.length > 0 ? t.join('; ') : void 0;
 }
-function J(e, t) {
-  const n = ft(e);
+function Z(e, t) {
+  const n = gt(e);
   const r = {
     headers: t.headers || n.overflow.headers,
     cookies: t.cookies || n.overflow.cookies,
@@ -259,7 +272,7 @@ function J(e, t) {
     ...(o ? { excluded: n.excluded } : {}),
   };
 }
-function V(e, t, n) {
+function Q(e, t, n) {
   const r = new Set(t.headers);
   const o = new Set(t.cookies);
   const s = {
@@ -273,9 +286,9 @@ function V(e, t, n) {
   e.forEach((u, d) => {
     const p = d.toLowerCase();
     if (E.has(p) || r.has(p)) return;
-    const w = n.get(p);
-    if (w !== void 0) {
-      if (u.length > w) s.droppedHeaders.push(p);
+    const D = n.get(p);
+    if (D !== void 0) {
+      if (u.length > D) s.droppedHeaders.push(p);
       else s.headers[p] = u;
       return;
     }
@@ -284,37 +297,37 @@ function V(e, t, n) {
   const l = /* @__PURE__ */ new Set();
   const i = { count: 0, length: 0 };
   let c = 0;
-  for (const [u, d] of Y(e.get('cookie'))) {
-    if (X.includes(u) || o.has(u) || l.has(u)) continue;
+  for (const [u, d] of W(e.get('cookie'))) {
+    if (G.includes(u) || o.has(u) || l.has(u)) continue;
     l.add(u);
     if (g(u)) {
-      gt(s, u, d, i);
+      ht(s, u, d, i);
       continue;
     }
     c += 1;
-    if (c > me) s.droppedCookies.push(u);
+    if (c > Re) s.droppedCookies.push(u);
     else a.push({ kind: 'cookie', name: u, value: d });
   }
-  for (const u of mt(a, s)) {
+  for (const u of yt(a, s)) {
     if (u.kind === 'header') s.headers[u.name] = u.value;
     else s.cookies[u.name] = u.value;
   }
-  return ht(s);
+  return mt(s);
 }
-function gt(e, t, n, r) {
-  if (D.includes(t)) {
-    if (n.length > Se) e.droppedCookies.push(t);
+function ht(e, t, n, r) {
+  if (I.includes(t)) {
+    if (n.length > ke) e.droppedCookies.push(t);
     else e.cookies[t] = n;
     return;
   }
-  if (t.length > le || r.count >= ie) return;
+  if (t.length > ce || r.count >= le) return;
   const o = t.length + n.length;
-  if (r.length + o > ae) return;
+  if (r.length + o > ue) return;
   r.count += 1;
   r.length += o;
   e.cookies[t] = n;
 }
-function ht(e) {
+function mt(e) {
   return {
     ...e,
     droppedHeaders: e.droppedHeaders.slice(0, f),
@@ -325,20 +338,20 @@ function ht(e) {
     },
   };
 }
-function mt(e, t) {
+function yt(e, t) {
   const n = (i) => (i.kind === 'header' ? t.droppedHeaders.push(i.name) : t.droppedCookies.push(i.name));
   const r = [];
   for (const i of e) {
-    if (i.value.length > Se) n(i);
+    if (i.value.length > ke) n(i);
     else r.push(i);
   }
   const o = (i) => i.name.length + i.value.length;
   let s = r.reduce((i, c) => i + o(c), 0);
-  if (s <= _e) return r;
+  if (s <= xe) return r;
   const a = [...r].sort((i, c) => o(c) - o(i));
   const l = /* @__PURE__ */ new Set();
   for (const i of a) {
-    if (s <= _e) break;
+    if (s <= xe) break;
     l.add(i);
     s -= o(i);
     n(i);
@@ -347,61 +360,61 @@ function mt(e, t) {
 }
 
 // packages/protocol/src/adapter/mcp.ts
-var yt = 'dna_account_key';
-var Rt = 'x402/payment';
-var Et = 'dna.d3.com/key';
-var vn = [Rt, Et, yt]
+var Rt = 'dna_account_key';
+var Et = 'x402/payment';
+var At = 'dna.d3.com/key';
+var qn = [Et, At, Rt]
   .flatMap((e) => {
     const t = JSON.stringify(e);
     return t.includes('/') ? [t, t.replaceAll('/', '\\/')] : [t];
   })
   .map((e) => new TextEncoder().encode(e));
-var Un = new TextEncoder().encode(JSON.stringify('jsonrpc'));
+var jn = new TextEncoder().encode(JSON.stringify('jsonrpc'));
 
 // packages/protocol/src/adapter/extract.ts
-var At = ['x-scitt-receipt', 'x-ans-status-token', 'dpop'];
-var _t = 256;
-var ke = ['sec-fetch-mode', 'sec-fetch-dest', 'upgrade-insecure-requests'];
-var St = 32;
-var be = ['sec-ch-ua', 'sec-ch-ua-platform', 'sec-ch-ua-mobile', 'accept-language'];
-var xt = 256;
-var Oe = 2;
-var fr = [
+var _t = ['x-scitt-receipt', 'x-ans-status-token', 'dpop'];
+var St = 256;
+var Oe = ['sec-fetch-mode', 'sec-fetch-dest', 'upgrade-insecure-requests'];
+var xt = 32;
+var Pe = ['sec-ch-ua', 'sec-ch-ua-platform', 'sec-ch-ua-mobile', 'accept-language'];
+var kt = 256;
+var He = 2;
+var mr = [
   'signature',
   'signature-input',
   'signature-agent',
   'user-agent',
   'content-digest',
   'accept',
-  ...ke,
-  ...be,
-  ...he,
-  ...At,
-  ...P,
+  ...Oe,
+  ...Pe,
+  ...ye,
+  ..._t,
+  ...T,
   _,
 ];
-var Pe = new Map([
-  ['x-scitt-receipt', j],
-  ['x-ans-status-token', j],
-  ['dpop', se],
-  ['accept', _t],
-  ...ke.map((e) => [e, St]),
-  ...be.map((e) => [e, xt]),
-  ...L,
+var Te = new Map([
+  ['x-scitt-receipt', X],
+  ['x-ans-status-token', X],
+  ['dpop', ae],
+  ['accept', St],
+  ...Oe.map((e) => [e, xt]),
+  ...Pe.map((e) => [e, kt]),
+  ...v,
 ]);
-async function z(e) {
+async function ee(e) {
   const t = await crypto.subtle.digest('SHA-256', e);
   let n = '';
   for (const r of new Uint8Array(t)) n += String.fromCharCode(r);
   return `sha-256=:${btoa(n)}:`;
 }
-function x(e, t, n, r, o) {
-  const s = q(t, n);
+function k(e, t, n, r, o) {
+  const s = $(t, n);
   if (s !== null && s.length > 0 && s.length <= o) e[r] = s;
 }
 
 // packages/protocol/src/adapter/edge-response.ts
-function Z(e, t) {
+function te(e, t) {
   return new Response(
     JSON.stringify({
       blocked: true,
@@ -415,7 +428,7 @@ function Z(e, t) {
     }
   );
 }
-function Te() {
+function Ne() {
   return new Response(JSON.stringify({ error: 'payment_unavailable' }), {
     status: 502,
     headers: {
@@ -425,76 +438,76 @@ function Te() {
     },
   });
 }
-function H(e, t) {
+function w(e, t) {
   const n = new Response(e.body, e);
   n.headers.set('x-d3-edge', t);
   return n;
 }
 
 // packages/protocol/src/adapter/payment-response.ts
-var He = /^[\x20-\x7e]{1,8192}$/;
-var kt = /^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}$/;
-function Ne(e) {
+var we = /^[\x20-\x7e]{1,8192}$/;
+var bt = /^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}$/;
+function Ce(e) {
   const t = {};
   for (const [n, r] of Object.entries(e ?? {})) {
-    if (kt.test(n) && He.test(r)) t[n] = r;
+    if (bt.test(n) && we.test(r)) t[n] = r;
   }
   return t;
 }
-var bt = 2;
-function we(e) {
+var Ot = 2;
+function De(e) {
   if (!Array.isArray(e)) return [];
-  return e.filter((t) => typeof t === 'string' && He.test(t)).slice(0, bt);
+  return e.filter((t) => typeof t === 'string' && we.test(t)).slice(0, Ot);
 }
-function Ce(e, t, n) {
+function Me(e, t, n) {
   const r = new Headers({
     ...t,
-    ...Ne(e.headers),
+    ...Ce(e.headers),
     'x-d3-edge': n,
   });
-  for (const o of we(e.setCookies)) r.append('set-cookie', o);
+  for (const o of De(e.setCookies)) r.append('set-cookie', o);
   return r;
 }
-function De(e) {
+function Ie(e) {
   return e >= 300 && e <= 399;
 }
-function Me(e) {
+function Le(e) {
   if (e === 402) return 'payment-required';
-  if (De(e)) return 'payment-redirect';
+  if (Ie(e)) return 'payment-redirect';
   if (e === 200) return 'payment-stub';
   return 'fail-closed';
 }
-function Q(e, t, n) {
+function ne(e, t, n) {
   if (e.bodyKind === 'json-rpc' && n !== void 0) {
-    return Ot(e, t, n);
+    return Pt(e, t, n);
   }
   const r = e.status ?? 502;
   return new Response(e.body ?? null, {
     status: r,
-    headers: Ce(
+    headers: Me(
       e,
       {
         // A redirect carries no body, and a JSON type on it misleads the client that follows it.
-        ...(De(r) ? {} : { 'content-type': 'application/json; charset=utf-8' }),
+        ...(Ie(r) ? {} : { 'content-type': 'application/json; charset=utf-8' }),
         'cache-control': 'no-store',
       },
       t
     ),
   });
 }
-function Ot(e, t, n) {
+function Pt(e, t, n) {
   let r;
   try {
     r = JSON.parse(e.body ?? '');
   } catch {
-    return Q({ status: 502, body: JSON.stringify({ error: 'payment_unavailable' }) }, 'fail-closed');
+    return ne({ status: 502, body: JSON.stringify({ error: 'payment_unavailable' }) }, 'fail-closed');
   }
   return new Response(JSON.stringify({ jsonrpc: '2.0', id: n, result: r }), {
     status: 200,
-    headers: Ce(e, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }, t),
+    headers: Me(e, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }, t),
   });
 }
-var Pt = /* @__PURE__ */ new Set(['access-control-expose-headers', 'set-cookie']);
+var Ht = /* @__PURE__ */ new Set(['access-control-expose-headers', 'set-cookie']);
 function Tt(e) {
   const t = (e ?? '')
     .split(',')
@@ -508,13 +521,13 @@ function Tt(e) {
   t[r] = 'private';
   return t.join(', ');
 }
-function ee(e, t) {
-  const n = Ne(t?.headers);
-  const r = we(t?.setCookies);
+function U(e, t) {
+  const n = Ce(t?.headers);
+  const r = De(t?.setCookies);
   if (Object.keys(n).length === 0 && r.length === 0) return e;
   const o = new Response(e.body, e);
   for (const [s, a] of Object.entries(n)) {
-    if (Pt.has(s.toLowerCase()) && o.headers.has(s)) o.headers.append(s, a);
+    if (Ht.has(s.toLowerCase()) && o.headers.has(s)) o.headers.append(s, a);
     else o.headers.set(s, a);
   }
   for (const s of r) o.headers.append('set-cookie', s);
@@ -523,20 +536,33 @@ function ee(e, t) {
 }
 
 // packages/protocol/src/adapter/edit-body.ts
-var xr = 4 * 1048576;
+var Or = 4 * 1048576;
+
+// packages/protocol/src/adapter/link-rel.ts
+var Nt = /^(stylesheet|import|canonical|preload|modulepreload)$/;
+function Fe(e) {
+  return e
+    .toLowerCase()
+    .split(/[^a-z]+/)
+    .some((t) => Nt.test(t));
+}
+function ve(e) {
+  const t = e.replace(/<[^>]*>/g, '');
+  return [...t.matchAll(/\brel\*?\s*=\s*("[^"]*"|[^;,]*)/gi)].some(([, n]) => Fe(n));
+}
 
 // packages/protocol/src/adapter/body-steps.ts
-function Ie(e) {
+function Ue(e) {
   return e === 'html.insert' || e === 'json.patch' || e === 'text.append';
 }
 
 // packages/protocol/src/adapter/relay-target.ts
-var F = { min: 1e3, max: 6e4, default: 3e4 };
-var Ht = /^[a-z][a-z0-9-]{0,31}$/;
-function te(e) {
-  if (typeof e.to !== 'string' || !Ht.test(e.to)) return null;
+var B = { min: 1e3, max: 6e4, default: 3e4 };
+var wt = /^[a-z][a-z0-9-]{0,31}$/;
+function re(e) {
+  if (typeof e.to !== 'string' || !wt.test(e.to)) return null;
   const { budgetMs: t, onFail: n, carry: r } = e;
-  if (t !== void 0 && (typeof t !== 'number' || !Number.isInteger(t) || t < F.min || t > F.max)) {
+  if (t !== void 0 && (typeof t !== 'number' || !Number.isInteger(t) || t < B.min || t > B.max)) {
     return null;
   }
   if (n !== void 0 && n !== 'error' && n !== 'origin') return null;
@@ -550,33 +576,20 @@ function te(e) {
 }
 
 // packages/protocol/src/adapter/plan.ts
-var N = {
+var C = {
   bytes: 16384,
   stepsPerPhase: 32,
   valueLength: 4096,
   statuses: 16,
   types: 8,
 };
-var Nt = /^[!#$%&'*+.^_`|~0-9a-z-]{1,256}$/;
-var wt = /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,256}$/;
-var Ct = /^[\x21-\x7e]{1,256}$/;
-var Dt = /^[\x20-\x7e\t]*$/;
-var Mt = /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/;
-var Fe = [
-  'connection',
-  'content-length',
-  'host',
-  'keep-alive',
-  'proxy-authenticate',
-  'proxy-authorization',
-  'proxy-connection',
-  'te',
-  'trailer',
-  'transfer-encoding',
-  'upgrade',
-];
-var It = /* @__PURE__ */ new Set([
-  ...Fe,
+var Ct = /^[!#$%&'*+.^_`|~0-9a-z-]{1,256}$/;
+var Dt = /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,256}$/;
+var Mt = /^[\x21-\x7e]{1,256}$/;
+var It = /^[\x20-\x7e\t]*$/;
+var Lt = /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/;
+var Ft = /* @__PURE__ */ new Set([
+  ...x,
   'content-encoding',
   'content-security-policy',
   'content-security-policy-report-only',
@@ -600,9 +613,9 @@ var It = /* @__PURE__ */ new Set([
   'report-to',
   'reporting-endpoints',
 ]);
-var Lt = /* @__PURE__ */ new Set([
-  ...Fe,
-  ...Ee,
+var vt = /* @__PURE__ */ new Set([
+  ...x,
+  ..._e,
   ...E,
   'content-digest',
   'content-encoding',
@@ -615,39 +628,39 @@ var Lt = /* @__PURE__ */ new Set([
   'x-original-url',
   'x-real-ip',
   'x-rewrite-url',
-  $,
-  G,
+  K,
+  J,
 ]);
-var Ft = ['cf-', 'x-forwarded-', 'x-middleware-', 'x-vercel-'];
-function vt(e, t) {
+var Ut = ['cf-', 'x-forwarded-', 'x-middleware-', 'x-vercel-'];
+function Bt(e, t) {
   if (t.startsWith('access-control-')) return e === 'response';
-  if (e === 'response') return It.has(t);
-  return Lt.has(t) || Ft.some((n) => t.startsWith(n));
+  if (e === 'response') return Ft.has(t);
+  return vt.has(t) || Ut.some((n) => t.startsWith(n));
 }
-function ve(e, t) {
+function qe(e, t) {
   if (e === void 0) return void 0;
-  if (!B(e) || !A(e, ['request', 'response', 'report', 'standing']) || !Ut(e)) {
+  if (!Y(e) || !A(e, ['request', 'response', 'report', 'standing']) || !qt(e)) {
     return null;
   }
   if (e.report !== void 0 && typeof e.report !== 'boolean') return null;
   if (e.standing !== void 0 && typeof e.standing !== 'boolean') return null;
-  const n = Le(e.request, Bt);
-  const r = Le(e.response, (s) => jt(s, t));
+  const n = Be(e.request, jt);
+  const r = Be(e.response, (s) => Yt(s, t));
   if (n === null || r === null) return null;
   const o = n.filter((s) => s.do === 'relay').length;
   if (o > 1 || (o === 1 && n[n.length - 1].do !== 'relay')) return null;
   return { request: n, response: r, report: e.report === true, standing: e.standing !== false };
 }
-function Ut(e) {
+function qt(e) {
   try {
-    return new TextEncoder().encode(JSON.stringify(e)).length <= N.bytes;
+    return new TextEncoder().encode(JSON.stringify(e)).length <= C.bytes;
   } catch {
     return false;
   }
 }
-function Le(e, t) {
+function Be(e, t) {
   if (e === void 0) return [];
-  if (!Array.isArray(e) || e.length > N.stepsPerPhase) return null;
+  if (!Array.isArray(e) || e.length > C.stepsPerPhase) return null;
   const n = [];
   for (const r of e) {
     const o = t(r);
@@ -656,59 +669,60 @@ function Le(e, t) {
   }
   return n;
 }
-function Bt(e) {
-  if (!B(e) || (e.must !== void 0 && typeof e.must !== 'boolean')) return null;
+function jt(e) {
+  if (!Y(e) || (e.must !== void 0 && typeof e.must !== 'boolean')) return null;
   const t = e.must === true ? { must: true } : {};
   switch (e.do) {
     case 'cookie.remove':
-      return A(e, ['do', 'name', 'must']) && Gt(e.name) ? { do: 'cookie.remove', name: e.name, ...t } : null;
+      return A(e, ['do', 'name', 'must']) && Kt(e.name) ? { do: 'cookie.remove', name: e.name, ...t } : null;
     case 'query.remove':
-      return A(e, ['do', 'name', 'must']) && Wt(e.name) ? { do: 'query.remove', name: e.name, ...t } : null;
+      return A(e, ['do', 'name', 'must']) && Jt(e.name) ? { do: 'query.remove', name: e.name, ...t } : null;
     case 'relay': {
       if (!A(e, ['do', 'to', 'budgetMs', 'onFail', 'carry', 'must'])) return null;
-      const n = te(e);
+      const n = re(e);
       return n === null ? null : { do: 'relay', ...n, ...t };
     }
     default:
-      return Ue(e, 'request', ['do', 'name', 'value', 'must']);
+      return je(e, 'request', ['do', 'name', 'value', 'must']);
   }
 }
-function jt(e, t) {
-  if (!B(e) || (e.must !== void 0 && typeof e.must !== 'boolean')) return null;
-  const n = e.when === void 0 ? void 0 : qt(e.when);
+function Yt(e, t) {
+  if (!Y(e) || (e.must !== void 0 && typeof e.must !== 'boolean')) return null;
+  const n = e.when === void 0 ? void 0 : Xt(e.when);
   if (n === null) return null;
   const r = n === void 0 ? {} : { when: n };
   if (e.do === 'relay') {
     if (!A(e, ['do', 'to', 'budgetMs', 'carry', 'must', 'when'])) return null;
-    const s = te(e);
+    const s = re(e);
     return s === null ? null : { do: 'relay', ...s, ...(e.must === true ? { must: true } : {}), ...r };
   }
-  if (Ie(e.do)) {
+  if (Ue(e.do)) {
     const s = t(e);
     return s === null ? null : { ...s, ...(e.must === true ? { must: true } : {}), ...r };
   }
-  const o = Ue(e, 'response', ['do', 'name', 'value', 'must', 'when']);
+  const o = je(e, 'response', ['do', 'name', 'value', 'must', 'when']);
   return o === null ? null : { ...o, ...r };
 }
-function Ue(e, t, n) {
-  if (!A(e, n) || typeof e.name !== 'string' || !Nt.test(e.name)) return null;
-  if (vt(t, e.name)) return null;
+function je(e, t, n) {
+  if (!A(e, n) || typeof e.name !== 'string' || !Ct.test(e.name)) return null;
+  if (Bt(t, e.name)) return null;
   const r = e.must === true ? { must: true } : {};
   if (e.do === 'header.remove') {
     return e.value === void 0 ? { do: 'header.remove', name: e.name, ...r } : null;
   }
   if (e.do !== 'header.set' && e.do !== 'header.append') return null;
-  return Kt(e.value) ? { do: e.do, name: e.name, value: e.value, ...r } : null;
+  if (!zt(e.value) || Vt(e.name, e.value)) return null;
+  return { do: e.do, name: e.name, value: e.value, ...r };
 }
-function qt(e) {
-  if (!B(e) || !A(e, ['status', 'type'])) return null;
+function Xt(e) {
+  if (!Y(e) || !A(e, ['status', 'type'])) return null;
   const t = {};
   if (e.status !== void 0) {
     const n = e.status;
     if (
       !Array.isArray(n) ||
       n.length === 0 ||
-      n.length > N.statuses ||
+      n.length > C.statuses ||
       !n.every((r) => Number.isInteger(r) && r >= 100 && r <= 599)
     ) {
       return null;
@@ -720,8 +734,8 @@ function qt(e) {
     if (
       !Array.isArray(n) ||
       n.length === 0 ||
-      n.length > N.types ||
-      !n.every((r) => typeof r === 'string' && Mt.test(r))
+      n.length > C.types ||
+      !n.every((r) => typeof r === 'string' && Lt.test(r))
     ) {
       return null;
     }
@@ -729,26 +743,26 @@ function qt(e) {
   }
   return t;
 }
-function v(e, t) {
+function q(e, t) {
   if (t.length === 0) return { request: e, results: [] };
   const n = new URL(e.url);
   const r = new Headers(e.headers);
   let o;
   for (const l of t) {
-    if (l.do === 'query.remove') Yt(n, l.name);
-    else if (l.do === 'cookie.remove') $t(r, l.name);
-    else if (l.do === 'relay') o = je(l, t.indexOf(l));
-    else ne(r, l);
+    if (l.do === 'query.remove') $t(n, l.name);
+    else if (l.do === 'cookie.remove') Gt(r, l.name);
+    else if (l.do === 'relay') o = Xe(l, t.indexOf(l));
+    else oe(r, l);
   }
   const s = t.map((l, i) => ({ phase: 'request', index: i, outcome: 'applied' }));
   const a = new Request(n, new Request(e, { headers: r }));
   return o === void 0 ? { request: a, results: s } : { request: a, results: s, relay: o };
 }
-function Be(e) {
+function Ye(e) {
   const t = e.at(-1);
-  return t?.do === 'relay' ? je(t, e.length - 1) : null;
+  return t?.do === 'relay' ? Xe(t, e.length - 1) : null;
 }
-function je(e, t) {
+function Xe(e, t) {
   return {
     to: e.to,
     must: e.must === true,
@@ -758,7 +772,7 @@ function je(e, t) {
     ...(e.carry === void 0 ? {} : { carry: e.carry }),
   };
 }
-function U() {
+function j() {
   return new Response(JSON.stringify({ error: 'step_unavailable' }), {
     status: 502,
     headers: {
@@ -768,24 +782,24 @@ function U() {
     },
   });
 }
-function qe(e, t) {
+function $e(e, t) {
   if (e === void 0) return true;
   if (e.status !== void 0 && !e.status.includes(t.status)) return false;
   if (e.type === void 0) return true;
   const n = (t.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
   return e.type.includes(n);
 }
-function ne(e, t) {
+function oe(e, t) {
   if (t.do === 'header.set') e.set(t.name, t.value);
   else if (t.do === 'header.append') e.append(t.name, t.value);
   else if (t.do === 'header.remove') e.delete(t.name);
 }
-function Yt(e, t) {
+function $t(e, t) {
   const n = e.search.slice(1).split('&');
-  const r = n.filter((o) => Xt(o) !== t);
+  const r = n.filter((o) => Wt(o) !== t);
   if (r.length !== n.length) e.search = r.join('&');
 }
-function Xt(e) {
+function Wt(e) {
   const t = e.split('=')[0].replace(/\+/g, ' ');
   try {
     return decodeURIComponent(t);
@@ -793,27 +807,26 @@ function Xt(e) {
     return t;
   }
 }
-function $t(e, t) {
+function Gt(e, t) {
   const n = e.get('cookie');
   if (n === null) return;
-  const r = n
-    .split(';')
-    .filter((o) => o.split('=')[0].trim() !== t)
-    .map((o) => o.trim())
-    .filter((o) => o.length > 0);
-  if (r.length === 0) e.delete('cookie');
-  else e.set('cookie', r.join('; '));
-}
-function Gt(e) {
-  return typeof e === 'string' && wt.test(e) && !D.includes(e) && !g(e);
-}
-function Wt(e) {
-  return typeof e === 'string' && Ct.test(e) && !b(e);
+  const r = H(n, (o) => o === t);
+  if (r === null) e.delete('cookie');
+  else e.set('cookie', r);
 }
 function Kt(e) {
-  return typeof e === 'string' && e.length <= N.valueLength && Dt.test(e);
+  return typeof e === 'string' && Dt.test(e) && !I.includes(e) && !g(e);
 }
-function B(e) {
+function Jt(e) {
+  return typeof e === 'string' && Mt.test(e) && !O(e);
+}
+function Vt(e, t) {
+  return e === 'link' && ve(t);
+}
+function zt(e) {
+  return typeof e === 'string' && e.length <= C.valueLength && It.test(e);
+}
+function Y(e) {
   return typeof e === 'object' && e !== null && !Array.isArray(e);
 }
 function A(e, t) {
@@ -821,46 +834,33 @@ function A(e, t) {
 }
 
 // packages/protocol/src/adapter/relay.ts
-var Jt = '/v1/relay';
-var Ye = 'x-d3-relay';
-var $e = /* @__PURE__ */ new Set([
-  'connection',
-  'content-length',
-  'host',
-  'keep-alive',
-  'proxy-authenticate',
-  'proxy-authorization',
-  'proxy-connection',
-  'te',
-  'trailer',
-  'transfer-encoding',
-  'upgrade',
-]);
-var Xe = /* @__PURE__ */ new Set(['authorization', 'cookie']);
-function Ge(e, t, n, r, o = false) {
+var Zt = '/v1/relay';
+var We = 'x-d3-relay';
+var Ge = /* @__PURE__ */ new Set(['authorization', 'cookie']);
+function Ke(e, t, n, r, o = false) {
   if (!r) return null;
   try {
-    const s = new URL(Jt, e);
+    const s = new URL(Zt, e);
     if (s.protocol !== 'https:' || s.username || s.password) return null;
     return { url: s.href, ...(t ? { bearer: t } : {}), exclude: n, carryAllowed: o };
   } catch {
     return null;
   }
 }
-function Vt(e, t, n, r) {
+function Qt(e, t, n, r) {
   const o = new URL(e.url);
-  const s = Zt(n, t);
+  const s = tn(n, t);
   const a = new Headers();
   e.headers.forEach((d, p) => {
-    if (Qt(p, t.exclude, s)) a.append(p, d);
+    if (nn(p, t.exclude, s)) a.append(p, d);
   });
-  const l = a.has('cookie') ? zt(a.get('cookie'), t.exclude) : null;
+  const l = a.has('cookie') ? en(a.get('cookie'), t.exclude) : null;
   if (l === null) a.delete('cookie');
   else a.set('cookie', l);
   const i = {};
   const c = e.headers.get('cookie');
-  x(i, c, R, h, m);
-  x(i, c, S, y, O);
+  k(i, c, R, h, m);
+  k(i, c, S, y, P);
   for (const [d, p] of Object.entries(i)) a.set(d, p);
   const u = e.headers.get('authorization');
   if (s && u !== null && !t.exclude.headers.includes('authorization')) {
@@ -875,61 +875,57 @@ function Vt(e, t, n, r) {
   if (r) a.set('x-d3-real-ip', r);
   return a;
 }
-function zt(e, t) {
-  const n = (M(e) ?? '')
-    .split(';')
-    .map((r) => r.trim())
-    .filter((r) => r.length > 0 && !t.cookies.includes(r.split('=')[0].trim()));
-  return n.length > 0 ? n.join('; ') : null;
+function en(e, t) {
+  return H(L(e) ?? '', (n) => t.cookies.includes(n));
 }
-function Zt(e, t) {
+function tn(e, t) {
   return e.carry === 'all' && t.carryAllowed;
 }
-function Qt(e, t, n = false) {
+function nn(e, t, n = false) {
   return (
-    !$e.has(e) &&
-    (n || !Xe.has(e)) &&
-    (Xe.has(e) || !E.has(e)) &&
+    !x.has(e) &&
+    (n || !Ge.has(e)) &&
+    (Ge.has(e) || !E.has(e)) &&
     !e.startsWith('x-d3-') &&
     !e.startsWith('d3pay-') &&
     !t.headers.includes(e)
   );
 }
-function We(e, t) {
-  return en(e.method, t);
+function Je(e, t) {
+  return rn(e.method, t);
 }
-function en(e, t) {
+function rn(e, t) {
   return t.onFail === 'origin' && (e === 'GET' || e === 'HEAD');
 }
-async function Ke(e, t, n, { ip: r, fetchImpl: o = fetch } = {}) {
+async function Ve(e, t, n, { ip: r, fetchImpl: o = fetch } = {}) {
   const s = new AbortController();
-  const a = setTimeout(() => s.abort(), n.budgetMs ?? F.default);
+  const a = setTimeout(() => s.abort(), n.budgetMs ?? B.default);
   try {
     const l = e.method !== 'GET' && e.method !== 'HEAD' && e.body !== null;
     const i = await o(t.url, {
       method: e.method,
-      headers: Vt(e, t, n, r),
+      headers: Qt(e, t, n, r),
       body: l ? e.body : null,
       redirect: 'manual',
       signal: s.signal,
       ...(l ? { duplex: 'half' } : {}),
     });
-    return tn(i);
+    return on(i);
   } catch {
     return { kind: 'failed' };
   } finally {
     clearTimeout(a);
   }
 }
-function tn(e) {
-  const t = e.headers.get(Ye);
+function on(e) {
+  const t = e.headers.get(We);
   if (t !== 'served') {
     void e.body?.cancel().catch(() => void 0);
     return t === 'declined' ? { kind: 'declined' } : { kind: 'failed' };
   }
   const n = new Headers();
   e.headers.forEach((r, o) => {
-    if (!$e.has(o) && o !== Ye) n.append(o, r);
+    if (!x.has(o) && o !== We) n.append(o, r);
   });
   n.set('x-d3-edge', 'relay');
   return {
@@ -941,7 +937,7 @@ function tn(e) {
     }),
   };
 }
-function re() {
+function se() {
   return new Response(JSON.stringify({ error: 'relay_unavailable' }), {
     status: 502,
     headers: {
@@ -953,162 +949,162 @@ function re() {
 }
 
 // packages/protocol/src/adapter/sampling.ts
-var Je = 'x-d3-sample-rate';
+var ze = 'x-d3-sample-rate';
 
 // cloudflare-snippet/src/snippet.ts
-var nn = 'https://edge-api.d3.com/v1/decision';
-var rn = 2;
-var on = 'snippet:2.4.0';
-var sn = 1e6;
-function an(e) {
-  if (ze(e.enabled)) return void 0;
+var sn = 'https://edge-api.d3.com/v1/decision';
+var an = 2;
+var ln = 'snippet:2.4.0';
+var un = 1e6;
+function cn(e) {
+  if (Qe(e.enabled)) return void 0;
   const t = e.endpoint ?? e.policyWorkerUrl;
   if (t !== void 0) return t || void 0;
-  return e.apiKey ? nn : void 0;
+  return e.apiKey ? sn : void 0;
 }
-function ln(e) {
+function dn(e) {
   const t = e.apiKey || e.adapterKey;
-  const n = an(e);
-  const r = fn(e);
-  const o = n ? Ge(n, t, r, !ze(e.relay)) : null;
+  const n = cn(e);
+  const r = mn(e);
+  const o = n ? Ke(n, t, r, !Qe(e.relay)) : null;
   return {
     // Unlike the Worker adapter there is no outcome report: Snippets have no
     // waitUntil, so the request is logged at decision time and nothing more.
     async fetch(s) {
-      if (!n) return H(await fetch(s), 'disabled');
-      const a = Ae(s);
-      const l = gn(s, e, a);
-      if (l === null) return fetch(T(s));
+      if (!n) return w(await fetch(s), 'disabled');
+      const a = Se(s);
+      const l = yn(s, e, a);
+      if (l === null) return fetch(N(s));
       let i;
       try {
-        const k = await fetch(n, {
+        const b = await fetch(n, {
           method: 'POST',
           headers: {
             'content-type': 'application/json',
             authorization: `Bearer ${t}`,
-            'dna-adapter': on,
+            'dna-adapter': ln,
             // Absent reads as 1 at the endpoint, so a site that doesn't sample sends nothing new.
-            ...(e.sampleRate < 1 ? { [Je]: String(l) } : {}),
+            ...(e.sampleRate < 1 ? { [ze]: String(l) } : {}),
           },
-          body: JSON.stringify(await mn(s, r)),
+          body: JSON.stringify(await En(s, r)),
           signal: AbortSignal.timeout(a ? e.paymentTimeoutMs : e.timeoutMs),
         });
-        if (!k.ok) throw new Error(`policy worker HTTP ${k.status}`);
-        i = await k.json();
+        if (!b.ok) throw new Error(`policy worker HTTP ${b.status}`);
+        i = await b.json();
         if (i.action !== 'pass' && i.action !== 'block') {
           throw new Error('policy worker returned an invalid decision');
         }
-      } catch (k) {
-        console.error('d3-edge policy call failed', k);
-        return Ve(s, a, e);
+      } catch (b) {
+        console.error('d3-edge policy call failed', b);
+        return Ze(s, a, e);
       }
-      if (i.action === 'block') return Z(i, 'block');
+      if (i.action === 'block') return te(i, 'block');
       const c = i.payment;
       if (c?.status !== void 0) {
-        return Q(c, Me(c.status));
+        return ne(c, Le(c.status));
       }
-      const u = ve(i.plan, un);
+      const u = qe(i.plan, pn);
       if (u === null) {
         console.error('d3-edge plan refused');
-        return Ve(s, a, e);
+        return Ze(s, a, e);
       }
-      if (u !== void 0 && cn(u, o !== null)) {
-        return U();
+      if (u !== void 0 && fn(u, o !== null)) {
+        return j();
       }
       const d = u?.request ?? [];
-      const p = Be(d);
-      if (p && o) return pn(s, d, p, o, c);
-      const w = v(T(s), d).request;
-      const Ze = dn(await fetch(w), u?.response ?? []);
-      return ee(H(Ze, 'pass'), c);
+      const p = Ye(d);
+      if (p && o) return hn(s, d, p, o, c);
+      const D = q(N(s), d).request;
+      const et = gn(await fetch(D), u?.response ?? []);
+      return U(w(et, 'pass'), c);
     },
   };
 }
-function ze(e) {
+function Qe(e) {
   return String(e).trim().toLowerCase() === 'false';
 }
-async function Ve(e, t, n) {
-  if (t) return Te();
-  if (n.failMode === 'closed') return Z({ action: 'block' }, 'fail-closed');
-  return H(await fetch(T(e)), 'fail-open');
+async function Ze(e, t, n) {
+  if (t) return Ne();
+  if (n.failMode === 'closed') return te({ action: 'block' }, 'fail-closed');
+  return w(await fetch(N(e)), 'fail-open');
 }
-function un(e) {
+function pn(e) {
   return e;
 }
-function oe(e) {
+function ie(e) {
   return e.do === 'header.set' || e.do === 'header.append' || e.do === 'header.remove';
 }
-function cn(e, t) {
+function fn(e, t) {
   return (
     e.request.some((n) => n.must === true && n.do === 'relay' && !t) ||
-    e.response.some((n) => n.must === true && !oe(n))
+    e.response.some((n) => n.must === true && !ie(n))
   );
 }
-function dn(e, t) {
-  if (!t.some(oe)) return e;
+function gn(e, t) {
+  if (!t.some(ie)) return e;
   const n = new Response(e.body, e);
   for (const r of t) {
-    if (oe(r) && qe(r.when, n)) ne(n.headers, r);
+    if (ie(r) && $e(r.when, n)) oe(n.headers, r);
   }
   return n;
 }
-async function pn(e, t, n, r, o) {
+async function hn(e, t, n, r, o) {
   const s = e.headers.get('cf-connecting-ip');
-  const a = v(e, t).request;
-  const l = await Ke(a, r, n, s === null ? {} : { ip: s });
-  if (l.kind === 'served') return ee(l.response, o);
+  const a = q(e, t).request;
+  const l = await Ve(a, r, n, s === null ? {} : { ip: s });
+  if (l.kind === 'served') return U(l.response, o);
   console.error('d3-edge relay not served', l.kind);
-  if (n.must) return U();
-  if (!We(e, n)) return re();
+  if (n.must) return j();
+  if (!Je(e, n)) return se();
   try {
-    const i = v(T(e), t).request;
-    return H(await fetch(i), 'fail-open');
+    const i = q(N(e), t).request;
+    return U(w(await fetch(i), 'fail-open'), o);
   } catch (i) {
     console.error('d3-edge origin fallback failed', i);
-    return re();
+    return se();
   }
 }
-function fn(e) {
-  const t = K(e.excludeHeaders, { lowercase: true });
-  const n = K(e.excludeCookies, { lowercase: false });
-  const r = xe({ headers: t, cookies: n });
+function mn(e) {
+  const t = z(e.excludeHeaders, { lowercase: true });
+  const n = z(e.excludeCookies, { lowercase: false });
+  const r = be({ headers: t, cookies: n });
   if (r !== void 0) console.warn(`d3-edge: ${r}`);
-  return t.length === 0 && n.length === 0 ? W : { headers: t, cookies: n };
+  return t.length === 0 && n.length === 0 ? V : { headers: t, cookies: n };
 }
-function gn(e, t, n) {
+function yn(e, t, n) {
   if (n) return 1;
-  if (t.alwaysSampleSigned && hn(e)) return 1;
+  if (t.alwaysSampleSigned && Rn(e)) return 1;
   const r = t.sampleRate > 0 ? 1 / Math.min(Math.round(1 / t.sampleRate), 1e3) : t.sampleRate;
   return Math.random() < r ? r : null;
 }
-function hn(e) {
+function Rn(e) {
   return e.headers.has('signature') || e.headers.has('signature-input');
 }
-async function mn(e, t) {
+async function En(e, t) {
   const n = new URL(e.url);
-  const r = V(e.headers, t, Pe);
+  const r = Q(e.headers, t, Te);
   const { headers: o, droppedHeaders: s, cookies: a, droppedCookies: l, droppedUnlisted: i } = r;
   const c = e.headers.get('cookie');
-  x(o, c, R, h, m);
-  x(o, c, S, y, O);
+  k(o, c, R, h, m);
+  k(o, c, S, y, P);
   const u = e.method !== 'GET' && e.method !== 'HEAD';
   if (u && e.body !== null) {
-    const d = await Rn(e, sn);
+    const d = await _n(e, un);
     if (d === null) {
       if ('content-digest' in o) {
         delete o['content-digest'];
-        yn(r, 'content-digest');
+        An(r, 'content-digest');
       }
     } else if (d.byteLength > 0 || 'content-digest' in o) {
-      o['content-digest'] = await z(d);
+      o['content-digest'] = await ee(d);
     }
   } else if ('content-digest' in o) {
-    o['content-digest'] = await z(new ArrayBuffer(0));
+    o['content-digest'] = await ee(new ArrayBuffer(0));
   }
   return {
     requestId: crypto.randomUUID(),
-    adapterSet: rn,
-    headerSet: Oe,
+    adapterSet: an,
+    headerSet: He,
     ip: e.headers.get('cf-connecting-ip') ?? void 0,
     secure: n.protocol === 'https:',
     method: e.method,
@@ -1119,14 +1115,14 @@ async function mn(e, t) {
     cookies: a,
     ...(s.length > 0 ? { droppedHeaders: s } : {}),
     ...(l.length > 0 ? { droppedCookies: l } : {}),
-    ...J(t, i),
+    ...Z(t, i),
   };
 }
-function yn(e, t) {
+function An(e, t) {
   if (e.droppedHeaders.length < f) e.droppedHeaders.push(t);
   else e.droppedUnlisted.headers = true;
 }
-async function Rn(e, t) {
+async function _n(e, t) {
   const n = e.clone().body.getReader();
   const r = [];
   let o = 0;
@@ -1148,5 +1144,5 @@ async function Rn(e, t) {
   }
   return s.buffer;
 }
-var eo = ln(CONFIG);
-export { ln as createSnippet, eo as default, an as dnaEndpoint };
+var io = dn(CONFIG);
+export { dn as createSnippet, io as default, cn as dnaEndpoint };

@@ -5,12 +5,13 @@ import {
   PERSON_PASS_COOKIE,
   PERSON_PASS_HEADER,
   PERSON_PASS_MAX_LENGTH,
+  cookieHeaderWithout,
   stripOwnCookies,
 } from '../pay-session';
 import type { RelayTarget } from '../types';
 import { forwardCookie } from './extract';
 import type { ForwardExclusions } from './forward-all';
-import { NEVER_FORWARDED_HEADERS } from './forwarding.constants';
+import { HOP_BY_HOP_HEADERS, NEVER_FORWARDED_HEADERS } from './forwarding.constants';
 import { stepUnavailableResponse } from './plan';
 import type { ProfileStore } from './profile-store';
 import { RELAY_BUDGET_MS } from './relay-target';
@@ -25,20 +26,6 @@ export const FORWARD_AUTH_RELAY_HEADER = 'x-d3-relay-to';
 
 /** On a forward-auth answer that relays: a failed relay may serve the origin. Absent, it answers 502. */
 export const FORWARD_AUTH_RELAY_FALLBACK_HEADER = 'x-d3-relay-fallback';
-
-const HOP_BY_HOP = new Set([
-  'connection',
-  'content-length',
-  'host',
-  'keep-alive',
-  'proxy-authenticate',
-  'proxy-authorization',
-  'proxy-connection',
-  'te',
-  'trailer',
-  'transfer-encoding',
-  'upgrade',
-]);
 
 // What the visitor sent the site, not DNA: the site's own login and session stay with the site.
 const SITE_CREDENTIALS = new Set(['authorization', 'cookie']);
@@ -124,11 +111,7 @@ export function relayRequestHeaders(
 
 /** The cookies a carry sends: never ours, which travel as their headers, nor one the site keeps back. */
 export function carriedCookie(cookieHeader: string, exclude: ForwardExclusions): string | null {
-  const kept = (stripOwnCookies(cookieHeader) ?? '')
-    .split(';')
-    .map((pair) => pair.trim())
-    .filter((pair) => pair.length > 0 && !exclude.cookies.includes(pair.split('=')[0].trim()));
-  return kept.length > 0 ? kept.join('; ') : null;
+  return cookieHeaderWithout(stripOwnCookies(cookieHeader) ?? '', (name) => exclude.cookies.includes(name));
 }
 
 /** Both locks open: DNA asked for `carry: "all"` and the site's setting allows it. */
@@ -138,7 +121,7 @@ export function carriesSiteCredentials(target: RelayTarget, endpoint: RelayEndpo
 
 export function isRelayed(name: string, exclude: ForwardExclusions, carries = false): boolean {
   return (
-    !HOP_BY_HOP.has(name) &&
+    !HOP_BY_HOP_HEADERS.has(name) &&
     (carries || !SITE_CREDENTIALS.has(name)) &&
     (SITE_CREDENTIALS.has(name) || !NEVER_FORWARDED_HEADERS.has(name)) &&
     !name.startsWith('x-d3-') &&
@@ -237,7 +220,7 @@ export function relayOutcomeOf(response: Response): RelayOutcome {
 
   const headers = new Headers();
   response.headers.forEach((value, name) => {
-    if (!HOP_BY_HOP.has(name) && name !== RELAY_HEADER) headers.append(name, value);
+    if (!HOP_BY_HOP_HEADERS.has(name) && name !== RELAY_HEADER) headers.append(name, value);
   });
   headers.set('x-d3-edge', 'relay');
   return {

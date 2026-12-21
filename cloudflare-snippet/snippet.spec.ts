@@ -1302,6 +1302,21 @@ describe('relay by decision', () => {
     expect(log.originCalls[0].headers.has('payment-signature')).toBe(false);
   });
 
+  it("puts the pass's payment headers on the origin answer a failed relay falls back to", async () => {
+    stubWithRelay(
+      {
+        action: 'pass',
+        payment: { headers: { 'payment-receipt': 'receipt' } },
+        plan: { request: [{ ...RELAY_TO_MARKDOWN, onFail: 'origin' }] },
+      },
+      () => new Response('unmarked', { status: 200 })
+    );
+    const res = await run(siteRequest());
+
+    expect(res.headers.get('x-d3-edge')).toBe('fail-open');
+    expect(res.headers.get('payment-receipt')).toBe('receipt');
+  });
+
   it('answers 502 when the platform refuses the fallback as a third subrequest', async () => {
     stubWithRelay(
       { action: 'pass', plan: { request: [{ ...RELAY_TO_MARKDOWN, onFail: 'origin' }] } },

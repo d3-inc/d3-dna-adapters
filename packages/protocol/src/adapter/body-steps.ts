@@ -1,5 +1,6 @@
 import type { BodyStep, HtmlAnchor, JsonPatchOp } from '../types';
 import { SCRIPT_SOURCE_PREFIX } from './edit-body';
+import { namesForbiddenRel } from './link-rel';
 
 export const BODY_STEP_LIMITS = {
   patchOps: 32,
@@ -34,9 +35,7 @@ const TAG_RULES: Record<'script' | 'link' | 'meta', TagRule> = {
     allowed: ['rel', 'href', 'type', 'title', 'hreflang'],
     required: ['rel', 'href'],
     check: (attrs) =>
-      /^[a-z ]{1,64}$/.test(attrs.rel) &&
-      !/\bstylesheet\b|\bimport\b|\bcanonical\b/.test(attrs.rel) &&
-      isLinkTarget(attrs.href),
+      /^[a-z ]{1,64}$/.test(attrs.rel) && !namesForbiddenRel(attrs.rel) && isLinkTarget(attrs.href),
   },
   meta: {
     allowed: ['name', 'property', 'content'],
@@ -57,9 +56,9 @@ export function isOwnScript(src: string | undefined): boolean {
   );
 }
 
-/** A meta name that overrides a header steps may not touch, or tells crawlers to drop the page. */
+/** A meta name that overrides a header steps may not touch, or tells a crawler what to do with the page. */
 export function isPageControlMeta(name: string): boolean {
-  return /^(http-equiv|refresh|referrer|robots|[a-z-]*bot)$/i.test(name);
+  return /^(http-equiv|refresh|referrer|robots)$/i.test(name) || /bot/i.test(name);
 }
 
 function isLinkTarget(href: string | undefined): boolean {
@@ -166,7 +165,8 @@ function isPatchPath(value: unknown): value is string {
     typeof value === 'string' &&
     value.length <= BODY_STEP_LIMITS.pointerLength &&
     (value === '' || value.startsWith('/')) &&
-    !/~[^01]|~$/.test(value)
+    !/~[^01]|~$/.test(value) &&
+    !value.split('/').includes('__proto__')
   );
 }
 

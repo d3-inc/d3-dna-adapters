@@ -277,7 +277,7 @@ async function relayInstead(
 
   try {
     const toOrigin = applyRequestSteps(stripPaymentHeaders(request), steps).request;
-    return withEdgeHeader(await fetch(toOrigin), 'fail-open');
+    return withPaymentHeaders(withEdgeHeader(await fetch(toOrigin), 'fail-open'), payment);
   } catch (err) {
     console.error('d3-edge origin fallback failed', err);
     return relayUnavailableResponse();

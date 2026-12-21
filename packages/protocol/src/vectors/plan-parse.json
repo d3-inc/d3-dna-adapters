@@ -642,7 +642,9 @@
             "do": "html.insert",
             "at": "head-end",
             "tag": "script",
-            "attrs": { "src": "/.well-known/d3/%2e%2e/%2E%2E/uploads/evil.js" }
+            "attrs": {
+              "src": "/.well-known/d3/%2e%2e/%2E%2E/uploads/evil.js"
+            }
           }
         ]
       }
@@ -656,7 +658,10 @@
             "do": "html.insert",
             "at": "head-end",
             "tag": "meta",
-            "attrs": { "name": "referrer", "content": "unsafe-url" }
+            "attrs": {
+              "name": "referrer",
+              "content": "unsafe-url"
+            }
           }
         ]
       }
@@ -670,7 +675,10 @@
             "do": "html.insert",
             "at": "head-end",
             "tag": "meta",
-            "attrs": { "name": "robots", "content": "noindex" }
+            "attrs": {
+              "name": "robots",
+              "content": "noindex"
+            }
           }
         ]
       }
@@ -684,7 +692,10 @@
             "do": "html.insert",
             "at": "head-end",
             "tag": "link",
-            "attrs": { "rel": "canonical", "href": "https://example.com/" }
+            "attrs": {
+              "rel": "canonical",
+              "href": "https://example.com/"
+            }
           }
         ]
       }
@@ -865,28 +876,235 @@
     {
       "name": "a request step on the MCP key header the adapter strips",
       "valid": false,
-      "plan": { "request": [{ "do": "header.set", "name": "mcp-param-dna-key", "value": "x" }] }
+      "plan": {
+        "request": [
+          {
+            "do": "header.set",
+            "name": "mcp-param-dna-key",
+            "value": "x"
+          }
+        ]
+      }
     },
     {
       "name": "a request step on a platform credential",
       "valid": false,
-      "plan": { "request": [{ "do": "header.set", "name": "cf-access-jwt-assertion", "value": "x" }] }
+      "plan": {
+        "request": [
+          {
+            "do": "header.set",
+            "name": "cf-access-jwt-assertion",
+            "value": "x"
+          }
+        ]
+      }
     },
     {
       "name": "a request step that rewrites the visitor's address",
       "valid": false,
-      "plan": { "request": [{ "do": "header.set", "name": "x-forwarded-for", "value": "127.0.0.1" }] }
+      "plan": {
+        "request": [
+          {
+            "do": "header.set",
+            "name": "x-forwarded-for",
+            "value": "127.0.0.1"
+          }
+        ]
+      }
     },
     {
       "name": "a request step that overrides the method",
       "valid": false,
-      "plan": { "request": [{ "do": "header.set", "name": "x-http-method-override", "value": "DELETE" }] }
+      "plan": {
+        "request": [
+          {
+            "do": "header.set",
+            "name": "x-http-method-override",
+            "value": "DELETE"
+          }
+        ]
+      }
     },
     {
       "name": "a response step that sends the visitor elsewhere",
       "valid": false,
       "plan": {
-        "response": [{ "do": "header.set", "name": "refresh", "value": "0; url=https://example.com" }]
+        "response": [
+          {
+            "do": "header.set",
+            "name": "refresh",
+            "value": "0; url=https://example.com"
+          }
+        ]
+      }
+    },
+    {
+      "name": "the Poppy link the worker appends",
+      "valid": true,
+      "plan": {
+        "response": [
+          {
+            "do": "header.append",
+            "name": "link",
+            "value": "</.well-known/poppy.json>; rel=\"alternate\"; type=\"application/json\""
+          }
+        ]
+      }
+    },
+    {
+      "name": "a link to a path that holds a forbidden word",
+      "valid": true,
+      "plan": {
+        "response": [
+          {
+            "do": "header.append",
+            "name": "link",
+            "value": "</import/preload.json>; rel=\"alternate\""
+          }
+        ]
+      }
+    },
+    {
+      "name": "a stylesheet by link header",
+      "valid": false,
+      "plan": {
+        "response": [
+          {
+            "do": "header.append",
+            "name": "link",
+            "value": "</x.css>; rel=stylesheet"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a preload by link header, in capitals among other relations",
+      "valid": false,
+      "plan": {
+        "response": [
+          {
+            "do": "header.append",
+            "name": "link",
+            "value": "</a>; rel=\"alternate\", </x.js>; REL=\"prefetch Preload\""
+          }
+        ]
+      }
+    },
+    {
+      "name": "a module preload by an extended rel",
+      "valid": false,
+      "plan": {
+        "response": [
+          {
+            "do": "header.append",
+            "name": "link",
+            "value": "</x.js>; rel*=UTF-8''modulepreload"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a canonical move by link header",
+      "valid": false,
+      "plan": {
+        "request": [],
+        "response": [
+          {
+            "do": "header.set",
+            "name": "link",
+            "value": "<https://other.example/>; rel=canonical"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a module preload link tag",
+      "valid": false,
+      "plan": {
+        "response": [
+          {
+            "do": "html.insert",
+            "at": "head-end",
+            "tag": "link",
+            "attrs": {
+              "rel": "modulepreload",
+              "href": "/x.js"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a meta naming a crawler anywhere in its name",
+      "valid": false,
+      "plan": {
+        "response": [
+          {
+            "do": "html.insert",
+            "at": "head-end",
+            "tag": "meta",
+            "attrs": {
+              "name": "googlebot-news",
+              "content": "noindex"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a patch through __proto__",
+      "valid": false,
+      "plan": {
+        "response": [
+          {
+            "do": "json.patch",
+            "ops": [
+              {
+                "op": "add",
+                "path": "/__proto__",
+                "value": {
+                  "a": 1
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "a patch through __proto__ deeper down",
+      "valid": false,
+      "plan": {
+        "response": [
+          {
+            "do": "json.patch",
+            "ops": [
+              {
+                "op": "add",
+                "path": "/a/__proto__/b",
+                "value": 1
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "a patch on a member named constructor",
+      "valid": true,
+      "plan": {
+        "response": [
+          {
+            "do": "json.patch",
+            "ops": [
+              {
+                "op": "add",
+                "path": "/constructor",
+                "value": 1
+              }
+            ]
+          }
+        ]
       }
     }
   ]

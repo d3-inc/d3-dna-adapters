@@ -215,6 +215,23 @@
         }
       ],
       "expect": null
+    },
+    {
+      "name": "add a member named constructor",
+      "doc": {
+        "a": 1
+      },
+      "ops": [
+        {
+          "op": "add",
+          "path": "/constructor",
+          "value": 2
+        }
+      ],
+      "expect": {
+        "a": 1,
+        "constructor": 2
+      }
     }
   ]
 }
