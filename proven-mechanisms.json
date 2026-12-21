@@ -717,6 +717,56 @@
         ],
         "long-credentials": ["caddy/test/run.mjs: to DNA: our cookies up to 4096 characters each"]
       }
+    },
+    {
+      "since": "1.5.0",
+      "sends": 2,
+      "proves": {
+        "credentials": [
+          "caddy/test/run.mjs: to DNA: our two cookies by name, never the visitor's spoofed headers",
+          "caddy/test/run.mjs: to DNA: a spoofed d3pay-session with no cookie is dropped",
+          "caddy/test/run.mjs: to origin: only the site's own cookies",
+          "caddy/test/run.mjs: to origin: no payment header, no d3pay header, no DNA key",
+          "caddy/test/run.mjs: to origin: our params gone, the site's kept"
+        ],
+        "namespace-cookies": [
+          "caddy/test/run.mjs: ours: ${name} alone reaches DNA on ${scenario}, and never the origin"
+        ],
+        "forward-all": [
+          "caddy/test/run.mjs: to DNA: the cookie jar and every header, revision 2 over the visitor's 99",
+          "caddy/test/run.mjs: to DNA: never Authorization",
+          "caddy/test/run.mjs: to DNA: the site's exclusions, never the visitor's"
+        ],
+        "answer": [
+          "caddy/test/run.mjs: block: 403 with its body, origin not reached",
+          "caddy/test/run.mjs: charge: 402 with the challenge body",
+          "caddy/test/run.mjs: payment unavailable: 502, never the page",
+          "caddy/test/run.mjs: paying: 502 payment_unavailable, never the page"
+        ],
+        "decorate": [
+          "caddy/test/run.mjs: pass: origin served, x-d3-edge: pass",
+          "caddy/test/run.mjs: DNA charge: our Set-Cookie appended, the site's kept"
+        ],
+        "set-cookies": [
+          "caddy/test/run.mjs: check: the 302 carries each cookie DNA hands, a Set-Cookie of its own",
+          "caddy/test/run.mjs: DNA charge: each cookie DNA hands appended, the site's kept",
+          "caddy/test/run.mjs: DNA charge: the origin never saw the numbered cookie header",
+          "caddy/test/run.mjs: a numbered cookie alone: appended, and the page kept out of shared caches",
+          "caddy/test/run.mjs: a numbered cookie header the visitor sent: no cookie planted, the origin's caching kept"
+        ],
+        "long-credentials": ["caddy/test/run.mjs: to DNA: our cookies up to 4096 characters each"],
+        "relay": [
+          "caddy/test/run.mjs: relay: the relay's answer is served, its status and body as sent",
+          "caddy/test/run.mjs: relay: the visitor's method and body reach it whole",
+          "caddy/test/run.mjs: relay: the key as bearer, never the visitor's Authorization or Cookie",
+          "caddy/test/run.mjs: relay: no x-d3-*, dna-relay-* or forwarding name the visitor sent",
+          "caddy/test/run.mjs: relay ${kind}: 502 relay_unavailable, never the relay's answer",
+          "caddy/test/run.mjs: relay failed, GET answered 200: the origin, fail-open, with the site's own credentials",
+          "caddy/test/run.mjs: relay failed, POST answered 200: 502, the body never offered twice",
+          "caddy/test/run.mjs: a pass without X-D3-Relay-To: the origin, and no relay call",
+          "caddy/test/run.mjs: relay off, answered 502: the answer as DNA sent it"
+        ]
+      }
     }
   ],
   "wordpress": [

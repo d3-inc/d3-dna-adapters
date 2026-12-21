@@ -787,6 +787,9 @@ one of three ways:
 | A plan's last request step      | The decision passes with it                                    | Made          |
 | A plan's response step          | Its `when` holds on the origin's answer, for a `GET` or `HEAD` | Made          |
 
+A forward-auth proxy holds no profile and runs no plan, so there the
+decision's answer starts it: [relay by decision](#relay-by-decision).
+
 `to` names the service: `a-z`, then up to 31 of `a-z 0-9 -`. It is a
 name, never an address; the endpoint maps it to the service. `budgetMs` is
 1,000 to 60,000, 30,000 when absent, and bounds the wait for the answer's
@@ -1125,6 +1128,37 @@ answer that refuses the page is a `2xx`: a block rule's check, a `200`
 on the JSON dialect, comes here as a `403`. The one other `2xx`,
 `payment-stub`, only replaces a page that would otherwise be served
 free.
+
+### Relay by decision
+
+When a decision relays, a build whose record lists `relay` gets an answer
+that names the service in `x-d3-relay-to`. The status is what the proxy does
+if the relay fails, and what a build that cannot relay does instead:
+
+| Answer                                                                               | When                                     | If the relay fails, or the build cannot relay |
+| ------------------------------------------------------------------------------------ | ---------------------------------------- | --------------------------------------------- |
+| `200`, `x-d3-edge: pass`, `x-d3-relay-to`, no body                                   | `onFail: "origin"`, on a `GET` or `HEAD` | Serve the origin                              |
+| `502`, `x-d3-edge: fail-closed`, `x-d3-relay-to`, `{ "error": "relay_unavailable" }` | Any other relay                          | Return the `502`                              |
+
+`forwardAuthRelayAnswer` in `packages/protocol` builds both. Any other
+build gets the same answer without `x-d3-relay-to`. A build that ignores the
+header, as every older one does, serves the origin after the `200` and never
+after the `502`, so the header is additive.
+
+The proxy then sends the request to [`/v1/relay`](#relay), as an SDK does,
+and serves the answer only when it carries `X-D3-Relay: served`, with
+`x-d3-edge: relay`. A failed relay serves the origin with
+`x-d3-edge: fail-open` after a `200`, only on a `GET` or `HEAD`, and answers
+`502 relay_unavailable` after a `502`. The proxy holds no profile, so it reads
+`declined` as failed.
+
+On the relay call, a proxy that cannot drop a listed name sends the site's
+list in `x-d3-excluded-headers`, and the endpoint drops those names on
+arrival, as on the [revision 2](#revision-2) side-request. The budget is
+the proxy's own: the answer carries none.
+
+`DNA_RELAY=false` makes the proxy ignore `x-d3-relay-to` and follow the
+status.
 
 ### The body is usually unattested
 

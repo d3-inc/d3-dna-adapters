@@ -67,6 +67,22 @@ Caddy relays calls to DNA Pay through the local payment gateway. It returns
 an error if the relay fails. The recipe still cannot charge for individual
 tools on your own MCP server.
 
+## Relay
+
+Starting with `caddy:1.5.0`, DNA's answer can send a request to a DNA service,
+such as a Markdown version of the page, in place of your origin. Caddy streams
+the visitor's method, headers and body to `/v1/relay` and serves the answer
+only when DNA marks it served, with `x-d3-edge: relay`.
+
+| The relay                   | The visitor gets                                                 |
+| --------------------------- | ---------------------------------------------------------------- |
+| Answers                     | DNA's answer                                                     |
+| Fails, on a `GET` or `HEAD` | Your page with `x-d3-edge: fail-open`, when DNA's rule allows it |
+| Fails, any other way        | `502` with `{"error":"relay_unavailable"}`, never your page      |
+
+The budget is 30 s. Set `DNA_RELAY=false` in Caddy's environment to turn
+relay off: Caddy then serves your page, or the `502`, as DNA's rule says.
+
 ## What each answer looks like
 
 | DNA answers                                          | The visitor gets                                                                      |
@@ -144,6 +160,11 @@ To DNA:
   own.
 - No request body, so a signed `POST` or `PUT` gets a capped verdict
   (`claimed`, reason `body-unattested`); `GET` and `HEAD` are unaffected.
+
+To DNA's relay, only for a request DNA relays: the visitor's method, body and
+headers, minus `Authorization`, `Proxy-Authorization`, `Cookie` and any
+`x-d3-*` or `d3pay-*` header. The names in `DNA_EXCLUDE_HEADERS` still travel,
+and DNA drops them on arrival.
 
 Caddy removes DNA's payment headers and cookies before forwarding the request
 to your origin. It adds the receipt and DNA's `Set-Cookie` to the response.
@@ -242,6 +263,6 @@ example.com {
 
 [`test/run.sh`](./test/run.sh) needs `caddy`, `node`, `curl` and `openssl` on
 `PATH`. It runs `dna.caddy` in real Caddy against a mock decision endpoint
-and origin. It checks the MCP relay, what reaches DNA and the origin,
+and origin. It checks the MCP relay, relay by decision, what reaches DNA and the origin,
 `handle` blocks and `try_files`, failure responses, timeouts and sampling.
 The nginx recipe's suite reuses the mock decision endpoint.

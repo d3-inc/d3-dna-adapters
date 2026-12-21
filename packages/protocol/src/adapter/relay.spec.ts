@@ -1,6 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import { NO_EXCLUSIONS } from './forward-all';
-import { canFallBackToOrigin, relayEndpoint, relayOutcomeOf, relayRequestHeaders, relayToDna } from './relay';
+import {
+  canFallBackToOrigin,
+  forwardAuthRelayAnswer,
+  relayEndpoint,
+  relayOutcomeOf,
+  relayRequestHeaders,
+  relayToDna,
+} from './relay';
 
 const ENDPOINT = relayEndpoint('https://edge-api.d3.com/v1/decision', 'd3_k_test', NO_EXCLUSIONS, true)!;
 
@@ -143,4 +150,34 @@ describe('canFallBackToOrigin', () => {
     expect(canFallBackToOrigin(new Request('https://a.example/'), { to: 'x' })).toBe(false);
     expect(canFallBackToOrigin(visit(), { to: 'x', onFail: 'origin' })).toBe(false);
   });
+});
+
+describe('forwardAuthRelayAnswer', () => {
+  it('is a 200 pass naming the service only for a bodiless request that may fall back to the origin', async () => {
+    for (const method of ['GET', 'HEAD']) {
+      const answer = forwardAuthRelayAnswer(method, { to: 'markdown', onFail: 'origin' });
+
+      expect(answer.status).toBe(200);
+      expect(answer.headers.get('x-d3-edge')).toBe('pass');
+      expect(answer.headers.get('x-d3-relay-to')).toBe('markdown');
+      expect(await answer.text()).toBe('');
+    }
+  });
+
+  it.each([
+    ['POST', { to: 'markdown', onFail: 'origin' as const }],
+    ['GET', { to: 'markdown' }],
+    ['GET', { to: 'markdown', onFail: 'error' as const }],
+  ])(
+    'refuses %s with %j as a 502 relay_unavailable, so a build that cannot relay never serves it',
+    async (method, target) => {
+      const answer = forwardAuthRelayAnswer(method, target);
+
+      expect(answer.status).toBe(502);
+      expect(answer.headers.get('x-d3-edge')).toBe('fail-closed');
+      expect(answer.headers.get('cache-control')).toBe('no-store');
+      expect(answer.headers.get('x-d3-relay-to')).toBe('markdown');
+      expect(await answer.json()).toEqual({ error: 'relay_unavailable' });
+    }
+  );
 });

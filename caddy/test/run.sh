@@ -26,10 +26,14 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost -addext su
 node ../../test/origin.mjs & pids+=($!)
 node mock-worker.mjs & worker=$!; pids+=($worker)
 up "127.0.0.1:$ORIGIN_PORT"; up "$DNA_ENDPOINT/__log"
-caddy run --config site.Caddyfile --adapter caddyfile >caddy.log 2>&1 & pids+=($!)
+caddy run --config site.Caddyfile --adapter caddyfile >caddy.log 2>&1 & caddy=$!; pids+=($caddy)
 up 127.0.0.1:8080; up 127.0.0.1:8085
 
 node run.mjs live; live=$?
+kill "$caddy"; wait "$caddy" 2>/dev/null
+DNA_RELAY=false caddy run --config site.Caddyfile --adapter caddyfile >>caddy.log 2>&1 & caddy=$!; pids+=($caddy)
+up 127.0.0.1:8080
+node run.mjs relay-off; off=$?
 kill "$worker"; wait "$worker" 2>/dev/null
 node run.mjs dead; dead=$?
-exit $(( live || dead ))
+exit $(( live || off || dead ))

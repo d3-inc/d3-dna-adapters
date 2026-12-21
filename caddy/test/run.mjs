@@ -1,5 +1,6 @@
 // Revision-2 checks against real Caddy. `node run.mjs live` with the mock worker
-// up, `node run.mjs dead` with it stopped.
+// up, `node run.mjs relay-off` under DNA_RELAY=false, `node run.mjs dead` with it stopped.
+import { createHash } from 'node:crypto';
 import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { connect } from 'node:net';
@@ -420,7 +421,7 @@ if (process.argv[2] === 'live') {
   );
   ok(
     "to DNA: names this file's build, never the visitor's dna-adapter",
-    sub.headers['dna-adapter'] === 'caddy:1.4.0',
+    sub.headers['dna-adapter'] === 'caddy:1.5.0',
     `dna-adapter=${sub.headers['dna-adapter']}`
   );
   await visit('/a', {
@@ -827,6 +828,165 @@ if (process.argv[2] === 'live') {
   );
   r = await visit('/a', { scenario: 'paid_dna', headers: { ...PAYING, 'x-test-delay-ms': '4000' } });
   ok(`paying past its ceiling: 502 (${r.ms}ms)`, unavailable(r) && r.ms < 3800, `status=${r.res.status}`);
+
+  console.log('\n=== Relay by decision');
+  const relayCall = async () => (await subrequests()).find((s) => s.url === '/v1/relay');
+  const relayUnavailable = (x) =>
+    x.res.status === 502 &&
+    x.json?.error === 'relay_unavailable' &&
+    h(x, 'x-d3-edge') === 'fail-closed' &&
+    !x.json?.relay &&
+    !x.json?.origin;
+  const big = `${'x'.repeat(200_000)}end`;
+  await reset();
+  r = await visit('/docs/page?plan=pro', {
+    scenario: 'relay',
+    method: 'POST',
+    body: big,
+    headers: {
+      authorization: 'Bearer site-login',
+      'proxy-authorization': 'Basic c2l0ZQ==',
+      cookie: 'site=1; __Host-d3pay=SESS42',
+      'd3pay-person': 'spoofed',
+      'x-d3-method': 'DELETE',
+      'x-d3-relay-service': 'spoofed',
+      'x-d3-anything': 'spoofed',
+      'dna-relay-uri': '/spoofed',
+      'dna-relay-extra': 'spoofed',
+      'dna-adapter': 'caddy:9.9.9',
+      accept: 'text/markdown',
+      'x-partner-id': 'acme',
+    },
+  });
+  let relayed = await relayCall();
+  ok(
+    "relay: the relay's answer is served, its status and body as sent",
+    r.res.status === 201 && r.json?.relay === true,
+    `status=${r.res.status}`
+  );
+  ok(
+    'relay: x-d3-edge: relay, the marker gone, its own headers kept',
+    h(r, 'x-d3-edge') === 'relay' && !r.res.headers.has('x-d3-relay') && h(r, 'x-relay-own') === 'kept'
+  );
+  ok(
+    "relay: the visitor's method and body reach it whole",
+    relayed?.method === 'POST' &&
+      relayed.bodyBytes === big.length &&
+      relayed.sha256 === createHash('sha256').update(big).digest('hex'),
+    `bodyBytes=${relayed?.bodyBytes}`
+  );
+  ok(
+    'relay: names the service and the request the visitor made',
+    relayed?.headers['x-d3-relay-service'] === 'markdown' &&
+      relayed.headers['x-d3-method'] === 'POST' &&
+      relayed.headers['x-d3-host'] === '127.0.0.1:8080' &&
+      relayed.headers['x-d3-uri'] === '/docs/page?plan=pro' &&
+      relayed.headers['x-d3-real-ip'] === '127.0.0.1',
+    JSON.stringify(relayed?.headers)
+  );
+  ok(
+    "relay: the key as bearer, never the visitor's Authorization or Cookie",
+    relayed?.headers.authorization === 'Bearer test-key' &&
+      !('cookie' in relayed.headers) &&
+      !('proxy-authorization' in relayed.headers)
+  );
+  ok(
+    'relay: our cookie as its header, never a spoofed one',
+    relayed?.headers['d3pay-session'] === 'SESS42' && !relayed.headers['d3pay-person']
+  );
+  ok(
+    'relay: no x-d3-*, dna-relay-* or forwarding name the visitor sent',
+    relayed !== undefined &&
+      !Object.keys(relayed.headers).some(
+        (n) =>
+          n === 'x-d3-anything' ||
+          n.startsWith('dna-relay-') ||
+          n === 'dna-adapter' ||
+          n.startsWith('x-forwarded-')
+      )
+  );
+  ok(
+    "relay: the visitor's other headers, and the site's exclusions for DNA to drop",
+    relayed?.headers.accept === 'text/markdown' &&
+      relayed.headers['x-partner-id'] === 'acme' &&
+      relayed.headers['x-d3-excluded-headers'] === 'x-internal-token'
+  );
+  for (const kind of ['unmarked', 'declined', 'drop']) {
+    r = await visit('/docs', {
+      scenario: 'relay',
+      method: 'POST',
+      body: 'secret',
+      headers: { 'x-test-relay': kind },
+    });
+    ok(
+      `relay ${kind}: 502 relay_unavailable, never the relay's answer`,
+      relayUnavailable(r),
+      `status=${r.res.status}`
+    );
+  }
+
+  r = await visit('/a', { scenario: 'relay', headers: { 'x-test-relay': 'unmarked' } });
+  ok('relay failed, GET answered 502: never the origin', relayUnavailable(r), `status=${r.res.status}`);
+  r = await visit('/a', {
+    scenario: 'relay_or_origin',
+    headers: { 'x-test-relay': 'unmarked', cookie: 'site=1', authorization: 'Bearer site-login' },
+  });
+  ok(
+    "relay failed, GET answered 200: the origin, fail-open, with the site's own credentials",
+    served(r) &&
+      h(r, 'x-d3-edge') === 'fail-open' &&
+      r.json.headers.cookie === 'site=1' &&
+      r.json.headers.authorization === 'Bearer site-login',
+    `status=${r.res.status} edge=${h(r, 'x-d3-edge')}`
+  );
+  r = await visit('/a', { scenario: 'relay_or_origin', method: 'HEAD', headers: { 'x-test-relay': 'drop' } });
+  ok(
+    'relay failed, HEAD answered 200: the origin',
+    r.res.status === 200 && h(r, 'x-d3-edge') === 'fail-open'
+  );
+  r = await visit('/a', {
+    scenario: 'relay_or_origin',
+    method: 'POST',
+    body: 'secret',
+    headers: { 'x-test-relay': 'unmarked' },
+  });
+  ok(
+    'relay failed, POST answered 200: 502, the body never offered twice',
+    relayUnavailable(r),
+    `status=${r.res.status}`
+  );
+  r = await visit('/a', { scenario: 'relay_or_origin' });
+  ok(
+    'relay answered 200: the relay serves, not the origin',
+    r.json?.relay === true && h(r, 'x-d3-edge') === 'relay'
+  );
+  r = await visit('/a', { site: FLEET, scenario: 'relay' });
+  ok('relay beside handle blocks', r.json?.relay === true && h(r, 'x-d3-edge') === 'relay');
+  await reset();
+  r = await visit('/a', { scenario: 'pass', headers: { 'x-d3-relay-to': 'markdown' } });
+  ok(
+    'a pass without X-D3-Relay-To: the origin, and no relay call',
+    served(r) && h(r, 'x-d3-edge') === 'pass' && (await relayCall()) === undefined
+  );
+  r = await visit('/a', { scenario: 'block' });
+  ok('a block never relays', r.res.status === 403 && (await relayCall()) === undefined);
+}
+
+if (process.argv[2] === 'relay-off') {
+  console.log('\n=== DNA_RELAY=false');
+  await reset();
+  let r = await visit('/a', { scenario: 'relay_or_origin' });
+  ok(
+    'relay off, answered 200: the origin, x-d3-edge: pass',
+    served(r) && h(r, 'x-d3-edge') === 'pass',
+    `status=${r.res.status}`
+  );
+  r = await visit('/a', { scenario: 'relay', method: 'POST', body: 'secret' });
+  ok(
+    'relay off, answered 502: the answer as DNA sent it',
+    r.res.status === 502 && r.json?.error === 'relay_unavailable' && h(r, 'x-d3-edge') === 'fail-closed'
+  );
+  ok('relay off: DNA relay never called', !(await subrequests()).some((s) => s.url === '/v1/relay'));
 }
 
 if (process.argv[2] === 'dead') {
