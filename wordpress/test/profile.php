@@ -179,16 +179,26 @@ check('budgets: never moves a budget the site set itself', P::decisionBudgets($s
 same('budgets: the site\'s without a profile', P::decisionBudgets($siteBudgets([]), null), ['timeout_ms' => 5000, 'payment_timeout_ms' => 15000]);
 
 $budgets = ['timeout_ms' => 5000, 'payment_timeout_ms' => 15000];
-$again = function ($json, $paying = false) use ($budgets) {
-    return P::againBudgetMs(P::jsonDecode($json), $paying, $budgets);
+$dnaSets = ['timeout_ms' => false, 'payment_timeout_ms' => false];
+$again = function ($json, $paying = false, $chosen = null) use ($budgets, $dnaSets) {
+    return P::againBudgetMs(P::jsonDecode($json), $paying, $budgets, $chosen ?? $dnaSets);
 };
-check('again: a pass with no again is final', $again('{"action":"pass"}') === null);
+$asks = function ($json) {
+    return P::asksAgain(P::jsonDecode($json));
+};
+check('again: a pass with no again is final', $asks('{"action":"pass"}') === false);
+check('again: a pass asks with an object', $asks('{"action":"pass","again":{}}') === true);
+check('again: null, true or a list is no again', !$asks('{"action":"pass","again":null}') && !$asks('{"action":"pass","again":true}')
+    && !$asks('{"action":"pass","again":[]}'));
+check('again: never on a block', $asks('{"action":"block","again":{"budgetMs":3000}}') === false);
+check('again: never beside a payment, even an empty one', $asks('{"action":"pass","payment":null,"again":{"budgetMs":3000}}') === false);
 check('again: within the budget asked', $again('{"action":"pass","again":{"budgetMs":3000}}') === 3000);
 check('again: held between the bounds', $again('{"action":"pass","again":{"budgetMs":50}}') === 1000 && $again('{"action":"pass","again":{"budgetMs":99999}}') === 10000);
 check('again: a paying request\'s bounds', $again('{"action":"pass","again":{"budgetMs":50}}', true) === 5000);
-check('again: without a number, the request\'s own budget', $again('{"action":"pass","again":{}}') === 5000 && $again('{"action":"pass","again":null}', true) === 15000);
-check('again: never on a block', $again('{"action":"block","again":{"budgetMs":3000}}') === null);
-check('again: never beside a payment, even an empty one', $again('{"action":"pass","payment":null,"again":{"budgetMs":3000}}') === null);
+check('again: without a number, the request\'s own budget', $again('{"action":"pass","again":{}}') === 5000 && $again('{"action":"pass","again":{}}', true) === 15000);
+check('again: a budget the site set wins', $again('{"action":"pass","again":{"budgetMs":3000}}', false, ['timeout_ms' => true, 'payment_timeout_ms' => false]) === 5000
+    && $again('{"action":"pass","again":{"budgetMs":6000}}', true, ['timeout_ms' => false, 'payment_timeout_ms' => true]) === 15000);
+check('again: a site budget of the other kind does not', $again('{"action":"pass","again":{"budgetMs":6000}}', true, ['timeout_ms' => true, 'payment_timeout_ms' => false]) === 6000);
 
 // ── The profile held per host ────────────────────────────────────────────────
 

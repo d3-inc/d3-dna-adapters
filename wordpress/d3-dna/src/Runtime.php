@@ -167,7 +167,7 @@ final class Runtime
 
         $statedRate = $settings['sample_rate'] < 1 || $rate < 1 ? $drawn : null;
         $budgets = Protocol::decisionBudgets($settings, $profile);
-        $ask = function (array $payload, $budgetMs) use ($settings, $paying, $statedRate) {
+        $ask = function (array $payload, $budgetMs) use ($settings, &$paying, $statedRate) {
             // A paying request still asks: it never falls open, so waiting is the only way it is served.
             $res = !$paying && Memory::holds('breaker open', self::BREAKER_OPEN_S)
                 ? ['status' => null, 'body' => null, 'error' => 'not asked: DNA timed out repeatedly just now', 'errno' => -1]
@@ -179,14 +179,16 @@ final class Runtime
         if ($profile !== null) self::noteProfileCall($host);
         $res = $ask($payload, $paying ? $budgets['payment_timeout_ms'] : $budgets['timeout_ms']);
         $decision = self::validDecision($res);
-        $againMs = $decision === null ? null : Protocol::againBudgetMs($decision, $paying, $budgets);
-        if ($againMs !== null) {
+        if ($decision !== null && Protocol::asksAgain($decision)) {
             self::takeProfile($host, $decision);
             // Not read back: where PHP can keep nothing, the second call must still carry what the first answer asked for.
             $againProfile = Protocol::profileAfterDecision($decision, $profile);
+            $paying = $paying || Protocol::presentsProfileCredential($againProfile, $facts);
+            $againBudgets = Protocol::decisionBudgets($settings, $againProfile);
+            $againMs = Protocol::againBudgetMs($decision, $paying, $againBudgets, $settings['chosen_by_site']);
             $res = $ask(Protocol::withProfile($payload, $againProfile, $facts, $contentType, $bodyData), $againMs);
             $decision = self::validDecision($res);
-            if ($decision !== null && Protocol::againBudgetMs($decision, $paying, $budgets) !== null) {
+            if ($decision !== null && Protocol::asksAgain($decision)) {
                 $res['error'] = 'DNA asked for another call twice in a row';
                 $decision = null;
             }

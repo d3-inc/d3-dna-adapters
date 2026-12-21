@@ -146,7 +146,7 @@ Once a minute per host, one request a block rule matches asks DNA instead, so a
 corrected profile arrives. `DNA_LOCAL_RULES=false` ignores the block rules. A
 `DNA_SAMPLE_RATE` you set wins over every sample rule that would lower it, and a
 `DNA_TIMEOUT_MS` or `DNA_PAYMENT_TIMEOUT_MS` you set wins over the profile's
-budgets.
+budgets and over the budget of DNA's one extra call.
 
 ## What leaves your server
 
