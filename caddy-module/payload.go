@@ -168,8 +168,11 @@ func sha256ContentDigest(body []byte) string {
 	return "sha-256=:" + base64.StdEncoding.EncodeToString(sum[:]) + ":"
 }
 
-// connectionIP is the address that connected, never one a header claims.
+// connectionIP is the client Caddy resolved: the peer, or a forwarded address only from a proxy in trusted_proxies.
 func connectionIP(r *http.Request) string {
+	if resolved, ok := caddyhttp.GetVar(r.Context(), caddyhttp.ClientIPVarKey).(string); ok && resolved != "" {
+		return resolved
+	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		return r.RemoteAddr

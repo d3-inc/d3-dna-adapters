@@ -17,7 +17,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 	if !h.on {
 		return forwardToOrigin(w, r, next, modeDisabled, nil)
 	}
-	if strings.HasPrefix(target.escapedPath, acmeChallengePrefix) {
+	if isCertificateChallenge(target) {
 		return forwardToOrigin(w, r, next, modePass, nil)
 	}
 
@@ -66,6 +66,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 		return nil
 	}
 	return forwardToOrigin(w, r, next, modePass, receiptHeaders(answer.payment))
+}
+
+// isCertificateChallenge reads the canonical path, so `/.well-known/acme-challenge/../../paid` is no challenge.
+func isCertificateChallenge(target requestTarget) bool {
+	path, ok := canonicalLocalPath(target.escapedPath)
+	return ok && strings.HasPrefix(path, acmeChallengePrefix)
 }
 
 func samplingPathOf(target requestTarget, facts requestFacts) string {

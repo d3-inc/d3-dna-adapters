@@ -547,6 +547,38 @@ func TestPassesACertificateChallengeWithoutACall(t *testing.T) {
 	}
 }
 
+func TestSendsTheClientIPCaddyResolvedFromATrustedProxy(t *testing.T) {
+	endpoint := newFakeEndpoint(t, answered(passAnswer))
+	site := newTestSite(t, Handler{}, endpoint)
+	r := httptest.NewRequest(http.MethodGet, "https://shop.example/", nil)
+	r = r.WithContext(context.WithValue(r.Context(), caddyhttp.VarsCtxKey,
+		map[string]any{caddyhttp.ClientIPVarKey: "203.0.113.7"}))
+
+	site.serve(r)
+
+	if ip := endpoint.onlyCall().payload["ip"]; ip != "203.0.113.7" {
+		t.Fatalf("payload ip %v, want the resolved client", ip)
+	}
+}
+
+func TestTakesTheCallForAPathThatOnlyStartsAsACertificateChallenge(t *testing.T) {
+	for _, target := range []string{
+		"https://shop.example/.well-known/acme-challenge/../../paid",
+		"https://shop.example/.well-known/acme-challenge/%2e%2e/%2e%2e/paid",
+		"https://shop.example/.well-known/acme-challenge/..%2f..%2fpaid",
+	} {
+		t.Run(target, func(t *testing.T) {
+			endpoint := newFakeEndpoint(t, answered(`{"action":"block"}`))
+			site := newTestSite(t, Handler{}, endpoint)
+
+			expectEdge(t, site.get(target), http.StatusForbidden, modeBlock)
+			if len(site.reached) != 0 {
+				t.Fatal("the origin was reached without a decision")
+			}
+		})
+	}
+}
+
 func TestSendsExclusionsAndWithholdsTheirValues(t *testing.T) {
 	endpoint := newFakeEndpoint(t, answered(passAnswer))
 	site := newTestSite(t, Handler{ExcludeHeaders: []string{"X-Secret, x-other"}, ExcludeCookies: []string{"session"}}, endpoint)

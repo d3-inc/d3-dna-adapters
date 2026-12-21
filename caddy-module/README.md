@@ -53,6 +53,10 @@ Caddy 2.11.9 and Go 1.26, as `go.mod` pins them.
 With DNA off the module still takes DNA's headers, cookies and URL parameters
 off each request before your site sees it.
 
+Behind a load balancer or CDN, list it in Caddy's
+[`trusted_proxies`](https://caddyserver.com/docs/caddyfile/options#trusted-proxies)
+server option. DNA is then sent the visitor's address, not the proxy's.
+
 ## What each answer looks like
 
 | DNA answers                         | The visitor gets                                     | `x-d3-edge`                              |
