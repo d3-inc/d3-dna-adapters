@@ -125,10 +125,12 @@ export {
   parsePlan,
   PLAN_LIMITS,
   responseRelayOf,
+  plannedRequestRelay,
+  withStepOutcome,
   stepUnavailableResponse,
   uniformResults,
 } from './adapter/plan';
-export type { SteppedRequest } from './adapter/plan';
+export type { PlannedRelay, SteppedRequest } from './adapter/plan';
 export { LIFTED_VALUE_MAX_LENGTH, liftedValues, readPointer } from './adapter/lift';
 export type { DecisionBudgets, SiteBudgets } from './adapter/budgets';
 export {

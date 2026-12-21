@@ -9,6 +9,7 @@ import {
 import type { RelayTarget } from '../types';
 import { forwardCookie } from './extract';
 import type { ForwardExclusions } from './forward-all';
+import { NEVER_FORWARDED_HEADERS } from './forwarding.constants';
 import { RELAY_BUDGET_MS } from './relay-target';
 
 export const RELAY_PATH = '/v1/relay';
@@ -67,8 +68,8 @@ export function relayEndpoint(
 }
 
 /**
- * The headers DNA's relay gets: the visitor's own, without the site's credentials, framing headers, names the
- * site keeps back, or anything claiming to be ours; then ours, set by the adapter alone.
+ * The headers DNA's relay gets: the visitor's own, without the site's credentials, framing headers, names never
+ * forwarded or the site keeps back, or anything claiming to be ours; then ours, set by the adapter alone.
  */
 export function relayRequestHeaders(
   request: Request,
@@ -102,6 +103,7 @@ export function isRelayed(name: string, exclude: ForwardExclusions): boolean {
   return (
     !HOP_BY_HOP.has(name) &&
     !SITE_CREDENTIALS.has(name) &&
+    !NEVER_FORWARDED_HEADERS.has(name) &&
     !name.startsWith('x-d3-') &&
     !name.startsWith('d3pay-') &&
     !exclude.headers.includes(name)

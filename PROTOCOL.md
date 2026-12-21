@@ -286,10 +286,11 @@ this repo implements identically.
    { "blocked": true, "ruleId": "…", "tier": "…", "identity": "…" }
    ```
 5. **Tag every response** with `x-d3-edge`: `pass`, `block`, `fail-open`,
-   `fail-closed`, or `disabled` — plus `payment-required`,
+   `fail-closed`, `unsampled` or `disabled` — plus `payment-required`,
    `payment-redirect` and `payment-stub` on an adapter that enforces
-   [paid routes](#paid-routes), and `local-block` on one that holds a
-   [profile](#the-profile).
+   [paid routes](#paid-routes), `local-block` on one that holds a
+   [profile](#the-profile), and `relay` on one that serves a
+   [relay](#relay).
 
 Passed traffic then flows to the origin without touching our
 infrastructure.
@@ -581,12 +582,11 @@ being served free.
 
 ### Rules
 
-| `then`   | Also carries | You                                                                                                                               |
-| -------- | ------------ | --------------------------------------------------------------------------------------------------------------------------------- |
-| `block`  | —            | Answer the [`403`](#what-an-adapter-must-do) yourself with `ruleId`, tag it `local-block`, and never call.                        |
-| `sample` | `rate`       | Draw the request at `rate`, exactly 1/n from `1` to `0.001`, in place of your own setting. Refuse a rate you would have to round. |
-
-| `relay` | `to`, `budgetMs`, `onFail` | Send the request to DNA's [relay](#relay) instead of calling, and serve its answer. Needs the `relay` mechanism. |
+| `then`   | Also carries               | You                                                                                                                               |
+| -------- | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `block`  | —                          | Answer the [`403`](#what-an-adapter-must-do) yourself with `ruleId`, tag it `local-block`, and never call.                        |
+| `sample` | `rate`                     | Draw the request at `rate`, exactly 1/n from `1` to `0.001`, in place of your own setting. Refuse a rate you would have to round. |
+| `relay`  | `to`, `budgetMs`, `onFail` | Send the request to DNA's [relay](#relay) instead of calling, and serve its answer. Needs the `relay` mechanism.                  |
 
 A sample rule with an empty `match` sets the rate for every request that
 no rule before it matched. Local blocks are not reported to the
@@ -789,8 +789,10 @@ one of three ways:
 
 `to` names the service: `a-z`, then up to 31 of `a-z 0-9 -`. It is a
 name, never an address; the endpoint maps it to the service. `budgetMs` is
-1,000 to 60,000, 30,000 when absent. A relay rule needs at least one test,
-so it never covers every request.
+1,000 to 60,000, 30,000 when absent, and bounds the wait for the answer's
+headers; its body then streams. A platform with a deadline of its own
+(Vercel middleware: 25 s) cuts it to the time left. A relay rule needs at
+least one test.
 
 ```http
 POST /v1/relay HTTP/1.1
@@ -804,26 +806,39 @@ X-D3-Real-Ip: 203.0.113.7
 
 - **Where.** `/v1/relay` on the decision URL's origin, over HTTPS. A
   service binding calls it the way it calls a decision.
+- **Which request.** The request as the visitor sent it, with a plan's
+  request steps applied, however the relay started. DNA reads our
+  credentials, so they travel as on a decision call: the payment headers,
+  a handoff on the URL, and our two cookies as their headers. The site's
+  own credentials never do.
 - **Method and body.** The visitor's method, and its body streamed as
   it came.
 - **Headers.** The visitor's headers, except: `Authorization`, `Cookie`,
-  the framing headers, every name the site keeps back, and any `x-d3-*`
-  or `d3pay-*` name, which only you set. Our two cookies travel as their
-  headers, as on a decision.
+  the framing headers, every name [never forwarded](#forwarding-everything)
+  (`mcp-param-dna-key`, `x-vercel-oidc-token`, `cf-access-jwt-assertion`,
+  `cf-access-client-id`, `cf-access-client-secret`), every name the site
+  keeps back, and any `x-d3-*` or `d3pay-*` name, which only you set.
 - **The answer.** Serve it only when it carries `X-D3-Relay: served`:
   its status, its body streamed, and its headers but the framing ones and
-  that marker, with `x-d3-edge: relay`. `X-D3-Relay: declined` means the
-  endpoint will not relay this request: drop the profile you hold for the
-  host. Anything else, a timeout or a network error is a failed relay.
+  that marker, with `x-d3-edge: relay`. A relay a plan started also gets
+  what a pass would put on the origin's answer: the `payment` headers and
+  `setCookies`. `X-D3-Relay: declined` means the endpoint will not relay
+  this request: drop the profile you hold for the host, and treat it as a
+  failed relay. Anything else, a timeout or a network error is a failed
+  relay.
 
-**A failed relay.** With `onFail: "origin"`, on a `GET` or `HEAD`, send the
-request to the origin with `x-d3-edge: fail-open`. Otherwise answer `502`
-with `{ "error": "relay_unavailable" }` and `x-d3-edge: fail-closed`. A
-response relay that fails keeps the origin's answer.
+**A failed relay.** A relay step marked `must` answers `502` with
+`{ "error": "step_unavailable" }` and `x-d3-edge: fail-closed`, whatever
+`onFail` says. Otherwise, with `onFail: "origin"`, on a `GET` or `HEAD`,
+send the request to the origin with `x-d3-edge: fail-open`, or answer
+`502` with `{ "error": "relay_unavailable" }` and `x-d3-edge:
+fail-closed`. A response relay that fails keeps the origin's answer.
 
 **What the site keeps.** `DNA_RELAY=false` turns every relay off: relay
-rules are skipped, and a plan that relays answers as a `must` step its
-build cannot run.
+rules are skipped, and a relay step is a step the build cannot run. One
+marked `must` answers `502` `step_unavailable`; any other is skipped,
+reported `unsupported`: the request goes to the origin, or the origin's
+answer is kept.
 
 ## The plan
 
@@ -848,14 +863,14 @@ never run.
 }
 ```
 
-| Step            | Phase   | Carries                                   | Does                                                                                         |
-| --------------- | ------- | ----------------------------------------- | -------------------------------------------------------------------------------------------- |
-| `header.set`    | both    | `name`, `value`                           | Replaces every value of the header with one                                                  |
-| `header.append` | both    | `name`, `value`                           | Adds a value beside any it has                                                               |
-| `header.remove` | both    | `name`                                    | Removes the header                                                                           |
-| `cookie.remove` | request | `name`                                    | Removes the cookie from `Cookie`, and `Cookie` once empty                                    |
-| `query.remove`  | request | `name`                                    | Removes every value of the query parameter                                                   |
-| `relay`         | both    | `to`, `budgetMs`, `onFail` (request only) | Sends the request to DNA's [relay](#relay) in place of the origin, or of the origin's answer |
+| Step            | Phase   | Carries                                           | Does                                                                                         |
+| --------------- | ------- | ------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `header.set`    | both    | `name`, `value`                                   | Replaces every value of the header with one                                                  |
+| `header.append` | both    | `name`, `value`                                   | Adds a value beside any it has                                                               |
+| `header.remove` | both    | `name`                                            | Removes the header                                                                           |
+| `cookie.remove` | request | `name`                                            | Removes the cookie from `Cookie`, and `Cookie` once empty                                    |
+| `query.remove`  | request | `name`                                            | Removes every value of the query parameter                                                   |
+| `relay`         | both    | `to`, `budgetMs`, `onFail` (request only), `must` | Sends the request to DNA's [relay](#relay) in place of the origin, or of the origin's answer |
 
 `query.remove` matches a parameter by its decoded name and leaves every
 other byte of the query as the visitor sent it.
@@ -917,8 +932,9 @@ response, such as Vercel middleware, cannot run response steps.
 **`report`.** With `"report": true`, send each step's outcome as `steps`
 on the [outcome report](#outcome-reports-optional): `{ "phase", "index",
 "outcome" }`, where `outcome` is `applied`, `skipped` for a `when` that
-failed or a step that never ran, or `unsupported`. A `502` for a `must`
-step reports every step too.
+failed or a step that never ran, `failed` for a relay that was not
+served, or `unsupported`. A `502` for a `must` step reports every step
+too.
 
 ## Outcome reports (optional)
 
@@ -934,7 +950,9 @@ Authorization: Bearer <your adapter key>
 Body: `requestId` (matching the decision), `ts` (epoch ms), `host`,
 `path`, `method`, `mode` (the `x-d3-edge` value), and optionally
 `status`, `originLatencyMs`, `contentType`, `contentLength`, and `steps`
-when a [plan](#the-plan) asked for them. Failures are logged and
+when a [plan](#the-plan) asked for them, on every answer to that request,
+a `502` included. `originLatencyMs` is the origin's round trip: a served
+relay leaves it out. Failures are logged and
 swallowed — a report never affects a response.
 
 Adapters that cannot defer work past the response (Cloudflare Snippets,

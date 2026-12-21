@@ -52,6 +52,30 @@ describe('relayRequestHeaders', () => {
     expect(headers.get('d3pay-session')).toBe('pay123');
   });
 
+  it('never sends a platform credential or the MCP key header', () => {
+    const headers = relayRequestHeaders(
+      visit({
+        headers: {
+          'cf-access-jwt-assertion': 'jwt',
+          'cf-access-client-secret': 'secret',
+          'x-vercel-oidc-token': 'oidc',
+          'mcp-param-dna-key': 'key',
+        },
+      }),
+      ENDPOINT,
+      { to: 'mcp' }
+    );
+
+    for (const name of [
+      'cf-access-jwt-assertion',
+      'cf-access-client-secret',
+      'x-vercel-oidc-token',
+      'mcp-param-dna-key',
+    ]) {
+      expect(headers.has(name)).toBe(false);
+    }
+  });
+
   it('keeps back every name the site excludes', () => {
     const kept = relayEndpoint(
       'https://edge-api.d3.com/v1/decision',

@@ -38,6 +38,10 @@ import {
   serveSiteMcp,
   SITE_MCP_PATH,
   siteMcpRelay,
+  stepUnavailableResponse,
+  uniformResults,
+  plannedRequestRelay,
+  withStepOutcome,
   stripPaymentHeaders,
   unreadableCallResponse,
   withEdgeHeader,
@@ -235,8 +239,8 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
 
     // The adapter's own answer goes into the report whole. The clone is taken here,
     // before the byte counter locks the stream; losing it loses the answer, not the report.
-    const reportBuilt = (mode: EdgeMode, response: Response): Response =>
-      reportOutcome(mode, response, { answer: builtAnswerOf(response).catch(() => undefined) });
+    const reportBuilt = (mode: EdgeMode, response: Response, steps?: StepResult[]): Response =>
+      reportOutcome(mode, response, { answer: builtAnswerOf(response).catch(() => undefined), steps });
     const reportProxied = (
       mode: EdgeMode,
       response: Response,
@@ -315,27 +319,48 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
       return answerFailedCall();
     }
 
-    const stepped = applyRequestSteps(forOrigin(), plan?.request ?? []);
-    if (stepped.relay) {
-      const target = stepped.relay;
-      const relayStart = Date.now();
-      const relayed = await relayInstead(stepped.request, target, async () => {
-        if (!canFallBackToOrigin(stepped.request, target)) {
-          return reportBuilt('fail-closed', relayUnavailableResponse());
+    const requestSteps = plan?.request ?? [];
+    const responseSteps = plan?.response ?? [];
+    const reported = (results: StepResult[]) => (plan?.report ? results : undefined);
+    // DNA reads our credentials, so a relay gets the request as the visitor sent it, with the plan's steps applied.
+    const forDna = () => applyRequestSteps(request, requestSteps);
+    const requestRelay = plannedRequestRelay(requestSteps);
+    let requestResults = uniformResults('request', requestSteps.length, 'applied');
+    if (requestRelay) {
+      const relayOutcome = (outcome: StepResult['outcome']) => [
+        ...withStepOutcome(requestResults, requestRelay.index, outcome),
+        ...uniformResults('response', responseSteps.length, 'skipped'),
+      ];
+      if (relayAt === null) {
+        if (requestRelay.must) {
+          return reportBuilt('fail-closed', stepUnavailableResponse(), reported(relayOutcome('unsupported')));
         }
 
-        const { response, originLatencyMs } = await timedOriginFetch(originFetch, stepped.request, env, ctx);
-        return reportProxied('fail-open', withEdgeHeader(response, 'fail-open'), originLatencyMs);
-      });
-      if ('fallback' in relayed) return relayed.fallback;
+        requestResults = withStepOutcome(requestResults, requestRelay.index, 'unsupported');
+      } else {
+        const toDna = forDna().request;
+        const relayed = await relayInstead(toDna, requestRelay, async () => {
+          const failed = reported(relayOutcome('failed'));
+          if (requestRelay.must) return reportBuilt('fail-closed', stepUnavailableResponse(), failed);
 
-      const steps = plan?.report ? stepped.results : undefined;
-      return reportProxied('relay', relayed.served, Date.now() - relayStart, steps);
+          if (!canFallBackToOrigin(toDna, requestRelay)) {
+            return reportBuilt('fail-closed', relayUnavailableResponse(), failed);
+          }
+
+          const toOrigin = applyRequestSteps(forOrigin(), requestSteps).request;
+          const { response, originLatencyMs } = await timedOriginFetch(originFetch, toOrigin, env, ctx);
+          return reportProxied('fail-open', withEdgeHeader(response, 'fail-open'), originLatencyMs, failed);
+        });
+        if ('fallback' in relayed) return relayed.fallback;
+
+        const served = withPaymentHeaders(relayed.served, decision.payment);
+        return reportOutcome('relay', served, { steps: reported(relayOutcome('applied')) });
+      }
     }
 
     // A bodiless request can still be sent to DNA once the origin has answered, so a response step may relay it.
-    const replayable = stepped.request.method === 'GET' || stepped.request.method === 'HEAD';
-    const replay = replayable ? stepped.request.clone() : null;
+    const replay = request.method === 'GET' || request.method === 'HEAD' ? forDna().request : null;
+    const stepped = applyRequestSteps(forOrigin(), requestSteps);
     // The origin sees the receipt on its response and never the credential.
     const { response: fromOrigin, originLatencyMs } = await timedOriginFetch(
       originFetch,
@@ -343,22 +368,34 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
       env,
       ctx
     );
-    const onResponse = replay && plan ? responseRelayOf(plan.response, fromOrigin) : null;
+    const onResponse = replay ? responseRelayOf(responseSteps, fromOrigin) : null;
     if (replay && onResponse) {
       const relayed = await relayInstead(replay, onResponse, async () => fromOrigin);
-      if ('served' in relayed) {
+      const responseOutcome = (outcome: StepResult['outcome']) => [
+        ...requestResults,
+        ...withStepOutcome(
+          uniformResults('response', responseSteps.length, 'skipped'),
+          onResponse.index,
+          outcome
+        ),
+      ];
+      if ('served' in relayed || onResponse.must) {
         void fromOrigin.body?.cancel().catch(() => undefined);
-        return reportProxied(
-          'relay',
-          relayed.served,
-          originLatencyMs,
-          plan?.report ? stepped.results : undefined
-        );
+      }
+
+      if ('served' in relayed) {
+        const served = withPaymentHeaders(relayed.served, decision.payment);
+        return reportOutcome('relay', served, { steps: reported(responseOutcome('applied')) });
+      }
+
+      if (onResponse.must) {
+        const outcome = relayAt === null ? 'unsupported' : 'failed';
+        return reportBuilt('fail-closed', stepUnavailableResponse(), reported(responseOutcome(outcome)));
       }
     }
 
     const edited = applyResponseSteps(fromOrigin, plan?.response ?? []);
-    const steps = plan?.report ? [...stepped.results, ...edited.results] : undefined;
+    const steps = reported([...requestResults, ...edited.results]);
     // A settled payment carries its receipt onto the origin's own response, and into an MCP result's `_meta`.
     const receipted = withPaymentHeaders(withEdgeHeader(edited.response, 'pass'), decision.payment);
     const passed = mcp?.rpc

@@ -987,4 +987,78 @@ describe('relay', () => {
     expect(relayed[0].headers.get('x-d3-relay-service')).toBe('markdown');
     expect(h.nextCalls).toHaveLength(1);
   });
+  function withRelay(h: Harness, answer: () => Response) {
+    const relayed: Headers[] = [];
+    const deps: MiddlewareDeps = {
+      ...h.deps,
+      fetchImpl: (async (url: RequestInfo | URL, init?: RequestInit) => {
+        if (String(url) !== 'https://edge-api.d3.com/v1/relay') return h.deps.fetchImpl!(url, init);
+
+        relayed.push(new Headers(init?.headers));
+        return answer();
+      }) as typeof fetch,
+    };
+    return { deps, relayed };
+  }
+
+  it('sends a plan relay our cookies as headers and the payment credentials, as a rule relay does', async () => {
+    const h = harness({ action: 'pass', plan: { request: [{ do: 'relay', to: 'mcp' }] } });
+    const { deps, relayed } = withRelay(h, () => new Response('ok', { headers: { 'x-d3-relay': 'served' } }));
+    await createD3Middleware(
+      BASE_CONFIG,
+      deps
+    )(
+      new Request('https://ai.d3.com/mcp', {
+        headers: {
+          'user-agent': 'GPTBot/1.0',
+          cookie: 'session=abc; __Host-d3pay=pay123',
+          'payment-signature': 'sig',
+        },
+      })
+    );
+
+    expect(relayed[0].get('d3pay-session')).toBe('pay123');
+    expect(relayed[0].get('payment-signature')).toBe('sig');
+    expect(relayed[0].has('cookie')).toBe(false);
+  });
+
+  it('carries a settled payment receipt onto a relayed answer', async () => {
+    const h = harness({
+      action: 'pass',
+      payment: { headers: { 'payment-response': 'receipt' } },
+      plan: { request: [{ do: 'relay', to: 'mcp' }] },
+    } as unknown as ClientDecision);
+    const { deps } = withRelay(h, () => new Response('ok', { headers: { 'x-d3-relay': 'served' } }));
+    const res = await createD3Middleware(BASE_CONFIG, deps)(siteRequest('https://ai.d3.com/mcp'));
+
+    expect(res.headers.get('payment-response')).toBe('receipt');
+  });
+
+  it('with relay switched off, skips a plan relay to the site, and answers 502 for one marked must', async () => {
+    const skip = harness({ action: 'pass', plan: { request: [{ do: 'relay', to: 'mcp' }] } });
+    const skipped = await createD3Middleware({ ...BASE_CONFIG, relay: false }, skip.deps)(siteRequest());
+
+    const must = harness({ action: 'pass', plan: { request: [{ do: 'relay', to: 'mcp', must: true }] } });
+    const refused = await createD3Middleware({ ...BASE_CONFIG, relay: false }, must.deps)(siteRequest());
+
+    expect(skipped.headers.get('x-d3-edge')).toBe('pass');
+    expect(skip.nextCalls).toHaveLength(1);
+    expect(refused.status).toBe(502);
+    expect(await refused.json()).toEqual({ error: 'step_unavailable' });
+  });
+
+  it('answers 502 step_unavailable for a must relay that fails, whatever onFail allows', async () => {
+    const h = harness({
+      action: 'pass',
+      plan: { request: [{ do: 'relay', to: 'mcp', onFail: 'origin', must: true }] },
+    });
+    const { deps } = withRelay(h, () => {
+      throw new Error('unreachable');
+    });
+    const res = await createD3Middleware(BASE_CONFIG, deps)(siteRequest());
+
+    expect(res.status).toBe(502);
+    expect(await res.json()).toEqual({ error: 'step_unavailable' });
+    expect(h.nextCalls).toHaveLength(0);
+  });
 });

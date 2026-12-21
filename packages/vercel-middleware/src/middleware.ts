@@ -7,8 +7,11 @@ import {
   presentsProfileCredential,
   relayEndpoint,
   relayToDna,
+  RELAY_BUDGET_MS,
   relayUnavailableResponse,
   stepUnavailableResponse,
+  plannedRequestRelay,
+  withStepOutcome,
   uniformResults,
   buildPaymentResponse,
   builtAnswerOf,
@@ -59,6 +62,14 @@ const MIDDLEWARE_DEADLINE_MS = 23_000;
 /** The second of two decision calls gets only what is left, so the platform never kills the middleware first. */
 function msLeftBeforeDeadline(startedAt: number, now = Date.now()): number {
   return Math.max(MIDDLEWARE_DEADLINE_MS - (now - startedAt), 1);
+}
+
+/** A relay's budget, cut to what is left before the platform deadline. */
+function withinDeadline(target: RelayTarget, startedAt: number): RelayTarget {
+  return {
+    ...target,
+    budgetMs: Math.min(target.budgetMs ?? RELAY_BUDGET_MS.default, msLeftBeforeDeadline(startedAt)),
+  };
 }
 
 type ContinueInit = { headers?: HeadersInit; request?: { headers?: Headers } };
@@ -131,7 +142,10 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
       fallBack: () => Response
     ): Promise<{ served: Response } | { fallback: Response }> => {
       const outcome = relayAt
-        ? await relayToDna(toRelay, relayAt, target, { ip: ipFn(request), fetchImpl: deps.fetchImpl })
+        ? await relayToDna(toRelay, relayAt, withinDeadline(target, startedAt), {
+            ip: ipFn(request),
+            fetchImpl: deps.fetchImpl,
+          })
         : ({ kind: 'failed' } as const);
       if (outcome.kind === 'served') return { served: outcome.response };
 
@@ -290,26 +304,49 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
       return reportBuilt('fail-closed', stepUnavailableResponse(), unrun);
     }
 
-    const relayStep = plan?.request.find((step) => step.do === 'relay');
-    if (plan && relayStep?.do === 'relay') {
-      const toRelay = applyRequestSteps(stripPaymentHeaders(request), plan.request).request;
-      const relayed = await relayInstead(toRelay, relayStep, () =>
-        canFallBackToOrigin(toRelay, relayStep)
-          ? reportOutcome('fail-open', continueStripped(request, 'fail-open', plan.request))
-          : reportBuilt('fail-closed', relayUnavailableResponse())
-      );
-      if ('fallback' in relayed) return relayed.fallback;
+    const requestSteps = plan?.request ?? [];
+    const responseSteps = plan?.response ?? [];
+    const reported = (results: StepResult[]) => (plan?.report ? results : undefined);
+    const requestRelay = plannedRequestRelay(requestSteps);
+    let requestResults = uniformResults('request', requestSteps.length, 'applied');
+    if (requestRelay) {
+      const relayOutcome = (outcome: StepResult['outcome']) => [
+        ...withStepOutcome(requestResults, requestRelay.index, outcome),
+        ...uniformResults('response', responseSteps.length, 'skipped'),
+      ];
+      if (relayAt === null) {
+        if (requestRelay.must) {
+          return reportBuilt('fail-closed', stepUnavailableResponse(), reported(relayOutcome('unsupported')));
+        }
 
-      const relaySteps = plan.report ? uniformResults('request', plan.request.length, 'applied') : undefined;
-      return reportOutcome('relay', relayed.served, { status: relayed.served.status, steps: relaySteps });
+        requestResults = withStepOutcome(requestResults, requestRelay.index, 'unsupported');
+      } else {
+        // DNA reads our credentials, so a relay gets the request as the visitor sent it, with the plan's steps applied.
+        const toDna = applyRequestSteps(request, requestSteps).request;
+        const relayed = await relayInstead(toDna, requestRelay, () => {
+          const failed = reported(relayOutcome('failed'));
+          if (requestRelay.must) return reportBuilt('fail-closed', stepUnavailableResponse(), failed);
+
+          return canFallBackToOrigin(toDna, requestRelay)
+            ? reportOutcome('fail-open', continueStripped(request, 'fail-open', requestSteps), {
+                steps: failed,
+              })
+            : reportBuilt('fail-closed', relayUnavailableResponse(), failed);
+        });
+        if ('fallback' in relayed) return relayed.fallback;
+
+        const served = withPaymentHeaders(relayed.served, decision.payment);
+        return reportOutcome('relay', served, {
+          status: served.status,
+          steps: reported(relayOutcome('applied')),
+        });
+      }
     }
 
-    const steps = plan?.report
-      ? [
-          ...uniformResults('request', plan.request.length, 'applied'),
-          ...uniformResults('response', plan.response.length, 'unsupported'),
-        ]
-      : undefined;
+    const steps = reported([
+      ...requestResults,
+      ...uniformResults('response', responseSteps.length, 'unsupported'),
+    ]);
     return reportOutcome(
       'pass',
       withPaymentHeaders(continueStripped(request, 'pass', plan?.request), decision.payment),

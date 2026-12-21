@@ -244,7 +244,14 @@ export interface SteppedRequest {
   request: Request;
   results: StepResult[];
   /** The relay a request phase ends with: the caller sends the edited request there instead of the origin. */
-  relay?: RelayTarget;
+  relay?: PlannedRelay;
+}
+
+/** A relay a plan asks for. One marked `must` that is not served answers `step_unavailable`, whatever `onFail` says. */
+export interface PlannedRelay extends RelayTarget {
+  must: boolean;
+  /** The step's place in its phase, for the outcome report. */
+  index: number;
 }
 
 /** The origin request with every request step applied, in order. Each step's outcome is reported by index. */
@@ -253,11 +260,11 @@ export function applyRequestSteps(request: Request, steps: readonly RequestStep[
 
   const url = new URL(request.url);
   const headers = new Headers(request.headers);
-  let relay: RelayTarget | undefined;
+  let relay: PlannedRelay | undefined;
   for (const step of steps) {
     if (step.do === 'query.remove') removeQueryParam(url, step.name);
     else if (step.do === 'cookie.remove') removeCookie(headers, step.name);
-    else if (step.do === 'relay') relay = relayTargetOf(step);
+    else if (step.do === 'relay') relay = relayTargetOf(step, steps.indexOf(step));
     else applyHeaderStep(headers, step);
   }
 
@@ -267,17 +274,34 @@ export function applyRequestSteps(request: Request, steps: readonly RequestStep[
 }
 
 /** The first response relay whose `when` holds on the origin's response, which it then replaces. */
-export function responseRelayOf(steps: readonly ResponseStep[], response: Response): RelayTarget | null {
-  for (const step of steps) {
-    if (step.do === 'relay' && conditionHolds(step.when, response)) return relayTargetOf(step);
+export function responseRelayOf(steps: readonly ResponseStep[], response: Response): PlannedRelay | null {
+  for (const [index, step] of steps.entries()) {
+    if (step.do === 'relay' && conditionHolds(step.when, response)) return relayTargetOf(step, index);
   }
 
   return null;
 }
 
-function relayTargetOf(step: RelayTarget): RelayTarget {
+/** The relay a request phase ends with, read before anything is built from the request. */
+export function plannedRequestRelay(steps: readonly RequestStep[]): PlannedRelay | null {
+  const last = steps.at(-1);
+  return last?.do === 'relay' ? relayTargetOf(last, steps.length - 1) : null;
+}
+
+/** The results with one step's outcome replaced, as when a relay that would have applied fails or cannot run. */
+export function withStepOutcome(
+  results: readonly StepResult[],
+  index: number,
+  outcome: StepResult['outcome']
+): StepResult[] {
+  return results.map((result) => (result.index === index ? { ...result, outcome } : result));
+}
+
+function relayTargetOf(step: RelayTarget & { must?: boolean }, index: number): PlannedRelay {
   return {
     to: step.to,
+    must: step.must === true,
+    index,
     ...(step.budgetMs === undefined ? {} : { budgetMs: step.budgetMs }),
     ...(step.onFail === undefined ? {} : { onFail: step.onFail }),
   };

@@ -1982,4 +1982,98 @@ describe('relay', () => {
     expect(await replaced.text()).toBe('from DNA');
     expect(await kept.text()).toBe('origin says hi');
   });
+  it('carries our two cookies to a relay a plan starts, though the request it relays was stripped of them', async () => {
+    stubOutbound({ action: 'pass', plan: { request: [{ do: 'relay', to: 'mcp' }] } });
+    const relayed = stubRelay(new Response('ok', { headers: { 'x-d3-relay': 'served' } }));
+    await run(
+      at('plan-relay-cookies.example', '/mcp', {
+        cookie: 'session=abc; __Host-d3pay=pay123; __Host-d3person=p456',
+      })
+    );
+
+    expect(relayed[0].headers.get('d3pay-session')).toBe('pay123');
+    expect(relayed[0].headers.get('d3pay-person')).toBe('p456');
+    expect(relayed[0].headers.has('cookie')).toBe(false);
+  });
+
+  it('sends a plan relay the payment credentials a rule relay sends, as DNA reads them', async () => {
+    stubOutbound({ action: 'pass', plan: { request: [{ do: 'relay', to: 'mcp' }] } });
+    const relayed = stubRelay(new Response('ok', { headers: { 'x-d3-relay': 'served' } }));
+    await run(at('plan-relay-payment.example', '/mcp', { 'payment-signature': 'sig' }));
+
+    expect(relayed[0].headers.get('payment-signature')).toBe('sig');
+  });
+
+  it('with relay switched off, skips a plan relay to the origin, and answers 502 for one marked must', async () => {
+    const log = stubOutbound({
+      action: 'pass',
+      plan: { request: [{ do: 'relay', to: 'mcp' }], report: true },
+    });
+    const skipped = await run(at('relay-off.example', '/mcp'), { DNA_RELAY: 'false' });
+
+    stubOutbound({ action: 'pass', plan: { request: [{ do: 'relay', to: 'mcp', must: true }] } });
+    const refused = await run(at('relay-off-must.example', '/mcp'), { DNA_RELAY: 'false' });
+
+    expect(skipped.headers.get('x-d3-edge')).toBe('pass');
+    expect(log.originCalls).toHaveLength(1);
+    expect(log.reportCalls[0].report.steps).toEqual([{ phase: 'request', index: 0, outcome: 'unsupported' }]);
+    expect(refused.status).toBe(502);
+    expect(await refused.json()).toEqual({ error: 'step_unavailable' });
+  });
+
+  it('reports the steps of a relay that failed, and no origin latency for one served', async () => {
+    const plan = {
+      request: [
+        { do: 'header.set', name: 'x-a', value: '1' },
+        { do: 'relay', to: 'mcp' },
+      ],
+      report: true,
+    };
+    const failedLog = stubOutbound({ action: 'pass', plan });
+    stubRelay('throw');
+    await run(at('relay-report-failed.example', '/mcp'));
+
+    const servedLog = stubOutbound({ action: 'pass', plan });
+    stubRelay(new Response('ok', { headers: { 'x-d3-relay': 'served' } }));
+    await run(at('relay-report-served.example', '/mcp'));
+
+    expect(failedLog.reportCalls[0].report.steps).toEqual([
+      { phase: 'request', index: 0, outcome: 'applied' },
+      { phase: 'request', index: 1, outcome: 'failed' },
+    ]);
+    expect(servedLog.reportCalls[0].report.mode).toBe('relay');
+    expect(servedLog.reportCalls[0].report.originLatencyMs).toBeUndefined();
+  });
+
+  it('answers 502 step_unavailable for a must relay that is not served, whatever onFail allows', async () => {
+    const log = stubOutbound({
+      action: 'pass',
+      plan: { request: [{ do: 'relay', to: 'mcp', onFail: 'origin', must: true }] },
+    });
+    stubRelay('throw');
+    const request = await run(at('must-relay.example', '/mcp'));
+
+    stubOutbound({ action: 'pass', plan: { response: [{ do: 'relay', to: 'llms', must: true }] } });
+    stubRelay('throw');
+    const response = await run(at('must-response-relay.example', '/llms.txt'));
+
+    expect(request.status).toBe(502);
+    expect(await request.json()).toEqual({ error: 'step_unavailable' });
+    expect(log.originCalls).toHaveLength(0);
+    expect(response.status).toBe(502);
+    expect(await response.json()).toEqual({ error: 'step_unavailable' });
+  });
+
+  it('carries a settled payment receipt onto a relayed answer', async () => {
+    stubOutbound({
+      action: 'pass',
+      payment: { headers: { 'payment-response': 'receipt' } },
+      plan: { request: [{ do: 'relay', to: 'mcp' }] },
+    } as unknown as ClientDecision);
+    stubRelay(new Response('ok', { headers: { 'x-d3-relay': 'served' } }));
+    const res = await run(at('paid-relay.example', '/mcp'));
+
+    expect(res.headers.get('x-d3-edge')).toBe('relay');
+    expect(res.headers.get('payment-response')).toBe('receipt');
+  });
 });

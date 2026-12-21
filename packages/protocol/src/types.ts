@@ -387,7 +387,7 @@ export interface Plan {
 export interface StepResult {
   phase: 'request' | 'response';
   index: number;
-  outcome: 'applied' | 'skipped' | 'unsupported';
+  outcome: 'applied' | 'skipped' | 'unsupported' | 'failed';
 }
 
 /** One test on a header, query parameter or cookie value. Meanings match the worker's access rules; names follow Envoy's string matcher. */
