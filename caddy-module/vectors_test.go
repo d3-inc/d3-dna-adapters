@@ -1,0 +1,161 @@
+package dna
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+const vectorsDir = "../packages/protocol/src/vectors"
+
+func readVectors(t *testing.T, name string, into any) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(vectorsDir, name))
+	if err != nil {
+		t.Fatalf("read %s: %v", name, err)
+	}
+	if err := json.Unmarshal(data, into); err != nil {
+		t.Fatalf("parse %s: %v", name, err)
+	}
+}
+
+func decodedProfile(t *testing.T, raw json.RawMessage) any {
+	t.Helper()
+	document, ok := decodeJSON(raw)
+	if !ok {
+		t.Fatalf("profile does not parse: %s", raw)
+	}
+	return document
+}
+
+func TestProfileParseVectors(t *testing.T) {
+	var file struct {
+		Cases []struct {
+			Name    string          `json:"name"`
+			Profile json.RawMessage `json:"profile"`
+			Valid   bool            `json:"valid"`
+		} `json:"cases"`
+	}
+	readVectors(t, "profile-parse.json", &file)
+	if len(file.Cases) == 0 {
+		t.Fatal("no cases")
+	}
+	for _, vector := range file.Cases {
+		t.Run(vector.Name, func(t *testing.T) {
+			parsed := parseProfile(decodedProfile(t, vector.Profile))
+			if (parsed != nil) != vector.Valid {
+				t.Fatalf("valid = %v, want %v", parsed != nil, vector.Valid)
+			}
+		})
+	}
+}
+
+type localRuleVector struct {
+	Name    string `json:"name"`
+	Request struct {
+		Method  string            `json:"method"`
+		URL     string            `json:"url"`
+		Headers map[string]string `json:"headers"`
+	} `json:"request"`
+	Exclude *struct {
+		Headers []string `json:"headers"`
+		Cookies []string `json:"cookies"`
+	} `json:"exclude"`
+	Switches *struct {
+		Blocks         bool     `json:"blocks"`
+		SiteSampleRate *float64 `json:"siteSampleRate"`
+	} `json:"switches"`
+	Expect struct {
+		Kind   string  `json:"kind"`
+		RuleID string  `json:"ruleId"`
+		Rate   float64 `json:"rate"`
+	} `json:"expect"`
+}
+
+func (v localRuleVector) switches() localRuleSwitches {
+	if v.Switches == nil {
+		return localRuleSwitches{blocks: true}
+	}
+	switches := localRuleSwitches{blocks: v.Switches.Blocks}
+	if v.Switches.SiteSampleRate != nil {
+		switches.siteSampleRate = *v.Switches.SiteSampleRate
+	}
+	return switches
+}
+
+func (v localRuleVector) exclusions() exclusions {
+	if v.Exclude == nil {
+		return exclusions{}
+	}
+	return exclusions{headers: v.Exclude.Headers, cookies: v.Exclude.Cookies}
+}
+
+func (v localRuleVector) request() *http.Request {
+	method := v.Request.Method
+	if method == "" {
+		method = http.MethodGet
+	}
+	r := httptest.NewRequest(method, v.Request.URL, nil)
+	for name, value := range v.Request.Headers {
+		r.Header.Set(name, value)
+	}
+	return r
+}
+
+var outcomeKinds = map[outcomeKind]string{outcomeNone: "none", outcomeBlock: "block", outcomeSample: "sample"}
+
+func TestLocalRuleVectors(t *testing.T) {
+	var file struct {
+		Groups []struct {
+			Name    string            `json:"name"`
+			Profile json.RawMessage   `json:"profile"`
+			Cases   []localRuleVector `json:"cases"`
+		} `json:"groups"`
+	}
+	readVectors(t, "local-rules.json", &file)
+	for _, group := range file.Groups {
+		held := parseProfile(decodedProfile(t, group.Profile))
+		if held == nil {
+			t.Fatalf("%s: group profile refused", group.Name)
+		}
+		for _, vector := range group.Cases {
+			t.Run(group.Name+"/"+vector.Name, func(t *testing.T) {
+				r := vector.request()
+				got := outcomeOf(held, factsOf(r, targetOf(r), vector.exclusions()), vector.switches())
+				if outcomeKinds[got.kind] != vector.Expect.Kind || got.ruleID != vector.Expect.RuleID ||
+					got.rate != vector.Expect.Rate {
+					t.Fatalf("got %s %q %v, want %+v", outcomeKinds[got.kind], got.ruleID, got.rate, vector.Expect)
+				}
+			})
+		}
+	}
+}
+
+func TestLiftVectors(t *testing.T) {
+	var file struct {
+		Cases []struct {
+			Name    string          `json:"name"`
+			Body    json.RawMessage `json:"body"`
+			Pointer string          `json:"pointer"`
+			Expect  *string         `json:"expect"`
+		} `json:"cases"`
+	}
+	readVectors(t, "lift.json", &file)
+	for _, vector := range file.Cases {
+		t.Run(vector.Name, func(t *testing.T) {
+			lift := liftRule{match: requestMatch{path: &pathTest{op: "exact", value: "/a"}}, pointer: vector.Pointer, as: "x"}
+			r := httptest.NewRequest(http.MethodPost, "https://ai.d3.com/a", nil)
+			lifted := liftedValues([]liftRule{lift}, factsOf(r, targetOf(r), exclusions{}), "application/json", vector.Body)
+			got, ok := lifted["x"]
+			switch {
+			case vector.Expect == nil && ok:
+				t.Fatalf("lifted %q, want nothing", got)
+			case vector.Expect != nil && got != *vector.Expect:
+				t.Fatalf("lifted %q (%v), want %q", got, ok, *vector.Expect)
+			}
+		})
+	}
+}

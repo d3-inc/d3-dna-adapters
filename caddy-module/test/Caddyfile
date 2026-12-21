@@ -1,0 +1,48 @@
+{
+	admin off
+	auto_https off
+}
+
+:9001 {
+	handle /pass {
+		respond `{"action":"pass"}` 200
+	}
+	handle /block {
+		respond `{"action":"block","ruleId":"r1"}` 200
+	}
+	respond 503
+}
+
+:9002 {
+	respond "origin cookie=[{http.request.header.Cookie}] query=[{http.request.uri.query}] orig=[{http.request.orig_uri}]" 200
+}
+
+:8080 {
+	dna {
+		api_key test
+		endpoint http://127.0.0.1:9001/pass
+	}
+	reverse_proxy 127.0.0.1:9002
+}
+
+:8081 {
+	dna {
+		api_key test
+		endpoint http://127.0.0.1:9001/block
+	}
+	reverse_proxy 127.0.0.1:9002
+}
+
+:8082 {
+	dna {
+		api_key test
+		endpoint http://127.0.0.1:9001/down
+	}
+	reverse_proxy 127.0.0.1:9002
+}
+
+:8083 {
+	dna
+	rewrite * /rewritten?{query}
+	respond "origin cookie=[{http.request.header.Cookie}] query=[{http.request.uri.query}] orig=[{http.request.orig_uri}]" 200
+}

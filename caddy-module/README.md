@@ -1,0 +1,84 @@
+# DNA as a Caddy module
+
+[DNA](https://ai.d3.com) enforcement built into Caddy as a handler, for a site
+that can run a custom Caddy build. Each request is asked about with the JSON
+dialect of [the decision protocol](../PROTOCOL.md#the-call), then served, blocked,
+or answered with DNA's payment instructions.
+
+Use [`caddy/`](../caddy) instead to keep stock Caddy: it needs no build, but
+rides the forward-auth dialect and cannot hold a profile.
+
+|                                           | `caddy/` (stock Caddy) | `caddy-module/` |
+| ----------------------------------------- | ---------------------- | --------------- |
+| Build                                     | none                   | `xcaddy`        |
+| Dialect                                   | forward-auth           | decision `POST` |
+| Body digest checked                       | no (`body-unattested`) | yes, to 1 MiB   |
+| Profile: local blocks, sample rules, lift | no                     | yes             |
+| Same-site MCP relay                       | yes                    | not yet         |
+
+## Requirements
+
+Caddy 2.11.9 and Go 1.26, as `go.mod` pins them.
+
+## Install
+
+1. Build Caddy with the module:
+
+   ```sh
+   xcaddy build --with github.com/d3-inc/d3-dna-adapters/caddy-module
+   ```
+
+2. Add `dna` to each site you want covered. [`Caddyfile`](./Caddyfile) shows
+   where. The directive runs before `redir`, `rewrite` and every handler that
+   answers, and DNA judges the URL the visitor sent, not what a `rewrite` made
+   of it.
+3. Create an API key at [dashboard.d3.com/keys](https://dashboard.d3.com/keys)
+   and set it as `DNA_API_KEY` in Caddy's environment.
+
+## Options
+
+| Option            | Default                               | Meaning                                                                  |
+| ----------------- | ------------------------------------- | ------------------------------------------------------------------------ |
+| `api_key`         | none                                  | The org's key. Set alone, it switches DNA on at the default endpoint     |
+| `endpoint`        | `https://edge-api.d3.com/v1/decision` | Decision URL. `""` switches DNA off                                      |
+| `enabled`         | `true`                                | `false` switches DNA off and keeps the key                               |
+| `fail_mode`       | `open`                                | `closed` answers `403` when DNA cannot be reached                        |
+| `timeout`         | `5s`                                  | Budget for an ordinary request. Set, a profile never moves it            |
+| `payment_timeout` | `15s`                                 | Budget for a request presenting a payment. Set, a profile never moves it |
+| `sample_rate`     | `1`                                   | Share of requests sent, held to 1/n                                      |
+| `exclude_headers` | none                                  | Header names DNA is never sent, comma or space separated                 |
+| `exclude_cookies` | none                                  | Cookie names DNA is never sent                                           |
+| `local_rules`     | `true`                                | `false` ignores a profile's block rules, so every request takes the call |
+
+With DNA off the module still takes DNA's headers, cookies and URL parameters
+off each request before your site sees it.
+
+## What each answer looks like
+
+| DNA answers                         | The visitor gets                                     | `x-d3-edge`                              |
+| ----------------------------------- | ---------------------------------------------------- | ---------------------------------------- |
+| Let in                              | Your page                                            | `pass`                                   |
+| Block                               | `403` with a JSON body                               | `block`                                  |
+| A profile block rule, held locally  | `403` with a JSON body, with no call                 | `local-block`                            |
+| A price or a human check            | DNA's `402`, redirect or stub, in place of your page | `payment-required`, `-redirect`, `-stub` |
+| Paid                                | Your page, with the receipt and DNA's cookies added  | `pass`                                   |
+| Nothing: DNA could not be reached   | Your page, or `403` with `fail_mode closed`          | `fail-open`, `fail-closed`               |
+| Nothing: a paying request, DNA down | `502 {"error":"payment_unavailable"}`                | `fail-closed`                            |
+| Nothing: drawn out of the sample    | Your page                                            | `unsampled`                              |
+
+## Revision
+
+The module sends `adapterSet: 2` and names itself `caddy-module:0.1.0` in
+`dna-adapter`. Revision 3, which lifts an MCP call's payment from its body and
+answers in JSON-RPC, is not in this build, so an **MCP server** rule answers as
+an **API** rule does.
+
+## Tests
+
+```sh
+docker run --rm -v "$PWD:/src" -w /src/caddy-module caddy:2-builder go test ./...
+```
+
+The tests read the shared cases in
+[`packages/protocol/src/vectors`](../packages/protocol/src/vectors), so they run
+from a checkout of this repository.
