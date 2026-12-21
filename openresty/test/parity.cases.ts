@@ -9,25 +9,34 @@ import {
 import { privateCacheControl } from '../../packages/protocol/src/adapter/payment-response.ts';
 import {
   ADAPTER_SET,
+  againBudgetMs,
   buildPaymentResponse,
   cookiesOf,
   debugHeadersOf,
+  decisionBudgets,
   exclusionOverflowWarning,
   forwardAll,
   FORWARDED_HEADER_SET,
   FORWARDED_HEADERS,
   HEADER_LENGTH_CAPS,
+  liftedValues,
   NEVER_FORWARDED_HEADERS,
   parseExclusionList,
+  parseProfile,
   paymentEdgeMode,
   readAdapterSettings,
   readCookie,
   recordableName,
+  requestFacts,
+  sampleRateOf,
   stripOwnCookies,
   stripPayParams,
   withheldOf,
+  type ClientDecision,
+  type DecisionBudgets,
   type ForwardExclusions,
   type PaymentInstruction,
+  type SiteBudgets,
 } from '../../packages/protocol/src/index.ts';
 
 type Pairs = [string, string][];
@@ -692,6 +701,80 @@ const settingsCases: { name: string; env: Record<string, string> }[] = [
     name: 'a DNA_ name wins over an earlier one',
     env: { DNA_API_KEY: 'new', POLICY_ADAPTER_KEY: 'old', DNA_FAIL_MODE: 'open', FAIL_MODE: 'closed' },
   },
+  { name: 'a sample rate is read as 1/n', env: { DNA_API_KEY: 'k', DNA_SAMPLE_RATE: '0.3' } },
+  { name: 'a sample rate below 1/1000 is held there', env: { DNA_API_KEY: 'k', DNA_SAMPLE_RATE: '0.0001' } },
+  { name: 'a sample rate past 1 sends everything', env: { DNA_API_KEY: 'k', DNA_SAMPLE_RATE: '2' } },
+  { name: 'an unreadable sample rate sends everything', env: { DNA_API_KEY: 'k', DNA_SAMPLE_RATE: 'half' } },
+  { name: 'local rules switched off', env: { DNA_API_KEY: 'k', DNA_LOCAL_RULES: ' False ' } },
+  { name: 'local rules left on by anything else', env: { DNA_API_KEY: 'k', DNA_LOCAL_RULES: 'no' } },
+];
+
+const SITE: SiteBudgets = {
+  timeoutMs: 5000,
+  paymentTimeoutMs: 15000,
+  chosenBySite: { timeoutMs: false, paymentTimeoutMs: false },
+};
+
+const budgetCases: { name: string; site: SiteBudgets; budgets?: unknown }[] = [
+  { name: 'no profile keeps the defaults', site: SITE },
+  { name: "DNA's budgets within the bounds", site: SITE, budgets: { decisionMs: 2500, payingMs: 20000 } },
+  { name: "DNA's budgets held to the bounds", site: SITE, budgets: { decisionMs: 1, payingMs: 600000 } },
+  { name: 'only one of the two', site: SITE, budgets: { payingMs: 6000 } },
+  {
+    name: 'a budget the site set is never moved',
+    site: { ...SITE, timeoutMs: 300, chosenBySite: { timeoutMs: true, paymentTimeoutMs: false } },
+    budgets: { decisionMs: 9000, payingMs: 9000 },
+  },
+];
+
+const BUDGETS: DecisionBudgets = { timeoutMs: 5000, paymentTimeoutMs: 15000 };
+
+const againCases: { name: string; decision: ClientDecision; paying: boolean }[] = [
+  { name: 'a pass with no again is final', decision: { action: 'pass' }, paying: false },
+  {
+    name: 'a pass asking again within its bounds',
+    decision: { action: 'pass', again: { budgetMs: 3000 } },
+    paying: false,
+  },
+  {
+    name: 'a budget held to the bounds',
+    decision: { action: 'pass', again: { budgetMs: 50 } },
+    paying: false,
+  },
+  {
+    name: 'a paying budget held to its own',
+    decision: { action: 'pass', again: { budgetMs: 90000 } },
+    paying: true,
+  },
+  { name: 'a fraction rounded', decision: { action: 'pass', again: { budgetMs: 2500.5 } }, paying: false },
+  { name: 'no number takes the request budget', decision: { action: 'pass', again: {} }, paying: false },
+  {
+    name: 'a null again still asks',
+    decision: { action: 'pass', again: null } as unknown as ClientDecision,
+    paying: true,
+  },
+  { name: 'a block never asks', decision: { action: 'block', again: { budgetMs: 3000 } }, paying: false },
+  {
+    name: 'a pass with a payment never asks',
+    decision: { action: 'pass', again: { budgetMs: 3000 }, payment: { headers: {} } },
+    paying: false,
+  },
+];
+
+// The bodies as text, so both sides parse the same bytes.
+const liftNumberBodies = [
+  '{"a":100}',
+  '{"a":-1.5}',
+  '{"a":1e21}',
+  '{"a":1.2345678901234568e20}',
+  '{"a":9007199254740993}',
+  '{"a":1e-7}',
+  '{"a":0.000001}',
+  '{"a":0.30000000000000004}',
+  '{"a":-0}',
+  '{"a":1.5e300}',
+  '{"a":5e-324}',
+  '{"a":true}',
 ];
 
 export async function buildParity() {
@@ -803,5 +886,24 @@ export async function buildParity() {
       })
     ),
     settings: settingsCases.map((c) => ({ ...c, out: readAdapterSettings((name) => c.env[name]) })),
+    budgets: budgetCases.map((c) => ({
+      ...c,
+      out: decisionBudgets(c.site, parseProfile({ id: 'b', rules: [], budgets: c.budgets })),
+    })),
+    again: againCases.map((c) => ({ ...c, out: againBudgetMs(c.decision, c.paying, BUDGETS) })),
+    sampleRateOf: [1, 0.5, 1 / 3, 0.3, 0.001, 0.0004, 0, -1, 1.5].map((rate) => ({
+      rate,
+      out: sampleRateOf(rate),
+    })),
+    liftNumbers: liftNumberBodies.map((body) => ({
+      body,
+      out:
+        liftedValues(
+          [{ match: { path: { op: 'exact', value: '/a' } }, pointer: '/a', as: 'x' }],
+          requestFacts(new Request('https://example.com/a', { method: 'POST' }), NONE),
+          'application/json',
+          new TextEncoder().encode(body).buffer as ArrayBuffer
+        ).x ?? null,
+    })),
   };
 }

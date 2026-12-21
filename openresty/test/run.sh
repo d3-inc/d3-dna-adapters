@@ -17,8 +17,9 @@ stop() {
 trap stop EXIT
 up() { for _ in $(seq 1 60); do curl --cacert "$SSL_CERT_FILE" -s -o /dev/null "$1" && return 0; sleep 0.25; done; echo "never came up: $1" >&2; exit 1; }
 
-docker run --rm -v "$PWD/..":/etc/nginx/lua:ro "$IMAGE" \
-  sh -c 'opm get ledgetech/lua-resty-http >/dev/null 2>&1 && resty /etc/nginx/lua/test/unit.lua' || exit 1
+# The whole repo, for the shared vectors in packages/protocol beside the install.
+docker run --rm -v "$PWD/../..":/repo:ro "$IMAGE" \
+  sh -c "opm get ledgetech/lua-resty-http >/dev/null 2>&1 && resty --shdict 'dna_profiles 1m' /repo/openresty/test/unit.lua" || exit 1
 
 if [ "$(uname)" = Linux ]; then
   host=127.0.0.1 net=(--network host)
@@ -57,6 +58,14 @@ docker rm -f "$NAME" >/dev/null 2>&1
 start
 
 ERROR_LOG="$work/logs/error.log" node run.mjs live; live=$?
+
+# The site's own sample rate and local rules switched off, over the profile DNA sends.
+docker rm -f "$NAME" >/dev/null 2>&1
+start -e DNA_SAMPLE_RATE=0.001 -e DNA_LOCAL_RULES=false
+ERROR_LOG="$work/logs/error.log" node run.mjs site; site=$?
+
+docker rm -f "$NAME" >/dev/null 2>&1
+start
 kill "$mock"; wait "$mock" 2>/dev/null
 ERROR_LOG="$work/logs/error.log" node run.mjs dead; dead=$?
 
@@ -76,6 +85,6 @@ docker rm -f "$NAME" >/dev/null 2>&1
 LUA_DIR="$work/unloaded" start
 ERROR_LOG="$work/logs/error.log" node run.mjs unloaded; unloaded=$?
 
-failed=$(( live || dead || off || nolib || unloaded ))
+failed=$(( live || site || dead || off || nolib || unloaded ))
 [ "$failed" -eq 0 ] || { echo "--- error.log"; tail -40 "$work/logs/error.log"; }
 exit "$failed"
