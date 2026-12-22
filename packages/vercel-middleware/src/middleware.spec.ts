@@ -655,7 +655,9 @@ describe('profile', () => {
     const blocked = await middleware(siteRequest('https://spelled.example/.env'));
 
     expect(blocked.headers.get('x-d3-edge')).toBe('local-block');
-    expect(h.policyCalls.slice(1).every((call) => call.body.profileId === 'p1')).toBe(true);
+    expect(
+      h.policyCalls.slice(1).every((call) => (call.body as { profileId?: string }).profileId === 'p1')
+    ).toBe(true);
   });
 
   it('answers a blocked request locally when the once-a-minute call it took fails', async () => {
