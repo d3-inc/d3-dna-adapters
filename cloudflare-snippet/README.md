@@ -229,10 +229,10 @@ CI runs the check before anything else, so a committed file that no
 longer matches its source fails the build. The generator also refuses a
 bundle that reaches `node_modules` (a Snippet installs nothing), one
 that declares its own `CONFIG` (it would shadow the pasted block), and
-one over Cloudflare's 32 KB limit. Names in the output are minified to
-fit that limit, and nothing else: each statement keeps the shape of its
-source, and the module it came from is named above it, so a reviewer can
-read the paste beside `src/` and `packages/protocol` at its version.
+one over Cloudflare's 32 KB limit. Names and syntax in the output are
+minified to fit that limit, but whitespace is not: it is indented with
+tabs, one statement per line, so a reviewer can still read the paste
+beside `src/` and `packages/protocol` at its version.
 To check a copy, find its version in `DNA_ADAPTER`, check out the commit
 that set it, run `pnpm generate:snippet` and diff its `snippet.js` against
 your copy. The build is the same byte for byte, so anything that differs

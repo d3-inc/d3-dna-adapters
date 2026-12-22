@@ -43,6 +43,13 @@ export function bundleProblem({ code, inputs }: SnippetBundle): string | undefin
   return undefined;
 }
 
+const MODULE_PATH_COMMENT = /^\/\/ [\w./-]+\.[cm]?[jt]s\n/gm;
+
+/** esbuild names each bundled module in a comment above it: 1 KB the budget cannot spare. */
+export function withoutModulePathComments(code: string): string {
+  return code.replace(MODULE_PATH_COMMENT, '');
+}
+
 /** Why this finished file must not be written, or undefined when it may be. */
 export function sizeProblem(source: string): string | undefined {
   const bytes = Buffer.byteLength(source, 'utf8');
