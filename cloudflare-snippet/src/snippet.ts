@@ -186,11 +186,11 @@ export function createSnippet(config: SnippetConfig): { fetch(request: Request):
       const plan = parsePlanWith(decision.plan, bodyStepItNeverRuns);
       if (plan === null) {
         console.error('d3-edge plan refused');
-        return answerFailedCall(request, paying, config);
+        return withPaymentHeaders(await answerFailedCall(request, paying, config), payment);
       }
 
       if (plan !== undefined && hasMustStepUnavailable(plan, relayAt !== null)) {
-        return stepUnavailableResponse();
+        return stepUnavailableResponse(payment);
       }
 
       const requestSteps = plan?.request ?? [];
@@ -264,16 +264,16 @@ async function relayInstead(
   if (outcome.kind === 'served') return withPaymentHeaders(outcome.response, payment);
 
   console.error('d3-edge relay not served', outcome.kind);
-  if (target.must) return stepUnavailableResponse();
+  if (target.must) return stepUnavailableResponse(payment);
 
-  if (!canFallBackToOrigin(request.method, target)) return relayUnavailableResponse();
+  if (!canFallBackToOrigin(request.method, target)) return relayUnavailableResponse(payment);
 
   try {
     const toOrigin = applyRequestSteps(stripPaymentHeaders(request), steps).request;
     return withPaymentHeaders(withEdgeHeader(await fetch(toOrigin), 'fail-open'), payment);
   } catch (err) {
     console.error('d3-edge origin fallback failed', err);
-    return relayUnavailableResponse();
+    return relayUnavailableResponse(payment);
   }
 }
 

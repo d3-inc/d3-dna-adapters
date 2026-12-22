@@ -999,6 +999,28 @@ if (process.argv[2] === 'live') {
       r.res.headers.getSetCookie().some((c) => c.startsWith('__Host-d3pay=ROTATED')),
     `${r.res.headers.getSetCookie().join(' | ')}`
   );
+  const paidFailClosed = (x) =>
+    h(x, 'payment-receipt') === 'eyJzdGF0dXMiOiJzdWNjZXNzIn0=' &&
+    x.res.headers.getSetCookie().some((c) => c.startsWith('__Host-d3pay=ROTATED')) &&
+    x.res.headers.getSetCookie().includes('__Host-d3visitor=VISITOR; Path=/; Secure') &&
+    !x.res.headers.has('x-d3-set-cookie-1');
+  r = await visit('/a', { scenario: 'relay_must_paid', headers: { 'x-test-relay': 'unmarked' } });
+  ok(
+    "must relay failed after a paid pass: 502 step_unavailable with the pass's receipt and cookies",
+    stepUnavailable(r) && paidFailClosed(r),
+    `${r.res.status} ${r.res.headers.getSetCookie().join(' | ')}`
+  );
+  r = await visit('/a', {
+    scenario: 'relay_paid',
+    method: 'POST',
+    body: 'secret',
+    headers: { 'x-test-relay': 'unmarked' },
+  });
+  ok(
+    "relay failed after a paid pass, no fallback: 502 relay_unavailable with the pass's receipt and cookies",
+    relayUnavailable(r) && paidFailClosed(r),
+    `${r.res.status} ${r.res.headers.getSetCookie().join(' | ')}`
+  );
   r = await visit('/a', {
     scenario: 'relay_or_origin',
     headers: { 'x-test-relay': 'unmarked', cookie: 'site=1', authorization: 'Bearer site-login' },
@@ -1070,6 +1092,17 @@ if (process.argv[2] === 'relay-off') {
     'relay off, a must step: 502 step_unavailable as DNA sent it',
     r.res.status === 502 && r.json?.error === 'step_unavailable' && h(r, 'x-d3-edge') === 'fail-closed',
     `status=${r.res.status}`
+  );
+  r = await visit('/a', { scenario: 'relay_must_paid' });
+  ok(
+    "relay off, a must step after a paid pass: 502 step_unavailable with the pass's receipt and cookies",
+    r.res.status === 502 &&
+      r.json?.error === 'step_unavailable' &&
+      h(r, 'x-d3-edge') === 'fail-closed' &&
+      h(r, 'payment-receipt') === 'eyJzdGF0dXMiOiJzdWNjZXNzIn0=' &&
+      r.res.headers.getSetCookie().includes('__Host-d3visitor=VISITOR; Path=/; Secure') &&
+      !r.res.headers.has('x-d3-set-cookie-1'),
+    `${r.res.status} ${r.res.headers.getSetCookie().join(' | ')}`
   );
   ok('relay off: DNA relay never called', !(await subrequests()).some((s) => s.url === '/v1/relay'));
 }

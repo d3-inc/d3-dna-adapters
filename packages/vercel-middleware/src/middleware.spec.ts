@@ -1122,6 +1122,48 @@ describe('relay', () => {
     expect(await res.json()).toEqual({ error: 'step_unavailable' });
     expect(h.nextCalls).toHaveLength(0);
   });
+
+  it.each([
+    [
+      'a must response step it cannot run',
+      { response: [{ do: 'header.set', name: 'x-a', value: '1', must: true }] },
+      {},
+    ],
+    [
+      'a must request relay that fails',
+      { request: [{ do: 'relay', to: 'mcp', onFail: 'origin', must: true }] },
+      {},
+    ],
+    ['a relay the site may not take', { request: [{ do: 'relay', to: 'mcp' }] }, {}],
+    ['a must relay with relay off', { request: [{ do: 'relay', to: 'mcp', must: true }] }, { relay: false }],
+  ])("carries a settled payment's receipt and cookie on the 502 for %s", async (_case, plan, config) => {
+    const h = harness({
+      action: 'pass',
+      payment: { headers: { 'payment-response': 'receipt' }, setCookies: ['__Host-d3pay=s; Path=/; Secure'] },
+      plan,
+    } as unknown as ClientDecision);
+    const { deps } = withRelay(h, () => {
+      throw new Error('unreachable');
+    });
+    const res = await createD3Middleware({ ...BASE_CONFIG, ...config }, deps)(siteRequest());
+
+    expect(res.status).toBe(502);
+    expect(res.headers.get('x-d3-edge')).toBe('fail-closed');
+    expect(res.headers.get('payment-response')).toBe('receipt');
+    expect(res.headers.getSetCookie()).toEqual(['__Host-d3pay=s; Path=/; Secure']);
+  });
+
+  it("carries a settled payment's receipt onto the site when it refuses the plan and fails open", async () => {
+    const h = harness({
+      action: 'pass',
+      payment: { headers: { 'payment-response': 'receipt' } },
+      plan: { request: [{ do: 'unknown.step' }] },
+    } as unknown as ClientDecision);
+    const res = await createD3Middleware(BASE_CONFIG, h.deps)(siteRequest());
+
+    expect(res.headers.get('x-d3-edge')).toBe('fail-open');
+    expect(res.headers.get('payment-response')).toBe('receipt');
+  });
 });
 
 describe('standing steps', () => {

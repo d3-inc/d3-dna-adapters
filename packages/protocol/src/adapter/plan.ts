@@ -3,6 +3,7 @@ import { cookieHeaderWithout, RESERVED_COOKIES } from '../pay-session';
 import type {
   BodyStep,
   HeaderStep,
+  PaymentInstruction,
   Plan,
   RelayTarget,
   RequestStep,
@@ -32,6 +33,7 @@ import {
   QUERY_NAME,
   type Raw,
 } from './parse.utils';
+import { withPaymentHeaders } from './payment-response';
 import { parseRelayTarget, parseResponseRelayTarget } from './relay-target';
 
 export const PLAN_LIMITS = {
@@ -318,8 +320,8 @@ function relayTargetOf(step: RelayTarget & { must?: boolean }, index: number): P
 }
 
 /** The answer to a `must` step this build cannot run: the request never reaches the origin without it. */
-export function stepUnavailableResponse(): Response {
-  return failClosedResponse('step_unavailable');
+export function stepUnavailableResponse(payment: PaymentInstruction | undefined): Response {
+  return withPaymentHeaders(failClosedResponse('step_unavailable'), payment);
 }
 
 /** One outcome for every step of a phase, as a build reports steps it ran, or could not run, without looking. */

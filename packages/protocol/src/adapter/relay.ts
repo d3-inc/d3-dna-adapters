@@ -1,10 +1,10 @@
 import { cookieHeaderWithout, stripOwnCookies } from '../pay-session';
-import type { RelayTarget } from '../types';
+import type { PaymentInstruction, RelayTarget } from '../types';
 import { ownCredentialHeaders } from './extract';
 import { failClosedResponse } from './edge-response';
 import type { ForwardExclusions } from './forward-all';
 import { HOP_BY_HOP_HEADERS, NEVER_FORWARDED_HEADERS } from './forwarding.constants';
-import { stepUnavailableResponse } from './plan';
+import { forwardAuthPaymentHeaders, withPaymentHeaders } from './payment-response';
 import type { ProfileStore } from './profile-store';
 import { RELAY_BUDGET_MS } from './relay-target';
 
@@ -158,10 +158,18 @@ export function canFallBackToOrigin(method: string, target: RelayTarget): boolea
  * origin, as for any step it cannot run, and a `must` step's 502 is returned as it came. A relay that fails falls back
  * to the origin only under `x-d3-relay-fallback: origin`.
  */
-export function forwardAuthRelayAnswer(method: string, target: RelayTarget & { must?: boolean }): Response {
+export function forwardAuthRelayAnswer(
+  method: string,
+  target: RelayTarget & { must?: boolean },
+  payment: PaymentInstruction | undefined
+): Response {
   const answer = target.must
-    ? stepUnavailableResponse()
+    ? failClosedResponse('step_unavailable')
     : new Response(null, { status: 200, headers: { 'x-d3-edge': 'pass' } });
+  for (const [name, value] of Object.entries(forwardAuthPaymentHeaders(payment))) {
+    if (!answer.headers.has(name)) answer.headers.set(name, value);
+  }
+
   answer.headers.set(FORWARD_AUTH_RELAY_HEADER, target.to);
   if (!target.must && canFallBackToOrigin(method, target)) {
     answer.headers.set(FORWARD_AUTH_RELAY_FALLBACK_HEADER, 'origin');
@@ -261,6 +269,6 @@ export function relayOutcomeOf(response: Response): RelayOutcome {
   };
 }
 
-export function relayUnavailableResponse(): Response {
-  return failClosedResponse('relay_unavailable');
+export function relayUnavailableResponse(payment: PaymentInstruction | undefined): Response {
+  return withPaymentHeaders(failClosedResponse('relay_unavailable'), payment);
 }

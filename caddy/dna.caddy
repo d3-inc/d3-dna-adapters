@@ -433,9 +433,9 @@ http://:8114 {
 
 			# DNA names a service to answer in place of the origin. The status is
 			# what a build that cannot relay does: 200 serve the origin as a pass, a
-			# must step's 502 answer as it came. x-d3-relay-fallback: origin lets a
-			# failed relay still serve the origin. The relay runs below, once the
-			# pass's headers are in place.
+			# must step's 502 answer step_unavailable. x-d3-relay-fallback: origin
+			# lets a failed relay still serve the origin. The relay, or the 502, runs
+			# below, once the pass's headers are in place.
 			@relay_to {
 				status 200 502
 				header X-D3-Relay-To *
@@ -450,7 +450,7 @@ http://:8114 {
 					@relay_off vars_regexp {env.DNA_RELAY} "(?i)^\s*false\s*$"
 					route @relay_off {
 						@must vars d3_relay_status 502
-						copy_response @must
+						vars @must d3_step_unavailable yes
 					}
 					@relay_on not vars_regexp {env.DNA_RELAY} "(?i)^\s*false\s*$"
 					vars @relay_on d3_relay_service {rp.header.X-D3-Relay-To}
@@ -555,6 +555,11 @@ http://:8114 {
 			Cache-Control "(?i)^private, ((?:.*,)?\s*(?:private|no-store)\s*(?:,.*)?)$" "${1}"
 			Cache-Control "(?i)^private, ((?:.*?,)??\s*)public(\s*(?:,.*)?)$" "${1}private${2}"
 			defer
+		}
+
+		@step_unavailable vars d3_step_unavailable yes
+		route @step_unavailable {
+			import dna_step_unavailable
 		}
 
 		# Before the strips below: the relay gets our credentials, as DNA does.

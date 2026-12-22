@@ -194,6 +194,7 @@ export {
 export {
   buildPaymentResponse,
   FORWARD_AUTH_SET_COOKIE_HEADERS,
+  forwardAuthPaymentHeaders,
   headerSafePaymentHeaders,
   headerSafeSetCookies,
   MAX_SET_COOKIES,

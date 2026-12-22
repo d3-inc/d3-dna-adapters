@@ -853,6 +853,9 @@ answer what a pass would (for a relay a plan started, the `payment`
 headers and `setCookies`), or answer
 `502` with `{ "error": "relay_unavailable" }` and `x-d3-edge:
 fail-closed`. A response relay that fails keeps the origin's answer.
+Either `502`, after a decision that carried `payment`, gets its headers
+and `setCookies` as a pass would: the agent may have paid, and the
+receipt is its proof.
 
 **`carry: "all"`.** A relay target may ask to carry the visitor's own
 credentials, so DNA can fetch the page that visitor would get, signed in.
@@ -948,7 +951,8 @@ characters or outside printable ASCII and tab, a `when` with an empty
 list, more than 16 statuses or 8 types, a status outside 100 to 599, or a
 protected name. Answer a plan you refuse as a decision call that failed,
 under the site's fail mode: you cannot tell whether it held a `must`
-step, so `must` does not apply to it.
+step, so `must` does not apply to it. That answer still gets the
+decision's `payment` headers and `setCookies`, as a pass would.
 
 **Protected names.** A step never names:
 
@@ -986,7 +990,8 @@ refused instead, so that is the one way in.
 
 **`must`.** A step marked `"must": true` that your build cannot run
 answers `502` with `{ "error": "step_unavailable" }` and
-`x-d3-edge: fail-closed`; the origin is not called. A step without `must`
+`x-d3-edge: fail-closed`; the origin is not called. The `502` gets the
+decision's `payment` headers and `setCookies`, as a pass would. A step without `must`
 that you cannot run is skipped. A build that never sees the origin's
 response, such as Vercel middleware, cannot run response steps.
 
@@ -1257,9 +1262,12 @@ cannot relay does, as for any [step it cannot run](#relay):
 | `502`, `x-d3-edge: fail-closed`, `x-d3-relay-to`, `{ "error": "step_unavailable" }` | A `must` relay | Returns the `502`         | `502` `step_unavailable`                                                     |
 
 `x-d3-relay-fallback: origin` comes only with `onFail: "origin"` on a `GET`
-or `HEAD`. `forwardAuthRelayAnswer` in `packages/protocol` builds each
-answer. Any other build gets the same answer without `x-d3-relay-to`, so
-the header is additive.
+or `HEAD`. Both answers carry the decision's `payment` headers and
+numbered cookies, as a pass does, and each `502` the proxy gives for the
+relay puts them on, as it would on the origin's answer.
+`forwardAuthRelayAnswer` in `packages/protocol` builds each answer. Any
+other build gets the same answer without `x-d3-relay-to`, so the header is
+additive.
 
 The proxy then sends the request to [`/v1/relay`](#relay), as an SDK does,
 and serves the answer only when it carries `X-D3-Relay: served`, with

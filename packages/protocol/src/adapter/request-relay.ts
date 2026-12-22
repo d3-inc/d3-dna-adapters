@@ -34,7 +34,11 @@ export async function runRequestRelay(
     if (!relay.must) return { results: withStepOutcome(turn.results, relay.index, 'unsupported') };
 
     return {
-      answer: turn.answerBuilt('fail-closed', stepUnavailableResponse(), withRelayOutcome('unsupported')),
+      answer: turn.answerBuilt(
+        'fail-closed',
+        stepUnavailableResponse(turn.payment),
+        withRelayOutcome('unsupported')
+      ),
     };
   }
 
@@ -46,10 +50,12 @@ export async function runRequestRelay(
   }
 
   const failed = withRelayOutcome('failed');
-  if (relay.must) return { answer: turn.answerBuilt('fail-closed', stepUnavailableResponse(), failed) };
+  if (relay.must) {
+    return { answer: turn.answerBuilt('fail-closed', stepUnavailableResponse(turn.payment), failed) };
+  }
 
   if (!canFallBackToOrigin(turn.method, relay)) {
-    return { answer: turn.answerBuilt('fail-closed', relayUnavailableResponse(), failed) };
+    return { answer: turn.answerBuilt('fail-closed', relayUnavailableResponse(turn.payment), failed) };
   }
 
   return { answer: await turn.serveOrigin(failed) };

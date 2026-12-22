@@ -159,6 +159,18 @@ const SCENARIOS = {
     },
     '',
   ],
+  relay_must_paid: () => [
+    502,
+    {
+      ...json,
+      'x-d3-edge': 'fail-closed',
+      'x-d3-relay-to': 'markdown',
+      'payment-receipt': 'eyJzdGF0dXMiOiJzdWNjZXNzIn0=',
+      'set-cookie': '__Host-d3pay=ROTATED; Path=/; Secure; HttpOnly; SameSite=Lax',
+      'x-d3-set-cookie-1': '__Host-d3visitor=VISITOR; Path=/; Secure',
+    },
+    '{"error":"step_unavailable"}',
+  ],
   paid_x402_v1: () => [
     200,
     {

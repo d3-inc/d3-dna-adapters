@@ -163,7 +163,7 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
 
       return canFallBackToOrigin(request.method, target)
         ? continueStripped(request, 'fail-open')
-        : relayUnavailableResponse();
+        : relayUnavailableResponse(undefined);
     };
 
     if (local.kind === 'relay' && !refresh) return serveLocalRelay(local.target);
@@ -302,7 +302,7 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
     const plan = parsePlan(decision.plan);
     if (plan === null) {
       log.warn('plan refused', { host });
-      return answerFailedCall();
+      return withPaymentHeaders(await answerFailedCall(), decision.payment);
     }
 
     // `next()` never sees the origin's response, so a response step cannot run here.
@@ -313,7 +313,7 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
             ...uniformResults('response', plan.response.length, 'unsupported'),
           ]
         : undefined;
-      return reportBuilt('fail-closed', stepUnavailableResponse(), unrun);
+      return reportBuilt('fail-closed', stepUnavailableResponse(decision.payment), unrun);
     }
 
     const requestSteps = plan?.request ?? [];

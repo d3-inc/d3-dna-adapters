@@ -254,7 +254,7 @@ describe('forwardAuthRelayAnswer', () => {
       ['GET', { to: 'markdown' }],
       ['GET', { to: 'markdown', onFail: 'error' as const }],
     ] as const) {
-      const answer = forwardAuthRelayAnswer(method, target);
+      const answer = forwardAuthRelayAnswer(method, target, undefined);
 
       expect(answer.status).toBe(200);
       expect(answer.headers.get('x-d3-edge')).toBe('pass');
@@ -266,7 +266,7 @@ describe('forwardAuthRelayAnswer', () => {
 
   it('lets a failed relay fall back to the origin only for a bodiless request whose step allows it', () => {
     for (const method of ['GET', 'HEAD']) {
-      const answer = forwardAuthRelayAnswer(method, { to: 'markdown', onFail: 'origin' });
+      const answer = forwardAuthRelayAnswer(method, { to: 'markdown', onFail: 'origin' }, undefined);
 
       expect(answer.status).toBe(200);
       expect(answer.headers.get('x-d3-relay-fallback')).toBe('origin');
@@ -275,7 +275,11 @@ describe('forwardAuthRelayAnswer', () => {
 
   it('answers a must relay 502 step_unavailable, which a build that cannot relay returns as it came', async () => {
     for (const method of ['GET', 'POST']) {
-      const answer = forwardAuthRelayAnswer(method, { to: 'markdown', onFail: 'origin', must: true });
+      const answer = forwardAuthRelayAnswer(
+        method,
+        { to: 'markdown', onFail: 'origin', must: true },
+        undefined
+      );
 
       expect(answer.status).toBe(502);
       expect(answer.headers.get('x-d3-edge')).toBe('fail-closed');
@@ -283,6 +287,22 @@ describe('forwardAuthRelayAnswer', () => {
       expect(answer.headers.get('x-d3-relay-to')).toBe('markdown');
       expect(answer.headers.has('x-d3-relay-fallback')).toBe(false);
       expect(await answer.json()).toEqual({ error: 'step_unavailable' });
+    }
+  });
+
+  it("carries a settled payment's receipt and cookies on both answers, as the forward-auth pass does", () => {
+    const payment = {
+      headers: { 'payment-receipt': 'r', 'x-d3-edge': 'payment-stub' },
+      setCookies: ['__Host-d3pay=s; Path=/; Secure', 'v=1'],
+    };
+    for (const must of [true, false]) {
+      const answer = forwardAuthRelayAnswer('GET', { to: 'markdown', must }, payment);
+
+      expect(answer.headers.get('payment-receipt')).toBe('r');
+      expect(answer.headers.get('x-d3-set-cookie-1')).toBe('__Host-d3pay=s; Path=/; Secure');
+      expect(answer.headers.get('x-d3-set-cookie-2')).toBe('v=1');
+      expect(answer.headers.get('x-d3-edge')).toBe(must ? 'fail-closed' : 'pass');
+      expect(answer.headers.has('set-cookie')).toBe(false);
     }
   });
 });

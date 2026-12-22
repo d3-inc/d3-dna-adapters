@@ -108,4 +108,27 @@ describe('runRequestRelay', () => {
     expect('answer' in run && (await run.answer.text())).toBe('origin');
     expect(serveOrigin.mock.calls[0][0][1]?.outcome).toBe('failed');
   });
+
+  const PAID = { headers: { 'payment-response': 'r' }, setCookies: ['__Host-d3pay=s; Path=/; Secure'] };
+
+  it.each([
+    [
+      'a must relay the build cannot run',
+      { relayInstead: undefined, relay: { to: 'x', must: true, index: 1 } },
+    ],
+    ['a must relay not served', { relay: { to: 'x', must: true, onFail: 'origin' as const, index: 1 } }],
+    [
+      'a relay the origin may not take',
+      { method: 'POST', relay: { to: 'x', must: false, onFail: 'origin' as const, index: 1 } },
+    ],
+  ])("carries a settled payment's receipt on the 502 for %s", async (_case, overrides) => {
+    const { turn } = turnWith({ payment: PAID, ...overrides });
+
+    const run = await runRequestRelay(turn);
+
+    expect('answer' in run && run.answer.status).toBe(502);
+    expect('answer' in run && run.answer.headers.get('payment-response')).toBe('r');
+    expect('answer' in run && run.answer.headers.getSetCookie()).toEqual(['__Host-d3pay=s; Path=/; Secure']);
+    expect('answer' in run && run.answer.headers.get('x-d3-edge')).toBe('fail-closed');
+  });
 });

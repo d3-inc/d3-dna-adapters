@@ -169,7 +169,7 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
     const withStanding = async (response: Response, mode: 'fail-open' | 'unsampled'): Promise<Response> => {
       const edited = await runStanding(response);
 
-      return edited === null ? stepUnavailableResponse() : withEdgeHeader(edited, mode);
+      return edited === null ? stepUnavailableResponse(undefined) : withEdgeHeader(edited, mode);
     };
 
     const serveLocalRelay = async (target: RelayTarget): Promise<Response> => {
@@ -178,7 +178,7 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
 
       return canFallBackToOrigin(request.method, target)
         ? withStanding(await originFetch(stripPaymentHeaders(request), env, ctx), 'fail-open')
-        : relayUnavailableResponse();
+        : relayUnavailableResponse(undefined);
     };
 
     if (local.kind === 'relay' && !refresh) return serveLocalRelay(local.target);
@@ -280,7 +280,9 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
     ): Promise<Response> => {
       const { response, originLatencyMs } = await timedOriginFetch(originFetch, toOrigin, env, ctx);
       const served = failed.standing ? await runStanding(response) : response;
-      if (served === null) return reportBuilt('fail-closed', stepUnavailableResponse(), failed.steps);
+      if (served === null) {
+        return reportBuilt('fail-closed', stepUnavailableResponse(failed.payment), failed.steps);
+      }
 
       const receipted = withPaymentHeaders(withEdgeHeader(served, 'fail-open'), failed.payment);
       return reportProxied('fail-open', receipted, originLatencyMs, failed.steps);
@@ -361,7 +363,7 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
     const plan = parsePlan(decision.plan);
     if (plan === null) {
       log.warn('plan refused', { host });
-      return answerFailedCall();
+      return withPaymentHeaders(await answerFailedCall(), decision.payment);
     }
 
     const requestSteps = plan?.request ?? [];
@@ -412,7 +414,7 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
         });
       }
 
-      return reportBuilt('fail-closed', stepUnavailableResponse(), reported(results(unservedRelay)));
+      return reportBuilt('fail-closed', stepUnavailableResponse(payment), reported(results(unservedRelay)));
     };
 
     const serveOriginWithSteps = async (requestResults: StepResult[]): Promise<Response> => {
@@ -438,7 +440,7 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
       const afterStanding = standingOn ? await runStanding(fromOrigin) : fromOrigin;
       if (afterStanding === null) {
         const unrun = [...requestResults, ...uniformResults('response', responseSteps.length, 'skipped')];
-        return reportBuilt('fail-closed', stepUnavailableResponse(), reported(unrun));
+        return reportBuilt('fail-closed', stepUnavailableResponse(payment), reported(unrun));
       }
 
       const edited = await applyResponseSteps(afterStanding, responseSteps, stepPowers);
@@ -448,7 +450,7 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
       const steps = reported([...requestResults, ...responseResults]);
       if (mustStepFailed(responseSteps, edited.results)) {
         void edited.response.body?.cancel().catch(() => undefined);
-        return reportBuilt('fail-closed', stepUnavailableResponse(), steps);
+        return reportBuilt('fail-closed', stepUnavailableResponse(payment), steps);
       }
 
       // A settled payment carries its receipt onto the origin's own response, and into an MCP result's `_meta`.

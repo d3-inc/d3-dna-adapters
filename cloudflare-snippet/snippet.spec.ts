@@ -1266,6 +1266,50 @@ describe('relay by decision', () => {
     }
   });
 
+  it.each([
+    [
+      'a must step it cannot run',
+      { response: [{ do: 'text.append', at: 'end', text: 'x', must: true }] },
+      {},
+    ],
+    ['a must relay not served', { request: [{ ...RELAY_TO_MARKDOWN, onFail: 'origin', must: true }] }, {}],
+    ['a relay the origin may not take', { request: [RELAY_TO_MARKDOWN] }, {}],
+    ['a must relay with relay off', { request: [{ ...RELAY_TO_MARKDOWN, must: true }] }, { relay: false }],
+  ])("carries a settled payment's receipt and cookie on the 502 for %s", async (_case, plan, config) => {
+    stubWithRelay(
+      {
+        action: 'pass',
+        payment: {
+          headers: { 'payment-receipt': 'receipt' },
+          setCookies: ['__Host-d3pay=s; Path=/; Secure'],
+        },
+        plan,
+      } as unknown as ClientDecision,
+      () => new Response('unmarked', { status: 200 })
+    );
+    const res = await run(siteRequest(), config);
+
+    expect(res.status).toBe(502);
+    expect(res.headers.get('x-d3-edge')).toBe('fail-closed');
+    expect(res.headers.get('payment-receipt')).toBe('receipt');
+    expect(res.headers.getSetCookie()).toEqual(['__Host-d3pay=s; Path=/; Secure']);
+  });
+
+  it("carries a settled payment's receipt onto the origin when it refuses the plan and fails open", async () => {
+    stubWithRelay(
+      {
+        action: 'pass',
+        payment: { headers: { 'payment-receipt': 'receipt' } },
+        plan: { request: [{ do: 'unknown.step' }] },
+      } as unknown as ClientDecision,
+      () => new Response('unmarked', { status: 200 })
+    );
+    const res = await run(siteRequest());
+
+    expect(res.headers.get('x-d3-edge')).toBe('fail-open');
+    expect(res.headers.get('payment-receipt')).toBe('receipt');
+  });
+
   it('never shows a relay answer that is not marked served', async () => {
     for (const answer of [
       () => new Response('unmarked', { status: 200 }),

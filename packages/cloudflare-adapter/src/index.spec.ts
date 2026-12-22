@@ -2190,6 +2190,55 @@ describe('relay', () => {
     expect(res.headers.get('x-d3-edge')).toBe('relay');
     expect(res.headers.get('payment-response')).toBe('receipt');
   });
+
+  const mustPatch = { do: 'json.patch', ops: [{ op: 'remove', path: '/missing' }], must: true };
+  it.each([
+    [
+      'a must request relay not served',
+      { request: [{ do: 'relay', to: 'mcp', onFail: 'origin', must: true }] },
+      {},
+    ],
+    ['a relay the origin may not take', { request: [{ do: 'relay', to: 'mcp' }] }, {}],
+    ['a must response relay not served', { response: [{ do: 'relay', to: 'llms', must: true }] }, {}],
+    ['a must patch that cannot apply', { response: [mustPatch] }, {}],
+    [
+      'a must relay with relay off',
+      { request: [{ do: 'relay', to: 'mcp', must: true }] },
+      { DNA_RELAY: 'false' },
+    ],
+  ])("carries a settled payment's receipt and cookie on the 502 for %s", async (_case, plan, overrides) => {
+    stubOutbound(
+      {
+        action: 'pass',
+        payment: {
+          headers: { 'payment-response': 'receipt' },
+          setCookies: ['__Host-d3pay=s; Path=/; Secure'],
+        },
+        plan,
+      } as unknown as ClientDecision,
+      '{"a":1}',
+      { 'content-type': 'application/json' }
+    );
+    stubRelay('throw');
+    const res = await run(at('paid-fail-closed.example', '/llms.txt'), overrides);
+
+    expect(res.status).toBe(502);
+    expect(res.headers.get('x-d3-edge')).toBe('fail-closed');
+    expect(res.headers.get('payment-response')).toBe('receipt');
+    expect(res.headers.getSetCookie()).toEqual(['__Host-d3pay=s; Path=/; Secure']);
+  });
+
+  it("carries a settled payment's receipt onto the origin when it refuses the plan and fails open", async () => {
+    stubOutbound({
+      action: 'pass',
+      payment: { headers: { 'payment-response': 'receipt' } },
+      plan: { request: [{ do: 'unknown.step' }] },
+    } as unknown as ClientDecision);
+    const res = await run(at('paid-plan-refused.example', '/page'));
+
+    expect(res.headers.get('x-d3-edge')).toBe('fail-open');
+    expect(res.headers.get('payment-response')).toBe('receipt');
+  });
 });
 
 describe('body edits and standing steps', () => {
