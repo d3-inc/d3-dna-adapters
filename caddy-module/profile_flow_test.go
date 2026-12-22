@@ -3,6 +3,7 @@ package dna
 import (
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -25,6 +26,17 @@ func TestBlocksLocallyUnderAHeldProfile(t *testing.T) {
 	if len(endpoint.recorded()) != 1 || len(site.reached) != 1 {
 		t.Fatal("a local block took the call or reached the origin")
 	}
+}
+
+func TestHoldsOneProfileForEverySpellingOfTheHost(t *testing.T) {
+	endpoint := newFakeEndpoint(t, answered(blockEnvProfile))
+	site := newTestSite(t, Handler{}, endpoint)
+	site.get("https://shop.example/")
+	for port := 1; port <= profileStoreMaxHosts+10; port++ {
+		site.get("https://Shop.Example.:" + strconv.Itoa(port) + "/")
+	}
+
+	expectEdge(t, site.get("https://shop.example/.env"), http.StatusForbidden, modeLocalBlock)
 }
 
 func TestSendsTheHeldProfileID(t *testing.T) {

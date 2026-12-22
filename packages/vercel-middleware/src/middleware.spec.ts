@@ -644,6 +644,20 @@ describe('profile', () => {
     expect(h.policyCalls[1].body).toMatchObject({ profileId: 'p1' });
   });
 
+  it('holds one profile for every spelling DNA reads as the host, so many ports never push it out', async () => {
+    const h = harness({ action: 'pass', profile });
+    const middleware = createD3Middleware(BASE_CONFIG, h.deps);
+    await middleware(siteRequest('https://spelled.example/'));
+    for (let port = 8000; port < 8300; port++) {
+      await middleware(siteRequest(`https://spelled.example:${port}/`));
+    }
+
+    const blocked = await middleware(siteRequest('https://spelled.example/.env'));
+
+    expect(blocked.headers.get('x-d3-edge')).toBe('local-block');
+    expect(h.policyCalls.slice(1).every((call) => call.body.profileId === 'p1')).toBe(true);
+  });
+
   it('answers a blocked request locally when the once-a-minute call it took fails', async () => {
     const h = harness({ action: 'pass', profile });
     let down = false;

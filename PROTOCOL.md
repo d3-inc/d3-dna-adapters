@@ -547,6 +547,12 @@ decision, and you keep it for the host until its life runs out. Only a
 build whose `dna-adapter` names a version with the `profile` mechanism
 gets one; any other build is never sent one.
 
+Keep it under the host as the endpoint reads it: lowercase, without its
+port or trailing dots. A host holding anything but `a-z 0-9 . _ -`, or an
+IPv6 literal, holds none and takes the call. The endpoint sends the same
+profile for every spelling of a host, so a store keyed by the spelling
+lets a visitor naming many ports fill it and push the site's profile out.
+
 ```json
 {
   "id": "7f3a",
@@ -786,7 +792,7 @@ it could answer the same request another way.
 
 The rules in `packages/protocol/src/vectors/` are the cases an adapter must
 answer the same way: `local-rules.json` for matching, `profile-parse.json`
-for what to accept.
+for what to accept, `profile-host.json` for the host it is held under.
 
 ## Relay
 

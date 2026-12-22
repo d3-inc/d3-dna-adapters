@@ -2052,6 +2052,24 @@ local function profile_dict()
   return per_worker_profiles
 end
 
+function M.profile_host(host)
+  if type(host) ~= "string" or not string.find(host, "^[\33-\126]*$") then return nil end
+
+  local lowered = string.lower(host)
+  local port_at
+  if string.sub(lowered, 1, 1) == "[" then
+    local close = string.find(lowered, "]:", 1, true)
+    port_at = close and close + 1
+  else
+    port_at = string.find(lowered, ":", 1, true)
+  end
+  local named = (port_at and port_at > 1) and string.sub(lowered, 1, port_at - 1) or lowered
+  named = (string.gsub(named, "%.+$", ""))
+  if string.find(named, "^%[[0-9a-f:.]+%]$") then return named end
+  if string.find(named, "^[a-z0-9_%-][a-z0-9_.%-]*$") and not string.find(named, "..", 1, true) then return named end
+  return nil
+end
+
 -- The profile held for the host, parsed once per worker for each one stored.
 function M.held_profile(host)
   local stored = profile_dict():get("p:" .. host)
@@ -2223,7 +2241,8 @@ end
 local function presents_held_credential(revision, entries, exclude)
   if revision ~= M.ADAPTER_SET then return false end
 
-  local profile = M.held_profile(string.lower(ngx.var.http_host or ngx.var.host))
+  local profile_host = M.profile_host(ngx.var.http_host or ngx.var.host)
+  local profile = profile_host and M.held_profile(profile_host)
   return profile ~= nil and M.presents_profile_credential(profile,
     M.request_facts(ngx.req.get_method(), ngx.var.request_uri, entries, exclude))
 end
@@ -2444,8 +2463,8 @@ function M.access(revision, has_relay)
   local host = ngx.var.http_host or ngx.var.host
   local request_id = ngx.var.request_id
 
-  local holds_profiles = revision == M.ADAPTER_SET
-  local profile_host = string.lower(host)
+  local profile_host = M.profile_host(host)
+  local holds_profiles = revision == M.ADAPTER_SET and profile_host ~= nil
   local profile = holds_profiles and M.held_profile(profile_host) or nil
   local facts = M.request_facts(method, request_uri, entries, settings.exclude)
   local outcome = profile and M.local_outcome(profile, facts, M.local_rule_switches(settings)) or M.NO_LOCAL_OUTCOME

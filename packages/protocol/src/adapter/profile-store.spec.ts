@@ -1,10 +1,37 @@
 import { describe, expect, it } from 'vitest';
 import type { Profile } from '../types';
-import { PROFILE_REFRESH_MS, ProfileStore, RELAY_PAUSE_MS } from './profile-store';
+import vectors from '../vectors/profile-host.json';
+import { PROFILE_REFRESH_MS, ProfileStore, profileHostOf, RELAY_PAUSE_MS } from './profile-store';
 
 const profile = (id: string, ttlSeconds = 60): Profile => ({ id, ttlSeconds, rules: [] });
 
+describe('profileHostOf', () => {
+  it.each(vectors.cases)('$name', ({ host, expect: key }) => {
+    expect(profileHostOf(host)).toBe(key);
+  });
+});
+
 describe('ProfileStore', () => {
+  it("holds every spelling DNA reads as one host under one key, so a visitor naming spellings never evicts another host's profile", () => {
+    const store = new ProfileStore({ maxHosts: 2 });
+    store.takeFromDecision('shop.example', { id: 'shop', rules: [] }, 0);
+    for (let port = 1; port <= 50; port++) {
+      store.takeFromDecision(`Site.Example.:${port}`, { id: 'site', rules: [] }, 0);
+    }
+
+    expect(store.current('shop.example', 0)?.id).toBe('shop');
+    expect(store.current('site.example', 0)?.id).toBe('site');
+  });
+
+  it('holds no profile for a host it cannot key, and drops none for it', () => {
+    const store = new ProfileStore({ maxHosts: 1 });
+    store.takeFromDecision('shop.example', { id: 'shop', rules: [] }, 0);
+
+    expect(store.takeFromDecision('b\u00fccher.example', { id: 'x', rules: [] }, 0)).toBe('none');
+    expect(store.current('b\u00fccher.example', 0)).toBeNull();
+    expect(store.current('shop.example', 0)?.id).toBe('shop');
+  });
+
   it('holds a profile per host until its life runs out', () => {
     const store = new ProfileStore();
     store.remember('a.example', profile('p'), 0);

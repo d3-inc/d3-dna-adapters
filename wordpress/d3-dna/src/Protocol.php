@@ -1401,6 +1401,21 @@ final class Protocol
     ];
     const EVERYDAY_HEADER_PREFIXES = ['sec-', 'x-forwarded-', 'cf-', 'x-vercel-'];
 
+    public static function profileHostOf($host)
+    {
+        if (!is_string($host) || preg_match('/^[\x21-\x7e]*$/D', $host) !== 1) return null;
+
+        $lowered = strtolower($host);
+        if (substr($lowered, 0, 1) === '[') {
+            $close = strpos($lowered, ']:');
+            $portAt = $close === false ? false : $close + 1;
+        } else {
+            $portAt = strpos($lowered, ':');
+        }
+        $named = rtrim($portAt !== false && $portAt > 0 ? substr($lowered, 0, $portAt) : $lowered, '.');
+        return preg_match('/^(?:[a-z0-9_-]+(?:\.[a-z0-9_-]+)*|\[[0-9a-f:.]+\])$/D', $named) === 1 ? $named : null;
+    }
+
     /**
      * parseProfile: the profile a decision carried, as arrays, or null when any
      * part of it is not exactly what this build reads. All or nothing: one

@@ -220,6 +220,17 @@ async function profiles() {
     (await seen(id)).decisions[0]?.payload.profileId === undefined
   );
 
+  for (const spelled of ['Profiled.Example', 'profiled.example:8443', 'profiled.example.:8443']) {
+    id = tag();
+    res = await onHost(spelled)(`/.env?t=${id}`);
+    s = await seen(id);
+    check(
+      `profile: ${spelled} is the host DNA read, so it holds that host's profile and evicts none`,
+      res.status === 403 && res.headers['x-d3-edge'] === 'local-block' && s.decisions.length === 0,
+      { status: res.status, n: s.decisions.length }
+    );
+  }
+
   // ── Block rules, answered here ────────────────────────────────────────────
   for (const [path, rule] of [
     ['/.env', 'env'],

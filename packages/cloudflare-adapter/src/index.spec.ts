@@ -1621,6 +1621,17 @@ describe('profile', () => {
     expect(log.originCalls).toHaveLength(1);
   });
 
+  it('holds one profile for every spelling DNA reads as the host, so many ports never push it out', async () => {
+    const log = stubOutbound({ action: 'pass', profile: blocksEnv });
+    await run(at('spelled.example', '/'));
+    for (let port = 8000; port < 8300; port++) await run(at(`spelled.example:${port}`, '/'));
+    const res = await run(at('spelled.example', '/.env'));
+
+    expect(res.headers.get('x-d3-edge')).toBe('local-block');
+    expect(log.policyCalls).toHaveLength(301);
+    expect(log.policyCalls.slice(1).every((call) => call.payload.profileId === 'p1')).toBe(true);
+  });
+
   it('asks as before on a host it holds no profile for', async () => {
     const log = stubOutbound({ action: 'pass' });
     const res = await run(at('no-profile.example', '/.env'));

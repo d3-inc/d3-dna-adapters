@@ -10,6 +10,19 @@ export const PROFILE_REFRESH_MS = 60_000;
 /** How long a host's relay rules give way after a relay fails, so a service that is down costs one request, not every page. */
 export const RELAY_PAUSE_MS = 60_000;
 
+const PRINTABLE_ASCII = /^[\x21-\x7e]*$/;
+
+const PLAIN_HOST = /^(?:[a-z0-9_-]+(?:\.[a-z0-9_-]+)*|\[[0-9a-f:.]+\])$/;
+
+export function profileHostOf(host: string): string | null {
+  if (!PRINTABLE_ASCII.test(host)) return null;
+
+  const lowered = host.toLowerCase();
+  const portAt = lowered.startsWith('[') ? lowered.indexOf(']:') + 1 : lowered.indexOf(':');
+  const named = (portAt > 0 ? lowered.slice(0, portAt) : lowered).replace(/\.+$/, '');
+  return PLAIN_HOST.test(named) ? named : null;
+}
+
 interface HeldProfile {
   profile: Profile;
   expiresAt: number;
@@ -38,11 +51,14 @@ export class ProfileStore {
   }
 
   current(host: string, now: number): Profile | null {
-    const entry = this.held.get(host);
+    const key = profileHostOf(host);
+    if (key === null) return null;
+
+    const entry = this.held.get(key);
     if (entry === undefined) return null;
 
     if (now >= entry.expiresAt) {
-      this.held.delete(host);
+      this.held.delete(key);
       return null;
     }
 
@@ -50,8 +66,11 @@ export class ProfileStore {
   }
 
   remember(host: string, profile: Profile, now: number): void {
-    this.held.delete(host);
-    this.held.set(host, { profile, expiresAt: now + profile.ttlSeconds * 1000, lastCallAt: now });
+    const key = profileHostOf(host);
+    if (key === null) return;
+
+    this.held.delete(key);
+    this.held.set(key, { profile, expiresAt: now + profile.ttlSeconds * 1000, lastCallAt: now });
     this.trim();
   }
 
@@ -60,26 +79,28 @@ export class ProfileStore {
    * because the worker sent a new one only since the old one is out of date.
    */
   takeFromDecision(host: string, raw: unknown, now: number): 'none' | 'taken' | 'dropped' | 'refused' {
-    if (raw === undefined) return 'none';
+    const key = profileHostOf(host);
+    if (raw === undefined || key === null) return 'none';
 
     if (raw === null) {
-      this.held.delete(host);
+      this.held.delete(key);
       return 'dropped';
     }
 
     const profile = parseProfile(raw, this.reading);
     if (profile === null) {
-      this.held.delete(host);
+      this.held.delete(key);
       return 'refused';
     }
 
-    this.remember(host, profile, now);
+    this.remember(key, profile, now);
     return 'taken';
   }
 
   /** True once a minute per host: that request takes the call instead of the local block, and claims the turn. */
   claimRefresh(host: string, now: number): boolean {
-    const entry = this.held.get(host);
+    const key = profileHostOf(host);
+    const entry = key === null ? undefined : this.held.get(key);
     if (entry === undefined || now - entry.lastCallAt < PROFILE_REFRESH_MS) return false;
 
     entry.lastCallAt = now;
@@ -88,24 +109,31 @@ export class ProfileStore {
 
   /** A call is being made, so the host's next refresh turn is a minute from now. */
   noteCall(host: string, now: number): void {
-    const entry = this.held.get(host);
+    const key = profileHostOf(host);
+    const entry = key === null ? undefined : this.held.get(key);
     if (entry !== undefined) entry.lastCallAt = now;
   }
 
   /** A relay failed: the host's relay rules are skipped, as under `DNA_RELAY=false`, until the pause ends. */
   pauseRelays(host: string, now: number): void {
-    this.relaysPausedUntil.delete(host);
-    this.relaysPausedUntil.set(host, now + RELAY_PAUSE_MS);
+    const key = profileHostOf(host);
+    if (key === null) return;
+
+    this.relaysPausedUntil.delete(key);
+    this.relaysPausedUntil.set(key, now + RELAY_PAUSE_MS);
     this.trim();
   }
 
   relaysPaused(host: string, now: number): boolean {
-    const until = this.relaysPausedUntil.get(host);
+    const key = profileHostOf(host);
+    if (key === null) return false;
+
+    const until = this.relaysPausedUntil.get(key);
     if (until === undefined) return false;
 
     if (now < until) return true;
 
-    this.relaysPausedUntil.delete(host);
+    this.relaysPausedUntil.delete(key);
     return false;
   }
 

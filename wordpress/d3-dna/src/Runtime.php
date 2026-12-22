@@ -941,16 +941,19 @@ final class Runtime
     // How often a host's block rules give way to one call, so a rule that matches everything can still be corrected.
     const PROFILE_REFRESH_S = 60;
 
-    private static function profileSlot($host)
+    private static function profileSlot($key)
     {
-        return hexdec(substr(hash('sha256', strtolower($host)), 0, 6)) % self::PROFILE_SLOTS;
+        return hexdec(substr(hash('sha256', $key), 0, 6)) % self::PROFILE_SLOTS;
     }
 
     /** The host's profile, read again as it arrived each time: a file in a shared temp directory is never trusted unread. */
     public static function heldProfile($host)
     {
-        $held = Protocol::jsonDecode(Memory::recall('profile ' . self::profileSlot($host), Protocol::PROFILE_MAX_TTL_S));
-        if (!Protocol::isRecord($held) || ($held->host ?? null) !== strtolower($host)) return null;
+        $key = Protocol::profileHostOf($host);
+        if ($key === null) return null;
+
+        $held = Protocol::jsonDecode(Memory::recall('profile ' . self::profileSlot($key), Protocol::PROFILE_MAX_TTL_S));
+        if (!Protocol::isRecord($held) || ($held->host ?? null) !== $key) return null;
 
         return Protocol::parseProfile($held->profile ?? null);
     }
@@ -962,30 +965,33 @@ final class Runtime
      */
     public static function takeProfile($host, $decision)
     {
-        if (!property_exists($decision, 'profile')) return 'none';
+        $key = Protocol::profileHostOf($host);
+        if (!property_exists($decision, 'profile') || $key === null) return 'none';
 
         $profile = $decision->profile === null ? null : Protocol::parseProfile($decision->profile);
         if ($profile === null) {
-            if (self::heldProfile($host) !== null) Memory::drop('profile ' . self::profileSlot($host));
+            if (self::heldProfile($key) !== null) Memory::drop('profile ' . self::profileSlot($key));
             return $decision->profile === null ? 'dropped' : 'refused';
         }
 
-        $held = Protocol::jsonEncode((object) ['host' => strtolower($host), 'profile' => $decision->profile]);
-        Memory::remember('profile ' . self::profileSlot($host), $held, $profile['ttlSeconds']);
-        self::noteProfileCall($host);
+        $held = Protocol::jsonEncode((object) ['host' => $key, 'profile' => $decision->profile]);
+        Memory::remember('profile ' . self::profileSlot($key), $held, $profile['ttlSeconds']);
+        self::noteProfileCall($key);
         return 'taken';
     }
 
     /** True once a minute per host: that request takes the call instead of the local block, and claims the turn. */
     private static function claimProfileRefresh($host)
     {
-        return Memory::claim('profile call ' . self::profileSlot($host), self::PROFILE_REFRESH_S);
+        $key = Protocol::profileHostOf($host);
+        return $key !== null && Memory::claim('profile call ' . self::profileSlot($key), self::PROFILE_REFRESH_S);
     }
 
     /** A call is being made, so the host's next refresh turn is a minute from now. */
     private static function noteProfileCall($host)
     {
-        Memory::hold('profile call ' . self::profileSlot($host), self::PROFILE_REFRESH_S);
+        $key = Protocol::profileHostOf($host);
+        if ($key !== null) Memory::hold('profile call ' . self::profileSlot($key), self::PROFILE_REFRESH_S);
     }
 
     // ── The report ───────────────────────────────────────────────────────────

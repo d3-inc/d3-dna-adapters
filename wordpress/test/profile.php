@@ -214,6 +214,10 @@ check('again: a budget the site set wins', $again('{"action":"pass","again":{"bu
     && $again('{"action":"pass","again":{"budgetMs":6000}}', true, ['timeout_ms' => false, 'payment_timeout_ms' => true]) === 15000);
 check('again: a site budget of the other kind does not', $again('{"action":"pass","again":{"budgetMs":6000}}', true, ['timeout_ms' => true, 'payment_timeout_ms' => false]) === 6000);
 
+foreach (vectors('profile-host.json')->cases as $case) {
+    same('profileHostOf: ' . $case->name, P::profileHostOf($case->host), $case->expect);
+}
+
 // ── The profile held per host ────────────────────────────────────────────────
 
 $host = 'unit-' . uniqid() . '.example';
@@ -229,6 +233,17 @@ check('store: one this build cannot read is refused, and the old one goes too',
     Runtime::takeProfile($host, $decision('{"action":"pass","profile":{"id":"p2","rules":[],"extra":1}}')) === 'refused' && Runtime::heldProfile($host) === null);
 Runtime::takeProfile($host, $decision('{"action":"pass","profile":{"id":"p3","rules":[]}}'));
 check('store: a null profile drops the one held', Runtime::takeProfile($host, $decision('{"action":"pass","profile":null}')) === 'dropped' && Runtime::heldProfile($host) === null);
+
+$site = 'site-' . uniqid() . '.example';
+$other = 'other-' . uniqid() . '.example';
+$slotOf = function ($name) {
+    return hexdec(substr(hash('sha256', $name), 0, 6)) % 256;
+};
+for ($port = 1; $slotOf("$other:$port") !== $slotOf($site); $port++);
+Runtime::takeProfile($site, $decision('{"action":"pass","profile":{"id":"site","rules":[]}}'));
+Runtime::takeProfile("$other:$port", $decision('{"action":"pass","profile":{"id":"other","rules":[]}}'));
+check('store: a port a visitor names is the host DNA read, so it never takes another host\'s slot', Runtime::heldProfile($site)['id'] === 'site'
+    && Runtime::heldProfile(strtoupper($other) . '.:8443')['id'] === 'other');
 
 $answerOf = function ($answer) {
     return $answer === null ? null : [$answer['status'], $answer['mode'], json_decode((string) $answer['body'], true)['ruleId'] ?? null];

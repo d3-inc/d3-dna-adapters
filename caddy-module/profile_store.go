@@ -2,6 +2,8 @@ package dna
 
 import (
 	"encoding/json"
+	"regexp"
+	"strings"
 	"sync"
 	"time"
 )
@@ -12,6 +14,27 @@ const (
 	// is replaced within a minute.
 	profileRefreshInterval = time.Minute
 )
+
+var plainHost = regexp.MustCompile(`^(?:[a-z0-9_-]+(?:\.[a-z0-9_-]+)*|\[[0-9a-f:.]+\])$`)
+
+func profileHostOf(host string) (string, bool) {
+	for i := 0; i < len(host); i++ {
+		if host[i] < 0x21 || host[i] > 0x7e {
+			return "", false
+		}
+	}
+	lowered := strings.ToLower(host)
+	portAt := strings.Index(lowered, ":")
+	if strings.HasPrefix(lowered, "[") {
+		portAt = strings.Index(lowered, "]:") + 1
+	}
+	named := lowered
+	if portAt > 0 {
+		named = lowered[:portAt]
+	}
+	named = strings.TrimRight(named, ".")
+	return named, plainHost.MatchString(named)
+}
 
 type heldProfile struct {
 	profile    *profile
@@ -33,24 +56,32 @@ func newProfileStore(maxHosts int) *profileStore {
 }
 
 func (s *profileStore) current(host string, now time.Time) *profile {
+	key, keyed := profileHostOf(host)
+	if !keyed {
+		return nil
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	entry, ok := s.held[host]
+	entry, ok := s.held[key]
 	if !ok {
 		return nil
 	}
 	if !now.Before(entry.expiresAt) {
-		delete(s.held, host)
+		delete(s.held, key)
 		return nil
 	}
 	return entry.profile
 }
 
 func (s *profileStore) remember(host string, p *profile, now time.Time) {
+	key, keyed := profileHostOf(host)
+	if !keyed {
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.next++
-	s.held[host] = &heldProfile{
+	s.held[key] = &heldProfile{
 		profile:    p,
 		expiresAt:  now.Add(time.Duration(p.ttlSeconds) * time.Second),
 		lastCallAt: now,
@@ -60,9 +91,13 @@ func (s *profileStore) remember(host string, p *profile, now time.Time) {
 }
 
 func (s *profileStore) forget(host string) {
+	key, keyed := profileHostOf(host)
+	if !keyed {
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	delete(s.held, host)
+	delete(s.held, key)
 }
 
 type profileTaken int
@@ -77,7 +112,7 @@ const (
 // takeFromDecision holds the profile a decision carried. One this build cannot read is refused and the old one goes
 // too, since the endpoint sent a new one only because the old one is out of date.
 func (s *profileStore) takeFromDecision(host string, raw json.RawMessage, now time.Time) profileTaken {
-	if raw == nil {
+	if _, keyed := profileHostOf(host); raw == nil || !keyed {
 		return profileNone
 	}
 	document, ok := decodeJSON(raw)
@@ -95,9 +130,13 @@ func (s *profileStore) takeFromDecision(host string, raw json.RawMessage, now ti
 }
 
 func (s *profileStore) claimRefresh(host string, now time.Time) bool {
+	key, keyed := profileHostOf(host)
+	if !keyed {
+		return false
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	entry, ok := s.held[host]
+	entry, ok := s.held[key]
 	if !ok || now.Sub(entry.lastCallAt) < profileRefreshInterval {
 		return false
 	}
@@ -106,9 +145,13 @@ func (s *profileStore) claimRefresh(host string, now time.Time) bool {
 }
 
 func (s *profileStore) noteCall(host string, now time.Time) {
+	key, keyed := profileHostOf(host)
+	if !keyed {
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if entry, ok := s.held[host]; ok {
+	if entry, ok := s.held[key]; ok {
 		entry.lastCallAt = now
 	}
 }

@@ -56,6 +56,28 @@ func (v profileParseVector) acceptedHere() bool {
 	return v.Valid
 }
 
+func TestProfileHostVectors(t *testing.T) {
+	var file struct {
+		Cases []struct {
+			Name   string  `json:"name"`
+			Host   string  `json:"host"`
+			Expect *string `json:"expect"`
+		} `json:"cases"`
+	}
+	readVectors(t, "profile-host.json", &file)
+	if len(file.Cases) == 0 {
+		t.Fatal("no cases")
+	}
+	for _, vector := range file.Cases {
+		t.Run(vector.Name, func(t *testing.T) {
+			key, keyed := profileHostOf(vector.Host)
+			if keyed != (vector.Expect != nil) || (keyed && key != *vector.Expect) {
+				t.Fatalf("got %q %v, want %v", key, keyed, vector.Expect)
+			}
+		})
+	}
+}
+
 func TestProfileParseVectors(t *testing.T) {
 	var file struct {
 		Cases []profileParseVector `json:"cases"`

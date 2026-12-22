@@ -263,6 +263,10 @@ for _, case in ipairs(vectors("lift.json").cases) do
   same("liftedValues: " .. case.name, lifted.x, case.expect)
 end
 
+for _, case in ipairs(vectors("profile-host.json").cases) do
+  same("profileHostOf: " .. case.name, dna.profile_host(case.host), case.expect)
+end
+
 for _, case in ipairs(parity.budgets) do
   local site = case.site
   local settings = {
