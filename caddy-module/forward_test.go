@@ -43,12 +43,12 @@ func TestDropsTheLongestFirstPastTheTotal(t *testing.T) {
 	for i := 0; i < 8; i++ {
 		header.Set(fmt.Sprintf("x-h%d", i), strings.Repeat("v", 2000))
 	}
-	header.Set("x-longest", strings.Repeat("v", 2048))
+	header.Set("x-h3-longest", strings.Repeat("v", 2048))
 	header.Set("x-too-long", strings.Repeat("v", 2049))
 
 	sent := forwardAll(header, exclusions{})
 
-	if strings.Join(sent.droppedHeaders, ",") != "x-too-long,x-longest" {
+	if strings.Join(sent.droppedHeaders, ",") != "x-too-long,x-h3-longest" {
 		t.Fatalf("dropped %v", sent.droppedHeaders)
 	}
 	if len(sent.headers) != 8 {

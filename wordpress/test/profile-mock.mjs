@@ -7,7 +7,9 @@ const decisions = [];
 const askedAgain = new Set();
 const verdict = { tier: 'claimed', identity: 'test-bot' };
 
-const profile = (id, extraLift = []) => ({
+const onPath = (value) => ({ path: { op: 'exact', value } });
+
+const profile = (id, extraBody = []) => ({
   id,
   ttlSeconds: 300,
   rules: [
@@ -17,10 +19,7 @@ const profile = (id, extraLift = []) => ({
     { id: 'default', then: 'sample', rate: 0.001, match: {} },
   ],
   credentials: [{ header: { 'x-site-pay': { op: 'present' } } }],
-  lift: [
-    { match: { path: { op: 'exact', value: '/premium/lift' } }, pointer: '/params/name', as: 'mcp.tool' },
-    ...extraLift,
-  ],
+  sendBody: [{ ...onPath('/premium/body'), method: ['POST'] }, ...extraBody],
 });
 
 const pass = (extra = {}) => [200, { action: 'pass', verdict, ...extra }];
@@ -29,18 +28,20 @@ const SCENARIOS = {
   pass: () => pass(),
   profile: () => pass({ profile: profile('p1') }),
   drop: () => pass({ profile: null }),
-  unreadable: () => pass({ profile: { id: 'p-bad', rules: [], extra: 1 } }),
-  // The first call asks again under a profile with a lift it lacked; the second, same requestId, decides.
+  unreadable: () => pass({ profile: { id: 'p-bad', rules: [{ id: 'r', then: 'later', match: {} }] } }),
+  // The first call asks again under a profile that wants this path's body; the second, same requestId, decides.
   again: (payload) => {
     if (askedAgain.has(payload.requestId)) return pass();
 
     askedAgain.add(payload.requestId);
-    const lift = {
-      match: { path: { op: 'exact', value: '/premium/again' } },
-      pointer: '/params/name',
-      as: 'again.tool',
-    };
-    return pass({ again: { budgetMs: 2000 }, profile: profile('p-again', [lift]) });
+    return pass({ again: { budgetMs: 2000 }, profile: profile('p-again', [onPath('/premium/again')]) });
+  },
+  // Asks for the body itself, beside a name this build does not know.
+  againbody: (payload) => {
+    if (askedAgain.has(payload.requestId)) return pass();
+
+    askedAgain.add(payload.requestId);
+    return pass({ again: { send: ['later', 'body'] } });
   },
   againtwice: () => pass({ again: {} }),
   // The profile the again carries names a credential the request presents; the second call then fails.

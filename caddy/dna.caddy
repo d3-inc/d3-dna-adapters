@@ -23,13 +23,6 @@
 	respond `{"error":"relay_unavailable"}` 502
 }
 
-(dna_step_unavailable) {
-	header Content-Type "application/json; charset=utf-8"
-	header Cache-Control no-store
-	header x-d3-edge fail-closed
-	respond `{"error":"step_unavailable"}` 502
-}
-
 # What a pass puts on the page it serves, read from DNA's answer: vars, not
 # request headers, so a receipt or our Set-Cookie never reaches the origin.
 (dna_pass_vars) {
@@ -182,16 +175,10 @@ http://:8114 {
 				copy_response
 			}
 		}
-		# Anything else is a failed relay. A must step answers 502 step_unavailable.
-		# Only a request with no body may still reach the origin: the relay has
-		# read it.
+		# Anything else is a failed relay. Only a request with no body may still
+		# reach the origin: the relay has read it.
 		handle_response {
 			route {
-				@must vars d3_relay_status 502
-				route @must {
-					vars d3_edge fail-closed
-					import dna_step_unavailable
-				}
 				@to_origin {
 					method GET HEAD
 					vars d3_relay_fallback origin
@@ -432,10 +419,10 @@ http://:8114 {
 			header_up -Connection
 
 			# DNA names a service to answer in place of the origin. The status is
-			# what a build that cannot relay does: 200 serve the origin as a pass, a
-			# must step's 502 answer step_unavailable. x-d3-relay-fallback: origin
-			# lets a failed relay still serve the origin. The relay, or the 502, runs
-			# below, once the pass's headers are in place.
+			# what a build that cannot relay does: 200 serve the origin as a pass, 502
+			# answer relay_unavailable. x-d3-relay-fallback: origin lets a failed
+			# relay still serve the origin. The relay, or the 502, runs below, once
+			# the pass's headers are in place.
 			@relay_to {
 				status 200 502
 				header X-D3-Relay-To *
@@ -449,8 +436,8 @@ http://:8114 {
 					}
 					@relay_off vars_regexp {env.DNA_RELAY} "(?i)^\s*false\s*$"
 					route @relay_off {
-						@must vars d3_relay_status 502
-						vars @must d3_step_unavailable yes
+						@no_origin vars d3_relay_status 502
+						vars @no_origin d3_relay_unavailable yes
 					}
 					@relay_on not vars_regexp {env.DNA_RELAY} "(?i)^\s*false\s*$"
 					vars @relay_on d3_relay_service {rp.header.X-D3-Relay-To}
@@ -557,9 +544,9 @@ http://:8114 {
 			defer
 		}
 
-		@step_unavailable vars d3_step_unavailable yes
-		route @step_unavailable {
-			import dna_step_unavailable
+		@relay_unavailable vars d3_relay_unavailable yes
+		route @relay_unavailable {
+			import dna_relay_unavailable
 		}
 
 		# Before the strips below: the relay gets our credentials, as DNA does.

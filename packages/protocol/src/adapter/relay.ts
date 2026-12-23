@@ -31,8 +31,6 @@ export interface RelayEndpoint {
   carryAllowed: boolean;
 }
 
-export type RelayOutcome = { kind: 'served'; response: Response } | { kind: 'declined' } | { kind: 'failed' };
-
 export interface RelayOptions {
   ip?: string;
   fetchImpl?: typeof fetch;
@@ -148,58 +146,84 @@ export function carriesSiteCredentials(target: RelayTarget, endpoint: RelayEndpo
   return target.carry === 'all' && endpoint.carryAllowed;
 }
 
-/** Whether a failed relay may fall back to the origin: only a request whose body was never sent. */
+/** Whether a failed request relay may fall back to the origin: a `GET` or `HEAD`, whose body was never sent. */
 export function canFallBackToOrigin(method: string, target: RelayTarget): boolean {
-  return target.onFail === 'origin' && (method === 'GET' || method === 'HEAD');
+  return target.onFail !== 'error' && (method === 'GET' || method === 'HEAD');
 }
 
 /**
  * The forward-auth answer that relays. Its status is what a build that cannot relay does: a 200 pass serves the
- * origin, as for any step it cannot run, and a `must` step's 502 is returned as it came. A relay that fails falls back
- * to the origin only under `x-d3-relay-fallback: origin`.
+ * origin, and under `onFail: "error"` a 502 is returned as it came. A relay that fails falls back to the origin only
+ * under `x-d3-relay-fallback: origin`.
  */
 export function forwardAuthRelayAnswer(
   method: string,
-  target: RelayTarget & { must?: boolean },
+  target: RelayTarget,
   payment: PaymentInstruction | undefined
 ): Response {
-  const answer = target.must
-    ? failClosedResponse('step_unavailable')
-    : new Response(null, { status: 200, headers: { 'x-d3-edge': 'pass' } });
+  const answer =
+    target.onFail === 'error'
+      ? failClosedResponse('relay_unavailable')
+      : new Response(null, { status: 200, headers: { 'x-d3-edge': 'pass' } });
   for (const [name, value] of Object.entries(forwardAuthPaymentHeaders(payment))) {
     if (!answer.headers.has(name)) answer.headers.set(name, value);
   }
 
   answer.headers.set(FORWARD_AUTH_RELAY_HEADER, target.to);
-  if (!target.must && canFallBackToOrigin(method, target)) {
+  if (canFallBackToOrigin(method, target)) {
     answer.headers.set(FORWARD_AUTH_RELAY_FALLBACK_HEADER, 'origin');
   }
 
   return answer;
 }
 
-/** Sends the request to DNA's relay and streams the answer back; the origin is not called. */
-export async function relayToDna(
+/** What DNA is sent: the visitor's own request, or the origin's answer to it. */
+export interface RelayCall {
+  method: string;
+  headers: Headers;
+  body: BodyInit | null;
+  budgetMs: number | undefined;
+}
+
+/** Sends the request to DNA's relay and streams the answer back; the origin is not called. Null when not served. */
+export function relayToDna(
   request: Request,
   endpoint: RelayEndpoint,
   target: RelayTarget,
   { ip, fetchImpl = fetch }: RelayOptions = {}
-): Promise<RelayOutcome> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), target.budgetMs ?? RELAY_BUDGET_MS.default);
-  try {
-    const hasBody = request.method !== 'GET' && request.method !== 'HEAD' && request.body !== null;
-    const response = await fetchImpl(endpoint.url, {
+): Promise<Response | null> {
+  const hasBody = request.method !== 'GET' && request.method !== 'HEAD';
+  return callRelay(
+    endpoint,
+    {
       method: request.method,
       headers: relayRequestHeaders(request, endpoint, target, ip),
       body: hasBody ? request.body : null,
+      budgetMs: target.budgetMs,
+    },
+    fetchImpl
+  );
+}
+
+async function callRelay(
+  endpoint: RelayEndpoint,
+  { method, headers, body, budgetMs }: RelayCall,
+  fetchImpl: typeof fetch
+): Promise<Response | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), budgetMs ?? RELAY_BUDGET_MS.default);
+  try {
+    const response = await fetchImpl(endpoint.url, {
+      method,
+      headers,
+      body,
       redirect: 'manual',
       signal: controller.signal,
-      ...(hasBody ? { duplex: 'half' } : {}),
+      ...(body instanceof ReadableStream ? { duplex: 'half' } : {}),
     } as RequestInit);
-    return relayOutcomeOf(response);
+    return servedAnswer(response);
   } catch {
-    return { kind: 'failed' };
+    return null;
   } finally {
     clearTimeout(timer);
   }
@@ -208,50 +232,54 @@ export async function relayToDna(
 export interface HostRelay {
   /** Null when this build cannot relay: every relay is then a failed one. */
   at: RelayEndpoint | null;
-  profiles: Pick<ProfileStore, 'takeFromDecision' | 'pauseRelays'>;
+  profiles: Pick<ProfileStore, 'pauseRelays'>;
   host: string;
   ip?: string;
   fetchImpl?: typeof fetch;
-  notServed?: (to: string, outcome: 'declined' | 'failed') => void;
+  notServed?: (to: string) => void;
 }
 
-/**
- * Relays in place of the origin and keeps the host's profile in step: a declined relay drops the profile that asked
- * for it, and a failed one pauses the host's relay rules.
- */
-export async function relayForHost(
-  request: Request,
-  target: RelayTarget,
-  relay: HostRelay
-): Promise<RelayOutcome> {
-  if (relay.at === null) return { kind: 'failed' };
-
-  const outcome = await relayToDna(request, relay.at, target, { ip: relay.ip, fetchImpl: relay.fetchImpl });
-  if (outcome.kind === 'declined') relay.profiles.takeFromDecision(relay.host, null, Date.now());
-  else if (outcome.kind === 'failed') relay.profiles.pauseRelays(relay.host, Date.now());
-
-  return outcome;
-}
-
-/** `relayForHost`'s answer when DNA served it, or null. */
-export async function servedByRelay(
+/** DNA's answer in place of the origin's, or null. A relay that fails pauses the host's relays. */
+export function servedByRelay(
   request: Request,
   target: RelayTarget,
   relay: HostRelay
 ): Promise<Response | null> {
-  const outcome = await relayForHost(request, target, relay);
-  if (outcome.kind === 'served') return outcome.response;
-
-  relay.notServed?.(target.to, outcome.kind);
-  return null;
+  return pausingOnFailure(target, relay, (at) =>
+    relayToDna(request, at, target, { ip: relay.ip, fetchImpl: relay.fetchImpl })
+  );
 }
 
-/** A served answer, minus hop-by-hop headers and our marker; a declined or unmarked one is never shown. */
-export function relayOutcomeOf(response: Response): RelayOutcome {
-  const marker = response.headers.get(RELAY_HEADER);
-  if (marker !== 'served') {
+async function pausingOnFailure(
+  target: RelayTarget,
+  relay: HostRelay,
+  send: (at: RelayEndpoint) => Promise<Response | null>
+): Promise<Response | null> {
+  if (relay.at === null) return null;
+
+  const served = await send(relay.at);
+  if (served === null) {
+    relay.profiles.pauseRelays(relay.host, Date.now());
+    relay.notServed?.(target.to);
+  }
+
+  return served;
+}
+
+/** `callRelay` for a host: null at once when this build cannot relay. */
+export function sendToRelay(
+  target: RelayTarget,
+  relay: HostRelay,
+  call: RelayCall
+): Promise<Response | null> {
+  return pausingOnFailure(target, relay, (at) => callRelay(at, call, relay.fetchImpl ?? fetch));
+}
+
+/** Only an answer DNA marks as served, without hop-by-hop headers and our marker; any other is never shown. */
+export function servedAnswer(response: Response): Response | null {
+  if (response.headers.get(RELAY_HEADER) !== 'served') {
     void response.body?.cancel().catch(() => undefined);
-    return marker === 'declined' ? { kind: 'declined' } : { kind: 'failed' };
+    return null;
   }
 
   const headers = new Headers();
@@ -259,14 +287,7 @@ export function relayOutcomeOf(response: Response): RelayOutcome {
     if (!HOP_BY_HOP_HEADERS.has(name) && name !== RELAY_HEADER) headers.append(name, value);
   });
   headers.set('x-d3-edge', 'relay');
-  return {
-    kind: 'served',
-    response: new Response(response.body, {
-      status: response.status,
-      statusText: response.statusText,
-      headers,
-    }),
-  };
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
 
 export function relayUnavailableResponse(payment: PaymentInstruction | undefined): Response {

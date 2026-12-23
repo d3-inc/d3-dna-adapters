@@ -5,7 +5,12 @@ set -eu
 CADDY=$1
 "$CADDY" run --config test/Caddyfile --adapter caddyfile >/tmp/caddy.log 2>&1 &
 CADDY_PID=$!
-trap 'kill "$CADDY_PID" 2>/dev/null || true' EXIT
+finish() {
+  status=$?
+  kill "$CADDY_PID" 2>/dev/null || true
+  [ "$status" -eq 0 ] || cat /tmp/caddy.log
+}
+trap finish EXIT
 
 for _ in $(seq 50); do
   curl -s -o /dev/null http://127.0.0.1:9002/ && break
@@ -44,7 +49,12 @@ answer=$(visit -H 'Cookie: site=1; __Host-d3pay=s' 'http://127.0.0.1:8083/a?keep
 check "with DNA off, the tag says so" "X-D3-Edge: disabled" "$answer"
 check "with DNA off, a later rewrite never sees our names" "cookie=[site=1] query=[keep=1]" "$answer"
 
-if [ "$failures" -ne 0 ]; then
-  cat /tmp/caddy.log
-  exit 1
-fi
+for port in 8084 8085; do
+  answer=$(visit "http://127.0.0.1:$port/paid")
+  check "a paid visitor of a dead origin gets the 502 ($port)" "HTTP/1.1 502" "$answer"
+  check "a paid visitor of a dead origin gets the receipt ($port)" "Payment-Response: r1" "$answer"
+  check "a paid visitor of a dead origin gets the cookie ($port)" "Set-Cookie: __Host-d3pay=t" "$answer"
+done
+check "the site's own error page is served" "sorry" "$answer"
+
+[ "$failures" -eq 0 ]

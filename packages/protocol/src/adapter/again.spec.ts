@@ -132,6 +132,24 @@ describe('decideWithOneAgain', () => {
     expect(terms.budgetMs).toBe(20_000);
   });
 
+  it.each([
+    [{ send: ['body'] }, true],
+    [{ send: ['trailers', 'body'] }, true],
+    [{ send: ['trailers'] }, false],
+    [{ send: 'body' }, false],
+    [{}, false],
+  ])('answers an again of %j with the body: %s', async (again, sendBody) => {
+    const callAgain = vi.fn(async (_terms: AgainTerms) => ({ action: 'pass' }) as ClientDecision);
+
+    await decideWithOneAgain(
+      { action: 'pass', again },
+      { profiles: new ProfileStore(), host: 'a.example', facts, settings: SITE, paying: false },
+      callAgain
+    );
+
+    expect(callAgain.mock.calls[0][0].sendBody).toBe(sendBody);
+  });
+
   it('never calls again for a final first answer', async () => {
     const callAgain = vi.fn();
 

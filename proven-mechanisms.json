@@ -156,7 +156,10 @@
           "packages/cloudflare-adapter/src/index.spec.ts: lets the site's own DNA_SAMPLE_RATE win over every sample rule",
           "packages/cloudflare-adapter/src/index.spec.ts: drops the profile it holds when a decision carries one it cannot read",
           "packages/protocol/src/adapter/budgets.spec.ts: never moves a budget the site set itself",
-          "packages/cloudflare-adapter/src/index.spec.ts: keeps a priced path out of the draw under the site's own rate"
+          "packages/cloudflare-adapter/src/index.spec.ts: keeps a priced path out of the draw under the site's own rate",
+          "packages/cloudflare-adapter/src/index.spec.ts: sends the body on the first call for a path the profile names, and for no other",
+          "packages/cloudflare-adapter/src/index.spec.ts: sends the body an again asks for, on that second call alone, and still gives it to the origin",
+          "packages/cloudflare-adapter/src/index.spec.ts: never sends a body under DNA_SEND_BODY=false, whoever asks, and tells DNA so"
         ],
         "local-rules": [
           "packages/cloudflare-adapter/src/index.spec.ts: blocks a request a profile rule matches, with no decision call, once a decision brought the profile",
@@ -167,7 +170,8 @@
         ],
         "plan": [
           "packages/cloudflare-adapter/src/index.spec.ts: reports no steps unless the plan asks",
-          "packages/cloudflare-adapter/src/index.spec.ts: answers a plan it cannot read as a failed call, never running part of it"
+          "packages/cloudflare-adapter/src/index.spec.ts: skips a step it may not run, keeps the rest of the plan, and reports it unsupported",
+          "packages/cloudflare-adapter/src/index.spec.ts: answers a plan of no shape it knows as a failed call"
         ],
         "edit-request": [
           "packages/cloudflare-adapter/src/index.spec.ts: edits the request before the origin and the response after it, and reports each step",
@@ -180,16 +184,18 @@
         "relay": [
           "packages/cloudflare-adapter/src/index.spec.ts: relays a request a profile rule names to DNA, with no decision call and no origin",
           "packages/cloudflare-adapter/src/index.spec.ts: relays where a plan ends in a relay, and answers 502 when it fails and may not fall back",
+          "packages/cloudflare-adapter/src/index.spec.ts: answers 502 for a relay not served under onFail error, before the origin or after it",
           "packages/protocol/src/adapter/relay.spec.ts: keeps the site's credentials and framing headers back, and replaces any of ours the visitor sent"
         ],
         "edit-html": [
           "packages/cloudflare-adapter/src/index.spec.ts: inserts a tag into the page as it streams, from a plan"
         ],
-        "edit-json": [
-          "packages/protocol/src/adapter/response-steps.spec.ts: patches a JSON body all or nothing, and drops what described the old bytes",
-          "packages/cloudflare-adapter/src/index.spec.ts: answers 502 when a must patch cannot apply, and never shows the half-edited body"
+        "relay-response": [
+          "packages/cloudflare-adapter/src/index.spec.ts: sends the origin's answer to DNA and serves what comes back, or the origin's own when DNA is down",
+          "packages/cloudflare-adapter/src/index.spec.ts: keeps an answer private to one visitor from DNA, unless both carry locks are open",
+          "packages/cloudflare-adapter/src/index.spec.ts: relays the answer to a POST too, whose body the origin already had",
+          "packages/protocol/src/adapter/response-relay.spec.ts: keeps the site's own security headers and cookies, whatever DNA sends"
         ],
-        "edit-text": ["packages/protocol/src/adapter/response-steps.spec.ts: appends lines to a text body"],
         "standing": [
           "packages/cloudflare-adapter/src/index.spec.ts: runs standing steps on a request the draw skipped, and a plan can turn them off"
         ]
@@ -316,7 +322,9 @@
         "profile": [
           "packages/vercel-middleware/src/middleware.spec.ts: draws at a sample rule's rate and states it on the call",
           "packages/vercel-middleware/src/middleware.spec.ts: drops the profile it holds when a decision carries one it cannot read",
-          "packages/protocol/src/adapter/budgets.spec.ts: never moves a budget the site set itself"
+          "packages/protocol/src/adapter/budgets.spec.ts: never moves a budget the site set itself",
+          "packages/vercel-middleware/src/middleware.spec.ts: calls once more with the profile an again answer carries, and acts on that answer",
+          "packages/vercel-middleware/src/middleware.spec.ts: sends the body an again asks for, and none when the site keeps bodies back"
         ],
         "local-rules": [
           "packages/vercel-middleware/src/middleware.spec.ts: blocks a request a profile rule matches, with no decision call, and sends its profile id on the next",
@@ -330,7 +338,8 @@
           "packages/vercel-middleware/src/middleware.spec.ts: runs the request steps on the request next() hands the site"
         ],
         "relay": [
-          "packages/vercel-middleware/src/middleware.spec.ts: relays a request a profile rule names, and never sends the site its body"
+          "packages/vercel-middleware/src/middleware.spec.ts: relays a request a profile rule names, and never sends the site its body",
+          "packages/vercel-middleware/src/middleware.spec.ts: answers 502 for a relay that fails under onFail error"
         ]
       }
     }
@@ -582,27 +591,26 @@
           "packages/protocol/src/x402/payment-header.spec.ts: counts a session at its cap, as our cookie and as the forwarded header"
         ],
         "plan": [
-          "cloudflare-snippet/snippet.spec.ts: refuses a plan that names a protected header, and answers it as a call that failed",
-          "cloudflare-snippet/snippet.spec.ts: refuses the whole plan for one unknown step, and blocks it when the site fails closed",
+          "cloudflare-snippet/snippet.spec.ts: never runs a step on a protected header, and runs the ones beside it",
+          "cloudflare-snippet/snippet.spec.ts: runs a plan around a step from a later contract",
           "cloudflare-snippet/snippet.spec.ts: answers 502 step_unavailable for a must step it cannot run, without calling the origin",
           "cloudflare-snippet/snippet.spec.ts: skips a step it cannot run that is not marked must, and runs the rest"
         ],
         "edit-request": [
           "cloudflare-snippet/snippet.spec.ts: runs request steps on what the origin gets, after our credentials are stripped",
-          "cloudflare-snippet/snippet.spec.ts: refuses a plan that removes a cookie or a parameter of ours"
+          "cloudflare-snippet/snippet.spec.ts: answers 502 for a required step on a cookie or a parameter of ours, which it never runs"
         ],
         "edit-headers": [
           "cloudflare-snippet/snippet.spec.ts: runs response header steps whose `when` holds on the origin's answer, before its own header"
         ],
         "relay": [
           "cloudflare-snippet/snippet.spec.ts: serves a marked relay answer in place of the origin, on the one subrequest left",
-          "cloudflare-snippet/snippet.spec.ts: never shows a relay answer that is not marked served",
-          "cloudflare-snippet/snippet.spec.ts: falls back to the origin for a GET whose relay step says onFail origin",
+          "cloudflare-snippet/snippet.spec.ts: answers 502 under onFail error for a relay answer that is not marked served",
+          "cloudflare-snippet/snippet.spec.ts: falls back to the origin for a GET unless the relay step says otherwise",
           "cloudflare-snippet/snippet.spec.ts: never falls back to the origin for a request with a body",
           "cloudflare-snippet/snippet.spec.ts: sends the relay our credentials as a decision call does, and never the platform credentials",
           "cloudflare-snippet/snippet.spec.ts: puts the pass's payment headers and cookies on a served relay",
-          "cloudflare-snippet/snippet.spec.ts: answers 502 step_unavailable for a must relay that is not served, whatever onFail says",
-          "cloudflare-snippet/snippet.spec.ts: with relay off, answers 502 for a must relay and sends a plain one to the origin"
+          "cloudflare-snippet/snippet.spec.ts: with relay off, answers 502 under onFail error and sends any other to the origin"
         ]
       }
     }
@@ -765,7 +773,9 @@
           "openresty/test/run.mjs: profile: a request carrying a credential it names is never drawn out",
           "openresty/test/run.mjs: profile: a request carrying a credential it names never fails open",
           "openresty/test/run.mjs: profile: a request carrying a credential it names pays once M.access has raised",
-          "openresty/test/run.mjs: profile: lifts a value from a JSON body onto the call",
+          "openresty/test/run.mjs: body: none goes off the paths the profile names",
+          "openresty/test/run.mjs: body: one past 1 MiB is named as kept back, and the origin gets it whole",
+          "openresty/test/run.mjs: again: sends a body only once the answer asks for it, from disk too",
           "openresty/test/run.mjs: again: calls once more under the profile the answer carried, as the same request",
           "openresty/test/run.mjs: again: a second again in a row is a failed call",
           "openresty/test/run.mjs: again: that failed call is reported as fail-open",
@@ -925,13 +935,13 @@
           "caddy/test/run.mjs: relay: no x-d3-*, dna-relay-* or forwarding name the visitor sent",
           "caddy/test/run.mjs: relay: no header the protocol never forwards",
           "caddy/test/run.mjs: relay served after a paid pass: the pass's receipt and cookies on it, kept private",
-          "caddy/test/run.mjs: must relay ${kind}: 502 step_unavailable, never the origin",
+          "caddy/test/run.mjs: relay under onFail error ${kind}: 502 relay_unavailable, never the origin",
           "caddy/test/run.mjs: relay ${kind}: 502 relay_unavailable, never the relay's answer",
           "caddy/test/run.mjs: relay failed, GET answered 200: the origin, fail-open, with the site's own credentials",
           "caddy/test/run.mjs: relay failed, POST answered 200: 502, the body never offered twice",
           "caddy/test/run.mjs: a pass without X-D3-Relay-To: the origin, and no relay call",
-          "caddy/test/run.mjs: relay off, a POST with no fallback: the origin as a pass, the step skipped",
-          "caddy/test/run.mjs: relay off, a must step: 502 step_unavailable as DNA sent it",
+          "caddy/test/run.mjs: relay off, a POST with no fallback: the origin as a pass, the relay skipped",
+          "caddy/test/run.mjs: relay off, onFail error: 502 relay_unavailable as DNA sent it",
           "caddy/test/run.mjs: relay over plain HTTP: DNA relay never called"
         ]
       }
@@ -1101,7 +1111,10 @@
           "wordpress/test/run.mjs: profile: drops the profile it holds when a decision carries one it cannot read",
           "wordpress/test/run.mjs: again: a credential the new profile names makes the request paying, so it never falls open",
           "wordpress/test/profile.php: budgets: never moves a budget the site set itself",
-          "wordpress/test/run.mjs: profile: a rate-1 rule keeps a priced path out of the draw, and states no rate"
+          "wordpress/test/run.mjs: profile: a rate-1 rule keeps a priced path out of the draw, and states no rate",
+          "wordpress/test/run.mjs: again: carries the body when the answer asks for it, on a path the profile does not name",
+          "wordpress/test/run.mjs: again: WordPress still reads the body",
+          "wordpress/test/run.mjs: site: under DNA_SEND_BODY=false a call nobody asked a body of says so"
         ],
         "local-rules": [
           "wordpress/test/run.mjs: profile: blocks a request a block rule matches, with no decision call",
@@ -1162,7 +1175,10 @@
           "caddy-module/profile_flow_test.go: TestDropsTheHeldProfile",
           "caddy-module/profile_flow_test.go: TestTakesTheProfileBudgetUnlessTheSiteSetOne",
           "caddy-module/profile_flow_test.go: TestDropsTheProfileWhenItsLifeRunsOut",
-          "caddy-module/vectors_test.go: TestProfileParseVectors"
+          "caddy-module/vectors_test.go: TestProfileParseVectors",
+          "caddy-module/sendbody_test.go: TestSendsTheBodyOfARequestTheProfileNames",
+          "caddy-module/sendbody_test.go: TestSendsTheBodyOnTheExtraCallWhenItIsAskedFor",
+          "caddy-module/sendbody_test.go: TestKeepsEveryBodyBackWhenTheSiteSwitchesItOff"
         ],
         "local-rules": [
           "caddy-module/profile_flow_test.go: TestBlocksLocallyUnderAHeldProfile",

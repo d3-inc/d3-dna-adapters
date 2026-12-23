@@ -20,17 +20,20 @@ import {
   localBlockResponse,
   ProfileStore,
   takeLocalTurn,
-  mustStepFailed,
   readAdapterSettings,
   relayEndpoint,
   relayUnavailableResponse,
-  responseRelayOf,
+  requestResults,
+  requiredStepFailed,
+  responseRelayFor,
   requestFacts,
   runRequestRelay,
   sampleRateFor,
   pathOf,
   paymentEdgeMode,
   parsePlan,
+  hasUnreadRequiredStep,
+  profileAsksForBody,
   paymentUnavailableResponse,
   presentsProfileCredential,
   sendReport,
@@ -42,8 +45,7 @@ import {
   plannedRequestRelay,
   standingStepsFor,
   stepUnavailableResponse,
-  uniformResults,
-  withStepOutcome,
+  unrunResults,
   stripPaymentHeaders,
   unreadableCallResponse,
   withEdgeHeader,
@@ -54,9 +56,7 @@ import {
   type AdapterSettingName,
   type AdapterSettings,
   type EdgeMode,
-  type HostRelay,
-  type PaymentInstruction,
-  type PlannedRelay,
+  type ResponseRelayHost,
   type Profile,
   type RelayTarget,
   type StepResult,
@@ -142,25 +142,31 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
       return localBlockResponse(local.ruleId);
     }
 
-    const hostRelay: HostRelay = {
+    const hostRelay: ResponseRelayHost = {
       at: relayAt,
       profiles,
       host,
       ip: request.headers.get('cf-connecting-ip') ?? undefined,
       fetchImpl: policy.fetch,
-      notServed: (to, outcome) => log.warn('relay not served', { host, to, outcome }),
+      notServed: (to) => log.warn('relay not served', { host, to }),
     };
     const relayInstead = (toRelay: Request, target: RelayTarget) => servedByRelay(toRelay, target, hostRelay);
 
     // The profile's standing steps run on every answer from the origin, called or not, unless a plan turns them off.
     const standing = standingStepsFor(profile, facts);
-    const stepPowers = { method: request.method, decoded: true, insertHtml: insertHtmlWithRewriter };
-    // Null when a `must` standing step could not run or apply: the answer is then a 502, never the origin's.
+    const stepPowers = {
+      method: request.method,
+      siteOrigin: url.origin,
+      decoded: true,
+      insertHtml: insertHtmlWithRewriter,
+      relay: responseRelayFor(request, hostRelay),
+    };
+    // Null when a required standing step could not run or apply: the answer is then a 502, never the origin's.
     const runStanding = async (response: Response): Promise<Response | null> => {
       if (standing.length === 0) return response;
 
       const edited = await applyResponseSteps(response, standing, stepPowers);
-      if (!mustStepFailed(standing, edited.results)) return edited.response;
+      if (!requiredStepFailed(standing, edited.results)) return edited.response;
 
       void edited.response.body?.cancel().catch(() => undefined);
       return null;
@@ -187,7 +193,7 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
     // cf-connecting-ip, and the client certificate and connection facts from the
     // handshake this zone terminated (never from a header — see ExtractOptions).
     const cf = (request as Request<unknown, IncomingRequestCfProperties>).cf;
-    const extractUnder = async (held: Profile | null) => {
+    const extractUnder = async (held: Profile | null, sendBody: boolean) => {
       const extracted = await extractEdgeRequest(request, {
         ip: request.headers.get('cf-connecting-ip') ?? undefined,
         handshake: handshakeFromTlsClientAuth(cf?.tlsClientAuth),
@@ -196,7 +202,8 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
         // This adapter honours every revision: the forwarding, the MCP lift, strip and answer.
         adapterSet: ADAPTER_SET,
         exclude: settings.exclude,
-        lift: held?.lift,
+        sendBody,
+        bodyAllowed: settings.sendBody,
       });
       if (supportsSiteMcp) extracted.payload.supportsSiteMcp = true;
 
@@ -205,7 +212,7 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
       return extracted;
     };
 
-    const { payload, mcp } = await extractUnder(profile);
+    const { payload, mcp } = await extractUnder(profile, profileAsksForBody(profile, facts));
 
     // Presence of a credential is all the adapter needs to tell the two budgets
     // apart, and it never decodes one (ADR 0032 decision 1); one lifted from an
@@ -274,18 +281,12 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
       steps?: StepResult[]
     ): Response => reportOutcome(mode, response, { originLatencyMs, steps });
 
-    const serveOriginFailOpen = async (
-      toOrigin: Request,
-      failed: { standing: boolean; payment?: PaymentInstruction; steps?: StepResult[] }
-    ): Promise<Response> => {
-      const { response, originLatencyMs } = await timedOriginFetch(originFetch, toOrigin, env, ctx);
-      const served = failed.standing ? await runStanding(response) : response;
-      if (served === null) {
-        return reportBuilt('fail-closed', stepUnavailableResponse(failed.payment), failed.steps);
-      }
-
-      const receipted = withPaymentHeaders(withEdgeHeader(served, 'fail-open'), failed.payment);
-      return reportProxied('fail-open', receipted, originLatencyMs, failed.steps);
+    const serveOriginFailOpen = async (): Promise<Response> => {
+      const { response, originLatencyMs } = await timedOriginFetch(originFetch, forOrigin(), env, ctx);
+      const served = await runStanding(response);
+      return served === null
+        ? reportBuilt('fail-closed', stepUnavailableResponse(undefined))
+        : reportProxied('fail-open', withEdgeHeader(served, 'fail-open'), originLatencyMs);
     };
 
     const answerFailedCall = async (): Promise<Response> => {
@@ -307,7 +308,7 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
 
       // Stripped here too: an endpoint we could not reach is no reason to hand
       // the origin a credential, or put a browser-check answer in its access log.
-      return serveOriginFailOpen(forOrigin(), { standing: true });
+      return serveOriginFailOpen();
     };
 
     if (mcp?.unreadableCredential) {
@@ -330,7 +331,7 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
         { profiles, host, facts, settings, paying },
         async (again) => {
           paying = again.paying;
-          const { payload: repeated } = await extractUnder(again.profile);
+          const { payload: repeated } = await extractUnder(again.profile, again.sendBody);
           repeated.requestId = requestId;
           return clientWithin(again.budgetMs).getDecision(repeated);
         }
@@ -344,6 +345,8 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
     if (profiles.takeFromDecision(host, decision.profile, Date.now()) === 'refused') {
       log.warn('profile refused', { host });
     }
+
+    paying ||= presentsProfileCredential(profiles.current(host, Date.now()), facts);
 
     if (decision.mcpKeyArgument !== undefined) keyArgument.remember(host, decision.mcpKeyArgument);
 
@@ -359,7 +362,6 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
       return reportBuilt(mode, buildPaymentResponse(decision.payment, mode, mcp?.rpc?.id));
     }
 
-    // A plan this build cannot read may hold a `must` step, so it is answered as a call that failed.
     const plan = parsePlan(decision.plan);
     if (plan === null) {
       log.warn('plan refused', { host });
@@ -371,90 +373,38 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
     const standingOn = plan?.standing !== false;
     const payment = decision.payment;
     const reported = (results: StepResult[]) => (plan?.report ? results : undefined);
-    // DNA reads our credentials, so a relay gets the request as the visitor sent it, with the plan's steps applied.
-    const forDna = () => applyRequestSteps(request, requestSteps).request;
-    const unservedRelay = relayAt === null ? 'unsupported' : 'failed';
+    const responseUnrun = unrunResults('response', responseSteps);
+    if (hasUnreadRequiredStep([...requestSteps, ...responseSteps])) {
+      const steps = reported([...unrunResults('request', requestSteps), ...responseUnrun]);
+      return reportBuilt('fail-closed', stepUnavailableResponse(payment), steps);
+    }
 
-    const serveRequestRelay = (relay: PlannedRelay, results: StepResult[]) =>
-      runRequestRelay({
-        relay,
-        method: request.method,
-        results,
-        responseSteps: responseSteps.length,
-        payment,
-        ...(relayAt === null ? {} : { relayInstead: () => relayInstead(forDna(), relay) }),
-        serveOrigin: (failed) =>
-          serveOriginFailOpen(applyRequestSteps(forOrigin(), requestSteps).request, {
-            standing: standingOn,
-            payment,
-            steps: reported(failed),
-          }),
-        answerBuilt: (mode, response, failed) => reportBuilt(mode, response, reported(failed)),
-        answerRelayed: (response, applied) => reportOutcome('relay', response, { steps: reported(applied) }),
-      });
-
-    // Null when the origin's answer stands: DNA did not serve the relay, and the step is not `must`.
-    const serveResponseRelay = async (
-      replay: Request,
-      relay: PlannedRelay,
-      fromOrigin: Response,
-      requestResults: StepResult[]
-    ): Promise<Response | null> => {
-      const served = await relayInstead(replay, relay);
-      if (served === null && !relay.must) return null;
-
-      void fromOrigin.body?.cancel().catch(() => undefined);
-      const results = (outcome: StepResult['outcome']) => [
-        ...requestResults,
-        ...withStepOutcome(uniformResults('response', responseSteps.length, 'skipped'), relay.index, outcome),
-      ];
-      if (served !== null) {
-        return reportOutcome('relay', withPaymentHeaders(served, payment), {
-          steps: reported(results('applied')),
-        });
-      }
-
-      return reportBuilt('fail-closed', stepUnavailableResponse(payment), reported(results(unservedRelay)));
-    };
-
-    const serveOriginWithSteps = async (requestResults: StepResult[]): Promise<Response> => {
-      // A bodiless request can still be sent to DNA once the origin has answered, so a response step may relay it.
-      const replays =
-        responseSteps.some((step) => step.do === 'relay') &&
-        (request.method === 'GET' || request.method === 'HEAD');
-      const replay = replays ? forDna() : null;
-      const toOrigin = applyRequestSteps(forOrigin(), requestSteps).request;
+    const serveOriginWithSteps = async (
+      mode: 'pass' | 'fail-open',
+      results: StepResult[]
+    ): Promise<Response> => {
       // The origin sees the receipt on its response and never the credential.
       const { response: fromOrigin, originLatencyMs } = await timedOriginFetch(
         originFetch,
-        toOrigin,
+        applyRequestSteps(forOrigin(), requestSteps),
         env,
         ctx
       );
-      const onResponse = replay ? responseRelayOf(responseSteps, fromOrigin) : null;
-      if (replay && onResponse) {
-        const relayed = await serveResponseRelay(replay, onResponse, fromOrigin, requestResults);
-        if (relayed !== null) return relayed;
-      }
-
       const afterStanding = standingOn ? await runStanding(fromOrigin) : fromOrigin;
       if (afterStanding === null) {
-        const unrun = [...requestResults, ...uniformResults('response', responseSteps.length, 'skipped')];
-        return reportBuilt('fail-closed', stepUnavailableResponse(payment), reported(unrun));
+        const steps = reported([...results, ...responseUnrun]);
+        return reportBuilt('fail-closed', stepUnavailableResponse(payment), steps);
       }
 
       const edited = await applyResponseSteps(afterStanding, responseSteps, stepPowers);
-      const responseResults = onResponse
-        ? withStepOutcome(edited.results, onResponse.index, unservedRelay)
-        : edited.results;
-      const steps = reported([...requestResults, ...responseResults]);
-      if (mustStepFailed(responseSteps, edited.results)) {
+      const steps = reported([...results, ...edited.results]);
+      if (requiredStepFailed(responseSteps, edited.results)) {
         void edited.response.body?.cancel().catch(() => undefined);
         return reportBuilt('fail-closed', stepUnavailableResponse(payment), steps);
       }
 
       // A settled payment carries its receipt onto the origin's own response, and into an MCP result's `_meta`.
-      const receipted = withPaymentHeaders(withEdgeHeader(edited.response, 'pass'), payment);
+      const receipted = withPaymentHeaders(withEdgeHeader(edited.response, mode), payment);
       const passed = mcp?.rpc
         ? await withMcpResult(receipted, {
             method: mcp.rpc.method,
@@ -462,15 +412,27 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
             keyArgument: keyArgument.isOn(host),
           })
         : receipted;
-      return reportProxied('pass', passed, originLatencyMs, steps);
+      return reportProxied(mode, passed, originLatencyMs, steps);
     };
 
-    const applied = uniformResults('request', requestSteps.length, 'applied');
-    const requestRelay = plannedRequestRelay(requestSteps);
-    const relayed = requestRelay ? await serveRequestRelay(requestRelay, applied) : { results: applied };
-    if ('answer' in relayed) return relayed.answer;
+    const relay = plannedRequestRelay(requestSteps);
+    if (relay === null) return serveOriginWithSteps('pass', requestResults(requestSteps));
 
-    return serveOriginWithSteps(relayed.results);
+    // DNA reads our credentials, so a relay gets the request as the visitor sent it, with the plan's steps applied.
+    const relayed = await runRequestRelay({
+      relay,
+      method: request.method,
+      requestSteps,
+      responseSteps,
+      payment,
+      ...(relayAt === null
+        ? {}
+        : { relayInstead: () => relayInstead(applyRequestSteps(request, requestSteps), relay) }),
+      serveOrigin: (outcomes) => serveOriginWithSteps('fail-open', outcomes),
+      answerBuilt: (mode, response, failed) => reportBuilt(mode, response, reported(failed)),
+      answerRelayed: (response, applied) => reportOutcome('relay', response, { steps: reported(applied) }),
+    });
+    return 'answer' in relayed ? relayed.answer : serveOriginWithSteps('pass', relayed.results);
   };
 }
 

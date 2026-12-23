@@ -79,12 +79,11 @@ only when DNA marks it served, with `x-d3-edge: relay`.
 | Answers                     | DNA's answer, with the receipt and cookies a pass would add      |
 | Fails, on a `GET` or `HEAD` | Your page with `x-d3-edge: fail-open`, when DNA's rule allows it |
 | Fails, any other way        | `502` with `{"error":"relay_unavailable"}`, never your page      |
-| Fails, and DNA requires it  | `502` with `{"error":"step_unavailable"}`, never your page       |
 
 The budget is 30 s. Caddy relays only over HTTPS: with an `http://`
 `DNA_ENDPOINT`, every relay fails. Set `DNA_RELAY=false` in Caddy's environment
-to turn relay off: Caddy then serves your page, or the `502` when DNA requires
-the relay.
+to turn relay off: Caddy then serves your page, or the same `502` when DNA's
+rule does not allow it.
 
 ## What each answer looks like
 
@@ -146,9 +145,10 @@ To DNA:
   `d3pay-session` and `d3pay-person`.
 - Names in `DNA_EXCLUDE_HEADERS` and `DNA_EXCLUDE_COOKIES` (comma-separated, in
   Caddy's environment) still travel; DNA drops them on arrival and reads them as
-  withheld. To keep a header on your server, add `header_up -Name` to the
-  `reverse_proxy {vars.d3_gateway}` block in `dna.caddy`, and again after each
-  upgrade.
+  withheld. To keep a header on your server, add `header_up -Name` to two
+  blocks in `dna.caddy`, and again after each upgrade:
+  `reverse_proxy {vars.d3_gateway}`, which asks DNA, and the `reverse_proxy` in
+  `(dna_relay)`, which sends it a relayed request.
 - Host, method and URL come from the request Caddy received, and the key and
   revision from `dna.caddy`. Behind a load balancer, set `trusted_proxies` and
   turn on `trusted_proxies_strict`, or a visitor can choose the IP DNA sees.

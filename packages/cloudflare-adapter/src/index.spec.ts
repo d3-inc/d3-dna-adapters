@@ -1783,46 +1783,59 @@ describe('profile', () => {
   });
 });
 
-describe('profile additions: credentials, lift and again', () => {
+describe('profile additions: credentials, request bodies and again', () => {
   const at = (host: string, path: string, init?: RequestInit): IncomingRequest =>
     siteRequest({ url: `https://${host}${path}`, ...init });
-  const toolCall = (host: string) =>
-    at(host, '/mcp', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'user-agent': 'GPTBot/1.0' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'search' } }),
-    });
-  const lifting = {
-    id: 'lift',
-    rules: [],
-    lift: [{ match: { path: { op: 'exact', value: '/mcp' } }, pointer: '/params/name', as: 'mcp.tool' }],
-  };
+  const asking = { id: 'asks', rules: [], sendBody: [{ path: { op: 'exact', value: '/quote' } }] };
+  const FORM = 'sku=1&size=é';
+  const order = (host: string) => at(host, '/quote', { method: 'POST', body: FORM });
+  const FORM_BODY = { base64: 'c2t1PTEmc2l6ZT3DqQ==' };
 
-  it('calls once more with the profile an again answer carries, and acts on that answer', async () => {
+  it('sends the body an again asks for, on that second call alone, and still gives it to the origin', async () => {
     const log = stubOutbound([
-      { action: 'pass', again: { budgetMs: 3000 }, profile: lifting },
-      { action: 'block' },
+      { action: 'pass', again: { send: ['body'], budgetMs: 3000 } },
+      { action: 'pass' },
     ]);
-    const res = await run(toolCall('again.example'));
+    await run(order('again.example'));
 
-    expect(res.status).toBe(403);
     expect(log.policyCalls).toHaveLength(2);
-    expect(log.policyCalls[0].payload.lifted).toBeUndefined();
-    expect(log.policyCalls[1].payload.lifted).toEqual({ 'mcp.tool': 'search' });
-    expect(log.policyCalls[1].payload.profileId).toBe('lift');
+    expect(log.policyCalls[0].payload.body).toBeUndefined();
+    expect(log.policyCalls[1].payload.body).toEqual(FORM_BODY);
     expect(log.policyCalls[1].payload.requestId).toBe(log.policyCalls[0].payload.requestId);
+    expect(await log.originCalls[0].text()).toBe(FORM);
   });
 
-  it('lifts on the first call once it holds the profile', async () => {
-    const log = stubOutbound({ action: 'pass', profile: lifting });
-    await run(at('lift.example', '/'));
-    await run(toolCall('lift.example'));
+  it('calls once more with the profile an again answer carries, and acts on that answer', async () => {
+    const log = stubOutbound([{ action: 'pass', again: {}, profile: asking }, { action: 'block' }]);
+    const res = await run(order('again-profile.example'));
 
-    expect(log.policyCalls[1].payload.lifted).toEqual({ 'mcp.tool': 'search' });
+    expect(res.status).toBe(403);
+    expect(log.policyCalls[1].payload.body).toEqual(FORM_BODY);
+    expect(log.policyCalls[1].payload.profileId).toBe('asks');
+  });
+
+  it('sends the body on the first call for a path the profile names, and for no other', async () => {
+    const log = stubOutbound({ action: 'pass', profile: asking });
+    await run(at('send-body.example', '/'));
+    await run(order('send-body.example'));
+    await run(at('send-body.example', '/other', { method: 'POST', body: FORM }));
+
+    expect(log.policyCalls[1].payload.body).toEqual(FORM_BODY);
+    expect(log.policyCalls[2].payload.body).toBeUndefined();
+  });
+
+  it('never sends a body under DNA_SEND_BODY=false, whoever asks, and tells DNA so', async () => {
+    const log = stubOutbound({ action: 'pass', profile: asking, again: { send: ['body'] } });
+    await run(order('body-kept.example'), { DNA_SEND_BODY: 'false' });
+
+    expect(log.policyCalls.map(({ payload }) => payload.body)).toEqual([
+      { omitted: 'site' },
+      { omitted: 'site' },
+    ]);
   });
 
   it('treats a second again as a failed call, which falls open', async () => {
-    const log = stubOutbound({ action: 'pass', again: {}, profile: lifting });
+    const log = stubOutbound({ action: 'pass', again: {}, profile: asking });
     const res = await run(at('again-twice.example', '/page'));
 
     expect(log.policyCalls).toHaveLength(2);
@@ -1840,6 +1853,18 @@ describe('profile additions: credentials, lift and again', () => {
       { action: 'pass', again: {} },
     ]);
     const res = await run(at('again-paying.example', '/paid', { headers: { 'x-site-pay': 'token' } }));
+
+    expect(res.status).toBe(502);
+  });
+
+  it('fails closed on a plan it refuses once the same answer names the credential the request carries', async () => {
+    const credentialed = {
+      id: 'cred-now',
+      rules: [],
+      credentials: [{ header: { 'x-site-pay': { op: 'present' } } }],
+    };
+    stubOutbound({ action: 'pass', profile: credentialed, plan: { request: 'header.set' } });
+    const res = await run(at('cred-now.example', '/paid', { headers: { 'x-site-pay': 'token' } }));
 
     expect(res.status).toBe(502);
   });
@@ -1913,15 +1938,44 @@ describe('plan', () => {
     expect(log.reportCalls[0].report.steps).toBeUndefined();
   });
 
-  it('answers a plan it cannot read as a failed call, never running part of it', async () => {
+  it('skips a step it may not run, keeps the rest of the plan, and reports it unsupported', async () => {
     const log = stubOutbound({
       action: 'pass',
-      plan: { request: [{ do: 'header.set', name: 'authorization', value: 'Bearer forged' }] },
+      plan: {
+        request: [
+          { do: 'header.set', name: 'authorization', value: 'Bearer forged' },
+          { do: 'header.set', name: 'x-dna-agent', value: 'GPTBot' },
+        ],
+        report: true,
+      },
     });
     const res = await run(siteRequest());
 
-    expect(res.headers.get('x-d3-edge')).toBe('fail-open');
+    expect(res.headers.get('x-d3-edge')).toBe('pass');
     expect(log.originCalls[0].headers.has('authorization')).toBe(false);
+    expect(log.originCalls[0].headers.get('x-dna-agent')).toBe('GPTBot');
+    expect(log.reportCalls[0].report.steps?.map(({ outcome }) => outcome)).toEqual([
+      'unsupported',
+      'applied',
+    ]);
+  });
+
+  it.each(['request', 'response'])(
+    'answers 502 for a %s step from a later contract marked must, without calling the origin',
+    async (phase) => {
+      const log = stubOutbound({ action: 'pass', plan: { [phase]: [{ do: 'body.sign', must: true }] } });
+      const res = await run(siteRequest());
+
+      expect(res.status).toBe(502);
+      expect(await res.json()).toEqual({ error: 'step_unavailable' });
+      expect(log.originCalls).toHaveLength(0);
+    }
+  );
+
+  it('answers a plan of no shape it knows as a failed call', async () => {
+    stubOutbound({ action: 'pass', plan: { request: 'header.set' } });
+
+    expect((await run(siteRequest())).headers.get('x-d3-edge')).toBe('fail-open');
   });
 });
 
@@ -1974,16 +2028,16 @@ describe('relay', () => {
     expect(log.originCalls).toHaveLength(1);
   });
 
-  it('falls back to the origin when a relay that allows it fails, and drops a profile whose relay was declined', async () => {
+  it('falls back to the origin when the endpoint refuses a relay, and asks DNA next time', async () => {
     const log = stubOutbound({ action: 'pass', profile: markdown });
-    await run(at('relay-declined.example', '/'));
-    stubRelay(new Response(null, { status: 421, headers: { 'x-d3-relay': 'declined' } }));
-    const fellBack = await run(at('relay-declined.example', '/pricing', { accept: 'text/markdown' }));
-    const next = await run(at('relay-declined.example', '/pricing', { accept: 'text/markdown' }));
+    await run(at('relay-refused.example', '/'));
+    stubRelay(new Response(null, { status: 421 }));
+    const fellBack = await run(at('relay-refused.example', '/pricing', { accept: 'text/markdown' }));
+    const next = await run(at('relay-refused.example', '/pricing', { accept: 'text/markdown' }));
 
     expect(fellBack.headers.get('x-d3-edge')).toBe('fail-open');
     expect(next.headers.get('x-d3-edge')).toBe('pass');
-    expect(log.policyCalls.at(-1)?.payload.profileId).toBeUndefined();
+    expect(log.policyCalls).toHaveLength(2);
   });
 
   it('gives a relay rule the once-a-minute call, and relays as the rule says when that call fails', async () => {
@@ -2038,7 +2092,10 @@ describe('relay', () => {
     stubRelay(new Response('{"ok":true}', { headers: { 'x-d3-relay': 'served' } }));
     const served = await run(at('plan-relay.example', '/mcp'));
 
-    const log = stubOutbound({ action: 'pass', plan: { request: [{ do: 'relay', to: 'mcp' }] } });
+    const log = stubOutbound({
+      action: 'pass',
+      plan: { request: [{ do: 'relay', to: 'mcp', onFail: 'error' }] },
+    });
     stubRelay('throw');
     const failed = await run(at('plan-relay-down.example', '/mcp'));
 
@@ -2048,10 +2105,10 @@ describe('relay', () => {
     expect(log.originCalls).toHaveLength(0);
   });
 
-  it("replaces the origin's answer when a response relay's when holds, and keeps it when the relay fails", async () => {
+  it("sends the origin's answer to DNA and serves what comes back, or the origin's own when DNA is down", async () => {
     const plan = { response: [{ do: 'relay', to: 'llms', when: { status: [200] } }] };
     stubOutbound({ action: 'pass', plan });
-    stubRelay(new Response('from DNA', { headers: { 'x-d3-relay': 'served' } }));
+    const relayed = stubRelay(new Response('from DNA', { headers: { 'x-d3-relay': 'served' } }));
     const replaced = await run(at('status-relay.example', '/llms.txt'));
 
     stubOutbound({ action: 'pass', plan });
@@ -2059,7 +2116,35 @@ describe('relay', () => {
     const kept = await run(at('status-relay-down.example', '/llms.txt'));
 
     expect(await replaced.text()).toBe('from DNA');
+    expect(await relayed[0].text()).toBe('origin says hi');
+    expect(relayed[0].headers.get('x-d3-origin-status')).toBe('200');
+    expect(relayed[0].headers.get('x-d3-uri')).toBe('/llms.txt');
     expect(await kept.text()).toBe('origin says hi');
+  });
+
+  it('keeps an answer private to one visitor from DNA, unless both carry locks are open', async () => {
+    const plan = { response: [{ do: 'relay', to: 'edit', carry: 'all' }] };
+    const outcomes: number[] = [];
+    for (const [host, overrides] of [
+      ['private-locked.example', {}],
+      ['private-open.example', { DNA_RELAY_CARRY: 'true' }],
+    ] as const) {
+      stubOutbound({ action: 'pass', plan }, 'your account', { 'cache-control': 'private' });
+      const relayed = stubRelay(new Response('edited', { headers: { 'x-d3-relay': 'served' } }));
+      await run(at(host, '/account'), overrides);
+      outcomes.push(relayed.length);
+    }
+
+    expect(outcomes).toEqual([0, 1]);
+  });
+
+  it('relays the answer to a POST too, whose body the origin already had', async () => {
+    const log = stubOutbound({ action: 'pass', plan: { response: [{ do: 'relay', to: 'edit' }] } });
+    stubRelay(new Response('edited', { headers: { 'x-d3-relay': 'served' } }));
+    const res = await run(siteRequest({ url: 'https://post-relay.example/api', method: 'POST', body: 'q' }));
+
+    expect(await res.text()).toBe('edited');
+    expect(await log.originCalls[0].text()).toBe('q');
   });
   it('carries our two cookies to a relay a plan starts, though the request it relays was stripped of them', async () => {
     stubOutbound({ action: 'pass', plan: { request: [{ do: 'relay', to: 'mcp' }] } });
@@ -2097,21 +2182,21 @@ describe('relay', () => {
     expect(relayed[0].headers.get('payment-signature')).toBe('sig');
   });
 
-  it('with relay switched off, skips a plan relay to the origin, and answers 502 for one marked must', async () => {
+  it('with relay switched off, skips a plan relay to the origin, and answers 502 under onFail error', async () => {
     const log = stubOutbound({
       action: 'pass',
       plan: { request: [{ do: 'relay', to: 'mcp' }], report: true },
     });
     const skipped = await run(at('relay-off.example', '/mcp'), { DNA_RELAY: 'false' });
 
-    stubOutbound({ action: 'pass', plan: { request: [{ do: 'relay', to: 'mcp', must: true }] } });
+    stubOutbound({ action: 'pass', plan: { request: [{ do: 'relay', to: 'mcp', onFail: 'error' }] } });
     const refused = await run(at('relay-off-must.example', '/mcp'), { DNA_RELAY: 'false' });
 
     expect(skipped.headers.get('x-d3-edge')).toBe('pass');
     expect(log.originCalls).toHaveLength(1);
     expect(log.reportCalls[0].report.steps).toEqual([{ phase: 'request', index: 0, outcome: 'unsupported' }]);
     expect(refused.status).toBe(502);
-    expect(await refused.json()).toEqual({ error: 'step_unavailable' });
+    expect(await refused.json()).toEqual({ error: 'relay_unavailable' });
   });
 
   it('reports the steps of a relay that failed, and no origin latency for one served', async () => {
@@ -2138,20 +2223,20 @@ describe('relay', () => {
     expect(servedLog.reportCalls[0].report.originLatencyMs).toBeUndefined();
   });
 
-  it('answers 502 step_unavailable for a must relay that is not served, whatever onFail allows', async () => {
+  it('answers 502 for a relay not served under onFail error, before the origin or after it', async () => {
     const log = stubOutbound({
       action: 'pass',
-      plan: { request: [{ do: 'relay', to: 'mcp', onFail: 'origin', must: true }] },
+      plan: { request: [{ do: 'relay', to: 'mcp', onFail: 'error' }] },
     });
     stubRelay('throw');
-    const request = await run(at('must-relay.example', '/mcp'));
+    const request = await run(at('error-relay.example', '/mcp'));
 
-    stubOutbound({ action: 'pass', plan: { response: [{ do: 'relay', to: 'llms', must: true }] } });
+    stubOutbound({ action: 'pass', plan: { response: [{ do: 'relay', to: 'llms', onFail: 'error' }] } });
     stubRelay('throw');
-    const response = await run(at('must-response-relay.example', '/llms.txt'));
+    const response = await run(at('error-response-relay.example', '/llms.txt'));
 
     expect(request.status).toBe(502);
-    expect(await request.json()).toEqual({ error: 'step_unavailable' });
+    expect(await request.json()).toEqual({ error: 'relay_unavailable' });
     expect(log.originCalls).toHaveLength(0);
     expect(response.status).toBe(502);
     expect(await response.json()).toEqual({ error: 'step_unavailable' });
@@ -2178,6 +2263,36 @@ describe('relay', () => {
     expect(res.headers.has('x-standing')).toBe(false);
   });
 
+  it("runs the plan's response steps on the origin's answer a failed relay falls back to", async () => {
+    const log = stubOutbound({
+      action: 'pass',
+      plan: {
+        request: [{ do: 'relay', to: 'markdown' }],
+        response: [{ do: 'header.set', name: 'x-robots-tag', value: 'noai' }],
+        report: true,
+      },
+    });
+    stubRelay('throw');
+    const res = await run(at('relay-fallback-steps.example', '/page'));
+
+    expect(res.headers.get('x-d3-edge')).toBe('fail-open');
+    expect(res.headers.get('x-robots-tag')).toBe('noai');
+    expect(log.reportCalls[0].report.steps?.map(({ outcome }) => outcome)).toEqual(['failed', 'applied']);
+  });
+
+  it('answers 502 when a required response step fails on the answer a failed relay falls back to', async () => {
+    stubOutbound({
+      action: 'pass',
+      plan: {
+        request: [{ do: 'relay', to: 'markdown' }],
+        response: [{ do: 'relay', to: 'edit', onFail: 'error' }],
+      },
+    });
+    stubRelay('throw');
+
+    expect((await run(at('relay-fallback-required.example', '/page'))).status).toBe(502);
+  });
+
   it('reports a response relay that was not served as failed', async () => {
     const log = stubOutbound({
       action: 'pass',
@@ -2202,19 +2317,21 @@ describe('relay', () => {
     expect(res.headers.get('payment-response')).toBe('receipt');
   });
 
-  const mustPatch = { do: 'json.patch', ops: [{ op: 'remove', path: '/missing' }], must: true };
   it.each([
     [
-      'a must request relay not served',
-      { request: [{ do: 'relay', to: 'mcp', onFail: 'origin', must: true }] },
+      'a request relay not served under onFail error',
+      { request: [{ do: 'relay', to: 'mcp', onFail: 'error' }] },
       {},
     ],
-    ['a relay the origin may not take', { request: [{ do: 'relay', to: 'mcp' }] }, {}],
-    ['a must response relay not served', { response: [{ do: 'relay', to: 'llms', must: true }] }, {}],
-    ['a must patch that cannot apply', { response: [mustPatch] }, {}],
     [
-      'a must relay with relay off',
-      { request: [{ do: 'relay', to: 'mcp', must: true }] },
+      'a response relay not served under onFail error',
+      { response: [{ do: 'relay', to: 'llms', onFail: 'error' }] },
+      {},
+    ],
+    ['a must step it cannot read', { response: [{ do: 'body.sign', must: true }] }, {}],
+    [
+      'a relay under onFail error with relay off',
+      { request: [{ do: 'relay', to: 'mcp', onFail: 'error' }] },
       { DNA_RELAY: 'false' },
     ],
   ])("carries a settled payment's receipt and cookie on the 502 for %s", async (_case, plan, overrides) => {
@@ -2243,7 +2360,7 @@ describe('relay', () => {
     stubOutbound({
       action: 'pass',
       payment: { headers: { 'payment-response': 'receipt' } },
-      plan: { request: [{ do: 'unknown.step' }] },
+      plan: { request: 'header.set' },
     } as unknown as ClientDecision);
     const res = await run(at('paid-plan-refused.example', '/page'));
 
@@ -2270,7 +2387,7 @@ describe('body edits and standing steps', () => {
     const res = await run(at('insert.example'));
 
     expect(await res.text()).toBe(
-      '<html><head><title>t</title><script src="/.well-known/d3/tag.js" async></script></head><body>hi</body></html>'
+      '<html><head><title>t</title><script src="https://insert.example/.well-known/d3/tag.js" async></script></head><body>hi</body></html>'
     );
   });
 
@@ -2293,26 +2410,11 @@ describe('body edits and standing steps', () => {
     expect(await off.text()).toBe(PAGE);
   });
 
-  it('answers 502 when a must patch cannot apply, and never shows the half-edited body', async () => {
-    stubOutbound(
-      {
-        action: 'pass',
-        plan: { response: [{ do: 'json.patch', ops: [{ op: 'remove', path: '/missing' }], must: true }] },
-      },
-      '{"a":1}',
-      { 'content-type': 'application/json' }
-    );
-    const res = await run(at('must-patch.example', '/api'));
-
-    expect(res.status).toBe(502);
-    expect(await res.json()).toEqual({ error: 'step_unavailable' });
-  });
-  it('answers 502 for a must standing step that fails on a pass, and never runs the plan on that answer', async () => {
-    const mustPatch = { do: 'json.patch', ops: [{ op: 'remove', path: '/missing' }], must: true };
-    const profile = { id: 'standing-must', rules: [], standing: [{ match: {}, response: [mustPatch] }] };
-    stubOutbound({ action: 'pass', profile }, '{"a":1}', { 'content-type': 'application/json' });
-    await run(at('standing-must.example', '/'));
-    const res = await run(at('standing-must.example', '/api'));
+  it('answers 502 for a required standing step that fails on a pass', async () => {
+    const standing = [{ match: {}, response: [{ do: 'relay', to: 'edit', onFail: 'error' }] }];
+    stubOutbound({ action: 'pass', profile: { id: 'standing-error', rules: [], standing } }, 'x');
+    await run(at('standing-error.example', '/'), { DNA_RELAY: 'false' });
+    const res = await run(at('standing-error.example', '/api'), { DNA_RELAY: 'false' });
 
     expect(res.status).toBe(502);
     expect(res.headers.get('x-d3-edge')).toBe('fail-closed');

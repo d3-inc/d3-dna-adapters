@@ -41,11 +41,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 		return forwardToOrigin(w, r, next, modeUnsampled, nil)
 	}
 
-	body, err := bufferBody(r, digestBodyMaxBytes)
-	if err != nil {
-		return caddyhttp.Error(http.StatusBadRequest, err)
-	}
-
+	body := bufferBody(w, r, h.bodyWait)
 	call := decisionCall{
 		handler: h, request: r, target: target, facts: facts, body: body, host: host, paying: paying,
 		budgets: budgetsUnder(h.budgets, held), requestID: newRequestID(),
@@ -122,7 +118,11 @@ func (h *Handler) logFailedCall(err error, paying bool) {
 }
 
 func forwardToOrigin(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler, mode string, decorate func(http.Header)) error {
-	return next.ServeHTTP(newTaggedWriter(w, mode, decorate), stripForOrigin(r))
+	tagged := newTaggedWriter(w, mode, decorate)
+	err := next.ServeHTTP(tagged, stripForOrigin(r))
+	// Caddy writes its error page, or its empty 200, to the writer below this one.
+	tagged.decorateOnce()
+	return err
 }
 
 type decisionCall struct {
@@ -143,7 +143,7 @@ type decisionCall struct {
 func (c *decisionCall) decideAllowingOneAgain(held *profile) (decision, error) {
 	store := c.handler.profiles
 	store.noteCall(c.host, c.handler.now())
-	answer, err := c.send(held, c.budgets.forRequest(c.paying))
+	answer, err := c.send(held, c.budgets.forRequest(c.paying), profileAsksForBody(held, c.facts))
 	if err != nil {
 		return decision{}, err
 	}
@@ -153,7 +153,8 @@ func (c *decisionCall) decideAllowingOneAgain(held *profile) (decision, error) {
 		held = store.current(c.host, c.handler.now())
 		c.paying = c.paying || presentsProfileCredential(held, c.facts)
 		c.budgets = budgetsUnder(c.handler.budgets, held)
-		answer, err = c.send(held, againBudget(answer, c.paying, c.budgets, c.handler.budgets.chosenFor(c.paying)))
+		budget := againBudget(answer, c.paying, c.budgets, c.handler.budgets.chosenFor(c.paying))
+		answer, err = c.send(held, budget, againAsksForBody(answer) || profileAsksForBody(held, c.facts))
 		if err != nil {
 			return decision{}, err
 		}
@@ -165,10 +166,10 @@ func (c *decisionCall) decideAllowingOneAgain(held *profile) (decision, error) {
 	return answer, nil
 }
 
-func (c decisionCall) send(held *profile, budget time.Duration) (decision, error) {
+func (c decisionCall) send(held *profile, budget time.Duration, bodyAsked bool) (decision, error) {
 	payload := buildPayload(payloadInput{
-		request: c.request, target: c.target, host: c.host, facts: c.facts, body: c.body, exclude: c.handler.exclude,
-		profile: held, requestID: c.requestID, now: c.handler.now(),
+		request: c.request, target: c.target, host: c.host, body: c.body, exclude: c.handler.exclude,
+		bodySent: bodyField(c.body, bodyAsked, c.handler.sendBody), profile: held, requestID: c.requestID, now: c.handler.now(),
 	})
 	return c.handler.client.decide(c.request.Context(), payload, budget, c.sampleRate)
 }

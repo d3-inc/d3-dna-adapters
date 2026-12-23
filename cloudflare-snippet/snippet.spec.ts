@@ -947,18 +947,16 @@ function served(body = 'markdown says hi'): Response {
 
 const RELAY_TO_MARKDOWN = { do: 'relay', to: 'markdown' };
 
-const BODY_STEP = /"(?:html\.insert|json\.patch|text\.append)"/;
+describe("a decision's plan: the shared vectors", () => {
+  it.each(planVectors.cases)('reads $reads of $name', async ({ plan, reads }) => {
+    stubOutbound({ action: 'pass', plan });
+    const res = await run(siteRequest(), { relay: false });
 
-describe("a decision's plan: the shared vectors without a body step", () => {
-  // A body step is read by name alone here, since the snippet never runs one.
-  for (const vector of planVectors.cases.filter((c) => !BODY_STEP.test(JSON.stringify(c.plan)))) {
-    it(`${vector.valid ? 'accepts' : 'refuses'} ${vector.name}`, async () => {
-      stubOutbound({ action: 'pass', plan: vector.plan });
-      const res = await run(siteRequest(), { relay: false });
-
-      expect(res.headers.get('x-d3-edge') !== 'fail-open').toBe(vector.valid);
-    });
-  }
+    const text = JSON.stringify(plan);
+    const requiresMore = text.includes('"onFail":"error"') || (reads === 'some' && text.includes('"must"'));
+    const mode = reads === 'none' ? 'fail-open' : requiresMore ? 'fail-closed' : 'pass';
+    expect(res.headers.get('x-d3-edge')).toBe(mode);
+  });
 });
 
 describe("a decision's plan", () => {
@@ -1026,60 +1024,59 @@ describe("a decision's plan", () => {
     expect(res.headers.get('x-d3-edge')).toBe('pass');
   });
 
-  it('refuses a plan that names a protected header, and answers it as a call that failed', async () => {
+  it('never runs a step on a protected header, and runs the ones beside it', async () => {
+    const beside = { do: 'header.set', name: 'x-beside', value: '1' };
     for (const plan of [
       { request: [{ do: 'header.set', name: 'authorization', value: 'Bearer forged' }] },
       { request: [{ do: 'header.set', name: 'd3pay-session', value: SESSION }] },
       { response: [{ do: 'header.set', name: 'set-cookie', value: 'a=1' }] },
       { response: [{ do: 'header.remove', name: 'content-security-policy' }] },
-      { response: [{ do: 'header.set', name: 'x-d3-edge', value: 'pass' }] },
+      { response: [{ do: 'header.set', name: 'x-d3-edge', value: 'forged' }] },
     ]) {
-      const log = stubOutbound({ action: 'pass', plan });
+      const response = [...(plan.response ?? []), beside];
+      const log = stubOutbound({ action: 'pass', plan: { ...plan, response } });
       const res = await run(siteRequest());
 
-      expect(res.headers.get('x-d3-edge')).toBe('fail-open');
+      expect(res.headers.get('x-d3-edge')).toBe('pass');
+      expect(res.headers.get('x-beside')).toBe('1');
       expect(log.originCalls[0].headers.has('authorization')).toBe(false);
       expect(log.originCalls[0].headers.has('d3pay-session')).toBe(false);
       expect(res.headers.has('set-cookie')).toBe(false);
     }
   });
 
-  it('refuses a plan that removes a cookie or a parameter of ours', async () => {
+  it('answers 502 for a required step on a cookie or a parameter of ours, which it never runs', async () => {
     for (const step of [
-      { do: 'cookie.remove', name: '__Host-d3pay' },
-      { do: 'cookie.remove', name: '__Host-d3visitor' },
-      { do: 'query.remove', name: 'd3pay_handoff' },
+      { do: 'cookie.remove', name: '__Host-d3pay', must: true },
+      { do: 'cookie.remove', name: '__Host-d3visitor', must: true },
+      { do: 'query.remove', name: 'd3pay_handoff', must: true },
     ]) {
       stubOutbound({ action: 'pass', plan: { request: [step] } });
-      const res = await run(siteRequest());
 
-      expect(res.headers.get('x-d3-edge')).toBe('fail-open');
+      expect((await run(siteRequest())).status).toBe(502);
     }
   });
 
-  it('refuses the whole plan for one unknown step, and blocks it when the site fails closed', async () => {
-    const plan = {
-      request: [
-        { do: 'header.set', name: 'x-dna-agent', value: 'GPTBot' },
-        { do: 'header.rename', name: 'x-a' },
-      ],
-    };
-    const open = stubOutbound({ action: 'pass', plan });
-    const passed = await run(siteRequest());
-    expect(passed.headers.get('x-d3-edge')).toBe('fail-open');
-    expect(open.originCalls[0].headers.has('x-dna-agent')).toBe(false);
+  it('runs a plan around a step from a later contract', async () => {
+    const log = stubOutbound({
+      action: 'pass',
+      plan: {
+        request: [
+          { do: 'header.rename', name: 'x-a' },
+          { do: 'header.set', name: 'x-dna-agent', value: 'GPTBot' },
+        ],
+      },
+    });
+    const res = await run(siteRequest(), { failMode: 'closed' });
 
-    const closed = stubOutbound({ action: 'pass', plan });
-    const blocked = await run(siteRequest(), { failMode: 'closed' });
-    expect(blocked.status).toBe(403);
-    expect(blocked.headers.get('x-d3-edge')).toBe('fail-closed');
-    expect(closed.originCalls).toHaveLength(0);
+    expect(res.headers.get('x-d3-edge')).toBe('pass');
+    expect(log.originCalls[0].headers.get('x-dna-agent')).toBe('GPTBot');
   });
 
   it('answers 502 to a paying request whose plan it refuses, and never calls the origin', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const log = stubWithRelay(
-      { action: 'pass', plan: { request: [{ do: 'header.rename', name: 'x-a' }, RELAY_TO_MARKDOWN] } },
+      { action: 'pass', plan: { request: [RELAY_TO_MARKDOWN, { do: 'header.remove', name: 'x-a' }] } },
       served
     );
     const res = await run(siteRequest({ headers: { cookie: `__Host-d3pay=${SESSION}` } }));
@@ -1100,9 +1097,8 @@ describe("a decision's plan", () => {
         attrs: { name: 'robots', content: 'noai' },
         must: true,
       },
-      { do: 'json.patch', ops: [{ op: 'remove', path: '/a' }], must: true },
-      { do: 'text.append', at: 'end', text: 'x', must: true },
-      { do: 'relay', to: 'markdown', must: true, when: { status: [404] } },
+      { do: 'body.sign', must: true },
+      { do: 'relay', to: 'markdown', onFail: 'error', when: { status: [404] } },
     ]) {
       const log = stubWithRelay({ action: 'pass', plan: { response: [step] } }, served);
       const res = await run(siteRequest());
@@ -1122,7 +1118,7 @@ describe("a decision's plan", () => {
         plan: {
           response: [
             { do: 'relay', to: 'markdown', when: { status: [200] } },
-            { do: 'text.append', at: 'end', text: 'x' },
+            { do: 'body.sign' },
             { do: 'header.set', name: 'x-robots-tag', value: 'noai' },
           ],
         },
@@ -1248,33 +1244,32 @@ describe('relay by decision', () => {
     expect(res.headers.get('cache-control')).toMatch(/^private/);
   });
 
-  it('answers 502 step_unavailable for a must relay that is not served, whatever onFail says', async () => {
+  it('answers 502 under onFail error for a relay answer that is not marked served', async () => {
     for (const answer of [
       () => new Response('unmarked', { status: 200 }),
-      () => new Response('declined', { status: 200, headers: { 'x-d3-relay': 'declined' } }),
+      () => new Response('other', { status: 200, headers: { 'x-d3-relay': 'Served' } }),
     ]) {
       const log = stubWithRelay(
-        { action: 'pass', plan: { request: [{ ...RELAY_TO_MARKDOWN, onFail: 'origin', must: true }] } },
+        { action: 'pass', plan: { request: [{ ...RELAY_TO_MARKDOWN, onFail: 'error' }] } },
         answer
       );
       const res = await run(siteRequest());
 
       expect(res.status).toBe(502);
-      expect(await res.json()).toEqual({ error: 'step_unavailable' });
+      expect(await res.json()).toEqual({ error: 'relay_unavailable' });
       expect(res.headers.get('x-d3-edge')).toBe('fail-closed');
       expect(log.originCalls).toHaveLength(0);
     }
   });
 
   it.each([
+    ['a must step it cannot run', { response: [{ do: 'body.sign', must: true }] }, {}],
+    ['a relay not served under onFail error', { request: [{ ...RELAY_TO_MARKDOWN, onFail: 'error' }] }, {}],
     [
-      'a must step it cannot run',
-      { response: [{ do: 'text.append', at: 'end', text: 'x', must: true }] },
-      {},
+      'a relay under onFail error with relay off',
+      { request: [{ ...RELAY_TO_MARKDOWN, onFail: 'error' }] },
+      { relay: false },
     ],
-    ['a must relay not served', { request: [{ ...RELAY_TO_MARKDOWN, onFail: 'origin', must: true }] }, {}],
-    ['a relay the origin may not take', { request: [RELAY_TO_MARKDOWN] }, {}],
-    ['a must relay with relay off', { request: [{ ...RELAY_TO_MARKDOWN, must: true }] }, { relay: false }],
   ])("carries a settled payment's receipt and cookie on the 502 for %s", async (_case, plan, config) => {
     stubWithRelay(
       {
@@ -1300,7 +1295,7 @@ describe('relay by decision', () => {
       {
         action: 'pass',
         payment: { headers: { 'payment-receipt': 'receipt' } },
-        plan: { request: [{ do: 'unknown.step' }] },
+        plan: { request: 'header.set' },
       } as unknown as ClientDecision,
       () => new Response('unmarked', { status: 200 })
     );
@@ -1310,25 +1305,9 @@ describe('relay by decision', () => {
     expect(res.headers.get('payment-receipt')).toBe('receipt');
   });
 
-  it('never shows a relay answer that is not marked served', async () => {
-    for (const answer of [
-      () => new Response('unmarked', { status: 200 }),
-      () => new Response('declined', { status: 200, headers: { 'x-d3-relay': 'declined' } }),
-      () => new Response('other', { status: 200, headers: { 'x-d3-relay': 'Served' } }),
-    ]) {
-      const log = stubWithRelay({ action: 'pass', plan: { request: [RELAY_TO_MARKDOWN] } }, answer);
-      const res = await run(siteRequest());
-
-      expect(res.status).toBe(502);
-      expect(await res.json()).toEqual({ error: 'relay_unavailable' });
-      expect(res.headers.get('x-d3-edge')).toBe('fail-closed');
-      expect(log.originCalls).toHaveLength(0);
-    }
-  });
-
-  it('falls back to the origin for a GET whose relay step says onFail origin', async () => {
+  it('falls back to the origin for a GET unless the relay step says otherwise', async () => {
     const log = stubWithRelay(
-      { action: 'pass', plan: { request: [{ ...RELAY_TO_MARKDOWN, onFail: 'origin' }] } },
+      { action: 'pass', plan: { request: [RELAY_TO_MARKDOWN] } },
       () => new Response('unmarked', { status: 200 })
     );
     const res = await run(
@@ -1344,6 +1323,23 @@ describe('relay by decision', () => {
     expect(log.originCalls[0].url).toBe('https://ai.d3.com/page?x=1');
     expect(log.originCalls[0].headers.get('cookie')).toBe('site=kept');
     expect(log.originCalls[0].headers.has('payment-signature')).toBe(false);
+  });
+
+  it("runs the plan's response header steps on the origin answer a failed relay falls back to", async () => {
+    stubWithRelay(
+      {
+        action: 'pass',
+        plan: {
+          request: [RELAY_TO_MARKDOWN],
+          response: [{ do: 'header.set', name: 'x-robots-tag', value: 'noai' }],
+        },
+      },
+      () => new Response('unmarked', { status: 200 })
+    );
+    const res = await run(siteRequest());
+
+    expect(res.headers.get('x-d3-edge')).toBe('fail-open');
+    expect(res.headers.get('x-robots-tag')).toBe('noai');
   });
 
   it("puts the pass's payment headers on the origin answer a failed relay falls back to", async () => {
@@ -1393,14 +1389,14 @@ describe('relay by decision', () => {
     expect(await log.relayCalls[0].text()).toBe('{"a":1}');
   });
 
-  it('with relay off, answers 502 for a must relay and sends a plain one to the origin', async () => {
+  it('with relay off, answers 502 under onFail error and sends any other to the origin', async () => {
     const must = stubWithRelay(
-      { action: 'pass', plan: { request: [{ ...RELAY_TO_MARKDOWN, must: true }] } },
+      { action: 'pass', plan: { request: [{ ...RELAY_TO_MARKDOWN, onFail: 'error' }] } },
       served
     );
     const refused = await run(siteRequest(), { relay: false });
     expect(refused.status).toBe(502);
-    expect(await refused.json()).toEqual({ error: 'step_unavailable' });
+    expect(await refused.json()).toEqual({ error: 'relay_unavailable' });
     expect(must.originCalls).toHaveLength(0);
     expect(must.relayCalls).toHaveLength(0);
 
@@ -1427,12 +1423,15 @@ describe('relay by decision', () => {
         return new Response('origin says hi');
       }
 
-      return Response.json({ action: 'pass', plan: { request: [{ ...RELAY_TO_MARKDOWN, must: true }] } });
+      return Response.json({
+        action: 'pass',
+        plan: { request: [{ ...RELAY_TO_MARKDOWN, onFail: 'error' }] },
+      });
     });
     const res = await run(siteRequest(), { endpoint: decisionUrl });
 
     expect(res.status).toBe(502);
-    expect(await res.json()).toEqual({ error: 'step_unavailable' });
+    expect(await res.json()).toEqual({ error: 'relay_unavailable' });
     expect(otherCalls).toEqual([]);
   });
 });

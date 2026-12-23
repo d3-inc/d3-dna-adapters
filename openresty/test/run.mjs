@@ -335,22 +335,65 @@ async function profiles() {
   res = await at(`/contained/x?t=${tag()}`);
   check('profile: one without it does not', res.headers['x-test-paying'] === 'false', res.headers);
 
-  // ── Lift ──────────────────────────────────────────────────────────────────
+  // ── The request body ──────────────────────────────────────────────────────
+  const binary = Buffer.from(Array.from({ length: 96 * 1024 }, (_, i) => (i * 7) % 256));
+  for (const [label, sentBody, type] of [
+    ['a JSON body', Buffer.from('{"q":"x"}'), 'application/json'],
+    ['a binary body nginx spooled to disk', binary, 'application/octet-stream'],
+    [
+      'a JSON body nginx spooled to disk',
+      Buffer.from(JSON.stringify({ q: 'x'.repeat(40_000) })),
+      'application/json',
+    ],
+    ['an empty body', Buffer.alloc(0), 'application/json'],
+  ]) {
+    id = tag();
+    res = await at(`/premium/body?t=${id}`, {
+      method: 'POST',
+      headers: { 'content-type': type },
+      body: sentBody,
+    });
+    s = await seen(id);
+    const sentToDna = s.decisions[0]?.payload.body;
+    check(
+      `body: ${label} the profile asks for goes with the call, byte for byte`,
+      sentToDna?.base64 === sentBody.toString('base64'),
+      sentToDna
+    );
+    check(
+      `body: the origin still gets ${label}`,
+      res.status === 200 && res.json?.bodyBytes === sentBody.length,
+      res.json?.bodyBytes
+    );
+  }
+
   id = tag();
-  const body = JSON.stringify({ params: { name: 'search' } });
-  res = await at(`/premium/lift?t=${id}`, { method: 'POST', headers: JSON_TYPE, body });
+  await at(`/premium/body?t=${id}`);
   s = await seen(id);
   check(
-    'profile: lifts a value from a JSON body onto the call',
-    s.decisions[0]?.payload.lifted?.['mcp.tool'] === 'search',
-    s.decisions[0]?.payload.lifted
+    'body: a request without one says so when asked',
+    s.decisions[0]?.payload.body?.base64 === '',
+    s.decisions[0]?.payload.body
   );
-  check('profile: the origin gets the body unchanged', res.json?.body === body, res.json?.body);
+
   id = tag();
-  await at(`/premium/other?t=${id}`, { method: 'POST', headers: JSON_TYPE, body });
+  res = await at(`/premium/body?t=${id}`, { method: 'POST', body: Buffer.alloc(1_048_577, 1) });
+  s = await seen(id);
   check(
-    'profile: lifts nothing off the path its rule names',
-    (await seen(id)).decisions[0]?.payload.lifted === undefined
+    'body: one past 1 MiB is named as kept back, and the origin gets it whole',
+    s.decisions[0]?.payload.body?.omitted === 'too-large' &&
+      s.decisions[0].payload.body.base64 === undefined &&
+      res.json?.bodyBytes === 1_048_577,
+    { omitted: s.decisions[0]?.payload.body?.omitted, bytes: res.json?.bodyBytes }
+  );
+
+  id = tag();
+  await at(`/premium/other?t=${id}`, { method: 'POST', headers: JSON_TYPE, body: '{"q":"x"}' });
+  s = await seen(id);
+  check(
+    'body: none goes off the paths the profile names',
+    s.decisions.length === 1 && !('body' in s.decisions[0].payload),
+    s.decisions[0]?.payload.body
   );
 
   // ── The install from before the include never holds one ───────────────────
@@ -395,16 +438,32 @@ async function profiles() {
     s.decisions.length === 2 &&
       first.requestId === second.requestId &&
       first.profileId === undefined &&
-      first.lifted === undefined &&
+      first.body === undefined &&
       second.profileId === 'p2' &&
-      second.lifted?.q === 'x',
-    s.decisions.map((d) => [d.payload.profileId, d.payload.lifted])
+      second.body?.base64 === btoa('{"q":"x"}'),
+    s.decisions.map((d) => [d.payload.profileId, d.payload.body])
   );
   check(
     'again: the second answer decides',
     res.status === 200 && res.headers['x-d3-edge'] === 'pass',
     res.headers
   );
+
+  id = tag();
+  res = await onHost('again-body.example')(`/page?t=${id}&scenario=againbody`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/octet-stream' },
+    body: binary,
+  });
+  s = await seen(id);
+  check(
+    'again: sends a body only once the answer asks for it, from disk too',
+    s.decisions.length === 2 &&
+      !('body' in s.decisions[0].payload) &&
+      s.decisions[1].payload.body?.base64 === binary.toString('base64'),
+    s.decisions.map((d) => String(d.payload.body?.base64).slice(0, 40))
+  );
+  check('again: the origin still gets that body', res.json?.bodyBytes === binary.length, res.json?.bodyBytes);
 
   id = tag();
   res = await onHost('again-twice.example')(`/page?t=${id}&scenario=againtwice`);
@@ -428,7 +487,7 @@ async function profiles() {
   );
 }
 
-// DNA_SAMPLE_RATE=0.001 and DNA_LOCAL_RULES=false: what the site set itself, over the profile.
+// DNA_SAMPLE_RATE=0.001, DNA_LOCAL_RULES=false and DNA_SEND_BODY off: what the site set itself, over the profile.
 async function site() {
   const host = 'site-keeps.example';
   const at = onHost(host);
@@ -473,6 +532,26 @@ async function site() {
     blog.filter((c) => c.decisions.length > 0).length <= 1,
     blog.map((c) => c.res.headers['x-d3-edge'])
   );
+
+  for (const [label, ask] of [
+    ['the profile asks', (path) => at(`/premium/body?${path}`, { method: 'POST', body: 'private' })],
+    [
+      'an again asks',
+      (path) => at(`/premium/a?${path}&scenario=againbody`, { method: 'POST', body: 'private' }),
+    ],
+    ['nothing asks', (path) => at(`/premium/a?${path}`)],
+  ]) {
+    id = tag();
+    const kept = await ask(`t=${id}`);
+    s = await seen(id);
+    check(
+      `site: DNA_SEND_BODY off keeps the body back and says so when ${label}`,
+      s.decisions.length === (label === 'an again asks' ? 2 : 1) &&
+        s.decisions.every((d) => JSON.stringify(d.payload.body) === '{"omitted":"site"}') &&
+        kept.json?.body === (label === 'nothing asks' ? '' : 'private'),
+      { bodies: s.decisions.map((d) => d.payload.body), origin: kept.json?.body }
+    );
+  }
 
   id = tag();
   const res = await send(SITES.include, `/.well-known/d3/pay?t=${id}`);

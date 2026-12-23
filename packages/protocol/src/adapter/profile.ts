@@ -1,17 +1,8 @@
 import { isNamespaceCookie, isNamespaceParam } from '../namespace';
 import { RESERVED_COOKIES } from '../pay-session';
-import type {
-  LiftRule,
-  PathTest,
-  Profile,
-  ProfileRule,
-  RequestMatch,
-  StandingSteps,
-  ValueTest,
-} from '../types';
+import type { PathTest, Profile, ProfileRule, RequestMatch, StandingSteps, ValueTest } from '../types';
 import { DNA_CREDENTIAL_HEADERS } from '../x402/payment-header';
 import { MCP_METHOD_HEADER, MCP_NAME_HEADER, NEVER_FORWARDED_HEADERS } from './forwarding.constants';
-import { isJsonPointer, JSON_POINTER_MAX_LENGTH } from './json-pointer';
 import {
   COOKIE_NAME,
   fitsJsonBytes,
@@ -21,7 +12,7 @@ import {
   parseBoundedList,
   QUERY_NAME,
 } from './parse.utils';
-import { parseResponseStep } from './plan';
+import { hasUnreadRequiredStep, readResponseStep } from './plan';
 import { parseRelayTarget } from './relay-target';
 import { SAMPLE_RATE_MAX_DENOMINATOR } from './settings.utils';
 
@@ -37,10 +28,9 @@ export const PROFILE_LIMITS = {
   valueLength: 1024,
   nameLength: 256,
   credentials: 8,
-  lifts: 8,
+  sendBody: 8,
   standing: 8,
   standingSteps: 16,
-  pointerLength: JSON_POINTER_MAX_LENGTH,
   /** Each budget the profile may ask for; a larger one refuses the profile. */
   budgetMaxMs: 600_000,
 } as const;
@@ -79,7 +69,6 @@ const EVERYDAY_HEADERS: ReadonlySet<string> = new Set([
   'x-real-ip',
 ]);
 const EVERYDAY_HEADER_PREFIXES = ['sec-', 'x-forwarded-', 'cf-', 'x-vercel-'];
-const LIFT_NAME = /^[a-z][a-z0-9.-]{0,63}$/;
 const METHOD = /^[A-Z]{1,16}$/;
 const COMPARE_OPS = ['exact', 'prefix', 'suffix', 'contains'] as const;
 
@@ -101,18 +90,11 @@ export interface ProfileReading {
 }
 
 /**
- * The profile a decision carried, or null when any part of it is not exactly what this build understands. A
- * profile is all or nothing: one dropped rule could be the rate-1 rule that keeps a priced path out of the draw.
+ * The profile a decision carried, or null when any field this build knows is not exactly what it understands: one
+ * dropped rule could be the rate-1 rule that keeps a priced path out of the draw. A field it does not know is ignored.
  */
 export function parseProfile(raw: unknown, reading: ProfileReading = { standing: true }): Profile | null {
-  if (
-    !isRecord(raw) ||
-    !hasOnly(raw, ['id', 'ttlSeconds', 'rules', 'budgets', 'credentials', 'lift', 'standing'])
-  ) {
-    return null;
-  }
-
-  if (!fitsJsonBytes(raw, PROFILE_LIMITS.bytes)) return null;
+  if (!isRecord(raw) || !fitsJsonBytes(raw, PROFILE_LIMITS.bytes)) return null;
 
   if (typeof raw.id !== 'string' || !ID.test(raw.id)) return null;
 
@@ -128,10 +110,8 @@ export function parseProfile(raw: unknown, reading: ProfileReading = { standing:
   const credentials = parseList(raw.credentials, PROFILE_LIMITS.credentials, parseCredential);
   if (credentials === null) return null;
 
-  const lift = parseList(raw.lift, PROFILE_LIMITS.lifts, parseLift);
-  if (lift === null || (lift !== undefined && new Set(lift.map((each) => each.as)).size !== lift.length)) {
-    return null;
-  }
+  const sendBody = parseList(raw.sendBody, PROFILE_LIMITS.sendBody, parsePathedMatch);
+  if (sendBody === null) return null;
 
   const standing = reading.standing
     ? parseList(raw.standing, PROFILE_LIMITS.standing, parseStanding)
@@ -144,20 +124,18 @@ export function parseProfile(raw: unknown, reading: ProfileReading = { standing:
     rules,
     ...(budgets === undefined ? {} : { budgets }),
     ...(credentials === undefined ? {} : { credentials }),
-    ...(lift === undefined ? {} : { lift }),
+    ...(sendBody === undefined ? {} : { sendBody }),
     ...(standing === undefined ? {} : { standing }),
   };
 }
 
-/** Steps for every matching request that reaches the origin. A relay replaces the origin, so it is never standing. */
+/** Steps for every matching request that reaches the origin. An unreadable required one would answer 502 on every page. */
 function parseStanding(raw: unknown): StandingSteps | null {
   if (!isRecord(raw) || !hasOnly(raw, ['match', 'response'])) return null;
 
   const match = parseMatch(raw.match);
-  const steps = parseList(raw.response, PROFILE_LIMITS.standingSteps, parseResponseStep);
-  if (match === null || steps === null || steps === undefined || steps.some((step) => step.do === 'relay')) {
-    return null;
-  }
+  const steps = parseList(raw.response, PROFILE_LIMITS.standingSteps, readResponseStep);
+  if (match === null || steps === null || steps === undefined || hasUnreadRequiredStep(steps)) return null;
 
   return { match, response: steps };
 }
@@ -191,20 +169,9 @@ export function isEverydayHeader(name: string): boolean {
   return EVERYDAY_HEADERS.has(name) || EVERYDAY_HEADER_PREFIXES.some((prefix) => name.startsWith(prefix));
 }
 
-function parseLift(raw: unknown): LiftRule | null {
-  if (!isRecord(raw) || !hasOnly(raw, ['match', 'pointer', 'as'])) return null;
-
-  const match = parseMatch(raw.match);
-  if (match === null || !namesPaths(match)) return null;
-
-  if (!isLiftPointer(raw.pointer) || typeof raw.as !== 'string' || !LIFT_NAME.test(raw.as)) return null;
-
-  return { match, pointer: raw.pointer, as: raw.as };
-}
-
-/** A lift reads one value, so the whole document (`""`) and the empty member (`/`) are refused. */
-function isLiftPointer(value: unknown): value is string {
-  return isJsonPointer(value) && value.length > 1 && /^[\x20-\x7e]+$/.test(value);
+function parsePathedMatch(raw: unknown): RequestMatch | null {
+  const match = parseMatch(raw);
+  return match !== null && namesPaths(match) ? match : null;
 }
 
 function parseRule(raw: unknown): ProfileRule | null {
@@ -238,7 +205,7 @@ function parseRule(raw: unknown): ProfileRule | null {
   return null;
 }
 
-/** A block or relay on every path would take the site down, and would stop the calls that could correct it. */
+/** A block or relay on every path would take the site down, and `sendBody` on every path would send every upload. */
 function namesPaths({ path }: RequestMatch): boolean {
   if (path === undefined) return false;
 

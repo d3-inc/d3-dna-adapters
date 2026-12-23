@@ -26,6 +26,7 @@ const ADAPTER_SETTING_NAMES = {
   localRules: ['DNA_LOCAL_RULES'],
   relay: ['DNA_RELAY'],
   relayCarry: ['DNA_RELAY_CARRY'],
+  sendBody: ['DNA_SEND_BODY'],
 } as const;
 
 type SettingNames = typeof ADAPTER_SETTING_NAMES;
@@ -52,6 +53,8 @@ export interface AdapterSettings {
   relay: boolean;
   /** True only under `DNA_RELAY_CARRY=true`: a relay may then carry the site's `Authorization` and cookies. */
   relayCarry: boolean;
+  /** False under `DNA_SEND_BODY=false`: no call carries a request body, whatever DNA asks. */
+  sendBody: boolean;
   /** Which values the site set itself. DNA's profile never moves one the site chose. */
   chosenBySite: { timeoutMs: boolean; paymentTimeoutMs: boolean; sampleRate: boolean };
 }
@@ -104,6 +107,7 @@ export function readAdapterSettings(...sources: SettingLookup[]): AdapterSetting
     localRules: !isSwitchedOff(read(names.localRules)),
     relay: !isSwitchedOff(read(names.relay)),
     relayCarry: read(names.relayCarry) === 'true',
+    sendBody: !isSwitchedOff(read(names.sendBody)),
     chosenBySite: {
       timeoutMs: read(names.timeoutMs) !== undefined,
       paymentTimeoutMs: read(names.paymentTimeoutMs) !== undefined,

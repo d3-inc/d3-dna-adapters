@@ -1,27 +1,30 @@
-import type { HtmlTag, JsonPatchOp } from '../types';
 import { concat, passThrough, readUpTo, REPRESENTATION_HEADERS } from './bounded-body';
-import { arrayIndexOf, pointerTokens, readTokens } from './json-pointer';
-import { isRecord } from './parse.utils';
 
 /** A body larger than this is never read into memory to edit; it passes as the origin sent it. */
 export const EDIT_BODY_MAX_BYTES = 4 * 1_048_576;
 
-/** Only a script DNA serves may be added to a page. */
-export const SCRIPT_SOURCE_PREFIX = '/.well-known/d3/';
+/** Statuses whose answer holds no body, or only part of one. */
+const NO_WHOLE_BODY: ReadonlySet<number> = new Set([101, 204, 205, 206, 304]);
 
 /**
- * Whether a response may have its body edited: a whole 200, not a range, not marked `no-transform`, not for a
- * `HEAD`. `decoded` is false where the body still carries its `Content-Encoding`, which no edit can read.
+ * Whether an answer holds a whole body an adapter may read and change: not for a `HEAD`, not a range, not marked
+ * `no-transform`. `decoded` is false where the body still carries its `Content-Encoding`, which no edit can read.
  */
 export function editableBody(response: Response, method: string, decoded: boolean): boolean {
-  if (response.status !== 200 || method === 'HEAD') return false;
+  if (NO_WHOLE_BODY.has(response.status) || method === 'HEAD') return false;
 
   if (response.headers.has('content-range')) return false;
 
-  if (/(^|,)\s*no-transform\s*(,|$)/i.test(response.headers.get('cache-control') ?? '')) return false;
+  if (hasCacheDirective(response.headers, ['no-transform'])) return false;
 
   const encoding = (response.headers.get('content-encoding') ?? 'identity').trim().toLowerCase();
   return decoded || encoding === 'identity';
+}
+
+export function hasCacheDirective(headers: Headers, names: readonly string[]): boolean {
+  return (headers.get('cache-control') ?? '')
+    .split(',')
+    .some((directive) => names.includes(directive.split('=')[0].trim().toLowerCase()));
 }
 
 /** The headers of an edited response: the origin's, without those that described its bytes. */
@@ -31,95 +34,15 @@ export function editedHeaders(source: Headers): Headers {
   return headers;
 }
 
-/**
- * The whole body as text and as the bytes it came in, or a stream that replays it untouched when it is past the cap
- * or not UTF-8.
- */
-export async function readEditableText(
+/** The whole body, or a stream that replays it untouched when it is past the cap. */
+export async function readWholeBody(
   response: Response
-): Promise<
-  { text: string; bytes: Uint8Array<ArrayBuffer> } | { untouched: ReadableStream<Uint8Array> | null }
-> {
+): Promise<{ bytes: Uint8Array<ArrayBuffer> } | { untouched: ReadableStream<Uint8Array> | null }> {
+  if (response.body === null) return { bytes: new Uint8Array(0) };
+
   const declared = Number(response.headers.get('content-length'));
-  if (response.body === null || (Number.isFinite(declared) && declared > EDIT_BODY_MAX_BYTES)) {
-    return { untouched: response.body };
-  }
+  if (Number.isFinite(declared) && declared > EDIT_BODY_MAX_BYTES) return { untouched: response.body };
 
   const read = await readUpTo(response.body, EDIT_BODY_MAX_BYTES);
-  if (read.rest !== null) return { untouched: passThrough(read) };
-
-  const bytes = concat(read.chunks, read.bytes);
-  try {
-    return { text: new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(bytes), bytes };
-  } catch {
-    return { untouched: passThrough({ chunks: [bytes], bytes: bytes.byteLength, rest: null }) };
-  }
-}
-
-/** RFC 6902 `add`, `replace` and `remove`, all or nothing: null when any operation cannot apply. */
-export function applyJsonPatch(document: unknown, ops: readonly JsonPatchOp[]): unknown {
-  let doc: unknown = structuredClone(document);
-  for (const op of ops) {
-    const next = applyOne(doc, op);
-    if (next === undefined) return null;
-
-    doc = next.value;
-  }
-
-  return doc;
-}
-
-function applyOne(doc: unknown, op: JsonPatchOp): { value: unknown } | undefined {
-  const tokens = pointerTokens(op.path);
-  if (tokens.length === 0) {
-    if (op.op === 'remove') return undefined;
-
-    return { value: structuredClone(op.value) };
-  }
-
-  const parent = readTokens(doc, tokens.slice(0, -1));
-  const key = tokens[tokens.length - 1];
-  if (Array.isArray(parent)) {
-    const index = key === '-' && op.op === 'add' ? parent.length : arrayIndexOf(key);
-    const inRange =
-      op.op === 'add' ? index !== null && index <= parent.length : index !== null && index < parent.length;
-    if (index === null || !inRange) return undefined;
-
-    if (op.op === 'add') parent.splice(index, 0, structuredClone(op.value));
-    else if (op.op === 'replace') parent[index] = structuredClone(op.value);
-    else parent.splice(index, 1);
-    return { value: doc };
-  }
-
-  if (!isRecord(parent)) return undefined;
-
-  const has = Object.prototype.hasOwnProperty.call(parent, key);
-  if (op.op !== 'add' && !has) return undefined;
-
-  if (op.op === 'remove') delete parent[key];
-  else parent[key] = structuredClone(op.value);
-  return { value: doc };
-}
-
-/** One tag from the closed list, rendered with every value escaped; a JSON block can never close its own script. */
-export function renderTag(tag: HtmlTag): string {
-  const attrs = Object.entries(tag.attrs ?? {})
-    .map(([name, value]) => (value === '' ? ` ${name}` : ` ${name}="${escapeAttribute(value)}"`))
-    .join('');
-  switch (tag.tag) {
-    case 'script':
-      return `<script${attrs}></script>`;
-    case 'json':
-      return `<script type="application/ld+json"${attrs}>${escapeJsonForScript(tag.json)}</script>`;
-    default:
-      return `<${tag.tag}${attrs}>`;
-  }
-}
-
-function escapeAttribute(value: string): string {
-  return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-}
-
-function escapeJsonForScript(value: unknown): string {
-  return JSON.stringify(value).replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026');
+  return read.rest === null ? { bytes: concat(read.chunks, read.bytes) } : { untouched: passThrough(read) };
 }

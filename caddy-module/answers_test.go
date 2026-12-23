@@ -101,3 +101,13 @@ func TestTagsTheOriginResponseOverTheOriginsOwnTag(t *testing.T) {
 		t.Fatalf("tag %v", got)
 	}
 }
+
+func TestLetsAnInstructionSetItsOwnCachingAsTheOtherAdaptersDo(t *testing.T) {
+	recorder := httptest.NewRecorder()
+
+	writePaymentAnswer(recorder, &paymentInstruction{status: 402, headers: map[string]string{"cache-control": "private, no-store"}})
+
+	if got := recorder.Header().Values("Cache-Control"); len(got) != 1 || got[0] != "private, no-store" {
+		t.Fatalf("cache-control %v", got)
+	}
+}

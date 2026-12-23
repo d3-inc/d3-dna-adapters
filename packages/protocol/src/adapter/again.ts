@@ -3,6 +3,7 @@ import { BUDGET_BOUNDS, budgetMs, decisionBudgets, type DecisionBudgets, type Si
 import { presentsProfileCredential } from './credentials';
 import type { RequestFacts } from './local-rules';
 import type { ProfileStore } from './profile-store';
+import { profileAsksForBody } from './send-body';
 
 /** A second `again` in a row: the worker asked twice, so the call is treated as failed rather than looped. */
 export class RepeatedAgainError extends Error {
@@ -21,6 +22,12 @@ export function asksAgain(decision: ClientDecision): boolean {
     decision.action === 'pass' &&
     decision.payment === undefined
   );
+}
+
+/** What the answer needs that the call did not carry. A name this build does not know is not sent. */
+export function againAsksForBody(decision: ClientDecision): boolean {
+  const { send } = decision.again as { send?: unknown };
+  return Array.isArray(send) && send.includes('body');
 }
 
 /** How long the one extra call may take: the budget asked for, within the request kind's bounds, unless the site set its own. */
@@ -52,6 +59,7 @@ export interface AgainTerms {
   profile: Profile | null;
   paying: boolean;
   budgetMs: number;
+  sendBody: boolean;
 }
 
 /** `decideAllowingOneAgain` under the profile the first answer carried, which may make the request pay. */
@@ -69,7 +77,12 @@ function againTerms(first: ClientDecision, input: AgainInput): AgainTerms {
   const profile = input.profiles.current(input.host, now);
   const paying = input.paying || presentsProfileCredential(profile, input.facts);
   const budgets = decisionBudgets(input.settings, profile);
-  return { profile, paying, budgetMs: againBudgetMs(first, paying, budgets, input.settings.chosenBySite) };
+  return {
+    profile,
+    paying,
+    budgetMs: againBudgetMs(first, paying, budgets, input.settings.chosenBySite),
+    sendBody: againAsksForBody(first) || profileAsksForBody(profile, input.facts),
+  };
 }
 
 /**

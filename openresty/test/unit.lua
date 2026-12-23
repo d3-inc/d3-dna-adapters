@@ -83,6 +83,7 @@ same("constants: FORWARDED_HEADERS", dna.FORWARDED_HEADERS, c.FORWARDED_HEADERS)
 same("constants: HEADER_LENGTH_CAPS", dna.HEADER_LENGTH_CAPS, c.HEADER_LENGTH_CAPS)
 same("constants: NEVER_FORWARDED_HEADERS", dna.NEVER_FORWARDED_HEADERS, c.NEVER_FORWARDED_HEADERS)
 same("constants: MCP_KEY_ARGUMENT_SCHEMA", dna.MCP_KEY_ARGUMENT_SCHEMA, c.MCP_KEY_ARGUMENT_SCHEMA)
+same("constants: SEND_BODY_MAX_BYTES", dna.SEND_BODY_MAX_BYTES, c.SEND_BODY_MAX_BYTES)
 
 for _, case in ipairs(parity.forwardAll) do
   same("forwardAll: " .. case.name, dna.forward_all(entries_of(case.headers), case.exclude, dna.HEADER_LENGTH_CAPS), case.out)
@@ -199,7 +200,7 @@ for _, case in ipairs(parity.settings) do
   same("readAdapterSettings: " .. case.name, {
     endpoint = s.endpoint, apiKey = s.api_key, failMode = s.fail_mode, timeoutMs = s.timeout_ms,
     paymentTimeoutMs = s.payment_timeout_ms, debugLogRawPayload = s.debug_log_raw_payload, exclude = s.exclude,
-    sampleRate = s.sample_rate, localRules = s.local_rules,
+    sampleRate = s.sample_rate, localRules = s.local_rules, sendBody = s.send_body,
     chosenBySite = {
       timeoutMs = s.chosen_by_site.timeout_ms, paymentTimeoutMs = s.chosen_by_site.payment_timeout_ms,
       sampleRate = s.chosen_by_site.sample_rate,
@@ -256,13 +257,6 @@ for _, group in ipairs(vectors("local-rules.json").groups) do
   end
 end
 
-for _, case in ipairs(vectors("lift.json").cases) do
-  local rule = { match = { path = { op = "exact", value = "/a" } }, pointer = case.pointer, as = "x" }
-  local facts = facts_of({ method = "POST", url = "https://ai.d3.com/a" })
-  local lifted = dna.lifted_values({ rule }, facts, "application/json", case.raw or cjson.encode(case.body))
-  same("liftedValues: " .. case.name, lifted.x, case.expect)
-end
-
 for _, case in ipairs(vectors("profile-host.json").cases) do
   same("profileHostOf: " .. case.name, dna.profile_host(case.host), case.expect)
 end
@@ -292,17 +286,20 @@ for _, case in ipairs(parity.sampleRateOf) do
   same("sampleRateOf: " .. string.format("%.17g", case.rate), dna.sample_rate_of(case.rate), case.out)
 end
 
-local function lifted_from_a(body)
-  local rule = { match = { path = { op = "exact", value = "/a" } }, pointer = "/a", as = "x" }
-  return dna.lifted_values({ rule }, facts_of({ method = "POST", url = "https://example.com/a" }), "application/json", body).x
+for _, case in ipairs(parity.againSends) do
+  same("againAsksForBody: " .. case.name, dna.again_asks_for_body({ action = "pass", again = case.again }), case.out)
 end
 
-for _, case in ipairs(parity.liftNumbers) do
-  same("liftedValues number: " .. case.body, lifted_from_a(case.body), case.out)
+local body_profile = dna.parse_profile(parity.bodyWanted.profile)
+for _, case in ipairs(parity.bodyWanted.cases) do
+  same("profileAsksForBody: " .. case.name, dna.profile_asks_for_body(body_profile, facts_of(case.request)), case.out)
 end
+check("profileAsksForBody: nothing held, nothing asked",
+  not dna.profile_asks_for_body(nil, facts_of({ method = "POST", url = "https://example.com/form" })))
 
-for _, case in ipairs(parity.liftBodies) do
-  same("liftedValues body: " .. string.gsub(case.body, "%c", "?"), lifted_from_a(case.body), case.out)
+for _, case in ipairs(parity.bodies) do
+  same("requestBodyField: " .. case.name,
+    dna.request_body_field({ data = ngx.decode_base64(case.base64) }, case.asked, case.allowed), case.out)
 end
 
 -- ── The port's own ───────────────────────────────────────────────────────────
@@ -537,6 +534,39 @@ do
   same("site MCP: bound replies", reply(200, "application/json", string.rep("x", dna.MCP_RESULT_MAX_BYTES + 1)), { 503 })
 end
 
+-- A body nginx spooled to a file, as read_body then hands it over.
+local function with_spooled_body(content, run)
+  local req, var = ngx.req, ngx.var
+  local path = os.tmpname()
+  local f = assert(io.open(path, "wb"))
+  f:write(content)
+  f:close()
+  ngx.var = {}
+  ngx.req = { read_body = function() end, get_body_data = function() end, get_body_file = function() return path end }
+  run(dna.read_body("POST", "application/octet-stream"), path)
+  ngx.var, ngx.req = var, req
+  os.remove(path)
+end
+
+local at_cap = string.rep("\0\255\r\n", dna.SEND_BODY_MAX_BYTES / 4)
+same("body: exactly the cap goes whole", dna.request_body_field({ data = at_cap }, true, true),
+  { base64 = ngx.encode_base64(at_cap) })
+same("body: one byte past it is kept back", dna.request_body_field({ data = at_cap .. "x" }, true, true),
+  { omitted = "too-large" })
+with_spooled_body(at_cap, function(body, path)
+  check("body on disk: streamed for its digest, not held", body.data == nil and body.streamed ~= nil)
+  same("body on disk: exactly the cap goes whole", dna.request_body_field(body, true, true),
+    { base64 = ngx.encode_base64(at_cap) })
+  os.remove(path)
+  same("body on disk: one that cannot be read again is named so, never sent as empty",
+    dna.request_body_field(body, true, true), { omitted = "unreadable" })
+end)
+with_spooled_body(at_cap .. "x", function(body, path)
+  os.remove(path)
+  same("body on disk: past the cap is kept back without reading it again", dna.request_body_field(body, true, true),
+    { omitted = "too-large" })
+end)
+
 -- ── The profile: what only the port has ──────────────────────────────────────
 
 -- The worker reads the path the URL parser gives: dot segments resolve before empty ones go.
@@ -578,17 +608,6 @@ check("credential: a cookie the profile names pays", pays({ cookie = "a=1; site-
 check("credential: one that does not match does not", not pays({ cookie = "site-pass=v2.abc" }))
 check("credential: nothing held, nothing pays", not dna.presents_profile_credential(nil, facts_of({ url = "https://e.example/x" })))
 
-local lift_rule = { match = { path = { op = "exact", value = "/mcp" } }, pointer = "/params/name", as = "mcp.tool" }
-local mcp_facts = facts_of({ method = "POST", url = "https://e.example/mcp" })
-local call = '{"params":{"name":"search"}}'
-same("lift: a +json type is JSON", dna.lifted_values({ lift_rule }, mcp_facts, "application/vnd.api+json; charset=utf-8", call),
-  { ["mcp.tool"] = "search" })
-same("lift: another type is not read", dna.lifted_values({ lift_rule }, mcp_facts, "text/plain", call), {})
-same("lift: a body past 1 MiB is not read",
-  dna.lifted_values({ lift_rule }, mcp_facts, "application/json", call .. string.rep(" ", dna.MCP_BODY_MAX_BYTES)), {})
-same("lift: another path is not read",
-  dna.lifted_values({ lift_rule }, facts_of({ method = "POST", url = "https://e.example/other" }), "application/json", call), {})
-
 local blocked_here = dna.local_block_answer("env")
 same("local block: a 403 naming the rule, tagged local-block",
   { blocked_here.status, cjson.decode(blocked_here.body), headers_object(blocked_here.headers)["x-d3-edge"] },
@@ -627,31 +646,6 @@ check("draw: outside it is skipped", dna.draw_sample_rate(0.25, false, false, fu
 check("always sent: a signature", dna.always_sent({ ["signature-input"] = "x" }, { "/a" }))
 check("always sent: DNA's endpoints", dna.always_sent({}, { "/x", "/.well-known/d3/pay" }) and dna.always_sent({}, { "/.well-known/poppy.json" }))
 check("always sent: not an ordinary page", not dna.always_sent({}, { "/a", "/a" }))
--- Read as JSON.parse reads them, where cjson alone would not.
-local function lifted_name(body)
-  return dna.lifted_values({ lift_rule }, mcp_facts, "application/json", body)["mcp.tool"]
-end
-same("lift: an integer literal past int64 is read as a double, not cjson's 2^63",
-  lifted_name('{"params":{"name":123456789012345680000}}'), "123456789012345680000")
-same("lift: a negative one too", lifted_name('{"params":{"name":-18446744073709551616}}'), "-18446744073709552000")
-same("lift: the largest int64 rounds as JSON.parse rounds it",
-  lifted_name('{"params":{"name":9223372036854775807}}'), "9223372036854776000")
-same("lift: a long integer with an exponent is left to cjson",
-  lifted_name('{"params":{"name":12345678901234567890e2}}'), "1.2345678901234568e+21")
-same("lift: digits inside a string are not rewritten",
-  lifted_name('{"x":"12345678901234567890","params":{"name":"12345678901234567890"}}'), "12345678901234567890")
-same("lift: a lone low surrogate elsewhere is read", lifted_name('{"x":"\\udc00","params":{"name":"v"}}'), "v")
-same("lift: a high surrogate before a non-surrogate escape is read",
-  lifted_name('{"x":"\\ud800\\u0041","params":{"name":"v"}}'), "v")
-same("lift: an escaped backslash before u is not an escape", lifted_name('{"params":{"name":"\\\\ud800"}}'), "\\ud800")
-same("lift: a value holding a lone surrogate is never sent", lifted_name('{"params":{"name":"\\ud800"}}'), nil)
-same("lift: a member named by a lone surrogate leaves the rest readable",
-  lifted_name('{"params":{"\\ud800":"x","name":"v"}}'), "v")
-local too_deep = string.rep('{"a":', 5000) .. "1" .. string.rep("}", 5000)
-same("lift: a document nested past LuaJIT's stack leaves the name out, never another value",
-  lifted_name('{"params":{"name":"v"},"deep":' .. too_deep .. "}"), nil)
-same("JSON text without a long integer or surrogate escape is read unchanged",
-  dna.as_json_parse_reads('{"a":"\\\\u0041","n":123456789012345678}'), '{"a":"\\\\u0041","n":123456789012345678}')
 same("the stated rate is written as JS writes it", { dna.js_number_string(1 / 3), dna.js_number_string(0.25), dna.js_number_string(1) },
   { "0.3333333333333333", "0.25", "1" })
 
@@ -666,7 +660,7 @@ for _, dict_name in ipairs({ "dna_profiles", "dna_not_declared" }) do
   check(label .. "takes a readable profile", dna.take_profile(host, stored) == "taken" and dna.held_profile(host).id == "s1")
   check(label .. "no refresh turn within a minute of a call", not dna.claim_refresh(host))
   check(label .. "refuses an unreadable one and drops the one it held",
-    dna.take_profile(host, { id = "s2", rules = dna.array(), extra = 1 }) == "refused" and dna.held_profile(host) == nil)
+    dna.take_profile(host, { id = "s2", rules = dna.array(), sendBody = dna.array() }) == "refused" and dna.held_profile(host) == nil)
   dna.take_profile(host, stored)
   check(label .. "drops it on a null profile", dna.take_profile(host, dna.null) == "dropped" and dna.held_profile(host) == nil)
 

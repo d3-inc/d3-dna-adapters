@@ -106,7 +106,7 @@ export { BUDGET_BOUNDS, decisionBudgets } from './adapter/budgets';
 export { againBudgetMs, decideAllowingOneAgain, decideWithOneAgain } from './adapter/again';
 export type { AgainInput, AgainTerms } from './adapter/again';
 export { presentsProfileCredential } from './adapter/credentials';
-export { applyResponseSteps, mustStepFailed, standingStepsFor } from './adapter/response-steps';
+export { applyResponseSteps, requiredStepFailed, standingStepsFor } from './adapter/response-steps';
 export type { HtmlInsert, HtmlInserter, ResponseStepPowers } from './adapter/response-steps';
 export {
   canFallBackToOrigin,
@@ -120,29 +120,25 @@ export {
   relayUnavailableResponse,
   servedByRelay,
 } from './adapter/relay';
-export type {
-  HostRelay,
-  RelayEndpoint,
-  RelayEndpointOptions,
-  RelayOutcome,
-  RelayOptions,
-} from './adapter/relay';
+export type { HostRelay, RelayEndpoint, RelayEndpointOptions, RelayOptions } from './adapter/relay';
 export { parseRelayTarget, RELAY_BUDGET_MS } from './adapter/relay-target';
 export { runRequestRelay } from './adapter/request-relay';
 export type { RequestRelayTurn } from './adapter/request-relay';
 export {
   applyRequestSteps,
   conditionHolds,
+  hasUnreadRequiredStep,
+  isRequiredStep,
   parsePlan,
-  responseRelayOf,
   plannedRequestRelay,
-  withStepOutcome,
+  requestResults,
   stepUnavailableResponse,
-  uniformResults,
+  uniformResponseResults,
+  unrunResults,
 } from './adapter/plan';
-export type { PlannedRelay, SteppedRequest } from './adapter/plan';
-export { LIFTED_VALUE_MAX_LENGTH, liftedValues } from './adapter/lift';
-export { readPointer } from './adapter/json-pointer';
+export { ORIGIN_STATUS_HEADER, responseRelayFor } from './adapter/response-relay';
+export type { ResponseRelay, ResponseRelayHost } from './adapter/response-relay';
+export { profileAsksForBody, SEND_BODY_MAX_BYTES } from './adapter/send-body';
 export type { DecisionBudgets, SiteBudgets } from './adapter/budgets';
 export {
   FORWARDED_MAX_TOTAL_LENGTH,

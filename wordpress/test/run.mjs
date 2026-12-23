@@ -1298,6 +1298,12 @@ async function sendSeen(path, options) {
   return { res, calls: await profileCalls(id) };
 }
 
+/** The body a call carried, as text; undefined when it carried none. */
+const sentBody = (call) => {
+  const base64 = call?.payload.body?.base64;
+  return base64 === undefined ? undefined : Buffer.from(base64, 'base64').toString('utf8');
+};
+
 /** Ages every flag and value the plugin keeps in its directory in FPM's temp directory, as time passing would. */
 function ageMemory(seconds) {
   execFileSync('docker', [
@@ -1389,14 +1395,7 @@ async function profile() {
     res.text
   );
 
-  const call = rpc('tools/call', { name: 'search', arguments: { q: 'x' } });
-  ({ res, calls } = await sendSeen('/premium/lift', { method: 'POST', headers: JSON_TYPE, body: call }));
-  check(
-    'lift: the value a lift reads travels as lifted',
-    calls[0]?.payload.lifted?.['mcp.tool'] === 'search',
-    calls[0]?.payload.lifted
-  );
-  check('lift: WordPress reads the body unchanged', res.json?.body === call, res.json?.body);
+  await bodies();
 
   ageMemory(120);
   ({ res, calls } = await sendSeen('/blocked'));
@@ -1423,19 +1422,19 @@ async function profile() {
     { status: res.status, edge: res.headers['x-d3-edge'], body: res.text, calls: calls.length }
   );
 
-  const named = JSON.stringify({ params: { name: 'search' } });
+  const text = JSON.stringify({ params: { name: 'search' } });
   ({ res, calls } = await sendSeen('/premium/again?scenario=again', {
     method: 'POST',
     headers: JSON_TYPE,
-    body: named,
+    body: text,
   }));
   check(
-    'again: calls once more, with the same requestId, under the profile the answer carried',
+    'again: calls once more, with the same requestId, under the profile the answer carried, whose paths want the body',
     calls.length === 2 &&
       calls[0].payload.requestId === calls[1].payload.requestId &&
-      calls[0].payload.lifted === undefined &&
+      calls[0].payload.body === undefined &&
       calls[1].payload.profileId === 'p-again' &&
-      calls[1].payload.lifted?.['again.tool'] === 'search',
+      sentBody(calls[1]) === text,
     calls.map((c) => c.payload)
   );
   check(
@@ -1443,6 +1442,18 @@ async function profile() {
     res.headers['x-d3-edge'] === 'pass' && res.json?.origin,
     res.headers
   );
+
+  ({ res, calls } = await sendSeen('/premium/a?scenario=againbody', {
+    method: 'POST',
+    headers: JSON_TYPE,
+    body: text,
+  }));
+  check(
+    'again: carries the body when the answer asks for it, on a path the profile does not name',
+    calls.length === 2 && calls[0].payload.body === undefined && sentBody(calls[1]) === text,
+    calls.map((c) => c.payload)
+  );
+  check('again: WordPress still reads the body', res.json?.body === text, res.json);
 
   ({ res, calls } = await sendSeen('/premium/a?scenario=againtwice'));
   check(
@@ -1478,7 +1489,68 @@ async function profile() {
   );
 }
 
-/** Run with DNA_LOCAL_RULES=false and DNA_SAMPLE_RATE=1: what the site set wins over the profile. */
+/** Request bodies, on a path the held profile asks for them on. */
+async function bodies() {
+  const post = (body, headers = JSON_TYPE) => sendSeen('/premium/body', { method: 'POST', headers, body });
+  const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
+
+  const text = rpc('tools/call', { name: 'search', arguments: { q: 'x' } });
+  let { res, calls } = await post(text);
+  check('body: one the profile asks for travels whole', sentBody(calls[0]) === text, calls[0]?.payload.body);
+  check('body: WordPress reads it unchanged', res.json?.body === text, res.json?.body);
+
+  ({ calls } = await sendSeen('/premium/a', { method: 'POST', headers: JSON_TYPE, body: text }));
+  check(
+    'body: not sent on a path the profile does not name',
+    calls.length === 1 && calls[0].payload.body === undefined,
+    calls[0]?.payload.body
+  );
+
+  const binary = Buffer.from(Array.from({ length: 512 }, (_, i) => i % 256));
+  ({ res, calls } = await post(binary, { 'content-type': 'application/octet-stream' }));
+  check(
+    'body: bytes that are no text arrive as they were sent, at DNA and at WordPress',
+    calls[0]?.payload.body?.base64 === binary.toString('base64') && res.json?.bodySha256 === sha256(binary),
+    { dna: calls[0]?.payload.body, wordpress: res.json }
+  );
+
+  const fields = 'log=admin&note=a%20b';
+  ({ res, calls } = await post(fields, { 'content-type': 'application/x-www-form-urlencoded' }));
+  check(
+    'body: a form travels, and WordPress still has its fields',
+    sentBody(calls[0]) === fields && res.json?.post.log === 'admin',
+    { dna: calls[0]?.payload.body, post: res.json?.post }
+  );
+
+  ({ calls } = await post(''));
+  check('body: an empty one is sent as empty', calls[0]?.payload.body?.base64 === '', calls[0]?.payload.body);
+
+  const large = Buffer.alloc(1_048_577, 'x');
+  ({ res, calls } = await post(large, { 'content-type': 'text/plain' }));
+  check(
+    'body: one past 1 MB is named too large, and WordPress reads all of it',
+    calls[0]?.payload.body?.omitted === 'too-large' && res.json?.bodySha256 === sha256(large),
+    { dna: calls[0]?.payload.body, bytes: res.json?.bodyBytes }
+  );
+
+  const upload = (content) =>
+    `--b\r\nContent-Disposition: form-data; name="f"; filename="a.txt"\r\n\r\n${content}\r\n--b--\r\n`;
+  const form = { 'content-type': 'multipart/form-data; boundary=b' };
+  ({ res, calls } = await post(upload('hello'), form));
+  check(
+    'body: an upload PHP parsed is named unreadable, never empty, and WordPress has its file',
+    calls[0]?.payload.body?.omitted === 'unreadable' && res.json?.files[0] === 'f',
+    { dna: calls[0]?.payload.body, files: res.json?.files }
+  );
+  ({ res, calls } = await post(upload(large), form));
+  check(
+    'body: an upload past 1 MB is too large, and WordPress has its file',
+    calls[0]?.payload.body?.omitted === 'too-large' && res.json?.files[0] === 'f',
+    { dna: calls[0]?.payload.body, files: res.json?.files }
+  );
+}
+
+/** Run with DNA_LOCAL_RULES=false, DNA_SAMPLE_RATE=1 and DNA_SEND_BODY=false: what the site set wins over the profile. */
 async function profileSite() {
   await sendSeen('/page?scenario=profile');
   let { res, calls } = await sendSeen('/blocked');
@@ -1493,6 +1565,18 @@ async function profileSite() {
     res.headers['x-d3-edge'] === 'pass' && calls.length === 1 && calls[0].sampleRate === undefined,
     { edge: res.headers['x-d3-edge'], calls }
   );
+  const keptBack = ({ payload }) => JSON.stringify(payload.body) === '{"omitted":"site"}';
+  check('site: under DNA_SEND_BODY=false a call nobody asked a body of says so', keptBack(calls[0]), calls);
+
+  const secret = JSON.stringify({ secret: 'keep-home' });
+  for (const path of ['/premium/body', '/premium/a?scenario=againbody']) {
+    ({ res, calls } = await sendSeen(path, { method: 'POST', headers: JSON_TYPE, body: secret }));
+    check(
+      `site: nor does ${path} get the body it asks for, on any call`,
+      calls.length === (path.includes('again') ? 2 : 1) && calls.every(keptBack) && res.json?.body === secret,
+      { calls, body: res.json?.body }
+    );
+  }
 }
 
 const PHASES = {

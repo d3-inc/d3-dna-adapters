@@ -7,6 +7,7 @@ import (
 	"github.com/caddyserver/caddy/v2"
 	"github.com/caddyserver/caddy/v2/caddyconfig/caddyfile"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 )
 
 func TestReadsTheCaddyfileDirective(t *testing.T) {
@@ -19,6 +20,7 @@ func TestReadsTheCaddyfileDirective(t *testing.T) {
 		exclude_headers x-a,x-b x-c
 		exclude_cookies session
 		local_rules false
+		send_body false
 	}`)
 	var h Handler
 	if err := h.UnmarshalCaddyfile(d); err != nil {
@@ -26,7 +28,7 @@ func TestReadsTheCaddyfileDirective(t *testing.T) {
 	}
 	if h.APIKey != "key-1" || *h.Endpoint != "https://edge.example/v1/decision" || h.FailMode != "closed" ||
 		time.Duration(h.Timeout) != 2*time.Second || time.Duration(h.PaymentTimeout) != 20*time.Second ||
-		*h.SampleRate != 0.25 || len(h.ExcludeHeaders) != 2 || *h.LocalRules {
+		*h.SampleRate != 0.25 || len(h.ExcludeHeaders) != 2 || *h.LocalRules || *h.SendBody {
 		t.Fatalf("handler %+v", h)
 	}
 }
@@ -37,6 +39,7 @@ func TestRefusesAnUnknownOptionOrABadValue(t *testing.T) {
 		"dna {\n\ttimeout soon\n}",
 		"dna {\n\tenabled maybe\n}",
 		"dna {\n\tfail_mode\n}",
+		"dna {\n\tsend_body maybe\n}",
 		"dna a b",
 	} {
 		var h Handler
@@ -87,6 +90,30 @@ func TestHoldsTheSiteRateToOneInAWholeNumber(t *testing.T) {
 	for configured, want := range map[float64]float64{0.3: 1.0 / 3, 0.0001: 0.001, 1: 1, 0: 1, 2: 1} {
 		if got := siteSampleRate(configured); got != want {
 			t.Errorf("siteSampleRate(%v) = %v, want %v", configured, got, want)
+		}
+	}
+}
+
+func TestWarnsWhenTheKeyReadsAsEmptyAndLeavesDNAOff(t *testing.T) {
+	const unsetKey = "{env.DNA_TEST_UNSET_KEY}"
+	cases := map[string]struct {
+		handler Handler
+		want    int
+	}{
+		"a key from an unset variable": {Handler{APIKey: unsetKey}, 1},
+		"no key":                       {Handler{}, 0},
+		"a key that reads":             {Handler{APIKey: "k"}, 0},
+		"switched off":                 {Handler{APIKey: unsetKey, Enabled: ptr(false)}, 0},
+		"an empty endpoint":            {Handler{APIKey: unsetKey, Endpoint: ptr("")}, 0},
+	}
+	for name, each := range cases {
+		core, logs := observer.New(zap.WarnLevel)
+		h := each.handler
+		if err := h.setup(zap.New(core), caddy.NewReplacer()); err != nil {
+			t.Fatal(err)
+		}
+		if got := logs.FilterMessageSnippet("dna is off").Len(); got != each.want {
+			t.Errorf("%s: %d warnings, want %d", name, got, each.want)
 		}
 	}
 }

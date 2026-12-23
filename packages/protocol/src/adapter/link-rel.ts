@@ -9,11 +9,17 @@ export function namesForbiddenRel(rel: string): boolean {
     .some((token) => FORBIDDEN_LINK_REL.test(token));
 }
 
+// The quoted string comes first, so a bracket inside one never starts a target.
+const QUOTED_OR_TARGET = /("(?:\\.|[^"\\])*")|<[^>]*>/g;
+const REL_PARAMETER = /\brel\*?\s*=\s*("(?:\\.|[^"\\])*"|[^;,]*)/gi;
+
 /**
  * Whether a `Link` header value gives any link a forbidden relation, by `rel` or `rel*`, quoted or not. The targets
  * are dropped first, so a path holding one of the words is no reason to refuse.
  */
 export function linkHeaderNamesForbiddenRel(value: string): boolean {
-  const params = value.replace(/<[^>]*>/g, '');
-  return [...params.matchAll(/\brel\*?\s*=\s*("[^"]*"|[^;,]*)/gi)].some(([, rel]) => namesForbiddenRel(rel));
+  const params = value.replace(QUOTED_OR_TARGET, (_target, quoted?: string) => quoted ?? '');
+  return [...params.matchAll(REL_PARAMETER)].some(([, rel]) =>
+    namesForbiddenRel(rel.replace(/\\(.)/g, '$1'))
+  );
 }

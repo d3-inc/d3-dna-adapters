@@ -134,18 +134,18 @@ const SCENARIOS = {
   // DNA's own failure, answered the way /v1/forward-auth does today.
   worker_fail_open: () => [200, { 'x-d3-edge': 'fail-open', 'x-d3-reason': 'internal-error' }, ''],
   // A relay by decision, as forwardAuthRelayAnswer builds it: a 200 pass a build
-  // that cannot relay serves, a fallback to the origin when the relay fails, or a
-  // must step's 502.
+  // that cannot relay serves, a fallback to the origin when the relay fails, or the
+  // 502 of a relay that must not fall back.
   relay: () => [200, { 'x-d3-edge': 'pass', 'x-d3-relay-to': 'markdown' }, ''],
   relay_or_origin: () => [
     200,
     { 'x-d3-edge': 'pass', 'x-d3-relay-to': 'markdown', 'x-d3-relay-fallback': 'origin' },
     '',
   ],
-  relay_must: () => [
+  relay_or_502: () => [
     502,
     { ...json, 'x-d3-edge': 'fail-closed', 'x-d3-relay-to': 'markdown' },
-    '{"error":"step_unavailable"}',
+    '{"error":"relay_unavailable"}',
   ],
   relay_paid: () => [
     200,
@@ -154,22 +154,22 @@ const SCENARIOS = {
       'x-d3-relay-to': 'markdown',
       'x-d3-relay-fallback': 'origin',
       'payment-receipt': 'eyJzdGF0dXMiOiJzdWNjZXNzIn0=',
-      'set-cookie': '__Host-d3pay=ROTATED; Path=/; Secure; HttpOnly; SameSite=Lax',
-      'x-d3-set-cookie-1': '__Host-d3visitor=VISITOR; Path=/; Secure',
+      'x-d3-set-cookie-1': '__Host-d3pay=ROTATED; Path=/; Secure; HttpOnly; SameSite=Lax',
+      'x-d3-set-cookie-2': '__Host-d3visitor=VISITOR; Path=/; Secure',
     },
     '',
   ],
-  relay_must_paid: () => [
+  relay_or_502_paid: () => [
     502,
     {
       ...json,
       'x-d3-edge': 'fail-closed',
       'x-d3-relay-to': 'markdown',
       'payment-receipt': 'eyJzdGF0dXMiOiJzdWNjZXNzIn0=',
-      'set-cookie': '__Host-d3pay=ROTATED; Path=/; Secure; HttpOnly; SameSite=Lax',
-      'x-d3-set-cookie-1': '__Host-d3visitor=VISITOR; Path=/; Secure',
+      'x-d3-set-cookie-1': '__Host-d3pay=ROTATED; Path=/; Secure; HttpOnly; SameSite=Lax',
+      'x-d3-set-cookie-2': '__Host-d3visitor=VISITOR; Path=/; Secure',
     },
-    '{"error":"step_unavailable"}',
+    '{"error":"relay_unavailable"}',
   ],
   paid_x402_v1: () => [
     200,
@@ -183,7 +183,7 @@ const SCENARIOS = {
 };
 
 // DNA's /v1/relay: echoes what reached it in two chunks, marked as the visitor's
-// x-test-relay header asks: served, unmarked, declined, or a dropped connection.
+// x-test-relay header asks: served, unmarked, any other value, or a dropped connection.
 function replyRelay(req, res, seenRelay) {
   const kind = req.headers['x-test-relay'] ?? 'served';
   if (kind === 'drop') return req.socket.destroy();

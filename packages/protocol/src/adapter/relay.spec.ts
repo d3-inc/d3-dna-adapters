@@ -4,10 +4,10 @@ import {
   canFallBackToOrigin,
   forwardAuthRelayAnswer,
   relayEndpoint,
-  relayForHost,
-  relayOutcomeOf,
   relayRequestHeaders,
   relayToDna,
+  servedAnswer,
+  servedByRelay,
   type RelayEndpointOptions,
 } from './relay';
 import { ProfileStore } from './profile-store';
@@ -118,28 +118,26 @@ describe('relayRequestHeaders', () => {
   });
 });
 
-describe('relayOutcomeOf', () => {
+describe('servedAnswer', () => {
   it('serves only an answer the endpoint marks served, without the marker or hop-by-hop headers', () => {
-    const outcome = relayOutcomeOf(
+    const served = servedAnswer(
       new Response('ok', {
         status: 201,
         headers: { 'x-d3-relay': 'served', 'content-type': 'text/plain', connection: 'close' },
       })
     );
 
-    expect(outcome.kind).toBe('served');
-    const served = outcome.kind === 'served' ? outcome.response : null;
     expect(served?.status).toBe(201);
     expect(served?.headers.has('x-d3-relay')).toBe(false);
     expect(served?.headers.has('connection')).toBe(false);
     expect(served?.headers.get('x-d3-edge')).toBe('relay');
   });
 
-  it("never shows an auth error or gateway page, and reads the endpoint's refusal as declined", () => {
-    expect(relayOutcomeOf(new Response('{"error":"invalid_key"}', { status: 401 })).kind).toBe('failed');
+  it('never shows an auth error, a gateway page or a refusal', () => {
+    expect(servedAnswer(new Response('{"error":"invalid_key"}', { status: 401 }))).toBeNull();
     expect(
-      relayOutcomeOf(new Response(null, { status: 421, headers: { 'x-d3-relay': 'declined' } })).kind
-    ).toBe('declined');
+      servedAnswer(new Response(null, { status: 421, headers: { 'x-d3-relay': 'refused' } }))
+    ).toBeNull();
   });
 });
 
@@ -168,17 +166,17 @@ describe('relayToDna', () => {
     await vi.advanceTimersByTimeAsync(1_000);
     const late = await pending;
 
-    expect(served.kind).toBe('served');
+    expect(await served?.text()).toBe('done');
     expect(seen).toEqual({ method: 'POST', body: '{"jsonrpc":"2.0"}' });
-    expect(late.kind).toBe('failed');
+    expect(late).toBeNull();
   });
 });
 
 describe('canFallBackToOrigin', () => {
-  it('falls back only when asked, and only for a request whose body was never sent', () => {
+  it('falls back unless told not to, and only for a request whose body was never sent', () => {
     expect(canFallBackToOrigin('GET', { to: 'x', onFail: 'origin' })).toBe(true);
-    expect(canFallBackToOrigin('HEAD', { to: 'x', onFail: 'origin' })).toBe(true);
-    expect(canFallBackToOrigin('GET', { to: 'x' })).toBe(false);
+    expect(canFallBackToOrigin('HEAD', { to: 'x' })).toBe(true);
+    expect(canFallBackToOrigin('GET', { to: 'x', onFail: 'error' })).toBe(false);
     expect(canFallBackToOrigin('POST', { to: 'x', onFail: 'origin' })).toBe(false);
   });
 });
@@ -248,45 +246,33 @@ describe('carry', () => {
 });
 
 describe('forwardAuthRelayAnswer', () => {
-  it('passes a relay a build cannot run to the origin, naming the service for one that can', async () => {
-    for (const [method, target] of [
-      ['POST', { to: 'markdown', onFail: 'origin' as const }],
-      ['GET', { to: 'markdown' }],
-      ['GET', { to: 'markdown', onFail: 'error' as const }],
-    ] as const) {
-      const answer = forwardAuthRelayAnswer(method, target, undefined);
+  it('passes to the origin, naming the service for a build that can relay', async () => {
+    const answer = forwardAuthRelayAnswer('GET', { to: 'markdown' }, undefined);
 
-      expect(answer.status).toBe(200);
-      expect(answer.headers.get('x-d3-edge')).toBe('pass');
-      expect(answer.headers.get('x-d3-relay-to')).toBe('markdown');
-      expect(answer.headers.has('x-d3-relay-fallback')).toBe(false);
-      expect(await answer.text()).toBe('');
-    }
+    expect(answer.status).toBe(200);
+    expect(answer.headers.get('x-d3-edge')).toBe('pass');
+    expect(answer.headers.get('x-d3-relay-to')).toBe('markdown');
+    expect(answer.headers.get('x-d3-relay-fallback')).toBe('origin');
+    expect(await answer.text()).toBe('');
   });
 
-  it('lets a failed relay fall back to the origin only for a bodiless request whose step allows it', () => {
-    for (const method of ['GET', 'HEAD']) {
-      const answer = forwardAuthRelayAnswer(method, { to: 'markdown', onFail: 'origin' }, undefined);
+  it('allows no fallback once a body was sent', () => {
+    const answer = forwardAuthRelayAnswer('POST', { to: 'markdown', onFail: 'origin' }, undefined);
 
-      expect(answer.status).toBe(200);
-      expect(answer.headers.get('x-d3-relay-fallback')).toBe('origin');
-    }
+    expect(answer.status).toBe(200);
+    expect(answer.headers.has('x-d3-relay-fallback')).toBe(false);
   });
 
-  it('answers a must relay 502 step_unavailable, which a build that cannot relay returns as it came', async () => {
+  it('answers 502 under onFail error, which a build that cannot relay returns as it came', async () => {
     for (const method of ['GET', 'POST']) {
-      const answer = forwardAuthRelayAnswer(
-        method,
-        { to: 'markdown', onFail: 'origin', must: true },
-        undefined
-      );
+      const answer = forwardAuthRelayAnswer(method, { to: 'markdown', onFail: 'error' }, undefined);
 
       expect(answer.status).toBe(502);
       expect(answer.headers.get('x-d3-edge')).toBe('fail-closed');
       expect(answer.headers.get('cache-control')).toBe('no-store');
       expect(answer.headers.get('x-d3-relay-to')).toBe('markdown');
       expect(answer.headers.has('x-d3-relay-fallback')).toBe(false);
-      expect(await answer.json()).toEqual({ error: 'step_unavailable' });
+      expect(await answer.json()).toEqual({ error: 'relay_unavailable' });
     }
   });
 
@@ -295,68 +281,45 @@ describe('forwardAuthRelayAnswer', () => {
       headers: { 'payment-receipt': 'r', 'x-d3-edge': 'payment-stub' },
       setCookies: ['__Host-d3pay=s; Path=/; Secure', 'v=1'],
     };
-    for (const must of [true, false]) {
-      const answer = forwardAuthRelayAnswer('GET', { to: 'markdown', must }, payment);
+    for (const onFail of ['error', 'origin'] as const) {
+      const answer = forwardAuthRelayAnswer('GET', { to: 'markdown', onFail }, payment);
 
       expect(answer.headers.get('payment-receipt')).toBe('r');
       expect(answer.headers.get('x-d3-set-cookie-1')).toBe('__Host-d3pay=s; Path=/; Secure');
       expect(answer.headers.get('x-d3-set-cookie-2')).toBe('v=1');
-      expect(answer.headers.get('x-d3-edge')).toBe(must ? 'fail-closed' : 'pass');
+      expect(answer.headers.get('x-d3-edge')).toBe(onFail === 'error' ? 'fail-closed' : 'pass');
       expect(answer.headers.has('set-cookie')).toBe(false);
     }
   });
 });
 
-describe('relayForHost', () => {
-  const target = { to: 'markdown' };
-  const answering = (response: Response | Error) =>
-    (async () => {
-      if (response instanceof Error) throw response;
+describe('servedByRelay', () => {
+  const HOST = 'a.example';
 
-      return response;
-    }) as typeof fetch;
-
-  function store(): ProfileStore {
+  function storeHoldingAProfile(): ProfileStore {
     const profiles = new ProfileStore();
-    profiles.remember('a.example', { id: 'p', ttlSeconds: 300, rules: [] }, Date.now());
+    profiles.remember(HOST, { id: 'p', ttlSeconds: 300, rules: [] }, Date.now());
     return profiles;
   }
 
-  it('drops the host profile when the endpoint declines the relay', async () => {
-    const profiles = store();
-    const declined = new Response(null, { status: 421, headers: { 'x-d3-relay': 'declined' } });
-    const fetchImpl = answering(declined);
-    const outcome = await relayForHost(visit(), target, {
-      at: ENDPOINT,
-      profiles,
-      host: 'a.example',
-      fetchImpl,
-    });
+  it.each([
+    ['the endpoint is down', () => Promise.reject(new Error('down'))],
+    ['the endpoint refuses', () => Promise.resolve(new Response(null, { status: 421 }))],
+  ])('pauses the host relays and keeps its profile when %s', async (_case, answer) => {
+    const profiles = storeHoldingAProfile();
+    const notServed = vi.fn();
+    const relay = { at: ENDPOINT, profiles, host: HOST, fetchImpl: answer as typeof fetch, notServed };
 
-    expect(outcome.kind).toBe('declined');
-    expect(profiles.current('a.example', Date.now())).toBeNull();
-  });
-
-  it('pauses the host relays, and keeps its profile, when a relay fails', async () => {
-    const profiles = store();
-    const fetchImpl = answering(new Error('down'));
-    const outcome = await relayForHost(visit(), target, {
-      at: ENDPOINT,
-      profiles,
-      host: 'a.example',
-      fetchImpl,
-    });
-
-    expect(outcome.kind).toBe('failed');
-    expect(profiles.relaysPaused('a.example', Date.now())).toBe(true);
-    expect(profiles.current('a.example', Date.now())?.id).toBe('p');
+    expect(await servedByRelay(visit(), { to: 'markdown' }, relay)).toBeNull();
+    expect(notServed).toHaveBeenCalledWith('markdown');
+    expect(profiles.relaysPaused(HOST, Date.now())).toBe(true);
+    expect(profiles.current(HOST, Date.now())?.id).toBe('p');
   });
 
   it('fails without a call, and without a pause, when the build cannot relay', async () => {
-    const profiles = store();
-    const outcome = await relayForHost(visit(), target, { at: null, profiles, host: 'a.example' });
+    const profiles = storeHoldingAProfile();
 
-    expect(outcome.kind).toBe('failed');
-    expect(profiles.relaysPaused('a.example', Date.now())).toBe(false);
+    expect(await servedByRelay(visit(), { to: 'markdown' }, { at: null, profiles, host: HOST })).toBeNull();
+    expect(profiles.relaysPaused(HOST, Date.now())).toBe(false);
   });
 });

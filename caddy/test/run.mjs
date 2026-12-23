@@ -838,12 +838,6 @@ if (process.argv[2] === 'live') {
     h(x, 'x-d3-edge') === 'fail-closed' &&
     !x.json?.relay &&
     !x.json?.origin;
-  const stepUnavailable = (x) =>
-    x.res.status === 502 &&
-    x.json?.error === 'step_unavailable' &&
-    h(x, 'x-d3-edge') === 'fail-closed' &&
-    !x.json?.relay &&
-    !x.json?.origin;
   const big = `${'x'.repeat(200_000)}end`;
   await reset();
   r = await visit('/docs/page?plan=pro', {
@@ -948,7 +942,7 @@ if (process.argv[2] === 'live') {
     'relay: a handoff on the URL reaches the relay',
     relayed?.headers['x-d3-uri'] === '/docs?d3pay_handoff=H1'
   );
-  for (const kind of ['unmarked', 'declined', 'drop']) {
+  for (const kind of ['unmarked', 'other', 'drop']) {
     r = await visit('/docs', {
       scenario: 'relay',
       method: 'POST',
@@ -968,17 +962,20 @@ if (process.argv[2] === 'live') {
     relayUnavailable(r),
     `status=${r.res.status}`
   );
-  for (const kind of ['unmarked', 'declined', 'drop']) {
-    r = await visit('/a', { scenario: 'relay_must', headers: { 'x-test-relay': kind } });
+  for (const kind of ['unmarked', 'other', 'drop']) {
+    r = await visit('/a', { scenario: 'relay_or_502', headers: { 'x-test-relay': kind } });
     ok(
-      `must relay ${kind}: 502 step_unavailable, never the origin`,
-      stepUnavailable(r),
+      `relay under onFail error ${kind}: 502 relay_unavailable, never the origin`,
+      relayUnavailable(r),
       `status=${r.res.status}`
     );
   }
 
-  r = await visit('/a', { scenario: 'relay_must' });
-  ok('must relay served: the relay answers', r.json?.relay === true && h(r, 'x-d3-edge') === 'relay');
+  r = await visit('/a', { scenario: 'relay_or_502' });
+  ok(
+    'relay under onFail error served: the relay answers',
+    r.json?.relay === true && h(r, 'x-d3-edge') === 'relay'
+  );
   r = await visit('/a', { scenario: 'relay_paid' });
   ok(
     "relay served after a paid pass: the pass's receipt and cookies on it, kept private",
@@ -987,7 +984,8 @@ if (process.argv[2] === 'live') {
       r.res.headers.getSetCookie().some((c) => c.startsWith('__Host-d3pay=ROTATED')) &&
       r.res.headers.getSetCookie().includes('__Host-d3visitor=VISITOR; Path=/; Secure') &&
       h(r, 'cache-control')?.startsWith('private') &&
-      !r.res.headers.has('x-d3-set-cookie-1'),
+      !r.res.headers.has('x-d3-set-cookie-1') &&
+      !r.res.headers.has('x-d3-set-cookie-2'),
     `${r.res.headers.getSetCookie().join(' | ')} cc=${h(r, 'cache-control')}`
   );
   r = await visit('/a', { scenario: 'relay_paid', headers: { 'x-test-relay': 'unmarked' } });
@@ -1003,11 +1001,12 @@ if (process.argv[2] === 'live') {
     h(x, 'payment-receipt') === 'eyJzdGF0dXMiOiJzdWNjZXNzIn0=' &&
     x.res.headers.getSetCookie().some((c) => c.startsWith('__Host-d3pay=ROTATED')) &&
     x.res.headers.getSetCookie().includes('__Host-d3visitor=VISITOR; Path=/; Secure') &&
-    !x.res.headers.has('x-d3-set-cookie-1');
-  r = await visit('/a', { scenario: 'relay_must_paid', headers: { 'x-test-relay': 'unmarked' } });
+    !x.res.headers.has('x-d3-set-cookie-1') &&
+    !x.res.headers.has('x-d3-set-cookie-2');
+  r = await visit('/a', { scenario: 'relay_or_502_paid', headers: { 'x-test-relay': 'unmarked' } });
   ok(
-    "must relay failed after a paid pass: 502 step_unavailable with the pass's receipt and cookies",
-    stepUnavailable(r) && paidFailClosed(r),
+    "relay under onFail error failed after a paid pass: 502 relay_unavailable with the pass's receipt and cookies",
+    relayUnavailable(r) && paidFailClosed(r),
     `${r.res.status} ${r.res.headers.getSetCookie().join(' | ')}`
   );
   r = await visit('/a', {
@@ -1077,7 +1076,7 @@ if (process.argv[2] === 'relay-off') {
   );
   r = await visit('/a', { scenario: 'relay', method: 'POST', body: 'secret' });
   ok(
-    'relay off, a POST with no fallback: the origin as a pass, the step skipped',
+    'relay off, a POST with no fallback: the origin as a pass, the relay skipped',
     served(r) && h(r, 'x-d3-edge') === 'pass',
     `status=${r.res.status} edge=${h(r, 'x-d3-edge')}`
   );
@@ -1087,21 +1086,22 @@ if (process.argv[2] === 'relay-off') {
     served(r) && h(r, 'x-d3-edge') === 'pass' && h(r, 'payment-receipt') === 'eyJzdGF0dXMiOiJzdWNjZXNzIn0=',
     `status=${r.res.status}`
   );
-  r = await visit('/a', { scenario: 'relay_must', method: 'POST', body: 'secret' });
+  r = await visit('/a', { scenario: 'relay_or_502', method: 'POST', body: 'secret' });
   ok(
-    'relay off, a must step: 502 step_unavailable as DNA sent it',
-    r.res.status === 502 && r.json?.error === 'step_unavailable' && h(r, 'x-d3-edge') === 'fail-closed',
+    'relay off, onFail error: 502 relay_unavailable as DNA sent it',
+    r.res.status === 502 && r.json?.error === 'relay_unavailable' && h(r, 'x-d3-edge') === 'fail-closed',
     `status=${r.res.status}`
   );
-  r = await visit('/a', { scenario: 'relay_must_paid' });
+  r = await visit('/a', { scenario: 'relay_or_502_paid' });
   ok(
-    "relay off, a must step after a paid pass: 502 step_unavailable with the pass's receipt and cookies",
+    "relay off, onFail error after a paid pass: 502 relay_unavailable with the pass's receipt and cookies",
     r.res.status === 502 &&
-      r.json?.error === 'step_unavailable' &&
+      r.json?.error === 'relay_unavailable' &&
       h(r, 'x-d3-edge') === 'fail-closed' &&
       h(r, 'payment-receipt') === 'eyJzdGF0dXMiOiJzdWNjZXNzIn0=' &&
       r.res.headers.getSetCookie().includes('__Host-d3visitor=VISITOR; Path=/; Secure') &&
-      !r.res.headers.has('x-d3-set-cookie-1'),
+      !r.res.headers.has('x-d3-set-cookie-1') &&
+      !r.res.headers.has('x-d3-set-cookie-2'),
     `${r.res.status} ${r.res.headers.getSetCookie().join(' | ')}`
   );
   ok('relay off: DNA relay never called', !(await subrequests()).some((s) => s.url === '/v1/relay'));
@@ -1152,10 +1152,10 @@ if (process.argv[2] === 'relay-insecure') {
     r.res.status === 502 && r.json?.error === 'relay_unavailable' && h(r, 'x-d3-edge') === 'fail-closed',
     `status=${r.res.status}`
   );
-  r = await visit('/a', { scenario: 'relay_must' });
+  r = await visit('/a', { scenario: 'relay_or_502' });
   ok(
-    'relay over plain HTTP, a must step: 502 step_unavailable',
-    r.res.status === 502 && r.json?.error === 'step_unavailable' && h(r, 'x-d3-edge') === 'fail-closed',
+    'relay over plain HTTP, onFail error: 502 relay_unavailable',
+    r.res.status === 502 && r.json?.error === 'relay_unavailable' && h(r, 'x-d3-edge') === 'fail-closed',
     `status=${r.res.status}`
   );
   ok(

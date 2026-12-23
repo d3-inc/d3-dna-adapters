@@ -35,6 +35,8 @@ export interface D3MiddlewareConfig {
   relay?: boolean;
   /** `true` lets a relay DNA marks `carry: "all"` send the visitor's `Authorization` and cookies. Off by default. */
   relayCarry?: boolean;
+  /** `false` keeps every request body back from DNA. Otherwise a call carries one only where a rule needs it. */
+  sendBody?: boolean;
   /** @deprecated `endpoint`. Unlike `apiKey`, the old key names need this set to switch DNA on. */
   policyWorkerUrl?: string;
   /** @deprecated `apiKey` */
@@ -67,6 +69,7 @@ function configLookup(config: D3MiddlewareConfig): SettingLookup {
     DNA_LOCAL_RULES: config.localRules?.toString(),
     DNA_RELAY: config.relay?.toString(),
     DNA_RELAY_CARRY: config.relayCarry?.toString(),
+    DNA_SEND_BODY: config.sendBody?.toString(),
   };
   return (name) => byName[name];
 }

@@ -195,6 +195,20 @@ func asksAgain(d decision) bool {
 	return d.action == "pass" && d.payment == nil && json.Unmarshal(d.again, &again) == nil && again != nil
 }
 
+// againAsksForBody ignores a name in `send` this build does not know, and a `send` that is not a list.
+func againAsksForBody(d decision) bool {
+	var send []any
+	if json.Unmarshal(objectOf(d.again)["send"], &send) != nil {
+		return false
+	}
+	for _, name := range send {
+		if name == "body" {
+			return true
+		}
+	}
+	return false
+}
+
 // againBudget is the budget the `again` asks for, within the request kind's bounds, unless the site set its own.
 func againBudget(d decision, paying bool, budgets decisionBudgets, siteChose bool) time.Duration {
 	own := budgets.forRequest(paying)

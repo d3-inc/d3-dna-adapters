@@ -3,6 +3,7 @@ package dna
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -436,6 +437,39 @@ func TestPutsAReceiptOnTheOriginResponse(t *testing.T) {
 	}
 }
 
+func TestPutsAReceiptOnAnAnswerCaddyWritesForTheOrigin(t *testing.T) {
+	paidPass := answered(`{"action":"pass","payment":{"headers":{"payment-response":"r"},"setCookies":["__Host-d3visitor=v"]}}`)
+	originDown := caddyhttp.Error(http.StatusBadGateway, errors.New("origin down"))
+	cases := map[string]struct {
+		origin caddyhttp.HandlerFunc
+		want   error
+	}{
+		"an error before any answer": {func(http.ResponseWriter, *http.Request) error { return originDown }, originDown},
+		"no handler that answers":    {func(http.ResponseWriter, *http.Request) error { return nil }, nil},
+		"an error after the answer": {func(w http.ResponseWriter, _ *http.Request) error {
+			w.WriteHeader(http.StatusOK)
+			return originDown
+		}, originDown},
+	}
+	for name, each := range cases {
+		t.Run(name, func(t *testing.T) {
+			site := newTestSite(t, Handler{}, newFakeEndpoint(t, paidPass))
+			recorder := httptest.NewRecorder()
+
+			err := site.handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "https://shop.example/paid", nil), each.origin)
+
+			if !errors.Is(err, each.want) {
+				t.Fatalf("error %v, want %v", err, each.want)
+			}
+			header := recorder.Header()
+			if header.Get("Payment-Response") != "r" || header.Get("Cache-Control") != "private" ||
+				header.Get(edgeHeader) != modePass || len(header.Values("Set-Cookie")) != 1 {
+				t.Fatalf("headers %v", header)
+			}
+		})
+	}
+}
+
 func TestComputesTheContentDigestItself(t *testing.T) {
 	cases := map[string]struct {
 		method, body, claim string
@@ -469,7 +503,7 @@ func TestComputesTheContentDigestItself(t *testing.T) {
 func TestDropsTheClaimOfABodyTooLargeToHash(t *testing.T) {
 	endpoint := newFakeEndpoint(t, answered(passAnswer))
 	site := newTestSite(t, Handler{}, endpoint)
-	large := strings.Repeat("x", digestBodyMaxBytes+10)
+	large := strings.Repeat("x", bufferedBodyMaxBytes+10)
 	r := httptest.NewRequest(http.MethodPost, "https://shop.example/upload", strings.NewReader(large))
 	r.Header.Set("Content-Digest", "sha-256=:forged:")
 

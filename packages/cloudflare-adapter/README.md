@@ -128,6 +128,20 @@ header. `DNA_LOCAL_RULES=false` ignores the block rules. A `DNA_SAMPLE_RATE`
 you set wins over every sample rule that would lower it, and a `DNA_TIMEOUT_MS` or
 `DNA_PAYMENT_TIMEOUT_MS` you set wins over the profile's budgets.
 
+## Request bodies and pages DNA asks for
+
+From 0.15.0 DNA can ask for more than the headers, and only where a rule or a
+feature of yours needs it:
+
+- **A request's body**, up to 1 MiB, sent with the decision call
+  ([protocol](../../PROTOCOL.md#the-request-body)). `DNA_SEND_BODY=false`
+  keeps every body back.
+- **Your site's answer**, up to 4 MiB, which DNA edits and sends back
+  ([protocol](../../PROTOCOL.md#response-relay)). An answer that sets a
+  cookie, says `private` or `no-store`, or follows an `Authorization` header
+  stays with your site unless you set `DNA_RELAY_CARRY=true`.
+  `DNA_RELAY=false` turns this off, with every other relay.
+
 ## What reaches DNA, and the origin
 
 On ordinary decisions from 0.10.0 every request header and cookie reaches DNA so rules can read them,

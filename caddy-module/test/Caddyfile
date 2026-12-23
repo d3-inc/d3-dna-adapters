@@ -10,6 +10,9 @@
 	handle /block {
 		respond `{"action":"block","ruleId":"r1"}` 200
 	}
+	handle /paid {
+		respond `{"action":"pass","payment":{"headers":{"payment-response":"r1"},"setCookies":["__Host-d3pay=t"]}}` 200
+	}
 	respond 503
 }
 
@@ -45,4 +48,23 @@
 	dna
 	rewrite * /rewritten?{query}
 	respond "origin cookie=[{http.request.header.Cookie}] query=[{http.request.uri.query}] orig=[{http.request.orig_uri}]" 200
+}
+
+:8084 {
+	dna {
+		api_key test
+		endpoint http://127.0.0.1:9001/paid
+	}
+	reverse_proxy 127.0.0.1:9
+}
+
+:8085 {
+	dna {
+		api_key test
+		endpoint http://127.0.0.1:9001/paid
+	}
+	reverse_proxy 127.0.0.1:9
+	handle_errors {
+		respond "sorry" 502
+	}
 }

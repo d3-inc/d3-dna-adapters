@@ -13,7 +13,12 @@ import {
   servedByRelay,
   stepUnavailableResponse,
   plannedRequestRelay,
-  uniformResults,
+  profileAsksForBody,
+  hasUnreadRequiredStep,
+  isRequiredStep,
+  requestResults,
+  uniformResponseResults,
+  unrunResults,
   buildPaymentResponse,
   builtAnswerOf,
   createHttpPolicyClient,
@@ -97,7 +102,7 @@ export interface MiddlewareDeps {
  */
 export function createD3Middleware(config?: D3MiddlewareConfig, deps: MiddlewareDeps = {}) {
   const cfg = resolveConfig(config);
-  const relay = siteMcpRelay(cfg);
+  const siteMcp = siteMcpRelay(cfg);
   const nextFn: NextFn = deps.next ?? ((init) => vercelNext(init));
   const rewriteFn: RewriteFn = deps.rewrite ?? ((destination, init) => vercelRewrite(destination, init));
   const ipFn: IpFn = deps.ipAddress ?? ((request) => vercelIpAddress(request));
@@ -109,7 +114,7 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
     const startedAt = Date.now();
     const url = new URL(request.url);
     if (url.pathname === SITE_MCP_PATH) {
-      return serveSiteMcp(request, url, relay, {
+      return serveSiteMcp(request, url, siteMcp, {
         ipHeader: 'x-real-ip',
         ip: ipFn(request),
         fetchImpl: deps.fetchImpl,
@@ -152,7 +157,7 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
       host,
       ip: ipFn(request),
       fetchImpl: deps.fetchImpl,
-      notServed: (to, outcome) => log.warn('relay not served', { host, to, outcome }),
+      notServed: (to) => log.warn('relay not served', { host, to }),
     };
     const relayInstead = (toRelay: Request, target: RelayTarget) =>
       servedByRelay(toRelay, withinDeadline(target, startedAt), hostRelay);
@@ -189,7 +194,7 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
       Math.min(paying ? budgets.paymentTimeoutMs : budgets.timeoutMs, msLeftBeforeDeadline(startedAt))
     );
     const requestId = crypto.randomUUID();
-    const extractUnder = async (held: Profile | null) => {
+    const extractUnder = async (held: Profile | null, sendBody: boolean) => {
       const extracted = await extractPayload(request, {
         ip: ipFn(request),
         network: networkFactsFromVercel(request),
@@ -198,16 +203,17 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
         // `withD3Mcp`'s on its own route; the forwarding is this one's.
         adapterSet: FORWARDS_ALL_SINCE,
         exclude: cfg.exclude,
-        lift: held?.lift,
+        sendBody,
+        bodyAllowed: cfg.sendBody,
       });
-      if (relay && isSiteMcpOrigin(url)) extracted.supportsSiteMcp = true;
+      if (siteMcp && isSiteMcpOrigin(url)) extracted.supportsSiteMcp = true;
       extracted.requestId = requestId;
       if (held) extracted.profileId = held.id;
 
       return extracted;
     };
 
-    const payload = await extractUnder(profile);
+    const payload = await extractUnder(profile, profileAsksForBody(profile, facts));
 
     // `next()` is a routing continuation, not a proxy: the origin response is
     // never observable, so pass/fail-open reports carry no status or size.
@@ -276,7 +282,7 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
         async (again) => {
           paying = again.paying;
           return clientWithin(Math.min(again.budgetMs, msLeftBeforeDeadline(startedAt))).getDecision(
-            await extractUnder(again.profile)
+            await extractUnder(again.profile, again.sendBody)
           );
         }
       );
@@ -289,6 +295,8 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
       log.warn('profile refused', { host });
     }
 
+    paying ||= presentsProfileCredential(profiles.current(host, Date.now()), facts);
+
     if (decision.action === 'block') return reportBuilt('block', blockResponse(decision, 'block'));
 
     // Fails closed where enforcement fails open; an adapter predating the
@@ -298,72 +306,52 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
       return reportBuilt(mode, buildPaymentResponse(decision.payment, mode));
     }
 
-    // A plan this build cannot read may hold a `must` step, so it is answered as a call that failed.
     const plan = parsePlan(decision.plan);
     if (plan === null) {
       log.warn('plan refused', { host });
       return withPaymentHeaders(await answerFailedCall(), decision.payment);
     }
 
-    // `next()` never sees the origin's response, so a response step cannot run here.
-    if (plan?.response.some((step) => step.must)) {
-      const unrun = plan.report
-        ? [
-            ...uniformResults('request', plan.request.length, 'skipped'),
-            ...uniformResults('response', plan.response.length, 'unsupported'),
-          ]
-        : undefined;
-      return reportBuilt('fail-closed', stepUnavailableResponse(decision.payment), unrun);
-    }
-
     const requestSteps = plan?.request ?? [];
     const responseSteps = plan?.response ?? [];
     const payment = decision.payment;
     const reported = (results: StepResult[]) => (plan?.report ? results : undefined);
-    const applied = uniformResults('request', requestSteps.length, 'applied');
-    const requestRelay = plannedRequestRelay(requestSteps);
-    const relayed = requestRelay
-      ? await runRequestRelay({
-          relay: requestRelay,
-          method: request.method,
-          results: applied,
-          responseSteps: responseSteps.length,
-          payment,
-          ...(relayAt === null
-            ? {}
-            : {
-                // DNA reads our credentials, so a relay gets the request as the visitor sent it, with the plan's steps applied.
-                relayInstead: () =>
-                  relayInstead(applyRequestSteps(request, requestSteps).request, requestRelay),
-              }),
-          serveOrigin: async (failed) =>
-            reportOutcome(
-              'fail-open',
-              withPaymentHeaders(continueStripped(request, 'fail-open', requestSteps), payment),
-              { steps: reported(failed) }
-            ),
-          answerBuilt: (mode, response, failed) => reportBuilt(mode, response, reported(failed)),
-          answerRelayed: (response, results) =>
-            reportOutcome('relay', response, { status: response.status, steps: reported(results) }),
-        })
-      : { results: applied };
-    if ('answer' in relayed) return relayed.answer;
+    // `next()` never sees the origin's response, so a response step cannot run here.
+    const responseUnrun = uniformResponseResults(responseSteps.length, 'unsupported');
+    if (hasUnreadRequiredStep(requestSteps) || responseSteps.some(isRequiredStep)) {
+      const steps = reported([...unrunResults('request', requestSteps), ...responseUnrun]);
+      return reportBuilt('fail-closed', stepUnavailableResponse(payment), steps);
+    }
 
-    const steps = reported([
-      ...relayed.results,
-      ...uniformResults('response', responseSteps.length, 'unsupported'),
-    ]);
-    return reportOutcome(
-      'pass',
-      withPaymentHeaders(continueStripped(request, 'pass', plan?.request), payment),
-      { steps }
-    );
+    const serveSite = (mode: 'pass' | 'fail-open', results: StepResult[]) =>
+      reportOutcome(mode, withPaymentHeaders(continueStripped(request, mode, requestSteps), payment), {
+        steps: reported([...results, ...responseUnrun]),
+      });
+    const relay = plannedRequestRelay(requestSteps);
+    if (relay === null) return serveSite('pass', requestResults(requestSteps));
+
+    const relayed = await runRequestRelay({
+      relay,
+      method: request.method,
+      requestSteps,
+      responseSteps,
+      payment,
+      // DNA reads our credentials, so a relay gets the request as the visitor sent it, with the plan's steps applied.
+      ...(relayAt === null
+        ? {}
+        : { relayInstead: () => relayInstead(applyRequestSteps(request, requestSteps), relay) }),
+      serveOrigin: async (outcomes) => serveSite('fail-open', outcomes),
+      answerBuilt: (mode, response, failed) => reportBuilt(mode, response, reported(failed)),
+      answerRelayed: (response, applied) =>
+        reportOutcome('relay', response, { status: response.status, steps: reported(applied) }),
+    });
+    return 'answer' in relayed ? relayed.answer : serveSite('pass', relayed.results);
   };
 
   // Unconditional, unlike the budget: `requestPresentsPayment` is false for an
   // oversized value, and that value must still not reach the origin.
   function continueStripped(request: Request, mode: string, steps: readonly RequestStep[] = []): Response {
-    const clean = applyRequestSteps(stripPaymentHeaders(request), steps).request;
+    const clean = applyRequestSteps(stripPaymentHeaders(request), steps);
     const init = { headers: { 'x-d3-edge': mode }, request: { headers: clean.headers } };
     // A redeemed handoff rides the query string, and `next()` cannot drop it: only a
     // rewrite changes the URL the site is served on.

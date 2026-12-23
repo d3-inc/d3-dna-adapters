@@ -107,6 +107,7 @@ PHP's environment. A constant wins. Nothing is stored in the database.
 | `DNA_HOSTS`                 | unset                                 | Comma-separated hosts your rules are for. A request naming another is decided as the first.           |
 | `DNA_SAMPLE_RATE`           | `1`                                   | The share of requests sent to DNA, as 1/n. See [Sampling](#sampling).                                 |
 | `DNA_LOCAL_RULES`           | unset                                 | `false` ignores the block rules DNA sends ahead, so every request asks DNA.                           |
+| `DNA_SEND_BODY`             | unset                                 | `false` keeps every request body on your server, whatever DNA asks.                                   |
 | `DNA_ENDPOINT`              | `https://edge-api.d3.com/v1/decision` | Leave unset unless we give you another.                                                               |
 
 `DNA_HOSTS` matters because the `Host` header is the visitor's to write: on a
@@ -140,7 +141,7 @@ flags (see [Outcome reports](#outcome-reports)):
 | Block rules         | Answer `403` before WordPress loads, with no call to DNA, tagged `x-d3-edge: local-block`.               |
 | Sample rules        | Set the share sent to DNA per path, header, query parameter or cookie.                                   |
 | Credentials         | Treat a request carrying your own payment header or cookie as paying: always sent, never served on fail. |
-| Lift                | Read a value from a JSON body, up to 1 MB, for DNA. WordPress gets the body unchanged.                   |
+| Request bodies      | Send the whole body with the call on the paths DNA names. See below.                                     |
 | Standing steps      | Ignored: this build runs none.                                                                           |
 | Relay rules         | Not in this build: a profile with one is refused, so every request takes the call.                       |
 
@@ -152,6 +153,10 @@ ignores the block rules. A `DNA_SAMPLE_RATE` you set wins over every sample rule
 that would lower it, and a `DNA_TIMEOUT_MS` or `DNA_PAYMENT_TIMEOUT_MS` you set
 wins over the profile's budgets and over the budget of DNA's one extra call.
 
+A part of the profile this version doesn't know is ignored. A rule, credential,
+body path or budget it can't read refuses the whole profile, so every request
+takes the call.
+
 ## What leaves your server
 
 Every request header and cookie, except the names you exclude and these:
@@ -161,10 +166,24 @@ own cookies travel on headers of their own. WordPress's login, post-password
 and WooCommerce session cookies are kept back too. DNA is told their names, so
 a rule that checks one is skipped. A value past 2 KB, or past 16 KB in
 all, is dropped and named; a few headers have their own limit, such as 256
-bytes for `Accept`. A body is never sent: its SHA-256 digest is, and for an
-MCP call, the method and the tool it names. A file upload's body is read by
-PHP before DNA sees it, so a digest the client claims for one is dropped, not
-sent.
+bytes for `Accept`.
+
+**DNA can ask for a request's whole body**, when one of your rules needs it: on
+the paths its profile names, or for one request, in a second call. The body
+goes as the visitor sent it, so whatever they typed into a form on such a path,
+a password included, reaches DNA, and so does a payment inside an MCP call,
+whatever headers you exclude. `define('DNA_SEND_BODY', false);` keeps every body
+on your server; each call then tells DNA that you do.
+
+| Body DNA asks for | What it gets                                                                            |
+| ----------------- | --------------------------------------------------------------------------------------- |
+| Up to 1 MB        | All of it. WordPress still gets it too.                                                 |
+| Past 1 MB         | Only that it was too large.                                                             |
+| A file upload     | Only that it was unreadable: PHP parses a `multipart/form-data` POST and keeps no copy. |
+
+Every other request sends no body, only its SHA-256 digest and, for an MCP
+call, the method and the tool it names. An upload has no digest either: one the
+client claims is dropped, not sent.
 
 ## Response shape
 

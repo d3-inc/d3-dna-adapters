@@ -120,28 +120,30 @@ untouched.
 From `snippet:2.4.0`, a `pass` may carry a [plan](../PROTOCOL.md#the-plan)
 of steps for that one request:
 
-| Step                                                         | The snippet                                                                      |
-| ------------------------------------------------------------ | -------------------------------------------------------------------------------- |
-| request `header.*`, `cookie.remove`, `query.remove`          | runs it on what your origin gets, after our credentials are stripped             |
-| request `relay`, the last step                               | sends the request to DNA's relay instead of your origin, and serves the answer   |
-| response `header.*`, with its `when`                         | runs it on your origin's answer                                                  |
-| response `relay`, `html.insert`, `json.patch`, `text.append` | cannot run it: skipped, or `502 step_unavailable` when the step is marked `must` |
+| Step                                                       | The snippet                                                                                                  |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| request `header.*`, `cookie.remove`, `query.remove`        | runs it on what your origin gets, after our credentials are stripped                                         |
+| request `relay`, the last step                             | sends the request to DNA's relay instead of your origin, and serves the answer                               |
+| response `header.*`, with its `when`                       | runs it on your origin's answer                                                                              |
+| response `relay`, `html.insert`, any step it does not know | cannot run it: skipped, or `502 step_unavailable` for a step marked `must` or a relay with `onFail: "error"` |
 
-A plan that is not exactly as the protocol says, or names a protected
-header, is refused whole and answered as a decision call that failed.
+A step on a protected header is never run. A plan with no shape the
+protocol knows is refused whole and answered as a decision call that
+failed.
 
 A relay is the second subrequest, in place of the origin fetch. It gets
 the visitor's request with the plan's request steps, and our credentials
 as a decision call does; never your `Authorization` or `Cookie`. Only an
 answer marked `X-D3-Relay: served` is shown, with the receipt and cookies
-a pass would add. Anything else answers `502 step_unavailable` for a step
-marked `must`, or `502 relay_unavailable`, or goes to your origin for a
-`GET` or `HEAD` whose step says `onFail: "origin"`. On Pro that fallback
-is a third subrequest, which Cloudflare refuses, so it answers `502` as
-well.
-`relay: false` in `CONFIG` turns relay off: a relay step is then skipped,
-or answers `502 step_unavailable` when marked `must`. The snippet holds no
-profile and sends no outcome report, so a plan's `report` is ignored.
+a pass would add. After any other answer a `GET` or `HEAD` goes to your
+origin, unless the step says `onFail: "error"`; another method, whose body
+was sent, answers `502 relay_unavailable`. On Pro that fallback is a third
+subrequest, which Cloudflare refuses, so it answers `502` as well.
+
+`relay: false` in `CONFIG` turns relay off: the request goes to your
+origin, or answers `502 relay_unavailable` under `onFail: "error"`. The
+snippet holds no profile and sends no outcome report, so a plan's `report`
+is ignored.
 
 ## Response shape
 

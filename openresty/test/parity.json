@@ -61,7 +61,8 @@
       "type": "string",
       "description": "A DNA account key that pays for this call. Leave it out to be told how to pay.",
       "x-mcp-header": "Dna-Key"
-    }
+    },
+    "SEND_BODY_MAX_BYTES": 1048576
   },
   "forwardAll": [
     {
@@ -5357,6 +5358,7 @@
         "localRules": true,
         "relay": true,
         "relayCarry": false,
+        "sendBody": true,
         "chosenBySite": {
           "timeoutMs": false,
           "paymentTimeoutMs": false,
@@ -5384,6 +5386,7 @@
         "localRules": true,
         "relay": true,
         "relayCarry": false,
+        "sendBody": true,
         "chosenBySite": {
           "timeoutMs": false,
           "paymentTimeoutMs": false,
@@ -5410,6 +5413,7 @@
         "localRules": true,
         "relay": true,
         "relayCarry": false,
+        "sendBody": true,
         "chosenBySite": {
           "timeoutMs": false,
           "paymentTimeoutMs": false,
@@ -5437,6 +5441,7 @@
         "localRules": true,
         "relay": true,
         "relayCarry": false,
+        "sendBody": true,
         "chosenBySite": {
           "timeoutMs": false,
           "paymentTimeoutMs": false,
@@ -5464,6 +5469,7 @@
         "localRules": true,
         "relay": true,
         "relayCarry": false,
+        "sendBody": true,
         "chosenBySite": {
           "timeoutMs": false,
           "paymentTimeoutMs": false,
@@ -5504,6 +5510,7 @@
         "localRules": true,
         "relay": true,
         "relayCarry": false,
+        "sendBody": true,
         "chosenBySite": {
           "timeoutMs": true,
           "paymentTimeoutMs": true,
@@ -5533,6 +5540,7 @@
         "localRules": true,
         "relay": true,
         "relayCarry": false,
+        "sendBody": true,
         "chosenBySite": {
           "timeoutMs": true,
           "paymentTimeoutMs": true,
@@ -5564,6 +5572,7 @@
         "localRules": true,
         "relay": true,
         "relayCarry": false,
+        "sendBody": true,
         "chosenBySite": {
           "timeoutMs": true,
           "paymentTimeoutMs": false,
@@ -5592,6 +5601,7 @@
         "localRules": true,
         "relay": true,
         "relayCarry": false,
+        "sendBody": true,
         "chosenBySite": {
           "timeoutMs": false,
           "paymentTimeoutMs": false,
@@ -5622,6 +5632,7 @@
         "localRules": true,
         "relay": true,
         "relayCarry": false,
+        "sendBody": true,
         "chosenBySite": {
           "timeoutMs": false,
           "paymentTimeoutMs": false,
@@ -5650,6 +5661,7 @@
         "localRules": true,
         "relay": true,
         "relayCarry": false,
+        "sendBody": true,
         "chosenBySite": {
           "timeoutMs": false,
           "paymentTimeoutMs": false,
@@ -5678,6 +5690,7 @@
         "localRules": true,
         "relay": true,
         "relayCarry": false,
+        "sendBody": true,
         "chosenBySite": {
           "timeoutMs": false,
           "paymentTimeoutMs": false,
@@ -5706,6 +5719,7 @@
         "localRules": true,
         "relay": true,
         "relayCarry": false,
+        "sendBody": true,
         "chosenBySite": {
           "timeoutMs": false,
           "paymentTimeoutMs": false,
@@ -5734,6 +5748,7 @@
         "localRules": true,
         "relay": true,
         "relayCarry": false,
+        "sendBody": true,
         "chosenBySite": {
           "timeoutMs": false,
           "paymentTimeoutMs": false,
@@ -5762,6 +5777,7 @@
         "localRules": false,
         "relay": true,
         "relayCarry": false,
+        "sendBody": true,
         "chosenBySite": {
           "timeoutMs": false,
           "paymentTimeoutMs": false,
@@ -5790,6 +5806,65 @@
         "localRules": true,
         "relay": true,
         "relayCarry": false,
+        "sendBody": true,
+        "chosenBySite": {
+          "timeoutMs": false,
+          "paymentTimeoutMs": false,
+          "sampleRate": false
+        }
+      }
+    },
+    {
+      "name": "bodies switched off",
+      "env": {
+        "DNA_API_KEY": "k",
+        "DNA_SEND_BODY": " FALSE "
+      },
+      "out": {
+        "endpoint": "https://edge-api.d3.com/v1/decision",
+        "apiKey": "k",
+        "failMode": "open",
+        "timeoutMs": 5000,
+        "paymentTimeoutMs": 15000,
+        "debugLogRawPayload": false,
+        "exclude": {
+          "headers": [],
+          "cookies": []
+        },
+        "sampleRate": 1,
+        "localRules": true,
+        "relay": true,
+        "relayCarry": false,
+        "sendBody": false,
+        "chosenBySite": {
+          "timeoutMs": false,
+          "paymentTimeoutMs": false,
+          "sampleRate": false
+        }
+      }
+    },
+    {
+      "name": "bodies left on by anything else",
+      "env": {
+        "DNA_API_KEY": "k",
+        "DNA_SEND_BODY": "0"
+      },
+      "out": {
+        "endpoint": "https://edge-api.d3.com/v1/decision",
+        "apiKey": "k",
+        "failMode": "open",
+        "timeoutMs": 5000,
+        "paymentTimeoutMs": 15000,
+        "debugLogRawPayload": false,
+        "exclude": {
+          "headers": [],
+          "cookies": []
+        },
+        "sampleRate": 1,
+        "localRules": true,
+        "relay": true,
+        "relayCarry": false,
+        "sendBody": true,
         "chosenBySite": {
           "timeoutMs": false,
           "paymentTimeoutMs": false,
@@ -6112,104 +6187,255 @@
       "out": null
     }
   ],
-  "liftBodies": [
+  "againSends": [
     {
-      "body": "{\"a\":\"x\",\"n\":0x10}",
-      "out": null
+      "name": "nothing named",
+      "again": {},
+      "out": false
     },
     {
-      "body": "{\"a\":\"x\",\"n\":NaN}",
-      "out": null
+      "name": "the body",
+      "again": {
+        "send": [
+          "body"
+        ]
+      },
+      "out": true
     },
     {
-      "body": "{\"a\":\"x\",\"n\":-Infinity}",
-      "out": null
+      "name": "the body beside a name from a later contract",
+      "again": {
+        "send": [
+          "later",
+          null,
+          "body"
+        ]
+      },
+      "out": true
     },
     {
-      "body": "{\"a\":\"x\",\"n\":1.}",
-      "out": null
+      "name": "only a name from a later contract",
+      "again": {
+        "send": [
+          "later"
+        ]
+      },
+      "out": false
     },
     {
-      "body": "{\"a\":\"x\",\"n\":1.e5}",
-      "out": null
+      "name": "an empty list",
+      "again": {
+        "send": []
+      },
+      "out": false
     },
     {
-      "body": "{\"a\":\"x\",\"s\":\"tab\there\"}",
-      "out": null
+      "name": "text, not a list",
+      "again": {
+        "send": "body"
+      },
+      "out": false
     },
     {
-      "body": "{\"a\":\"x\",\"s\":\"line\nbreak\"}",
-      "out": null
+      "name": "an object, not a list",
+      "again": {
+        "send": {
+          "0": "body"
+        }
+      },
+      "out": false
     },
     {
-      "body": "{\"a\":\"x\"}\u0000",
-      "out": null
-    },
-    {
-      "body": "{\t\"a\" :\r\n\"x\"}",
-      "out": "x"
-    },
-    {
-      "body": "{\"a\":\"x\",\"s\":\"v1.x 2. \\\"q\\\" \\\\\"}",
-      "out": "x"
-    },
-    {
-      "body": "{\"a\":\"x\",\"n\":[1.5,2e3,-0.25,0.0]}",
-      "out": "x"
-    },
-    {
-      "body": "﻿{\"a\":\"x\"}",
-      "out": "x"
+      "name": "null",
+      "again": {
+        "send": null
+      },
+      "out": false
     }
   ],
-  "liftNumbers": [
+  "bodyWanted": {
+    "profile": {
+      "id": "b",
+      "rules": [],
+      "sendBody": [
+        {
+          "path": {
+            "op": "exact",
+            "value": "/form"
+          },
+          "method": [
+            "POST"
+          ]
+        },
+        {
+          "path": {
+            "op": "prefix",
+            "value": "/api"
+          },
+          "header": {
+            "x-kind": {
+              "op": "exact",
+              "value": "a"
+            }
+          }
+        }
+      ]
+    },
+    "cases": [
+      {
+        "name": "the first match",
+        "request": {
+          "url": "https://example.com/form",
+          "method": "POST"
+        },
+        "out": true
+      },
+      {
+        "name": "a later match",
+        "request": {
+          "url": "https://example.com/api/x",
+          "method": "PUT",
+          "headers": {
+            "x-kind": "a"
+          }
+        },
+        "out": true
+      },
+      {
+        "name": "another method",
+        "request": {
+          "url": "https://example.com/form",
+          "method": "PUT"
+        },
+        "out": false
+      },
+      {
+        "name": "another header value",
+        "request": {
+          "url": "https://example.com/api/x",
+          "method": "PUT",
+          "headers": {
+            "x-kind": "b"
+          }
+        },
+        "out": false
+      },
+      {
+        "name": "another path",
+        "request": {
+          "url": "https://example.com/",
+          "method": "POST"
+        },
+        "out": false
+      },
+      {
+        "name": "a path no rule reads",
+        "request": {
+          "url": "https://example.com/%66orm",
+          "method": "POST"
+        },
+        "out": false
+      }
+    ]
+  },
+  "bodies": [
     {
-      "body": "{\"a\":100}",
-      "out": "100"
+      "name": "asked",
+      "base64": "eyJxIjoieCJ9",
+      "asked": true,
+      "allowed": true,
+      "out": {
+        "base64": "eyJxIjoieCJ9"
+      }
     },
     {
-      "body": "{\"a\":-1.5}",
-      "out": "-1.5"
+      "name": "not asked",
+      "base64": "eyJxIjoieCJ9",
+      "asked": false,
+      "allowed": true,
+      "out": null
     },
     {
-      "body": "{\"a\":1e21}",
-      "out": "1e+21"
+      "name": "binary, not UTF-8",
+      "base64": "AP/+gMMoCg0A",
+      "asked": true,
+      "allowed": true,
+      "out": {
+        "base64": "AP/+gMMoCg0A"
+      }
     },
     {
-      "body": "{\"a\":1.2345678901234568e20}",
-      "out": "123456789012345680000"
+      "name": "empty",
+      "base64": "",
+      "asked": true,
+      "allowed": true,
+      "out": {
+        "base64": ""
+      }
     },
     {
-      "body": "{\"a\":9007199254740993}",
-      "out": "9007199254740992"
+      "name": "just under the cap",
+      "base64": {
+        "$repeat": "A",
+        "n": 1398100
+      },
+      "asked": true,
+      "allowed": true,
+      "out": {
+        "base64": {
+          "$repeat": "A",
+          "n": 1398100
+        }
+      }
     },
     {
-      "body": "{\"a\":1e-7}",
-      "out": "1e-7"
+      "name": "past the cap",
+      "base64": {
+        "$repeat": "A",
+        "n": 1398104
+      },
+      "asked": true,
+      "allowed": true,
+      "out": {
+        "omitted": "too-large"
+      }
     },
     {
-      "body": "{\"a\":0.000001}",
-      "out": "0.000001"
+      "name": "past the cap, not asked",
+      "base64": {
+        "$repeat": "A",
+        "n": 1398104
+      },
+      "asked": false,
+      "allowed": true,
+      "out": null
     },
     {
-      "body": "{\"a\":0.30000000000000004}",
-      "out": "0.30000000000000004"
+      "name": "kept back by the site",
+      "base64": "eA==",
+      "asked": true,
+      "allowed": false,
+      "out": {
+        "omitted": "site"
+      }
     },
     {
-      "body": "{\"a\":-0}",
-      "out": "0"
+      "name": "kept back by the site, not asked",
+      "base64": "eA==",
+      "asked": false,
+      "allowed": false,
+      "out": {
+        "omitted": "site"
+      }
     },
     {
-      "body": "{\"a\":1.5e300}",
-      "out": "1.5e+300"
-    },
-    {
-      "body": "{\"a\":5e-324}",
-      "out": "5e-324"
-    },
-    {
-      "body": "{\"a\":true}",
-      "out": "true"
+      "name": "empty, kept back by the site",
+      "base64": "",
+      "asked": false,
+      "allowed": false,
+      "out": {
+        "omitted": "site"
+      }
     }
   ]
 }

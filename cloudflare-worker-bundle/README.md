@@ -57,18 +57,20 @@ path can reach the origin.
 
 ## Configuration
 
-| Variable                 | Kind   | Default                               | What it does                                                       |
-| ------------------------ | ------ | ------------------------------------- | ------------------------------------------------------------------ |
-| `DNA_API_KEY`            | secret | none                                  | Your org's key, the bearer for the decision call. Unset means off. |
-| `DNA_ENABLED`            | text   | on                                    | `false` turns DNA off without removing the key.                    |
-| `DNA_FAIL_MODE`          | text   | `open`                                | `open` passes traffic when the call fails. `closed` blocks.        |
-| `DNA_TIMEOUT_MS`         | text   | `5000`                                | Budget for the decision call, in milliseconds.                     |
-| `DNA_PAYMENT_TIMEOUT_MS` | text   | `15000`                               | Budget for a request presenting a payment.                         |
-| `DNA_SAMPLE_RATE`        | text   | `1`                                   | Share of requests sent for a decision, as 1/n.                     |
-| `DNA_EXCLUDE_HEADERS`    | text   | none                                  | Comma-separated header names DNA is never sent.                    |
-| `DNA_EXCLUDE_COOKIES`    | text   | none                                  | Comma-separated cookie names DNA is never sent.                    |
-| `DNA_ENDPOINT`           | text   | `https://edge-api.d3.com/v1/decision` | Decision endpoint. Set it only if we give you another.             |
-| `ORIGIN_URL`             | text   | none                                  | Send allowed traffic here instead of to what the zone routes to.   |
+| Variable                 | Kind   | Default                               | What it does                                                                         |
+| ------------------------ | ------ | ------------------------------------- | ------------------------------------------------------------------------------------ |
+| `DNA_API_KEY`            | secret | none                                  | Your org's key, the bearer for the decision call. Unset means off.                   |
+| `DNA_ENABLED`            | text   | on                                    | `false` turns DNA off without removing the key.                                      |
+| `DNA_FAIL_MODE`          | text   | `open`                                | `open` passes traffic when the call fails. `closed` blocks.                          |
+| `DNA_TIMEOUT_MS`         | text   | `5000`                                | Budget for the decision call, in milliseconds.                                       |
+| `DNA_PAYMENT_TIMEOUT_MS` | text   | `15000`                               | Budget for a request presenting a payment.                                           |
+| `DNA_SAMPLE_RATE`        | text   | `1`                                   | Share of requests sent for a decision, as 1/n.                                       |
+| `DNA_EXCLUDE_HEADERS`    | text   | none                                  | Comma-separated header names DNA is never sent.                                      |
+| `DNA_EXCLUDE_COOKIES`    | text   | none                                  | Comma-separated cookie names DNA is never sent.                                      |
+| `DNA_SEND_BODY`          | text   | on                                    | `false` never sends DNA a request body, even where a rule asks for it.               |
+| `DNA_RELAY`              | text   | on                                    | `false` never sends DNA a request, or your site's answer, for DNA to answer or edit. |
+| `DNA_ENDPOINT`           | text   | `https://edge-api.d3.com/v1/decision` | Decision endpoint. Set it only if we give you another.                               |
+| `ORIGIN_URL`             | text   | none                                  | Send allowed traffic here instead of to what the zone routes to.                     |
 
 The [configuration
 reference](https://ai.d3.com/docs/sdks/cloudflare#configuration-reference)

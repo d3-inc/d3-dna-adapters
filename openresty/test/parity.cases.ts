@@ -1,6 +1,6 @@
 // What the protocol package answers for each input, written to parity.json so
 // the OpenResty port (openresty/dna.lua) is checked against it under real OpenResty.
-import { asksAgain } from '../../packages/protocol/src/adapter/again.ts';
+import { againAsksForBody, asksAgain } from '../../packages/protocol/src/adapter/again.ts';
 import { liftedPaymentToForward, mcpCarriageOf } from '../../packages/protocol/src/adapter/mcp.ts';
 import {
   MCP_KEY_ARGUMENT_SCHEMA,
@@ -16,20 +16,22 @@ import {
   debugHeadersOf,
   decisionBudgets,
   exclusionOverflowWarning,
+  extractPayload,
   forwardAll,
   FORWARDED_HEADER_SET,
   FORWARDED_HEADERS,
   HEADER_LENGTH_CAPS,
-  liftedValues,
   NEVER_FORWARDED_HEADERS,
   parseExclusionList,
   parseProfile,
   paymentEdgeMode,
+  profileAsksForBody,
   readAdapterSettings,
   readCookie,
   recordableName,
   requestFacts,
   sampleRateOf,
+  SEND_BODY_MAX_BYTES,
   stripOwnCookies,
   stripPayParams,
   withheldOf,
@@ -708,6 +710,8 @@ const settingsCases: { name: string; env: Record<string, string> }[] = [
   { name: 'an unreadable sample rate sends everything', env: { DNA_API_KEY: 'k', DNA_SAMPLE_RATE: 'half' } },
   { name: 'local rules switched off', env: { DNA_API_KEY: 'k', DNA_LOCAL_RULES: ' False ' } },
   { name: 'local rules left on by anything else', env: { DNA_API_KEY: 'k', DNA_LOCAL_RULES: 'no' } },
+  { name: 'bodies switched off', env: { DNA_API_KEY: 'k', DNA_SEND_BODY: ' FALSE ' } },
+  { name: 'bodies left on by anything else', env: { DNA_API_KEY: 'k', DNA_SEND_BODY: '0' } },
 ];
 
 const SITE: SiteBudgets = {
@@ -801,47 +805,61 @@ const againCases: {
   },
 ];
 
-// The bodies as text, so both sides parse the same bytes.
-const liftNumberBodies = [
-  '{"a":100}',
-  '{"a":-1.5}',
-  '{"a":1e21}',
-  '{"a":1.2345678901234568e20}',
-  '{"a":9007199254740993}',
-  '{"a":1e-7}',
-  '{"a":0.000001}',
-  '{"a":0.30000000000000004}',
-  '{"a":-0}',
-  '{"a":1.5e300}',
-  '{"a":5e-324}',
-  '{"a":true}',
+const againSends: { name: string; again: unknown }[] = [
+  { name: 'nothing named', again: {} },
+  { name: 'the body', again: { send: ['body'] } },
+  { name: 'the body beside a name from a later contract', again: { send: ['later', null, 'body'] } },
+  { name: 'only a name from a later contract', again: { send: ['later'] } },
+  { name: 'an empty list', again: { send: [] } },
+  { name: 'text, not a list', again: { send: 'body' } },
+  { name: 'an object, not a list', again: { send: { 0: 'body' } } },
+  { name: 'null', again: { send: null } },
 ];
 
-// Bodies JSON.parse refuses that cjson reads, then ones it reads alike: a lift takes nothing from the first.
-const liftBodies = [
-  '{"a":"x","n":0x10}',
-  '{"a":"x","n":NaN}',
-  '{"a":"x","n":-Infinity}',
-  '{"a":"x","n":1.}',
-  '{"a":"x","n":1.e5}',
-  '{"a":"x","s":"tab\there"}',
-  '{"a":"x","s":"line\nbreak"}',
-  '{"a":"x"}\u0000',
-  '{\t"a" :\r\n"x"}',
-  '{"a":"x","s":"v1.x 2. \\"q\\" \\\\"}',
-  '{"a":"x","n":[1.5,2e3,-0.25,0.0]}',
-  '\uFEFF{"a":"x"}',
+const BODY_PROFILE = {
+  id: 'b',
+  rules: [],
+  sendBody: [
+    { path: { op: 'exact', value: '/form' }, method: ['POST'] },
+    { path: { op: 'prefix', value: '/api' }, header: { 'x-kind': { op: 'exact', value: 'a' } } },
+  ],
+};
+
+const bodyWantedCases: { name: string; url: string; method: string; headers?: Record<string, string> }[] = [
+  { name: 'the first match', url: 'https://example.com/form', method: 'POST' },
+  { name: 'a later match', url: 'https://example.com/api/x', method: 'PUT', headers: { 'x-kind': 'a' } },
+  { name: 'another method', url: 'https://example.com/form', method: 'PUT' },
+  {
+    name: 'another header value',
+    url: 'https://example.com/api/x',
+    method: 'PUT',
+    headers: { 'x-kind': 'b' },
+  },
+  { name: 'another path', url: 'https://example.com/', method: 'POST' },
+  { name: 'a path no rule reads', url: 'https://example.com/%66orm', method: 'POST' },
 ];
 
-function liftedFromA(body: string): string | null {
-  return (
-    liftedValues(
-      [{ match: { path: { op: 'exact', value: '/a' } }, pointer: '/a', as: 'x' }],
-      requestFacts(new Request('https://example.com/a', { method: 'POST' }), NONE),
-      'application/json',
-      new TextEncoder().encode(body).buffer as ArrayBuffer
-    ).x ?? null
-  );
+// Base64, since a body is bytes. A run of `A` is zero bytes, which parity.json keeps short.
+const bodyCases: { name: string; base64: string; asked: boolean; allowed: boolean }[] = [
+  { name: 'asked', base64: btoa('{"q":"x"}'), asked: true, allowed: true },
+  { name: 'not asked', base64: btoa('{"q":"x"}'), asked: false, allowed: true },
+  { name: 'binary, not UTF-8', base64: 'AP/+gMMoCg0A', asked: true, allowed: true },
+  { name: 'empty', base64: '', asked: true, allowed: true },
+  { name: 'just under the cap', base64: long(1_398_100, 'A'), asked: true, allowed: true },
+  { name: 'past the cap', base64: long(1_398_104, 'A'), asked: true, allowed: true },
+  { name: 'past the cap, not asked', base64: long(1_398_104, 'A'), asked: false, allowed: true },
+  { name: 'kept back by the site', base64: btoa('x'), asked: true, allowed: false },
+  { name: 'kept back by the site, not asked', base64: btoa('x'), asked: false, allowed: false },
+  { name: 'empty, kept back by the site', base64: '', asked: false, allowed: false },
+];
+
+async function bodyCase(c: (typeof bodyCases)[number]) {
+  const request = new Request('https://example.com/form', {
+    method: 'POST',
+    body: Uint8Array.from(atob(c.base64), (char) => char.charCodeAt(0)),
+  });
+  const { body } = await extractPayload(request, { sendBody: c.asked, bodyAllowed: c.allowed });
+  return { ...c, out: body ?? null };
 }
 
 export async function buildParity() {
@@ -853,6 +871,7 @@ export async function buildParity() {
       HEADER_LENGTH_CAPS: Object.fromEntries(HEADER_LENGTH_CAPS),
       NEVER_FORWARDED_HEADERS: [...NEVER_FORWARDED_HEADERS],
       MCP_KEY_ARGUMENT_SCHEMA,
+      SEND_BODY_MAX_BYTES,
     },
     forwardAll: forwardAllCases.map((c) => ({
       ...c,
@@ -966,7 +985,21 @@ export async function buildParity() {
       rate,
       out: sampleRateOf(rate),
     })),
-    liftBodies: liftBodies.map((body) => ({ body, out: liftedFromA(body) })),
-    liftNumbers: liftNumberBodies.map((body) => ({ body, out: liftedFromA(body) })),
+    againSends: againSends.map((c) => ({
+      ...c,
+      out: againAsksForBody({ action: 'pass', again: c.again }),
+    })),
+    bodyWanted: {
+      profile: BODY_PROFILE,
+      cases: bodyWantedCases.map(({ name, ...request }) => ({
+        name,
+        request,
+        out: profileAsksForBody(
+          parseProfile(BODY_PROFILE),
+          requestFacts(new Request(request.url, { method: request.method, headers: request.headers }), NONE)
+        ),
+      })),
+    },
+    bodies: await Promise.all(bodyCases.map(bodyCase)),
   };
 }

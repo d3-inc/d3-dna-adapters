@@ -35,6 +35,8 @@ export interface Env {
   DNA_RELAY?: string;
   /** `true` lets a relay DNA marks `carry: "all"` send the visitor's `Authorization` and cookies. Off by default. */
   DNA_RELAY_CARRY?: string;
+  /** `false` keeps every request body back from DNA. Otherwise a call carries one only where a rule needs it. */
+  DNA_SEND_BODY?: string;
   /** @deprecated DNA_ENDPOINT. Unlike DNA_API_KEY, the old key names need this set to switch DNA on. */
   POLICY_WORKER_URL?: string;
   /** @deprecated DNA_API_KEY */

@@ -43,6 +43,7 @@ type Handler struct {
 	ExcludeHeaders []string       `json:"exclude_headers,omitempty"`
 	ExcludeCookies []string       `json:"exclude_cookies,omitempty"`
 	LocalRules     *bool          `json:"local_rules,omitempty"`
+	SendBody       *bool          `json:"send_body,omitempty"`
 
 	on         bool
 	client     decisionClient
@@ -50,6 +51,8 @@ type Handler struct {
 	budgets    siteBudgets
 	sampleRate float64
 	switches   localRuleSwitches
+	sendBody   bool
+	bodyWait   time.Duration
 	exclude    exclusions
 	profiles   *profileStore
 	logger     *zap.Logger
@@ -72,6 +75,7 @@ func (h *Handler) setup(logger *zap.Logger, replacer *caddy.Replacer) error {
 	h.logger = logger
 	h.now = time.Now
 	h.random = rand.Float64
+	h.bodyWait = defaultBodyWait
 	h.profiles = newProfileStore(profileStoreMaxHosts)
 
 	apiKey := replacer.ReplaceAll(h.APIKey, "")
@@ -95,6 +99,7 @@ func (h *Handler) setup(logger *zap.Logger, replacer *caddy.Replacer) error {
 	if h.SampleRate != nil {
 		h.switches.siteSampleRate = h.sampleRate
 	}
+	h.sendBody = h.SendBody == nil || *h.SendBody
 	h.exclude = exclusions{
 		headers: parseExclusionList(h.ExcludeHeaders, true),
 		cookies: parseExclusionList(h.ExcludeCookies, false),
@@ -103,10 +108,17 @@ func (h *Handler) setup(logger *zap.Logger, replacer *caddy.Replacer) error {
 	if warning := exclusionOverflowWarning(h.exclude); warning != "" {
 		h.logger.Warn(warning)
 	}
+	if h.keyResolvesToNothing(apiKey) {
+		h.logger.Warn("dna is off: its api_key is set but reads as empty, as from an unset environment variable")
+	}
 	if h.on && apiKey == "" {
 		h.logger.Warn("dna has an endpoint but no api_key: every call will be refused and the site fails open")
 	}
 	return nil
+}
+
+func (h *Handler) keyResolvesToNothing(apiKey string) bool {
+	return h.APIKey != "" && apiKey == "" && h.Endpoint == nil && (h.Enabled == nil || *h.Enabled)
 }
 
 func (h *Handler) endpointOf(apiKey string, replacer *caddy.Replacer) string {
@@ -172,6 +184,7 @@ func parseCaddyfile(helper httpcaddyfile.Helper) (caddyhttp.MiddlewareHandler, e
 //		exclude_headers <names...>
 //		exclude_cookies <names...>
 //		local_rules     <bool>
+//		send_body       <bool>
 //	}
 func (h *Handler) UnmarshalCaddyfile(d *caddyfile.Dispenser) error {
 	d.Next()
@@ -197,7 +210,8 @@ func (h *Handler) unmarshalSubdirective(d *caddyfile.Dispenser) error {
 	case "exclude_cookies":
 		h.ExcludeCookies = append(h.ExcludeCookies, d.RemainingArgs()...)
 		return nil
-	case "api_key", "endpoint", "enabled", "fail_mode", "timeout", "payment_timeout", "sample_rate", "local_rules":
+	case "api_key", "endpoint", "enabled", "fail_mode", "timeout", "payment_timeout", "sample_rate", "local_rules",
+		"send_body":
 		var value string
 		if !d.AllArgs(&value) {
 			return d.ArgErr()
@@ -221,6 +235,8 @@ func (h *Handler) setSubdirective(d *caddyfile.Dispenser, name, value string) er
 		h.Enabled, err = parseBool(value)
 	case "local_rules":
 		h.LocalRules, err = parseBool(value)
+	case "send_body":
+		h.SendBody, err = parseBool(value)
 	case "timeout":
 		h.Timeout, err = parseDuration(value)
 	case "payment_timeout":

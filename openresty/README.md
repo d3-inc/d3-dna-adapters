@@ -103,7 +103,12 @@ Each needs its `env` line, which `dna.main.conf` already has:
 | `DNA_DEBUG_LOG_RAW_PAYLOAD` | unset                                 | `true` keeps every request header (but the excluded and the credentials below) on DNA's record. Debug only.  |
 | `DNA_SAMPLE_RATE`           | `1`                                   | Share of requests sent for a decision, as 1/n: see [Sampling](#sampling).                                    |
 | `DNA_LOCAL_RULES`           | unset                                 | `false` ignores the block rules DNA sends ahead, so every request takes the call.                            |
+| `DNA_SEND_BODY`             | unset                                 | `false` keeps every request body on your server: see [What leaves your server](#what-leaves-your-server).    |
 | `DNA_ENDPOINT`              | `https://edge-api.d3.com/v1/decision` | Leave unset unless we give you another.                                                                      |
+
+If you upgrade by replacing only the Lua files, replace `dna.main.conf` too, or
+add `env DNA_SEND_BODY;` to your own: without that line nginx hides the setting,
+and `false` does nothing.
 
 ## Sampling
 
@@ -141,8 +146,16 @@ Every request header and cookie, except the names you exclude and these:
 headers, and `Mcp-Param-Dna-Key`, which goes as a payment header instead. Our
 own two cookies travel on headers of their own. A value past 2 KB, or past
 16 KB in all, is dropped and named; a few headers have their own limit, such as
-256 bytes for `Accept`. A body is never sent: its SHA-256 digest is, and for an
-MCP call, the method and the tool it names.
+256 bytes for `Accept`. Of a body, its SHA-256 digest is always sent, and for
+an MCP call, the method and the tool it names.
+
+**A request's body is sent when DNA asks for it**, because a rule of yours needs
+it: on the paths the profile names, or for one request DNA can't decide without
+it. The body goes whole, with whatever the visitor typed or uploaded in it, and
+your upstream gets it unchanged. One over 1 MiB is never sent: DNA is told it
+was too large. To keep every body on your server, set `DNA_SEND_BODY=false`. DNA
+is then told on each call that your site keeps bodies back, and decides without
+them.
 
 ## Response shape
 

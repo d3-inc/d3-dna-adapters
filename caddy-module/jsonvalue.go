@@ -46,7 +46,7 @@ func isWholeNumber(value any, min, max float64) (int, bool) {
 	return int(f), true
 }
 
-// jsNumberText is String(number) in JavaScript, which is what a lifted number travels as.
+// jsNumberText is String(number) in JavaScript, which is how JSON.stringify writes one.
 func jsNumberText(f float64) string {
 	switch {
 	case math.IsNaN(f) || math.IsInf(f, 0):

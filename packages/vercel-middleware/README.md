@@ -58,6 +58,13 @@ header. `DNA_LOCAL_RULES=false` (`localRules: false`) ignores the block rules.
 A `DNA_SAMPLE_RATE` you set wins over every sample rule that would lower it, and a timeout you set
 wins over the profile's budgets.
 
+## Request bodies DNA asks for
+
+From 0.15.0 DNA can ask for a request's body, up to 1 MiB, only where a rule
+of yours needs it. The middleware sends it with the decision call
+([protocol](../../PROTOCOL.md#the-request-body)). `DNA_SEND_BODY=false`
+(`sendBody: false`) keeps every body back.
+
 ## What reaches DNA, and the origin
 
 From 0.9.0 every request header and cookie reaches DNA so rules can read them,

@@ -1,5 +1,5 @@
 <?php
-// The profile, local rules and lift, checked against the vectors every adapter
+// The profile, local rules and the request body, checked against the vectors every adapter
 // runs (packages/protocol/src/vectors), plus the port's own reject paths.
 // Required by unit.php, whose check() and same() it uses.
 
@@ -54,13 +54,6 @@ foreach (vectors('local-rules.json')->groups as $group) {
     }
 }
 
-$liftFacts = facts_of((object) ['url' => 'https://ai.d3.com/a', 'method' => 'POST']);
-foreach (vectors('lift.json')->cases as $case) {
-    $rule = ['match' => ['path' => ['op' => 'exact', 'value' => '/a']], 'pointer' => $case->pointer, 'as' => 'x'];
-    $lifted = P::liftedValues([$rule], $liftFacts, 'application/json', $case->raw ?? json_encode($case->body));
-    same("lift: $case->name", $lifted['x'] ?? null, $case->expect);
-}
-
 // ── The profile's limits ─────────────────────────────────────────────────────
 
 $rules = [];
@@ -76,9 +69,12 @@ check('refuses a profile past its size limit, however it is made up', P::parsePr
 foreach ([null, 'a', [], 1] as $raw) check('refuses ' . json_encode($raw), P::parseProfile($raw) === null);
 check('gives a profile without a life the default one', P::parseProfile(P::jsonDecode('{"id":"a","rules":[]}'))['ttlSeconds'] === 300);
 check('reads a life JSON writes as 300.0 as whole', P::parseProfile(P::jsonDecode('{"id":"a","ttlSeconds":300.0,"rules":[]}'))['ttlSeconds'] === 300);
-foreach (['"ttlSeconds":null', '"budgets":null', '"lift":null', '"credentials":null'] as $field) {
+foreach (['"ttlSeconds":null', '"budgets":null', '"sendBody":null', '"credentials":null'] as $field) {
     check("refuses a profile whose $field: null is present, not absent", P::parseProfile(P::jsonDecode('{"id":"a","rules":[],' . $field . '}')) === null);
 }
+$wanted = array_fill(0, P::PROFILE_MAX_SEND_BODY + 1, (object) ['path' => (object) ['op' => 'exact', 'value' => '/a']]);
+check('refuses more wanted bodies than the limit', P::parseProfile((object) ['id' => 'a', 'rules' => [], 'sendBody' => $wanted]) === null);
+check('takes as many wanted bodies as the limit', P::parseProfile((object) ['id' => 'a', 'rules' => [], 'sendBody' => array_slice($wanted, 1)]) !== null);
 check('refuses a rule with no match', P::parseProfile(P::jsonDecode('{"id":"a","rules":[{"id":"r","then":"sample","rate":1}]}')) === null);
 
 check('takes a rate that is exactly one request in a whole number', P::sampleRateOf(1 / 3) === 1 / 3 && P::sampleRateOf(1) === 1.0);
@@ -125,10 +121,10 @@ foreach (['/admin/{x}', '/admin/a^b', '/admin/`x`', '/admin/"x"', '/admin/<x>'] 
 check('reads a plain path as the worker does', P::canonicalLocalPath('/a/./b//c/../d') === '/a/b/d');
 check('a path above the root stays at the root', P::canonicalLocalPath('/../../.env') === '/.env');
 
-// ── Credentials, lift and the payload ────────────────────────────────────────
+// ── Credentials, the body and the payload ────────────────────────────────────
 
 $priced = P::parseProfile(P::jsonDecode('{"id":"p","rules":[],"credentials":[{"header":{"x-site-pay":{"op":"present"}}},{"cookie":{"site-pass":{"op":"prefix","value":"v1."}}}],'
-    . '"lift":[{"match":{"path":{"op":"exact","value":"/mcp"}},"pointer":"/params/name","as":"mcp.tool"}]}'));
+    . '"sendBody":[{"path":{"op":"prefix","value":"/api"},"method":["POST"]},{"path":{"op":"exact","value":"/mcp"}}]}'));
 $at = function ($headers, $url = 'https://example.com/mcp') {
     return facts_of((object) ['url' => $url, 'method' => 'POST', 'headers' => (object) $headers]);
 };
@@ -141,32 +137,48 @@ check('a credential the site excluded never pays', !P::presentsProfileCredential
     (object) ['headers' => ['x-site-pay'], 'cookies' => []]
 )));
 
-$call = '{"jsonrpc":"2.0","method":"tools/call","params":{"name":"search"}}';
-same('lift: reads a value on a path the lift names', P::liftedValues($priced['lift'], $at([]), 'application/json', $call), ['mcp.tool' => 'search']);
-same('lift: reads nothing on another path', P::liftedValues($priced['lift'], $at([], 'https://example.com/other'), 'application/json', $call), []);
-same('lift: reads only a JSON body', P::liftedValues($priced['lift'], $at([]), 'text/plain', $call), []);
-same('lift: reads a +json body', P::liftedValues($priced['lift'], $at([]), 'application/vnd.api+json; charset=utf-8', $call), ['mcp.tool' => 'search']);
-same('lift: reads nothing from a body past the cap', P::liftedValues($priced['lift'], $at([]), 'application/json',
-    '{"params":{"name":"search","pad":"' . str_repeat('x', P::MCP_BODY_MAX_BYTES) . '"}}'), []);
-same('lift: reads nothing from a body that is not JSON', P::liftedValues($priced['lift'], $at([]), 'application/json', '{"params":'), []);
-same('lift: reads nothing from a body PHP did not hold whole', P::liftedValues($priced['lift'], $at([]), 'application/json', null), []);
-same('lift: reads past a byte-order mark, as TextDecoder drops it', P::liftedValues($priced['lift'], $at([]), 'application/json', "\xEF\xBB\xBF" . $call), ['mcp.tool' => 'search']);
-same('lift: reads a body holding bytes that are not UTF-8, as TextDecoder replaces them', P::liftedValues($priced['lift'], $at([]), 'application/json',
-    "{\"params\":{\"name\":\"search\",\"pad\":\"\xff\xfe\"}}"), ['mcp.tool' => 'search']);
-same('lift: an escaped backslash before a u is no surrogate escape', P::readJsonAsJs('{"a":"\\\\ud800","b":"\\ud800"}'), ['a' => '\\ud800', 'b' => "\u{fffd}"]);
-same('lift: a lone low surrogate escape reads, and a pair stays the character it names', P::readJsonAsJs('{"a":"\\udc00","b":"\\ud83d\\ude00"}'), ['a' => "\u{fffd}", 'b' => "\u{1f600}"]);
-same('lift: a document past the depth PHP reads leaves the name out', P::liftedValues($priced['lift'], $at([]), 'application/json',
-    '{"params":{"name":"search"},"pad":' . str_repeat('[', 20000) . str_repeat(']', 20000) . '}'), []);
-same('lift: reads RFC 6901 escapes in order, so ~01 is ~1 and not /', P::readPointer(['~1' => 'tilde-one', '/' => 'slash'], '/~01'), [true, 'tilde-one']);
-same('lift: an object keyed 0..n reads as the list it looks like', P::readPointer(json_decode('{"a":{"0":"x","1":"y"}}', true), '/a/1'), [true, 'y']);
-same('lift: a huge index is past the end, never a wrapped one', P::readPointer(['a' => ['x']], '/a/99999999999999999999'), [false, null]);
+$asksFor = function ($path, $method = 'POST') use ($priced) {
+    return P::profileAsksForBody($priced, facts_of((object) ['url' => 'https://example.com' . $path, 'method' => $method]));
+};
+check('body: the profile asks where any one of its matches holds', $asksFor('/api/x') && $asksFor('/mcp', 'GET'));
+check('body: not on another path, nor where one test of a match fails', !$asksFor('/other') && !$asksFor('/api/x', 'PUT'));
+check('body: no profile, nor one without the field, asks', !P::profileAsksForBody(null, $at([]))
+    && !P::profileAsksForBody(P::parseProfile(P::jsonDecode('{"id":"p","rules":[]}')), $at([])));
 
-$payload = P::withProfile(['requestId' => 'r'], $priced, $at([]), 'application/json', $call);
-same('payload: the profile id and what its lift read', [$payload['profileId'], $payload['lifted']], ['p', ['mcp.tool' => 'search']]);
-same('payload: a second call under no profile sends neither', P::withProfile($payload, null, $at([]), 'application/json', $call), ['requestId' => 'r']);
-check('payload: lifted values go as a JSON object', strpos(P::encodePayload([
-    'url' => '/mcp', 'host' => 'h', 'headers' => [], 'lifted' => ['mcp.tool' => 'search'],
-]), '"lifted":{"mcp.tool":"search"}') !== false);
+$field = function (array $body, $asked = true, $allowed = true) {
+    return P::requestBodyField($body, $asked, $allowed);
+};
+same('body: any body goes as base64, bytes that are no text included', $field(['data' => "\x00\xff\xfe"]), ['base64' => 'AP/+']);
+same('body: an empty one asked for is empty, so DNA is not left to ask again', $field(['data' => '']), ['base64' => '']);
+check('body: not asked for, no field', $field(['data' => 'a'], false) === null);
+check('body: one at the cap goes whole', strlen(base64_decode($field(['data' => str_repeat('x', P::SEND_BODY_MAX_BYTES)])['base64'])) === P::SEND_BODY_MAX_BYTES);
+same('body: one past the cap is named, never cut', $field(['data' => str_repeat('x', P::SEND_BODY_MAX_BYTES + 1)]), ['omitted' => 'too-large']);
+same('body: so is one PHP only streamed', $field(['streamed' => []]), ['omitted' => 'too-large']);
+same('body: one PHP kept no bytes of is never called empty', $field(['unavailable' => true, 'too_large' => false]), ['omitted' => 'unreadable']);
+same('body: past the cap it is too large, readable or not', $field(['unavailable' => true, 'too_large' => true]), ['omitted' => 'too-large']);
+same('body: one cut short is unreadable, never sent as the whole', $field(['data' => '{"a":', 'cut' => true]), ['omitted' => 'unreadable']);
+check('body: cut short is fewer bytes than declared', Runtime::isCutShort(['CONTENT_LENGTH' => '9'], '{"a":')
+    && !Runtime::isCutShort(['CONTENT_LENGTH' => '5'], '{"a":') && !Runtime::isCutShort([], '{"a":'));
+foreach ([true, false] as $asked) {
+    same('body: a site that keeps bodies back says so, asked or not', $field(['data' => 'secret'], $asked, false), ['omitted' => 'site']);
+}
+
+$form = 'multipart/form-data; boundary=b';
+check('body: a declared length is a body, whatever its type', Runtime::hadBody(['CONTENT_LENGTH' => '5'], 'text/plain', [], []));
+check('body: a chunked upload PHP parsed is one, with no length declared', Runtime::hadBody([], $form, ['a' => '1'], [])
+    && Runtime::hadBody([], $form, [], ['f' => []]) && Runtime::hadBody(['HTTP_TRANSFER_ENCODING' => 'chunked'], $form, [], []));
+check('body: a request without one has none', !Runtime::hadBody([], null, [], []) && !Runtime::hadBody(['CONTENT_LENGTH' => '0'], $form, [], []));
+
+foreach ([[null, true], ['true', true], ['', true], ['no', true], ['false', false], [' FALSE ', false]] as $case) {
+    check('DNA_SEND_BODY ' . json_encode($case[0]) . ' reads as ' . json_encode($case[1]), P::settings(function ($name) use ($case) {
+        return $name === 'DNA_SEND_BODY' ? $case[0] : null;
+    })['send_body'] === $case[1]);
+}
+
+$payload = P::withProfile(['requestId' => 'r'], $priced, ['base64' => 'AP/+']);
+same('payload: the profile id and the body', $payload, ['requestId' => 'r', 'profileId' => 'p', 'body' => ['base64' => 'AP/+']]);
+same('payload: a second call under no profile sends neither', P::withProfile($payload, null, null), ['requestId' => 'r']);
+check('payload: the body goes as a JSON object', strpos(P::encodePayload(['url' => '/mcp', 'host' => 'h', 'headers' => []] + $payload), '"body":{"base64":"AP/+"}') !== false);
 
 // ── Sampling, budgets and again ──────────────────────────────────────────────
 
@@ -214,6 +226,13 @@ check('again: a budget the site set wins', $again('{"action":"pass","again":{"bu
     && $again('{"action":"pass","again":{"budgetMs":6000}}', true, ['timeout_ms' => false, 'payment_timeout_ms' => true]) === 15000);
 check('again: a site budget of the other kind does not', $again('{"action":"pass","again":{"budgetMs":6000}}', true, ['timeout_ms' => true, 'payment_timeout_ms' => false]) === 6000);
 
+$sends = function ($again) {
+    return P::againAsksForBody(P::jsonDecode('{"action":"pass","again":' . $again . '}'));
+};
+check('again: asks for the body by name, beside names this build does not know', $sends('{"send":["body"]}') && $sends('{"send":["tls","body"]}'));
+check('again: an unknown name, or a send that is no list, asks for nothing', !$sends('{"send":["tls"]}') && !$sends('{"send":"body"}')
+    && !$sends('{"send":{"0":"body"}}') && !$sends('{"send":[true]}') && !$sends('{"send":null}') && !$sends('{}'));
+
 foreach (vectors('profile-host.json')->cases as $case) {
     same('profileHostOf: ' . $case->name, P::profileHostOf($case->host), $case->expect);
 }
@@ -230,7 +249,7 @@ check('store: a profile is taken and held for the host', Runtime::takeProfile($h
 check('store: by the host in any case, as a URL names it', Runtime::heldProfile(strtoupper($host))['id'] === 'p1');
 check('store: never for another host', Runtime::heldProfile("other-$host") === null);
 check('store: one this build cannot read is refused, and the old one goes too',
-    Runtime::takeProfile($host, $decision('{"action":"pass","profile":{"id":"p2","rules":[],"extra":1}}')) === 'refused' && Runtime::heldProfile($host) === null);
+    Runtime::takeProfile($host, $decision('{"action":"pass","profile":{"id":"p2","rules":[{"id":"r","then":"later","match":{}}]}}')) === 'refused' && Runtime::heldProfile($host) === null);
 Runtime::takeProfile($host, $decision('{"action":"pass","profile":{"id":"p3","rules":[]}}'));
 check('store: a null profile drops the one held', Runtime::takeProfile($host, $decision('{"action":"pass","profile":null}')) === 'dropped' && Runtime::heldProfile($host) === null);
 

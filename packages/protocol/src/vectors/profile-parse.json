@@ -58,13 +58,13 @@
       }
     },
     {
-      "name": "an unknown top-level field",
+      "name": "a top-level field from a later contract, which is ignored",
       "profile": {
         "id": "a",
         "rules": [],
         "extra": 1
       },
-      "valid": false
+      "valid": true
     },
     {
       "name": "an id with a space",
@@ -528,36 +528,6 @@
       }
     },
     {
-      "name": "a lift that names a path",
-      "valid": true,
-      "profile": {
-        "id": "a",
-        "rules": [],
-        "lift": [
-          {
-            "match": {
-              "path": {
-                "op": "exact",
-                "value": "/mcp"
-              }
-            },
-            "pointer": "/params/name",
-            "as": "mcp.tool"
-          },
-          {
-            "match": {
-              "path": {
-                "op": "exact",
-                "value": "/mcp"
-              }
-            },
-            "pointer": "/params/arguments/a~1b",
-            "as": "mcp.arg"
-          }
-        ]
-      }
-    },
-    {
       "name": "a credential on a header every client sends",
       "valid": false,
       "profile": {
@@ -681,154 +651,6 @@
       }
     },
     {
-      "name": "a lift without a path",
-      "valid": false,
-      "profile": {
-        "id": "a",
-        "rules": [],
-        "lift": [
-          {
-            "match": {
-              "method": ["POST"]
-            },
-            "pointer": "/a",
-            "as": "x"
-          }
-        ]
-      }
-    },
-    {
-      "name": "a lift on every path",
-      "valid": false,
-      "profile": {
-        "id": "a",
-        "rules": [],
-        "lift": [
-          {
-            "match": {
-              "path": {
-                "op": "prefix",
-                "value": "/"
-              }
-            },
-            "pointer": "/a",
-            "as": "x"
-          }
-        ]
-      }
-    },
-    {
-      "name": "a lift of the whole document",
-      "valid": false,
-      "profile": {
-        "id": "a",
-        "rules": [],
-        "lift": [
-          {
-            "match": {
-              "path": {
-                "op": "exact",
-                "value": "/mcp"
-              }
-            },
-            "pointer": "",
-            "as": "x"
-          }
-        ]
-      }
-    },
-    {
-      "name": "a lift pointer with a bad escape",
-      "valid": false,
-      "profile": {
-        "id": "a",
-        "rules": [],
-        "lift": [
-          {
-            "match": {
-              "path": {
-                "op": "exact",
-                "value": "/mcp"
-              }
-            },
-            "pointer": "/a~2",
-            "as": "x"
-          }
-        ]
-      }
-    },
-    {
-      "name": "two lifts under one name",
-      "valid": false,
-      "profile": {
-        "id": "a",
-        "rules": [],
-        "lift": [
-          {
-            "match": {
-              "path": {
-                "op": "exact",
-                "value": "/mcp"
-              }
-            },
-            "pointer": "/a",
-            "as": "x"
-          },
-          {
-            "match": {
-              "path": {
-                "op": "exact",
-                "value": "/mcp"
-              }
-            },
-            "pointer": "/b",
-            "as": "x"
-          }
-        ]
-      }
-    },
-    {
-      "name": "a lift name in capitals",
-      "valid": false,
-      "profile": {
-        "id": "a",
-        "rules": [],
-        "lift": [
-          {
-            "match": {
-              "path": {
-                "op": "exact",
-                "value": "/mcp"
-              }
-            },
-            "pointer": "/a",
-            "as": "Tool"
-          }
-        ]
-      }
-    },
-    {
-      "name": "a lift with an unknown field",
-      "valid": false,
-      "profile": {
-        "id": "a",
-        "rules": [],
-        "lift": [
-          {
-            "match": {
-              "path": {
-                "op": "exact",
-                "value": "/mcp"
-              }
-            },
-            "pointer": "/a",
-            "as": "x",
-            "type": "application/json"
-          }
-        ]
-      }
-    },
-    {
       "name": "a credential on a header a platform adds to every request",
       "profile": {
         "id": "a",
@@ -842,15 +664,6 @@
             }
           }
         ]
-      },
-      "valid": false
-    },
-    {
-      "name": "an empty lift list",
-      "profile": {
-        "id": "a",
-        "rules": [],
-        "lift": []
       },
       "valid": false
     },
@@ -1136,8 +949,8 @@
       "ignoredWithout": ["standing"]
     },
     {
-      "name": "a standing relay",
-      "valid": false,
+      "name": "a standing relay of the origin's answer",
+      "valid": true,
       "profile": {
         "id": "a",
         "rules": [],
@@ -1224,6 +1037,116 @@
           }
         ]
       }
+    },
+    {
+      "name": "a body wanted on one path",
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "sendBody": [
+          {
+            "path": {
+              "op": "prefix",
+              "value": "/api"
+            },
+            "method": ["POST"]
+          }
+        ]
+      },
+      "valid": true
+    },
+    {
+      "name": "a body wanted on no path",
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "sendBody": [
+          {
+            "method": ["POST"]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "a body wanted on every path",
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "sendBody": [
+          {
+            "path": {
+              "op": "prefix",
+              "value": "/"
+            }
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "an empty list of wanted bodies",
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "sendBody": []
+      },
+      "valid": false
+    },
+    {
+      "name": "a wanted body with a test this build does not know",
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "sendBody": [
+          {
+            "path": {
+              "op": "prefix",
+              "value": "/api"
+            },
+            "country": ["US"]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "a standing step from a later contract, which is skipped",
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "standing": [
+          {
+            "match": {},
+            "response": [
+              {
+                "do": "body.sign"
+              }
+            ]
+          }
+        ]
+      },
+      "valid": true
+    },
+    {
+      "name": "a required standing step from a later contract, which would fail every page",
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "standing": [
+          {
+            "match": {},
+            "response": [
+              {
+                "do": "body.sign",
+                "must": true
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false,
+      "ignoredWithout": ["standing"]
     }
   ]
 }

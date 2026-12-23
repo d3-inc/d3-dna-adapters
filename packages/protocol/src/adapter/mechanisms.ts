@@ -15,11 +15,11 @@ export const ADAPTER_MECHANISMS = [
   'set-cookies',
   // Forwards `__Host-d3pay` and `__Host-d3person` up to 4096 characters, where an older build stops at 64.
   'long-credentials',
-  // Holds a profile per host, sends its id, and applies its sample rules and budgets.
+  // Holds a profile per host, sends its id, applies its sample rules and budgets, and sends a body when asked.
   'profile',
   // Answers 403 itself for a request a profile block rule matches.
   'local-rules',
-  // Reads a decision's plan, reports each step's outcome when asked, and answers 502 for a `must` step it cannot run.
+  // Reads a decision's plan, skips a step it cannot read, reports each outcome when asked, and answers 502 for a required step it cannot run.
   'plan',
   // Runs the plan's request steps: header, cookie and query edits before the origin.
   'edit-request',
@@ -29,10 +29,8 @@ export const ADAPTER_MECHANISMS = [
   'relay',
   // Adds a tag from the closed list at a head or body anchor, as the page streams.
   'edit-html',
-  // Applies RFC 6902 add, replace and remove to a JSON body of up to 4 MiB, all or nothing.
-  'edit-json',
-  // Adds lines at the start or end of a text body of up to 4 MiB.
-  'edit-text',
+  // Sends the origin's answer, up to 4 MiB, to DNA's `/v1/relay` for a response relay step, and serves what comes back.
+  'relay-response',
   // Runs a profile's standing response steps on every matching answer from the origin.
   'standing',
 ] as const;

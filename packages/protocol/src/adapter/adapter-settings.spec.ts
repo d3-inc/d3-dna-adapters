@@ -107,8 +107,16 @@ describe('readAdapterSettings', () => {
       localRules: true,
       relay: true,
       relayCarry: false,
+      sendBody: true,
       chosenBySite: { timeoutMs: true, paymentTimeoutMs: true, sampleRate: false },
     });
+  });
+
+  it('keeps request bodies back only for false, in any case', () => {
+    expect(readAdapterSettings(from({ DNA_API_KEY: KEY })).sendBody).toBe(true);
+    for (const value of ['false', 'False', ' FALSE ']) {
+      expect(readAdapterSettings(from({ DNA_API_KEY: KEY, DNA_SEND_BODY: value })).sendBody).toBe(false);
+    }
   });
 
   it('should open the carry lock only on exactly true', () => {
@@ -157,6 +165,7 @@ describe('readAdapterSettings', () => {
       localRules: true,
       relay: true,
       relayCarry: false,
+      sendBody: true,
       chosenBySite: { timeoutMs: true, paymentTimeoutMs: true, sampleRate: false },
     });
   });

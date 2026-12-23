@@ -96,8 +96,8 @@ export interface RequestPayload {
   supportsSiteMcp?: true;
   /** The id of the profile this build holds for the host; absent when it holds none. */
   profileId?: string;
-  /** Values the profile's `lift` read from the body, by their `as` names. */
-  lifted?: Record<string, string>;
+  /** The request body, when the profile's `sendBody` or an `again` asked for it; or why it was kept back. */
+  body?: RequestBody;
   /** Whether the visitor reached the site over HTTPS. Chrome sends client hints and `Sec-Fetch-*` only to a secure origin, so their absence means nothing without this. */
   secure?: boolean;
   /** Forwarded headers the adapter dropped for length: present on the wire, so their absence is the cap's, not the visitor's. */
@@ -342,7 +342,7 @@ export interface ClientDecision {
   mcpKeyArgument?: boolean;
   /** Replaces the profile the build holds for this host; `null` drops it. Unchecked: `parseProfile` reads it. */
   profile?: unknown;
-  /** Call once more, with the profile this answer carries, within `budgetMs`. Unchecked: `againBudgetMs` reads it. */
+  /** Call once more, with the profile this answer carries and what `send` names, within `budgetMs`. Unchecked: `again.ts` reads it. */
   again?: unknown;
   /** Steps for this request and its response. Unchecked: `parsePlan` reads it. */
   plan?: unknown;
@@ -356,27 +356,30 @@ export type HeaderStep =
 export interface RelayTarget {
   to: string;
   budgetMs?: number;
-  /** `origin` is honoured only for a request without a body, which can still be sent on. */
+  /** `origin`, when absent, wherever the request or answer can still be served; `error` answers 502. */
   onFail?: 'error' | 'origin';
   /** `all` also sends the site's `Authorization` and cookies, and only where the site's own setting allows it. */
   carry?: 'all';
 }
 
+/** A step this build cannot read, kept in its place so every other step reports under its own index. */
+export interface UnreadStep {
+  do: 'unread';
+  must?: boolean;
+}
+
 export type RequestStep =
   | HeaderStep
+  | UnreadStep
   | { do: 'cookie.remove'; name: string; must?: boolean }
   | { do: 'query.remove'; name: string; must?: boolean }
-  | ({ do: 'relay'; must?: boolean } & RelayTarget);
+  | ({ do: 'relay' } & RelayTarget);
 
 /** Every part present must hold for a response step to run. `type` is the media type, lowercase, no parameters. */
 export interface StepCondition {
   status?: number[];
   type?: string[];
 }
-
-/** RFC 6902, the three operations a body edit needs. */
-export type JsonPatchOp =
-  { op: 'add' | 'replace'; path: string; value: unknown } | { op: 'remove'; path: string };
 
 /** A tag from the closed list `html.insert` may add. `json` is a `<script type="application/ld+json">` block. */
 export type HtmlTag =
@@ -385,15 +388,14 @@ export type HtmlTag =
 
 export type HtmlAnchor = 'head-start' | 'head-end' | 'body-start' | 'body-end';
 
-export type BodyStep =
-  | ({ do: 'html.insert'; at: HtmlAnchor } & HtmlTag)
-  | { do: 'json.patch'; ops: JsonPatchOp[] }
-  | { do: 'text.append'; at: 'start' | 'end'; text: string };
+export type HtmlInsertStep = { do: 'html.insert'; at: HtmlAnchor } & HtmlTag;
 
+/** In this phase a relay sends DNA the origin's answer, and serves what DNA makes of it. */
 export type ResponseStep =
   | (HeaderStep & { when?: StepCondition })
-  | (BodyStep & { must?: boolean; when?: StepCondition })
-  | (Omit<RelayTarget, 'onFail'> & { do: 'relay'; onFail?: never; must?: boolean; when?: StepCondition });
+  | (HtmlInsertStep & { must?: boolean; when?: StepCondition })
+  | (RelayTarget & { do: 'relay'; when?: StepCondition })
+  | (UnreadStep & { when?: undefined });
 
 /** Response steps the profile keeps for every matching request that reaches the origin, with or without a plan. */
 export interface StandingSteps {
@@ -411,8 +413,8 @@ export interface Plan {
 }
 
 /**
- * `skipped`: its `when` failed or its body kind did not fit. `unsupported`: this build cannot run it. `failed`: it
- * could not apply, as a patch whose path is missing. A `must` step that is unsupported or failed answers 502.
+ * `skipped`: its `when` failed or the answer did not fit. `unsupported`: this build cannot run or read it. `failed`:
+ * it could not apply, as a relay not served. A step the plan requires that is unsupported or failed answers 502.
  */
 export interface StepResult {
   phase: 'request' | 'response';
@@ -441,14 +443,11 @@ export interface RequestMatch {
   cookie?: Record<string, ValueTest>;
 }
 
-/** A value read from a JSON request body and sent with the call under `as`. */
-export interface LiftRule {
-  /** Names a path, so a lift never reads every body. */
-  match: RequestMatch;
-  /** RFC 6901 JSON Pointer. */
-  pointer: string;
-  as: string;
-}
+/**
+ * `site`: the site keeps bodies back. `too-large`: past the cap. `unreadable`: the platform could not hand it over
+ * whole. An empty body is an empty `base64`.
+ */
+export type RequestBody = { base64: string } | { omitted: 'site' | 'too-large' | 'unreadable' };
 
 export type ProfileRule =
   | { id: string; then: 'block'; match: RequestMatch }
@@ -464,7 +463,8 @@ export interface Profile {
   budgets?: { decisionMs?: number; payingMs?: number };
   /** One header or cookie test each. A request any of them matches pays, as one presenting a built-in credential. */
   credentials?: RequestMatch[];
-  lift?: LiftRule[];
+  /** Requests whose body goes with the call. Each names paths, so a profile never asks for every body. */
+  sendBody?: RequestMatch[];
   standing?: StandingSteps[];
 }
 

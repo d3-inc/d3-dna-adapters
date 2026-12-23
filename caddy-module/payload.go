@@ -1,12 +1,10 @@
 package dna
 
 import (
-	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
-	"io"
 	"net"
 	"net/http"
 	"strings"
@@ -21,7 +19,6 @@ const (
 	adapterSet = 2
 	// headerSet 2 says the hint and navigation families were forwarded, so their absence can speak.
 	headerSet           = 2
-	digestBodyMaxBytes  = 1 << 20
 	contentDigestHeader = "content-digest"
 )
 
@@ -48,33 +45,6 @@ func targetOf(r *http.Request) requestTarget {
 	}
 }
 
-type requestBody struct {
-	bytes   []byte
-	read    bool
-	pastCap bool
-}
-
-// bufferBody reads up to the cap and puts the bytes back in front of the rest, so the origin streams the same body.
-func bufferBody(r *http.Request, limit int64) (requestBody, error) {
-	if r.Method == http.MethodGet || r.Method == http.MethodHead || r.Body == nil || r.Body == http.NoBody {
-		return requestBody{}, nil
-	}
-	head, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
-	if err != nil {
-		return requestBody{}, err
-	}
-	r.Body = replayedBody{Reader: io.MultiReader(bytes.NewReader(head), r.Body), Closer: r.Body}
-	if int64(len(head)) > limit {
-		return requestBody{read: true, pastCap: true}, nil
-	}
-	return requestBody{bytes: head, read: true}, nil
-}
-
-type replayedBody struct {
-	io.Reader
-	io.Closer
-}
-
 type decisionPayload struct {
 	RequestID       string            `json:"requestId"`
 	IP              string            `json:"ip,omitempty"`
@@ -92,15 +62,15 @@ type decisionPayload struct {
 	DroppedUnlisted *namesFlags       `json:"droppedUnlisted,omitempty"`
 	Excluded        *namesLists       `json:"excluded,omitempty"`
 	ProfileID       string            `json:"profileId,omitempty"`
-	Lifted          map[string]string `json:"lifted,omitempty"`
+	Body            map[string]string `json:"body,omitempty"`
 }
 
 type payloadInput struct {
 	request   *http.Request
 	target    requestTarget
 	host      string
-	facts     requestFacts
 	body      requestBody
+	bodySent  map[string]string
 	exclude   exclusions
 	profile   *profile
 	requestID string
@@ -113,7 +83,7 @@ func buildPayload(in payloadInput) decisionPayload {
 	jar := cookieHeaderOf(r.Header)
 	forwardOwnCookie(sent.headers, jar, paySessionCookie, paySessionHeader)
 	forwardOwnCookie(sent.headers, jar, personPassCookie, personPassHeader)
-	applyContentDigest(&sent, r.Method, in.body)
+	applyContentDigest(&sent, in.body)
 	excluded, unlisted := withheld(in.exclude, sent.unlisted)
 
 	payload := decisionPayload{
@@ -132,10 +102,10 @@ func buildPayload(in payloadInput) decisionPayload {
 		DroppedCookies:  sent.droppedCookies,
 		DroppedUnlisted: unlisted,
 		Excluded:        excluded,
+		Body:            in.bodySent,
 	}
 	if in.profile != nil {
 		payload.ProfileID = in.profile.id
-		payload.Lifted = liftedValues(in.profile.lift, in.facts, r.Header.Get("Content-Type"), in.body.bytes)
 	}
 	return payload
 }
@@ -147,18 +117,17 @@ func forwardOwnCookie(headers map[string]string, jar, cookie, header string) {
 }
 
 // applyContentDigest replaces the client's claim with the digest of the bytes received. An empty body must not
-// smuggle a forged claim through, a body-less request without a claim gets none, and a body too large to hash
-// loses the claim, named so the endpoint does not blame the agent for a cap of ours.
-func applyContentDigest(sent *forwarded, method string, body requestBody) {
+// smuggle a forged claim through, a body-less request without a claim gets none, and a body not held whole
+// loses the claim, named so the endpoint does not blame the agent for a limit of ours.
+func applyContentDigest(sent *forwarded, body requestBody) {
 	_, claimed := sent.headers[contentDigestHeader]
-	canHaveBody := method != http.MethodGet && method != http.MethodHead
 	switch {
-	case canHaveBody && body.pastCap:
+	case body.omitted != "":
 		if claimed {
 			delete(sent.headers, contentDigestHeader)
 			sent.nameDroppedHeader(contentDigestHeader)
 		}
-	case canHaveBody && len(body.bytes) > 0, claimed:
+	case len(body.bytes) > 0 || claimed:
 		sent.headers[contentDigestHeader] = sha256ContentDigest(body.bytes)
 	}
 }

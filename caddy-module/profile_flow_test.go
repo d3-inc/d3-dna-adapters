@@ -4,7 +4,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 
@@ -101,7 +100,7 @@ func TestDropsTheProfileWhenItsLifeRunsOut(t *testing.T) {
 func TestDropsTheHeldProfile(t *testing.T) {
 	cases := map[string]string{
 		"on a null one":         `{"action":"pass","profile":null}`,
-		"on one it cannot read": `{"action":"pass","profile":{"id":"p2","rules":[],"extra":1}}`,
+		"on one it cannot read": `{"action":"pass","profile":{"id":"p2","rules":[{"id":"r","then":"later"}]}}`,
 	}
 	for name, replacement := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -186,43 +185,19 @@ func TestTakesTheProfileBudgetUnlessTheSiteSetOne(t *testing.T) {
 	})
 }
 
-const liftProfile = `{"id":"p2","rules":[],"lift":[{"match":{"path":{"op":"exact","value":"/mcp"}},"pointer":"/params/name","as":"mcp.tool"}]}`
-
-func mcpCall() *http.Request {
-	r := httptest.NewRequest(http.MethodPost, "https://shop.example/mcp",
-		strings.NewReader(`{"jsonrpc":"2.0","method":"tools/call","params":{"name":"search"}}`))
-	r.Header.Set("Content-Type", "application/json")
-	return r
-}
-
-func TestLiftsAValueFromTheBodyAndLeavesTheBodyAlone(t *testing.T) {
-	endpoint := newFakeEndpoint(t, answered(`{"action":"pass","profile":`+liftProfile+`}`), answered(passAnswer))
-	site := newTestSite(t, Handler{}, endpoint)
-	site.get("https://shop.example/")
-
-	site.serve(mcpCall())
-
-	if got := payloadMap(t, endpoint.recorded()[1], "lifted")["mcp.tool"]; got != "search" {
-		t.Fatalf("lifted %v", got)
-	}
-	if site.bodies[1] != `{"jsonrpc":"2.0","method":"tools/call","params":{"name":"search"}}` {
-		t.Fatalf("origin body %q", site.bodies[1])
-	}
-}
-
 func TestCallsOnceMoreWhenTheAnswerAsksAgain(t *testing.T) {
 	endpoint := newFakeEndpoint(t,
-		answered(`{"action":"pass","again":{"budgetMs":3000},"profile":`+liftProfile+`}`),
+		answered(`{"action":"pass","again":{"budgetMs":3000},"profile":`+sendBodyProfile+`}`),
 		answered(`{"action":"block","ruleId":"tool"}`))
 	site := newTestSite(t, Handler{}, endpoint)
 
-	expectEdge(t, site.serve(mcpCall()), http.StatusForbidden, modeBlock)
+	expectEdge(t, site.serve(apiPost("a=1")), http.StatusForbidden, modeBlock)
 
 	calls := endpoint.recorded()
 	if len(calls) != 2 || calls[0].payload["requestId"] != calls[1].payload["requestId"] {
 		t.Fatalf("calls %d", len(calls))
 	}
-	if calls[1].payload["profileId"] != "p2" || payloadMap(t, calls[1], "lifted")["mcp.tool"] != "search" {
+	if calls[1].payload["profileId"] != "p2" {
 		t.Fatalf("second call %v", calls[1].payload)
 	}
 }

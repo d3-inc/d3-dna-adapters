@@ -123,9 +123,10 @@ final class Runtime
             'body_unavailable' => !empty($body['unavailable']),
         ], ['revision' => Protocol::ADAPTER_SET, 'exclude' => $exclude, 'debug' => $settings['debug_log_raw_payload']]);
         $payload['requestId'] = $requestId;
-        $contentType = $byName['content-type'] ?? null;
-        $bodyData = $body['data'] ?? null;
-        $payload = Protocol::withProfile($payload, $profile, $facts, $contentType, $bodyData);
+        $payloadUnder = function ($held, $asked) use ($payload, $body, $settings) {
+            return Protocol::withProfile($payload, $held, Protocol::requestBodyField($body, $asked, $settings['send_body']));
+        };
+        $payload = $payloadUnder($profile, Protocol::profileAsksForBody($profile, $facts));
 
         self::$state = [
             'request_id' => $requestId,
@@ -186,7 +187,8 @@ final class Runtime
             $paying = $paying || Protocol::presentsProfileCredential($againProfile, $facts);
             $againBudgets = Protocol::decisionBudgets($settings, $againProfile);
             $againMs = Protocol::againBudgetMs($decision, $paying, $againBudgets, $settings['chosen_by_site']);
-            $res = $ask(Protocol::withProfile($payload, $againProfile, $facts, $contentType, $bodyData), $againMs);
+            $sendBody = Protocol::againAsksForBody($decision) || Protocol::profileAsksForBody($againProfile, $facts);
+            $res = $ask($payloadUnder($againProfile, $sendBody), $againMs);
             $decision = self::validDecision($res);
             if ($decision !== null && Protocol::asksAgain($decision)) {
                 $res['error'] = 'DNA asked for another call twice in a row';
@@ -500,7 +502,7 @@ final class Runtime
     /**
      * The body as the payload needs it: `data` whole when it is small enough to
      * read as a call, `streamed` (digest and credential search) past that, or
-     * `unavailable` when PHP consumed it into $_POST and $_FILES (multipart).
+     * `unavailable` when there was one and php://input does not hold it.
      */
     public static function readBody($method, $contentType)
     {
@@ -514,10 +516,11 @@ final class Runtime
 
         if (strlen($first) <= Protocol::MCP_BODY_MAX_BYTES) {
             if ($in !== false) fclose($in);
-            // PHP empties php://input only when it parsed a multipart body: one without a boundary it leaves whole.
-            $consumed = $first === '' && ((int) ($_SERVER['CONTENT_LENGTH'] ?? 0)) > 0
-                && stripos((string) $contentType, 'multipart/form-data') === 0;
-            return $consumed ? ['unavailable' => true] : ['data' => $first];
+            if ($first !== '' || !self::hadBody($_SERVER, $contentType, $_POST, $_FILES)) {
+                return ['data' => $first, 'cut' => self::isCutShort($_SERVER, $first)];
+            }
+
+            return ['unavailable' => true, 'too_large' => (int) ($_SERVER['CONTENT_LENGTH'] ?? 0) > Protocol::SEND_BODY_MAX_BYTES];
         }
 
         // Past the read cap: hashed as it streams, and searched for our keys only where a call could be.
@@ -550,6 +553,21 @@ final class Runtime
             // Only a JSON POST past the read cap is streamed and still a call.
             'too_large' => $jsonCall,
         ]];
+    }
+
+    /** Asked when php://input reads empty: PHP parses a multipart POST and keeps no bytes of it, and a chunked one declares no length. */
+    public static function hadBody(array $server, $contentType, array $post, array $files)
+    {
+        if ((int) ($server['CONTENT_LENGTH'] ?? 0) > 0) return true;
+
+        return stripos((string) $contentType, 'multipart/form-data') === 0
+            && ($post !== [] || $files !== [] || isset($server['HTTP_TRANSFER_ENCODING']));
+    }
+
+    /** A visitor who left mid-upload: the part PHP got is not the body. */
+    public static function isCutShort(array $server, $data)
+    {
+        return strlen($data) < (int) ($server['CONTENT_LENGTH'] ?? 0);
     }
 
     private static function serverKey($header)

@@ -19,7 +19,7 @@ const paidHeaders = {
   'access-control-expose-headers': 'payment-receipt',
 };
 
-// A block, the well-known guard, a priced path, a coin toss and a near-silent default; a credential; a lift.
+// A block, the well-known guard, a priced path, a coin toss and a near-silent default; a credential; a wanted body.
 const PROFILE = {
   id: 'p1',
   ttlSeconds: 300,
@@ -31,14 +31,12 @@ const PROFILE = {
     { id: 'default', then: 'sample', rate: 0.001, match: {} },
   ],
   credentials: [{ header: { 'x-site-pay': { op: 'present' } } }],
-  lift: [
-    { match: { path: { op: 'exact', value: '/premium/lift' } }, pointer: '/params/name', as: 'mcp.tool' },
-  ],
+  sendBody: [{ path: { op: 'exact', value: '/premium/body' } }],
 };
 const AGAIN_PROFILE = {
   id: 'p2',
   rules: [],
-  lift: [{ match: { path: { op: 'exact', value: '/again' } }, pointer: '/q', as: 'q' }],
+  sendBody: [{ path: { op: 'exact', value: '/again' } }],
 };
 const AGAIN_PAYING_PROFILE = {
   id: 'p3',
@@ -132,13 +130,20 @@ const SCENARIOS = {
   badjson: () => [200, 'not json'],
   profile: () => pass({ profile: PROFILE }),
   profilenull: () => pass({ profile: null }),
-  profilebad: () => pass({ profile: { ...PROFILE, unknown: true } }),
+  profilebad: () => pass({ profile: { ...PROFILE, rules: [{ id: 'later', then: 'later', match: {} }] } }),
   // Once per request: the second call, under the profile the first carried, decides.
   again: (payload) => {
     if (askedAgain.has(payload.requestId)) return pass();
 
     askedAgain.add(payload.requestId);
     return [200, { action: 'pass', again: { budgetMs: 1000 }, profile: AGAIN_PROFILE }];
+  },
+  // No profile: the answer itself asks for the body, beside a name from a later contract.
+  againbody: (payload) => {
+    if (askedAgain.has(payload.requestId)) return pass();
+
+    askedAgain.add(payload.requestId);
+    return [200, { action: 'pass', again: { send: ['later', 'body'] } }];
   },
   againtwice: () => [200, { action: 'pass', again: {} }],
   // The profile the again carries names a credential; the second call then fails.

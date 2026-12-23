@@ -707,16 +707,19 @@ describe('profile', () => {
   });
 
   it('drops the profile it holds when a decision carries one it cannot read', async () => {
-    const h = harness({ action: 'pass', profile: { id: 'p2', rules: 'not rules' } });
+    const h = harness([
+      { action: 'pass', profile },
+      { action: 'pass', profile: { id: 'p2', rules: 'not rules' } },
+      { action: 'pass' },
+    ]);
     const middleware = createD3Middleware(BASE_CONFIG, h.deps);
-    const learn = harness({ action: 'pass', profile });
-    const first = createD3Middleware(BASE_CONFIG, { ...h.deps, fetchImpl: learn.deps.fetchImpl });
-    await first(siteRequest('https://ai.d3.com/'));
+    await middleware(siteRequest('https://ai.d3.com/'));
     await middleware(siteRequest('https://ai.d3.com/'));
     const res = await middleware(siteRequest('https://ai.d3.com/.env'));
 
+    expect(h.policyCalls[1].body).toMatchObject({ profileId: profile.id });
     expect(res.headers.get('x-d3-edge')).toBe('pass');
-    expect(h.policyCalls[1].body).not.toHaveProperty('profileId');
+    expect(h.policyCalls[2].body).not.toHaveProperty('profileId');
   });
 
   it('never answers a well-known path locally', async () => {
@@ -829,31 +832,33 @@ describe('same-site MCP', () => {
   });
 });
 
-describe('profile additions: credentials, lift and again', () => {
-  const toolCall = () =>
-    new Request('https://ai.d3.com/mcp', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'user-agent': 'GPTBot/1.0' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'search' } }),
-    });
-  const lifting = {
-    id: 'lift',
-    rules: [],
-    lift: [{ match: { path: { op: 'exact', value: '/mcp' } }, pointer: '/params/name', as: 'mcp.tool' }],
-  };
+describe('profile additions: credentials, request bodies and again', () => {
+  const order = () => new Request('https://ai.d3.com/quote', { method: 'POST', body: 'sku=1&size=é' });
+  const FORM_BODY = { base64: 'c2t1PTEmc2l6ZT3DqQ==' };
+  const asking = { id: 'asks', rules: [], sendBody: [{ path: { op: 'exact', value: '/quote' } }] };
 
   it('calls once more with the profile an again answer carries, and acts on that answer', async () => {
-    const h = harness([{ action: 'pass', again: { budgetMs: 3000 }, profile: lifting }, { action: 'block' }]);
-    const res = await createD3Middleware(BASE_CONFIG, h.deps)(toolCall());
+    const h = harness([{ action: 'pass', again: { budgetMs: 3000 }, profile: asking }, { action: 'block' }]);
+    const res = await createD3Middleware(BASE_CONFIG, h.deps)(order());
 
     expect(res.status).toBe(403);
     expect(h.policyCalls).toHaveLength(2);
-    expect(h.policyCalls[0].body).not.toHaveProperty('lifted');
-    expect(h.policyCalls[1].body).toMatchObject({ lifted: { 'mcp.tool': 'search' }, profileId: 'lift' });
+    expect(h.policyCalls[0].body).not.toHaveProperty('body');
+    expect(h.policyCalls[1].body).toMatchObject({ body: FORM_BODY, profileId: 'asks' });
+  });
+
+  it('sends the body an again asks for, and none when the site keeps bodies back', async () => {
+    const asked = harness([{ action: 'pass', again: { send: ['body'] } }, { action: 'pass' }]);
+    await createD3Middleware(BASE_CONFIG, asked.deps)(order());
+    const kept = harness([{ action: 'pass', again: { send: ['body'] } }, { action: 'pass' }]);
+    await createD3Middleware({ ...BASE_CONFIG, sendBody: false }, kept.deps)(order());
+
+    expect(asked.policyCalls[1].body).toMatchObject({ body: FORM_BODY });
+    expect(kept.policyCalls[1].body).toMatchObject({ body: { omitted: 'site' } });
   });
 
   it('treats a second again as a failed call, which falls open', async () => {
-    const h = harness({ action: 'pass', again: {}, profile: lifting });
+    const h = harness({ action: 'pass', again: {}, profile: asking });
     const res = await createD3Middleware(BASE_CONFIG, h.deps)(siteRequest());
 
     expect(h.policyCalls).toHaveLength(2);
@@ -880,6 +885,18 @@ describe('profile additions: credentials, lift and again', () => {
     );
 
     expect(res.status).toBe(502);
+  });
+
+  it('fails closed on a plan it refuses once the same answer names the credential the request carries', async () => {
+    const credentialed = {
+      id: 'cred-now',
+      rules: [],
+      credentials: [{ header: { 'x-site-pay': { op: 'present' } } }],
+    };
+    const h = harness({ action: 'pass', profile: credentialed, plan: { request: 'header.set' } });
+    const request = new Request('https://ai.d3.com/paid', { headers: { 'x-site-pay': 'token' } });
+
+    expect((await createD3Middleware(BASE_CONFIG, h.deps)(request)).status).toBe(502);
   });
 
   it('gives a paying first call no more than the time left before the platform deadline', async () => {
@@ -1111,23 +1128,26 @@ describe('relay', () => {
     expect(res.headers.get('payment-response')).toBe('receipt');
   });
 
-  it('with relay switched off, skips a plan relay to the site, and answers 502 for one marked must', async () => {
+  it('with relay switched off, skips a plan relay to the site, and answers 502 under onFail error', async () => {
     const skip = harness({ action: 'pass', plan: { request: [{ do: 'relay', to: 'mcp' }] } });
     const skipped = await createD3Middleware({ ...BASE_CONFIG, relay: false }, skip.deps)(siteRequest());
 
-    const must = harness({ action: 'pass', plan: { request: [{ do: 'relay', to: 'mcp', must: true }] } });
+    const must = harness({
+      action: 'pass',
+      plan: { request: [{ do: 'relay', to: 'mcp', onFail: 'error' }] },
+    });
     const refused = await createD3Middleware({ ...BASE_CONFIG, relay: false }, must.deps)(siteRequest());
 
     expect(skipped.headers.get('x-d3-edge')).toBe('pass');
     expect(skip.nextCalls).toHaveLength(1);
     expect(refused.status).toBe(502);
-    expect(await refused.json()).toEqual({ error: 'step_unavailable' });
+    expect(await refused.json()).toEqual({ error: 'relay_unavailable' });
   });
 
-  it('answers 502 step_unavailable for a must relay that fails, whatever onFail allows', async () => {
+  it('answers 502 for a relay that fails under onFail error', async () => {
     const h = harness({
       action: 'pass',
-      plan: { request: [{ do: 'relay', to: 'mcp', onFail: 'origin', must: true }] },
+      plan: { request: [{ do: 'relay', to: 'mcp', onFail: 'error' }] },
     });
     const { deps } = withRelay(h, () => {
       throw new Error('unreachable');
@@ -1135,7 +1155,18 @@ describe('relay', () => {
     const res = await createD3Middleware(BASE_CONFIG, deps)(siteRequest());
 
     expect(res.status).toBe(502);
-    expect(await res.json()).toEqual({ error: 'step_unavailable' });
+    expect(await res.json()).toEqual({ error: 'relay_unavailable' });
+    expect(h.nextCalls).toHaveLength(0);
+  });
+
+  it('answers 502 for a response relay under onFail error, which this build can never run', async () => {
+    const h = harness({
+      action: 'pass',
+      plan: { response: [{ do: 'relay', to: 'edit', onFail: 'error' }] },
+    });
+    const res = await createD3Middleware(BASE_CONFIG, h.deps)(siteRequest());
+
+    expect(res.status).toBe(502);
     expect(h.nextCalls).toHaveLength(0);
   });
 
@@ -1145,13 +1176,13 @@ describe('relay', () => {
       { response: [{ do: 'header.set', name: 'x-a', value: '1', must: true }] },
       {},
     ],
+    ['a must step it cannot read', { request: [{ do: 'body.sign', must: true }] }, {}],
+    ['a relay that fails under onFail error', { request: [{ do: 'relay', to: 'mcp', onFail: 'error' }] }, {}],
     [
-      'a must request relay that fails',
-      { request: [{ do: 'relay', to: 'mcp', onFail: 'origin', must: true }] },
-      {},
+      'a relay under onFail error with relay off',
+      { request: [{ do: 'relay', to: 'mcp', onFail: 'error' }] },
+      { relay: false },
     ],
-    ['a relay the site may not take', { request: [{ do: 'relay', to: 'mcp' }] }, {}],
-    ['a must relay with relay off', { request: [{ do: 'relay', to: 'mcp', must: true }] }, { relay: false }],
   ])("carries a settled payment's receipt and cookie on the 502 for %s", async (_case, plan, config) => {
     const h = harness({
       action: 'pass',
@@ -1173,7 +1204,7 @@ describe('relay', () => {
     const h = harness({
       action: 'pass',
       payment: { headers: { 'payment-response': 'receipt' } },
-      plan: { request: [{ do: 'unknown.step' }] },
+      plan: { request: 'header.set' },
     } as unknown as ClientDecision);
     const res = await createD3Middleware(BASE_CONFIG, h.deps)(siteRequest());
 

@@ -84,39 +84,3 @@ func TestWritesANumberAsJavaScriptDoes(t *testing.T) {
 		}
 	}
 }
-
-func TestReadsRFC6901EscapesInOrder(t *testing.T) {
-	document, _ := decodeJSON([]byte(`{"~1":"tilde-one","/":"slash"}`))
-	if got := readPointer(document, "/~01"); got != "tilde-one" {
-		t.Fatalf("read %v", got)
-	}
-}
-
-func TestLiftsOnlyFromAJSONBodyUnderTheCap(t *testing.T) {
-	lift := []liftRule{{match: requestMatch{path: &pathTest{op: "exact", value: "/mcp"}}, pointer: "/a", as: "x"}}
-	facts := requestFacts{path: "/mcp", hasLocalPath: true, method: "POST"}
-	body := []byte(`{"a":"v"}`)
-
-	if got := liftedValues(lift, facts, "text/plain", body); got != nil {
-		t.Fatalf("lifted from text: %v", got)
-	}
-	if got := liftedValues(lift, facts, "application/vnd.api+json; charset=utf-8", body); got["x"] != "v" {
-		t.Fatalf("did not lift from +json: %v", got)
-	}
-	large := []byte(`{"a":"v","pad":"` + strings.Repeat("x", liftBodyMaxBytes) + `"}`)
-	if got := liftedValues(lift, facts, "application/json", large); got != nil {
-		t.Fatalf("lifted past the cap: %v", got)
-	}
-	if got := liftedValues(lift, facts, "application/json", []byte(`{"a":"v"} trailing`)); got != nil {
-		t.Fatalf("lifted from a body that is not JSON: %v", got)
-	}
-}
-
-func TestLiftsFromABodyOpeningWithAByteOrderMarkAsTextDecoderReadsIt(t *testing.T) {
-	lift := []liftRule{{match: requestMatch{path: &pathTest{op: "exact", value: "/mcp"}}, pointer: "/a", as: "x"}}
-	facts := requestFacts{path: "/mcp", hasLocalPath: true, method: "POST"}
-
-	if got := liftedValues(lift, facts, "application/json", []byte("\xef\xbb\xbf{\"a\":\"v\"}")); got["x"] != "v" {
-		t.Fatalf("did not lift past a byte order mark: %v", got)
-	}
-}

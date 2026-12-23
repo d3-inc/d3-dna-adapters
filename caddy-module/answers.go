@@ -208,14 +208,21 @@ func newTaggedWriter(w http.ResponseWriter, mode string, decorate func(http.Head
 }
 
 func (t *taggedWriter) WriteHeader(status int) {
-	if !t.tagged && status >= http.StatusOK {
-		t.tagged = true
-		t.Header().Set(edgeHeader, t.mode)
-		if t.decorate != nil {
-			t.decorate(t.Header())
-		}
+	if status >= http.StatusOK {
+		t.decorateOnce()
 	}
 	t.ResponseWriter.WriteHeader(status)
+}
+
+func (t *taggedWriter) decorateOnce() {
+	if t.tagged {
+		return
+	}
+	t.tagged = true
+	t.Header().Set(edgeHeader, t.mode)
+	if t.decorate != nil {
+		t.decorate(t.Header())
+	}
 }
 
 func (t *taggedWriter) Write(b []byte) (int, error) {

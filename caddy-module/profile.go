@@ -17,8 +17,7 @@ const (
 	profileMaxValueLength    = 1024
 	profileMaxNameLength     = 256
 	profileMaxCredentials    = 8
-	profileMaxLifts          = 8
-	profileMaxPointerLength  = 256
+	profileMaxSendBody       = 8
 	profileMaxBudgetMs       = 600_000
 )
 
@@ -28,10 +27,8 @@ var (
 	cookieNameChars  = regexp.MustCompile("^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")
 	queryNameChars   = regexp.MustCompile(`^[\x21-\x7e]+$`)
 	queryNameEscapes = regexp.MustCompile(`[%+&=;#]`)
-	liftName         = regexp.MustCompile(`^[a-z][a-z0-9.-]{0,63}$`)
 	methodName       = regexp.MustCompile(`^[A-Z]{1,16}$`)
 	printableASCII   = regexp.MustCompile(`^[\x20-\x7e]+$`)
-	badPointerEscape = regexp.MustCompile(`~[^01]|~$`)
 )
 
 // Names the endpoint never reads, or reads with a value the adapter put there: a rule on one could match here only.
@@ -77,12 +74,6 @@ type profileRule struct {
 	match requestMatch
 }
 
-type liftRule struct {
-	match   requestMatch
-	pointer string
-	as      string
-}
-
 type profileBudgets struct {
 	decisionMs int
 	payingMs   int
@@ -94,17 +85,15 @@ type profile struct {
 	rules       []profileRule
 	budgets     profileBudgets
 	credentials []requestMatch
-	lift        []liftRule
+	sendBody    []requestMatch
 }
 
-// parseProfile takes a profile whole or not at all: one skipped rule could be the rate-1 rule on a priced path.
+// parseProfile refuses a profile whole over a known field it cannot read, since one skipped rule could be the rate-1
+// rule on a priced path, and ignores a top-level field it does not know.
 // This build has no standing mechanism, so it never reads `standing`: those steps change no rule and no draw.
 func parseProfile(raw any) *profile {
 	record, ok := isRecord(raw)
-	if !ok || !hasOnly(record, "id", "ttlSeconds", "rules", "budgets", "credentials", "lift", "standing") {
-		return nil
-	}
-	if jsonStringifiedSize(record) > profileMaxBytes {
+	if !ok || jsonStringifiedSize(record) > profileMaxBytes {
 		return nil
 	}
 
@@ -135,12 +124,14 @@ func parseProfile(raw any) *profile {
 		return nil
 	}
 
-	lifts, ok := parseListField(record, "lift", profileMaxLifts, parseLift)
-	if !ok || !liftNamesAreUnique(lifts) {
+	sendBody, ok := parseListField(record, "sendBody", profileMaxSendBody, parsePathedMatch)
+	if !ok {
 		return nil
 	}
 
-	return &profile{id: id, ttlSeconds: ttl, rules: rules, budgets: budgets, credentials: credentials, lift: lifts}
+	return &profile{
+		id: id, ttlSeconds: ttl, rules: rules, budgets: budgets, credentials: credentials, sendBody: sendBody,
+	}
 }
 
 func parseRules(raw any) ([]profileRule, bool) {
@@ -189,7 +180,8 @@ func parseRule(raw any) (profileRule, bool) {
 	return profileRule{}, false
 }
 
-// namesPaths refuses a match on every path: a block on all of them would take the site down and stop the calls that fix it.
+// namesPaths refuses a match on every path: a block on all of them would take the site down and stop the calls that
+// fix it, and `sendBody` on all of them would send every upload.
 func namesPaths(match requestMatch) bool {
 	if match.path == nil {
 		return false
@@ -435,39 +427,7 @@ func parseCredential(raw any) (requestMatch, bool) {
 	return match, true
 }
 
-func parseLift(raw any) (liftRule, bool) {
-	record, ok := isRecord(raw)
-	if !ok || !hasOnly(record, "match", "pointer", "as") {
-		return liftRule{}, false
-	}
-	match, ok := parseMatch(record["match"])
-	if !ok || !namesPaths(match) {
-		return liftRule{}, false
-	}
-	pointer, ok := record["pointer"].(string)
-	if !ok || !isLiftPointer(pointer) {
-		return liftRule{}, false
-	}
-	as, ok := record["as"].(string)
-	if !ok || !liftName.MatchString(as) {
-		return liftRule{}, false
-	}
-	return liftRule{match: match, pointer: pointer, as: as}, true
-}
-
-// isLiftPointer is RFC 6901 without the empty pointer to the whole document, since a lift reads one value.
-func isLiftPointer(pointer string) bool {
-	return len(pointer) > 1 && len(pointer) <= profileMaxPointerLength && strings.HasPrefix(pointer, "/") &&
-		printableASCII.MatchString(pointer) && !badPointerEscape.MatchString(pointer)
-}
-
-func liftNamesAreUnique(lifts []liftRule) bool {
-	seen := map[string]bool{}
-	for _, lift := range lifts {
-		if seen[lift.as] {
-			return false
-		}
-		seen[lift.as] = true
-	}
-	return true
+func parsePathedMatch(raw any) (requestMatch, bool) {
+	match, ok := parseMatch(raw)
+	return match, ok && namesPaths(match)
 }

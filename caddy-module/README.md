@@ -8,13 +8,14 @@ or answered with DNA's payment instructions.
 Use [`caddy/`](../caddy) instead to keep stock Caddy: it needs no build, but
 rides the forward-auth dialect and cannot hold a profile.
 
-|                                           | `caddy/` (stock Caddy) | `caddy-module/` |
-| ----------------------------------------- | ---------------------- | --------------- |
-| Build                                     | none                   | `xcaddy`        |
-| Dialect                                   | forward-auth           | decision `POST` |
-| Body digest checked                       | no (`body-unattested`) | yes, to 1 MiB   |
-| Profile: local blocks, sample rules, lift | no                     | yes             |
-| Same-site MCP relay                       | yes                    | not yet         |
+|                                     | `caddy/` (stock Caddy) | `caddy-module/` |
+| ----------------------------------- | ---------------------- | --------------- |
+| Build                               | none                   | `xcaddy`        |
+| Dialect                             | forward-auth           | decision `POST` |
+| Body digest checked                 | no (`body-unattested`) | yes, to 1 MiB   |
+| Request body sent when DNA asks     | no                     | yes, to 1 MiB   |
+| Profile: local blocks, sample rules | no                     | yes             |
+| Same-site MCP relay                 | yes                    | not yet         |
 
 ## Requirements
 
@@ -49,6 +50,7 @@ Caddy 2.11.9 and Go 1.26, as `go.mod` pins them.
 | `exclude_headers` | none                                  | Header names DNA is never sent, comma or space separated                               |
 | `exclude_cookies` | none                                  | Cookie names DNA is never sent                                                         |
 | `local_rules`     | `true`                                | `false` ignores a profile's block rules, so every request takes the call               |
+| `send_body`       | `true`                                | `false` sends DNA no request body, and tells it so on every call                       |
 
 With DNA off the module still takes DNA's headers, cookies and URL parameters
 off each request before your site sees it.
@@ -56,6 +58,20 @@ off each request before your site sees it.
 Behind a load balancer or CDN, list it in Caddy's
 [`trusted_proxies`](https://caddyserver.com/docs/caddyfile/options#trusted-proxies)
 server option. DNA is then sent the visitor's address, not the proxy's.
+
+## Request bodies
+
+DNA is sent a request's body only where its profile names the path, or when its
+answer to a call asks for it. Your site gets the whole body either way.
+
+| The body                                                                    | DNA is told  |
+| --------------------------------------------------------------------------- | ------------ |
+| Is past 1 MiB                                                               | `too-large`  |
+| Is not all here within 1 s, breaks off, is gRPC, or comes with an `Upgrade` | `unreadable` |
+| Is kept back with `send_body false`                                         | `site`       |
+
+DNA cannot check the digest of a body it is told is `too-large` or
+`unreadable`, so it does not count the visitor's own `Content-Digest`.
 
 ## What each answer looks like
 

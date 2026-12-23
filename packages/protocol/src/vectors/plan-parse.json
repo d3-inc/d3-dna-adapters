@@ -1,14 +1,13 @@
 {
-  "about": "Plans every adapter must accept or refuse whole. Run by packages/protocol and by each recipe's tests.",
+  "about": "Cases for reading a plan. `reads` is `all` when every step is one this contract knows, `some` when a step is not and is skipped, or answers 502 when it is marked `must`, and `none` when the plan is refused.",
   "cases": [
     {
       "name": "an empty plan",
-      "valid": true,
-      "plan": {}
+      "plan": {},
+      "reads": "all"
     },
     {
       "name": "every step kind",
-      "valid": true,
       "plan": {
         "request": [
           {
@@ -56,19 +55,19 @@
           }
         ],
         "report": true
-      }
+      },
+      "reads": "all"
     },
     {
       "name": "an unknown field",
-      "valid": false,
       "plan": {
         "request": [],
         "extra": 1
-      }
+      },
+      "reads": "all"
     },
     {
       "name": "an unknown step",
-      "valid": false,
       "plan": {
         "request": [
           {
@@ -76,11 +75,11 @@
             "value": "x"
           }
         ]
-      }
+      },
+      "reads": "some"
     },
     {
       "name": "a header name in capitals",
-      "valid": false,
       "plan": {
         "request": [
           {
@@ -88,11 +87,11 @@
             "name": "X-Debug"
           }
         ]
-      }
+      },
+      "reads": "some"
     },
     {
       "name": "setting the origin's authorization",
-      "valid": false,
       "plan": {
         "request": [
           {
@@ -101,11 +100,11 @@
             "value": "Bearer x"
           }
         ]
-      }
+      },
+      "reads": "some"
     },
     {
       "name": "setting the origin's cookie header",
-      "valid": false,
       "plan": {
         "request": [
           {
@@ -114,11 +113,11 @@
             "value": "a=1"
           }
         ]
-      }
+      },
+      "reads": "some"
     },
     {
       "name": "a payment header for the origin",
-      "valid": false,
       "plan": {
         "request": [
           {
@@ -127,11 +126,11 @@
             "value": "x"
           }
         ]
-      }
+      },
+      "reads": "some"
     },
     {
       "name": "changing the host",
-      "valid": false,
       "plan": {
         "request": [
           {
@@ -140,11 +139,11 @@
             "value": "evil.example"
           }
         ]
-      }
+      },
+      "reads": "some"
     },
     {
       "name": "removing a content security policy",
-      "valid": false,
       "plan": {
         "response": [
           {
@@ -152,11 +151,11 @@
             "name": "content-security-policy"
           }
         ]
-      }
+      },
+      "reads": "some"
     },
     {
       "name": "setting a cookie on the response",
-      "valid": false,
       "plan": {
         "response": [
           {
@@ -165,11 +164,11 @@
             "value": "a=1"
           }
         ]
-      }
+      },
+      "reads": "some"
     },
     {
       "name": "a CORS header on the response",
-      "valid": false,
       "plan": {
         "response": [
           {
@@ -178,11 +177,11 @@
             "value": "*"
           }
         ]
-      }
+      },
+      "reads": "some"
     },
     {
       "name": "removing HSTS",
-      "valid": false,
       "plan": {
         "response": [
           {
@@ -190,11 +189,11 @@
             "name": "strict-transport-security"
           }
         ]
-      }
+      },
+      "reads": "some"
     },
     {
       "name": "a value with a line break",
-      "valid": false,
       "plan": {
         "response": [
           {
@@ -203,11 +202,11 @@
             "value": "a\r\nx-b: c"
           }
         ]
-      }
+      },
+      "reads": "some"
     },
     {
       "name": "a remove with a value",
-      "valid": false,
       "plan": {
         "response": [
           {
@@ -216,11 +215,11 @@
             "value": "b"
           }
         ]
-      }
+      },
+      "reads": "some"
     },
     {
       "name": "a when on a request step",
-      "valid": false,
       "plan": {
         "request": [
           {
@@ -232,11 +231,11 @@
             }
           }
         ]
-      }
+      },
+      "reads": "some"
     },
     {
       "name": "a status out of range",
-      "valid": false,
       "plan": {
         "response": [
           {
@@ -248,11 +247,11 @@
             }
           }
         ]
-      }
+      },
+      "reads": "some"
     },
     {
       "name": "a media type with parameters",
-      "valid": false,
       "plan": {
         "response": [
           {
@@ -264,11 +263,11 @@
             }
           }
         ]
-      }
+      },
+      "reads": "some"
     },
     {
       "name": "removing one of our own cookies",
-      "valid": false,
       "plan": {
         "request": [
           {
@@ -276,11 +275,11 @@
             "name": "__Host-d3pay"
           }
         ]
-      }
+      },
+      "reads": "some"
     },
     {
       "name": "must that is not a boolean",
-      "valid": false,
       "plan": {
         "request": [
           {
@@ -289,18 +288,18 @@
             "must": "yes"
           }
         ]
-      }
+      },
+      "reads": "some"
     },
     {
       "name": "report that is not a boolean",
-      "valid": false,
       "plan": {
         "report": "yes"
-      }
+      },
+      "reads": "none"
     },
     {
       "name": "too many steps",
-      "valid": false,
       "plan": {
         "request": [
           {
@@ -436,11 +435,11 @@
             "name": "x-32"
           }
         ]
-      }
+      },
+      "reads": "none"
     },
     {
       "name": "a request that ends in a relay",
-      "valid": true,
       "plan": {
         "request": [
           {
@@ -454,11 +453,11 @@
             "onFail": "error"
           }
         ]
-      }
+      },
+      "reads": "all"
     },
     {
       "name": "a relay on a status the origin answers",
-      "valid": true,
       "plan": {
         "response": [
           {
@@ -470,11 +469,11 @@
             }
           }
         ]
-      }
+      },
+      "reads": "all"
     },
     {
       "name": "a request step after a relay",
-      "valid": false,
       "plan": {
         "request": [
           {
@@ -487,11 +486,11 @@
             "value": "1"
           }
         ]
-      }
+      },
+      "reads": "none"
     },
     {
       "name": "two relays on a request",
-      "valid": false,
       "plan": {
         "request": [
           {
@@ -503,11 +502,11 @@
             "to": "llms"
           }
         ]
-      }
+      },
+      "reads": "none"
     },
     {
       "name": "a failure route on a response relay",
-      "valid": false,
       "plan": {
         "response": [
           {
@@ -516,11 +515,11 @@
             "onFail": "origin"
           }
         ]
-      }
+      },
+      "reads": "all"
     },
     {
-      "name": "every body step",
-      "valid": true,
+      "name": "every tag a page may gain",
       "plan": {
         "response": [
           {
@@ -562,32 +561,14 @@
             "json": {
               "@context": "https://schema.org"
             }
-          },
-          {
-            "do": "json.patch",
-            "ops": [
-              {
-                "op": "add",
-                "path": "/tools/-",
-                "value": {
-                  "name": "dna_pay"
-                }
-              }
-            ],
-            "must": true
-          },
-          {
-            "do": "text.append",
-            "at": "end",
-            "text": "User-agent: GPTBot\nDisallow: /private"
           }
         ],
         "standing": false
-      }
+      },
+      "reads": "all"
     },
     {
       "name": "a script from another host",
-      "valid": false,
       "plan": {
         "response": [
           {
@@ -599,11 +580,11 @@
             }
           }
         ]
-      }
+      },
+      "reads": "some"
     },
     {
       "name": "a script outside DNA's prefix",
-      "valid": false,
       "plan": {
         "response": [
           {
@@ -615,11 +596,11 @@
             }
           }
         ]
-      }
+      },
+      "reads": "some"
     },
     {
       "name": "a script path that climbs out of the prefix",
-      "valid": false,
       "plan": {
         "response": [
           {
@@ -631,11 +612,11 @@
             }
           }
         ]
-      }
+      },
+      "reads": "some"
     },
     {
       "name": "a script path that climbs out of the prefix, percent-encoded",
-      "valid": false,
       "plan": {
         "response": [
           {
@@ -647,11 +628,11 @@
             }
           }
         ]
-      }
+      },
+      "reads": "some"
     },
     {
       "name": "a meta that overrides the referrer policy",
-      "valid": false,
       "plan": {
         "response": [
           {
@@ -664,11 +645,11 @@
             }
           }
         ]
-      }
+      },
+      "reads": "some"
     },
     {
       "name": "a meta that drops the page from search",
-      "valid": false,
       "plan": {
         "response": [
           {
@@ -681,11 +662,11 @@
             }
           }
         ]
-      }
+      },
+      "reads": "some"
     },
     {
       "name": "a link to another host by a protocol-relative URL",
-      "valid": false,
       "plan": {
         "response": [
           {
@@ -698,11 +679,11 @@
             }
           }
         ]
-      }
+      },
+      "reads": "some"
     },
     {
       "name": "a link that moves the canonical page",
-      "valid": false,
       "plan": {
         "response": [
           {
@@ -715,11 +696,11 @@
             }
           }
         ]
-      }
+      },
+      "reads": "some"
     },
     {
       "name": "an inline script",
-      "valid": false,
       "plan": {
         "response": [
           {
@@ -732,11 +713,11 @@
             "html": "alert(1)"
           }
         ]
-      }
+      },
+      "reads": "some"
     },
     {
       "name": "an event handler attribute",
-      "valid": false,
       "plan": {
         "response": [
           {
@@ -749,11 +730,11 @@
             }
           }
         ]
-      }
+      },
+      "reads": "some"
     },
     {
       "name": "a stylesheet link",
-      "valid": false,
       "plan": {
         "response": [
           {
@@ -766,11 +747,11 @@
             }
           }
         ]
-      }
+      },
+      "reads": "some"
     },
     {
       "name": "a link to a plain http address",
-      "valid": false,
       "plan": {
         "response": [
           {
@@ -783,11 +764,11 @@
             }
           }
         ]
-      }
+      },
+      "reads": "some"
     },
     {
       "name": "a meta refresh",
-      "valid": false,
       "plan": {
         "response": [
           {
@@ -800,11 +781,11 @@
             }
           }
         ]
-      }
+      },
+      "reads": "some"
     },
     {
       "name": "a tag not on the list",
-      "valid": false,
       "plan": {
         "response": [
           {
@@ -816,11 +797,11 @@
             }
           }
         ]
-      }
+      },
+      "reads": "some"
     },
     {
       "name": "an anchor not on the list",
-      "valid": false,
       "plan": {
         "response": [
           {
@@ -833,66 +814,18 @@
             }
           }
         ]
-      }
-    },
-    {
-      "name": "a patch operation not supported",
-      "valid": false,
-      "plan": {
-        "response": [
-          {
-            "do": "json.patch",
-            "ops": [
-              {
-                "op": "move",
-                "from": "/a",
-                "path": "/b"
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "name": "a patch that removes the whole document",
-      "valid": false,
-      "plan": {
-        "response": [
-          {
-            "do": "json.patch",
-            "ops": [
-              {
-                "op": "remove",
-                "path": ""
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "name": "text with a carriage return",
-      "valid": false,
-      "plan": {
-        "response": [
-          {
-            "do": "text.append",
-            "at": "end",
-            "text": "a\r\nb"
-          }
-        ]
-      }
+      },
+      "reads": "some"
     },
     {
       "name": "standing that is not a boolean",
-      "valid": false,
       "plan": {
         "standing": "no"
-      }
+      },
+      "reads": "none"
     },
     {
       "name": "a request step on the MCP key header the adapter strips",
-      "valid": false,
       "plan": {
         "request": [
           {
@@ -901,11 +834,11 @@
             "value": "x"
           }
         ]
-      }
+      },
+      "reads": "some"
     },
     {
       "name": "a request step on a platform credential",
-      "valid": false,
       "plan": {
         "request": [
           {
@@ -914,11 +847,11 @@
             "value": "x"
           }
         ]
-      }
+      },
+      "reads": "some"
     },
     {
       "name": "a request step that rewrites the visitor's address",
-      "valid": false,
       "plan": {
         "request": [
           {
@@ -927,11 +860,11 @@
             "value": "127.0.0.1"
           }
         ]
-      }
+      },
+      "reads": "some"
     },
     {
       "name": "a request step that overrides the method",
-      "valid": false,
       "plan": {
         "request": [
           {
@@ -940,11 +873,11 @@
             "value": "DELETE"
           }
         ]
-      }
+      },
+      "reads": "some"
     },
     {
       "name": "a response step that sends the visitor elsewhere",
-      "valid": false,
       "plan": {
         "response": [
           {
@@ -953,11 +886,11 @@
             "value": "0; url=https://example.com"
           }
         ]
-      }
+      },
+      "reads": "some"
     },
     {
       "name": "the Poppy link the worker appends",
-      "valid": true,
       "plan": {
         "response": [
           {
@@ -966,11 +899,11 @@
             "value": "</.well-known/poppy.json>; rel=\"alternate\"; type=\"application/json\""
           }
         ]
-      }
+      },
+      "reads": "all"
     },
     {
       "name": "a link to a path that holds a forbidden word",
-      "valid": true,
       "plan": {
         "response": [
           {
@@ -979,11 +912,11 @@
             "value": "</import/preload.json>; rel=\"alternate\""
           }
         ]
-      }
+      },
+      "reads": "all"
     },
     {
       "name": "a stylesheet by link header",
-      "valid": false,
       "plan": {
         "response": [
           {
@@ -992,11 +925,11 @@
             "value": "</x.css>; rel=stylesheet"
           }
         ]
-      }
+      },
+      "reads": "some"
     },
     {
       "name": "a preload by link header, in capitals among other relations",
-      "valid": false,
       "plan": {
         "response": [
           {
@@ -1005,11 +938,11 @@
             "value": "</a>; rel=\"alternate\", </x.js>; REL=\"prefetch Preload\""
           }
         ]
-      }
+      },
+      "reads": "some"
     },
     {
       "name": "a module preload by an extended rel",
-      "valid": false,
       "plan": {
         "response": [
           {
@@ -1018,11 +951,11 @@
             "value": "</x.js>; rel*=UTF-8''modulepreload"
           }
         ]
-      }
+      },
+      "reads": "some"
     },
     {
       "name": "a canonical move by link header",
-      "valid": false,
       "plan": {
         "request": [],
         "response": [
@@ -1032,11 +965,11 @@
             "value": "<https://other.example/>; rel=canonical"
           }
         ]
-      }
+      },
+      "reads": "some"
     },
     {
       "name": "a module preload link tag",
-      "valid": false,
       "plan": {
         "response": [
           {
@@ -1049,11 +982,11 @@
             }
           }
         ]
-      }
+      },
+      "reads": "some"
     },
     {
       "name": "a meta naming a crawler anywhere in its name",
-      "valid": false,
       "plan": {
         "response": [
           {
@@ -1066,63 +999,355 @@
             }
           }
         ]
-      }
+      },
+      "reads": "some"
     },
     {
-      "name": "a patch through __proto__",
-      "valid": false,
+      "name": "a relay marked must, which onFail says instead",
+      "plan": {
+        "request": [
+          {
+            "do": "relay",
+            "to": "a",
+            "must": true
+          }
+        ]
+      },
+      "reads": "some"
+    },
+    {
+      "name": "a relay on every page, with a failure route",
       "plan": {
         "response": [
           {
-            "do": "json.patch",
-            "ops": [
-              {
-                "op": "add",
-                "path": "/__proto__",
-                "value": {
-                  "a": 1
-                }
-              }
-            ]
+            "do": "relay",
+            "to": "edit",
+            "onFail": "error",
+            "when": {
+              "type": ["application/json"]
+            }
           }
         ]
-      }
+      },
+      "reads": "all"
     },
     {
-      "name": "a patch through __proto__ deeper down",
-      "valid": false,
+      "name": "a step that is not an object",
+      "plan": {
+        "response": ["header.set"]
+      },
+      "reads": "none"
+    },
+    {
+      "name": "steps that are not a list",
+      "plan": {
+        "response": {
+          "do": "header.set"
+        }
+      },
+      "reads": "none"
+    },
+    {
+      "name": "a step from a later contract beside one this build knows",
       "plan": {
         "response": [
           {
-            "do": "json.patch",
-            "ops": [
-              {
-                "op": "add",
-                "path": "/a/__proto__/b",
-                "value": 1
-              }
-            ]
+            "do": "body.sign",
+            "key": "a"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
           }
         ]
-      }
+      },
+      "reads": "some"
     },
     {
-      "name": "a patch on a member named constructor",
-      "valid": true,
+      "name": "a response relay budget below the floor",
       "plan": {
         "response": [
           {
-            "do": "json.patch",
-            "ops": [
-              {
-                "op": "add",
-                "path": "/constructor",
-                "value": 1
-              }
-            ]
+            "do": "relay",
+            "to": "llms",
+            "when": {
+              "status": [404]
+            },
+            "budgetMs": 999
           }
         ]
-      }
+      },
+      "reads": "some"
+    },
+    {
+      "name": "a response relay budget past the ceiling",
+      "plan": {
+        "response": [
+          {
+            "do": "relay",
+            "to": "llms",
+            "when": {
+              "status": [404]
+            },
+            "budgetMs": 60001
+          }
+        ]
+      },
+      "reads": "some"
+    },
+    {
+      "name": "a response relay at the ceiling that carries",
+      "plan": {
+        "response": [
+          {
+            "do": "relay",
+            "to": "llms",
+            "when": {
+              "status": [404]
+            },
+            "budgetMs": 60000,
+            "carry": "all"
+          }
+        ]
+      },
+      "reads": "all"
+    },
+    {
+      "name": "a response relay with a carry that is not all",
+      "plan": {
+        "response": [
+          {
+            "do": "relay",
+            "to": "llms",
+            "when": {
+              "status": [404]
+            },
+            "carry": "cookie"
+          }
+        ]
+      },
+      "reads": "some"
+    },
+    {
+      "name": "as many steps as a phase may hold",
+      "plan": {
+        "response": [
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          }
+        ]
+      },
+      "reads": "all"
+    },
+    {
+      "name": "a request step that forges the page's origin",
+      "plan": {
+        "request": [
+          {
+            "do": "header.set",
+            "name": "origin",
+            "value": "https://a.example"
+          }
+        ]
+      },
+      "reads": "some"
+    },
+    {
+      "name": "a request step that forges a fetch metadata header",
+      "plan": {
+        "request": [
+          {
+            "do": "header.set",
+            "name": "sec-fetch-site",
+            "value": "same-origin"
+          }
+        ]
+      },
+      "reads": "some"
+    },
+    {
+      "name": "a stylesheet by link header, hidden behind a quoted bracket",
+      "plan": {
+        "response": [
+          {
+            "do": "header.append",
+            "name": "link",
+            "value": "</a>; title=\"<\"; rel=stylesheet; type=\">\""
+          }
+        ]
+      },
+      "reads": "some"
+    },
+    {
+      "name": "a preload by link header, spelled with a quoted pair",
+      "plan": {
+        "response": [
+          {
+            "do": "header.append",
+            "name": "link",
+            "value": "</a>; rel=\"pre\\load\""
+          }
+        ]
+      },
+      "reads": "some"
     }
   ]
 }

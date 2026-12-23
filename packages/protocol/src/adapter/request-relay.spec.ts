@@ -1,17 +1,19 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { EdgeMode, StepResult } from '../types';
-import { uniformResults } from './plan';
+import type { EdgeMode, RelayTarget, RequestStep, StepResult } from '../types';
 import { runRequestRelay, type RequestRelayTurn } from './request-relay';
 
-const APPLIED = uniformResults('request', 2, 'applied');
+const stepsEndingIn = (relay: RelayTarget): RequestStep[] => [
+  { do: 'header.set', name: 'x-a', value: '1' },
+  { do: 'relay', ...relay },
+];
 
-function turnWith(overrides: Partial<RequestRelayTurn> = {}) {
+function turnWith(relay: RelayTarget, overrides: Partial<RequestRelayTurn> = {}) {
   const built: { mode: EdgeMode; response: Response; results: StepResult[] }[] = [];
   const turn: RequestRelayTurn = {
-    relay: { to: 'markdown', must: false, index: 1 },
+    relay,
     method: 'GET',
-    results: APPLIED,
-    responseSteps: 1,
+    requestSteps: stepsEndingIn(relay),
+    responseSteps: [{ do: 'header.remove', name: 'x-b' }],
     payment: undefined,
     relayInstead: async () => null,
     serveOrigin: async () => new Response('origin'),
@@ -25,18 +27,26 @@ function turnWith(overrides: Partial<RequestRelayTurn> = {}) {
   return { turn, built };
 }
 
+async function answerOf(turn: RequestRelayTurn): Promise<Response> {
+  const run = await runRequestRelay(turn);
+  if (!('answer' in run)) throw new Error('the relay went on to the origin');
+
+  return run.answer;
+}
+
 describe('runRequestRelay', () => {
   it('serves the relay, with the receipt and the step applied', async () => {
     const answerRelayed = vi.fn((response: Response, _results: StepResult[]) => response);
-    const { turn } = turnWith({
-      relayInstead: async () => new Response('relayed'),
-      payment: { headers: { 'payment-response': 'r' } },
-      answerRelayed,
-    });
+    const { turn } = turnWith(
+      { to: 'x' },
+      {
+        relayInstead: async () => new Response('relayed'),
+        payment: { headers: { 'payment-response': 'r' } },
+        answerRelayed,
+      }
+    );
 
-    const run = await runRequestRelay(turn);
-
-    expect('answer' in run && (await run.answer.text())).toBe('relayed');
+    expect(await (await answerOf(turn)).text()).toBe('relayed');
     expect(answerRelayed.mock.calls[0][0].headers.get('payment-response')).toBe('r');
     expect(answerRelayed.mock.calls[0][1]).toEqual([
       { phase: 'request', index: 0, outcome: 'applied' },
@@ -45,90 +55,62 @@ describe('runRequestRelay', () => {
     ]);
   });
 
-  it('goes on to the origin with the step unsupported when the build cannot relay', async () => {
-    const { turn } = turnWith({ relayInstead: undefined });
+  it.each(['GET', 'POST'])(
+    'goes on to the origin with a %s, the step unsupported, when the build cannot relay: nothing was sent',
+    async (method) => {
+      const { turn } = turnWith({ to: 'x' }, { relayInstead: undefined, method });
 
-    expect(await runRequestRelay(turn)).toEqual({
-      results: [
-        { phase: 'request', index: 0, outcome: 'applied' },
-        { phase: 'request', index: 1, outcome: 'unsupported' },
-      ],
-    });
-  });
+      expect(await runRequestRelay(turn)).toEqual({
+        results: [
+          { phase: 'request', index: 0, outcome: 'applied' },
+          { phase: 'request', index: 1, outcome: 'unsupported' },
+        ],
+      });
+    }
+  );
 
-  it('answers 502 step_unavailable for a must relay the build cannot run', async () => {
-    const { turn, built } = turnWith({ relayInstead: undefined, relay: { to: 'x', must: true, index: 1 } });
+  it('answers 502 under onFail error when the build cannot relay', async () => {
+    const { turn, built } = turnWith({ to: 'x', onFail: 'error' }, { relayInstead: undefined });
 
-    const run = await runRequestRelay(turn);
-
-    expect('answer' in run && (await run.answer.json())).toEqual({ error: 'step_unavailable' });
+    expect(await (await answerOf(turn)).json()).toEqual({ error: 'relay_unavailable' });
     expect(built[0].mode).toBe('fail-closed');
     expect(built[0].results[1].outcome).toBe('unsupported');
   });
 
-  it('answers 502 step_unavailable for a must relay not served, whatever onFail allows', async () => {
-    const serveOrigin = vi.fn(async () => new Response('origin'));
-    const { turn, built } = turnWith({
-      relay: { to: 'x', must: true, onFail: 'origin', index: 1 },
-      serveOrigin,
-    });
+  it.each([undefined, 'origin'] as const)(
+    'serves the origin after a failed relay of a GET with onFail %s, the step failed',
+    async (onFail) => {
+      const serveOrigin = vi.fn(async (_results: StepResult[]) => new Response('origin'));
+      const { turn } = turnWith({ to: 'x', ...(onFail ? { onFail } : {}) }, { serveOrigin });
 
-    const run = await runRequestRelay(turn);
-
-    expect('answer' in run && run.answer.status).toBe(502);
-    expect(built[0].results[1].outcome).toBe('failed');
-    expect(serveOrigin).not.toHaveBeenCalled();
-  });
-
-  it('answers 502 relay_unavailable when the relay fails and the origin may not take the request', async () => {
-    for (const [method, onFail] of [
-      ['POST', 'origin'],
-      ['GET', undefined],
-    ] as const) {
-      const serveOrigin = vi.fn(async () => new Response('origin'));
-      const { turn } = turnWith({
-        method,
-        relay: { to: 'x', must: false, index: 1, ...(onFail ? { onFail } : {}) },
-        serveOrigin,
-      });
-
-      const run = await runRequestRelay(turn);
-
-      expect('answer' in run && (await run.answer.json())).toEqual({ error: 'relay_unavailable' });
-      expect(serveOrigin).not.toHaveBeenCalled();
+      expect(await (await answerOf(turn)).text()).toBe('origin');
+      expect(serveOrigin.mock.calls[0][0]).toEqual([
+        { phase: 'request', index: 0, outcome: 'applied' },
+        { phase: 'request', index: 1, outcome: 'failed' },
+      ]);
     }
-  });
-
-  it('falls back to the origin for a bodiless request whose step allows it, the step failed', async () => {
-    const serveOrigin = vi.fn(async (_results: StepResult[]) => new Response('origin'));
-    const { turn } = turnWith({ relay: { to: 'x', must: false, onFail: 'origin', index: 1 }, serveOrigin });
-
-    const run = await runRequestRelay(turn);
-
-    expect('answer' in run && (await run.answer.text())).toBe('origin');
-    expect(serveOrigin.mock.calls[0][0][1]?.outcome).toBe('failed');
-  });
+  );
 
   const PAID = { headers: { 'payment-response': 'r' }, setCookies: ['__Host-d3pay=s; Path=/; Secure'] };
 
   it.each([
     [
-      'a must relay the build cannot run',
-      { relayInstead: undefined, relay: { to: 'x', must: true, index: 1 } },
+      'a relay the build cannot run, under onFail error',
+      { onFail: 'error' as const },
+      { relayInstead: undefined },
     ],
-    ['a must relay not served', { relay: { to: 'x', must: true, onFail: 'origin' as const, index: 1 } }],
-    [
-      'a relay the origin may not take',
-      { method: 'POST', relay: { to: 'x', must: false, onFail: 'origin' as const, index: 1 } },
-    ],
-  ])("carries a settled payment's receipt on the 502 for %s", async (_case, overrides) => {
-    const { turn } = turnWith({ payment: PAID, ...overrides });
+    ['a relay not served, under onFail error', { onFail: 'error' as const }, {}],
+    ['a failed relay that already sent the body', {}, { method: 'POST' }],
+  ])("carries a settled payment's receipt on the 502 for %s", async (_case, target, overrides) => {
+    const serveOrigin = vi.fn(async () => new Response('origin'));
+    const { turn } = turnWith({ to: 'x', ...target }, { payment: PAID, serveOrigin, ...overrides });
 
-    const run = await runRequestRelay(turn);
+    const answer = await answerOf(turn);
 
-    expect('answer' in run && run.answer.status).toBe(502);
-    expect('answer' in run && run.answer.headers.get('payment-response')).toBe('r');
-    expect('answer' in run && run.answer.headers.getSetCookie()).toEqual(['__Host-d3pay=s; Path=/; Secure']);
-    expect('answer' in run && run.answer.headers.get('x-d3-edge')).toBe('fail-closed');
+    expect(serveOrigin).not.toHaveBeenCalled();
+    expect(answer.status).toBe(502);
+    expect(answer.headers.get('payment-response')).toBe('r');
+    expect(answer.headers.getSetCookie()).toEqual(['__Host-d3pay=s; Path=/; Secure']);
+    expect(answer.headers.get('x-d3-edge')).toBe('fail-closed');
   });
 });

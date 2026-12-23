@@ -287,6 +287,7 @@ M.SETTING_NAMES = {
   exclude_cookies    = { "DNA_EXCLUDE_COOKIES" },
   sample_rate        = { "DNA_SAMPLE_RATE" },
   local_rules        = { "DNA_LOCAL_RULES" },
+  send_body          = { "DNA_SEND_BODY" },
 }
 
 local function first_setting(getenv, names, counts_empty)
@@ -362,6 +363,7 @@ function M.settings(getenv)
     },
     sample_rate = sample_rate_setting(read(names.sample_rate)),
     local_rules = not is_switched_off(read(names.local_rules)),
+    send_body = not is_switched_off(read(names.send_body)),
     chosen_by_site = {
       timeout_ms = read(names.timeout_ms) ~= nil,
       payment_timeout_ms = read(names.payment_timeout_ms) ~= nil,
@@ -1274,7 +1276,7 @@ function M.forget_state(ref) if ref then states:delete(ref) end end
 
 M.PROFILE_LIMITS = {
   bytes = 16384, rules = 64, default_ttl_s = 300, max_ttl_s = 3600, names_per_kind = 16, methods = 16,
-  in_values = 32, value_length = 1024, name_length = 256, credentials = 8, lifts = 8, pointer_length = 256,
+  in_values = 32, value_length = 1024, name_length = 256, credentials = 8, send_body = 8,
 }
 local LIMITS = M.PROFILE_LIMITS
 
@@ -1293,12 +1295,9 @@ local EVERYDAY_HEADERS = set_of({
 })
 local EVERYDAY_HEADER_PREFIXES = { "sec-", "x-forwarded-", "cf-", "x-vercel-" }
 
--- `standing` is allowed but never read: this build has no standing steps, and they change no rule and no draw.
-local PROFILE_KEYS = set_of({ "id", "ttlSeconds", "rules", "budgets", "credentials", "lift", "standing" })
 local MATCH_KEYS   = set_of({ "path", "method", "header", "query", "cookie" })
 local BLOCK_KEYS   = set_of({ "id", "then", "match" })
 local SAMPLE_KEYS  = set_of({ "id", "then", "rate", "match" })
-local LIFT_KEYS    = set_of({ "match", "pointer", "as" })
 local BUDGET_KEYS  = set_of({ "decisionMs", "payingMs" })
 local CREDENTIAL_KEYS = set_of({ "header", "cookie" })
 local OP_KEYS      = set_of({ "op" })
@@ -1442,7 +1441,7 @@ local function parse_match(raw)
   return match
 end
 
--- A block on every path would take the site down, and would stop the calls that could correct it.
+-- A block on every path would take the site down, and `sendBody` on every path would send every upload.
 local function names_paths(match)
   local path = match.path
   if path == nil then return false end
@@ -1485,24 +1484,10 @@ local function parse_credential(raw)
   return match
 end
 
--- RFC 6901: empty for the whole document is refused, since a lift reads one value.
-local function is_pointer(value)
-  return type(value) == "string" and #value > 1 and #value <= LIMITS.pointer_length
-    and string.sub(value, 1, 1) == "/" and is_printable(value)
-    and string.find(value, "~[^01]") == nil and string.sub(value, -1) ~= "~"
-end
-
-local function is_lift_name(value)
-  return type(value) == "string" and #value <= 64 and string.find(value, "^[a-z][a-z0-9.%-]*$") ~= nil
-end
-
-local function parse_lift(raw)
-  if not is_record(raw) or not has_only(raw, LIFT_KEYS) then return nil end
-
-  local match = parse_match(raw.match)
+local function parse_pathed_match(raw)
+  local match = parse_match(raw)
   if match == nil or not names_paths(match) then return nil end
-  if not is_pointer(raw.pointer) or not is_lift_name(raw.as) then return nil end
-  return { match = match, pointer = raw.pointer, as = raw.as }
+  return match
 end
 
 -- Absent is fine and returns true with no list; present must be 1 to max entries, each one valid.
@@ -1528,25 +1513,17 @@ local function parse_budgets(raw)
   return true, { decisionMs = raw.decisionMs, payingMs = raw.payingMs }
 end
 
-local function has_unique_names(lift)
-  local seen = {}
-  for _, rule in ipairs(lift or {}) do
-    if seen[rule.as] then return false end
-    seen[rule.as] = true
-  end
-  return true
-end
-
--- Re-encoded, which is exactly as long as JSON.stringify for anything this parser accepts, unread `standing` too.
+-- Re-encoded, which is exactly as long as JSON.stringify for any profile DNA writes, unread fields too.
 local function fits_profile_size(raw)
   local ok, text = pcall(M.json_encode, raw)
   return ok and #text <= LIMITS.bytes
 end
 
--- parseProfile: the profile a decision carried, or nil when any part of it is not exactly
--- what this build understands. One dropped rule could be the rate-1 rule that keeps a priced path out of the draw.
+-- parseProfile: the profile a decision carried, or nil when any field this build knows is not exactly what it
+-- understands: one dropped rule could be the rate-1 rule that keeps a priced path out of the draw. A field it
+-- does not know is ignored, and so is `standing`, whose steps this build cannot run.
 function M.parse_profile(raw)
-  if not is_record(raw) or not has_only(raw, PROFILE_KEYS) or not fits_profile_size(raw) then return nil end
+  if not is_record(raw) or not fits_profile_size(raw) then return nil end
   if not is_profile_id(raw.id) then return nil end
 
   local ttl = raw.ttlSeconds
@@ -1562,10 +1539,12 @@ function M.parse_profile(raw)
 
   local budgets_ok, budgets = parse_budgets(raw.budgets)
   local credentials_ok, credentials = parse_list(raw.credentials, LIMITS.credentials, parse_credential)
-  local lift_ok, lift = parse_list(raw.lift, LIMITS.lifts, parse_lift)
-  if not budgets_ok or not credentials_ok or not lift_ok or not has_unique_names(lift) then return nil end
+  local send_body_ok, send_body = parse_list(raw.sendBody, LIMITS.send_body, parse_pathed_match)
+  if not budgets_ok or not credentials_ok or not send_body_ok then return nil end
 
-  return { id = raw.id, ttlSeconds = ttl, rules = rules, budgets = budgets, credentials = credentials, lift = lift }
+  return {
+    id = raw.id, ttlSeconds = ttl, rules = rules, budgets = budgets, credentials = credentials, sendBody = send_body,
+  }
 end
 
 -- ── Local rules (local-rules.ts) ─────────────────────────────────────────────
@@ -1785,166 +1764,52 @@ function M.failed_call_answer(refreshed_block_rule, paying, fail_mode)
   return nil
 end
 
--- presentsProfileCredential: a request any of the profile's credentials matches is paying.
-function M.presents_profile_credential(profile, facts)
-  for _, credential in ipairs(profile and profile.credentials or {}) do
-    if M.matches_request(credential, facts) then return true end
+local function matches_any(matches, facts)
+  for _, match in ipairs(matches or {}) do
+    if M.matches_request(match, facts) then return true end
   end
   return false
 end
 
--- ── Lift (lift.ts) ───────────────────────────────────────────────────────────
-
-M.LIFTED_VALUE_MAX_LENGTH = 256
-
--- readPointer, RFC 6901, read only. A missing member, an index past the end or `-` reads as nil.
--- A decoded table has only its own members, so nothing is inherited.
-function M.read_pointer(document, pointer)
-  local node = document
-  for _, token in ipairs(split(string.sub(pointer, 2), "/")) do
-    local key = string.gsub((string.gsub(token, "~1", "/")), "~0", "~")
-    if is_array(node) then
-      if key ~= "0" and string.find(key, "^[1-9][0-9]*$") == nil then return nil end
-      node = node[tonumber(key) + 1]
-    elseif is_record(node) then
-      node = node[key]
-    else
-      return nil
-    end
-  end
-  return node
+-- presentsProfileCredential: a request any of the profile's credentials matches is paying.
+function M.presents_profile_credential(profile, facts)
+  return matches_any(profile and profile.credentials, facts)
 end
 
--- A visitor's body, read only if JSON.parse would read it. cjson also takes hex, NaN and Infinity unless told
--- not to, and even then a bare `1.`, a raw control character in a string and anything after a NUL.
-local strict_json = cjson.new()
-strict_json.decode_array_with_array_mt(true)
-strict_json.decode_invalid_numbers(false)
--- JSON.parse sets no depth. No limit of our own, then: LuaJIT's stack stops cjson near 4,000 nested objects.
-strict_json.decode_max_depth(M.MCP_BODY_MAX_BYTES)
+-- ── The request body (send-body.ts) ──────────────────────────────────────────
 
-local function json_parse_refuses_text(text)
-  if string.find(text, "[%z\1-\8\11\12\14-\31]") then return true end
+-- Raw bytes. A larger body is named as kept back, never cut: a cut one would parse as something else.
+M.SEND_BODY_MAX_BYTES = 1048576
 
-  local from = 1
-  while true do
-    local quote = string.find(text, '"', from, true)
-    local between_strings = string.sub(text, from, quote and quote - 1 or -1)
-    if string.find(between_strings .. " ", "%d%.[^%d]") then return true end
-    if quote == nil then return false end
-
-    local at = quote + 1
-    repeat
-      local stop = string.find(text, '["\\\t\n\r]', at)
-      if stop == nil then return false end
-
-      local c = string.sub(text, stop, stop)
-      if c == "\t" or c == "\n" or c == "\r" then return true end
-      at = stop + (c == "\\" and 2 or 1)
-    until c == '"'
-    from = at
-  end
+function M.profile_asks_for_body(profile, facts)
+  return matches_any(profile and profile.sendBody, facts)
 end
 
--- cjson clamps an integer literal past int64 to 2^63. With 19 digits or more it is read as a decimal, which
--- cjson rounds to the nearest double as JSON.parse does.
-local function long_integers_as_decimals(outside_strings)
-  return (string.gsub(outside_strings, "%f[%w%.%+%-]%-?[1-9]%d*%f[^%w%.%+%-]", function(integer)
-    if #string.match(integer, "%d+") >= 19 then return integer .. ".0" end
-  end))
+local function read_spooled_body(size)
+  local file = ngx.req.get_body_file()
+  local f = file and io.open(file, "rb")
+  if not f then return nil end
+  local data = f:read(size)
+  f:close()
+  return data
 end
 
--- cjson refuses a lone surrogate escape that JSON.parse reads. U+FFFD in its place changes no lift: a string
--- holding either is not printable ASCII, so no value or pointer can be one.
-local function without_lone_surrogates(literal)
-  if not string.find(literal, "\\u[dD][89a-fA-F]") then return literal end
+-- requestBodyField: what the call says of the body, `body` as read_body returns it. A site that keeps bodies
+-- back says so on every call, so DNA never asks in vain.
+function M.request_body_field(body, asked, allowed)
+  if not allowed then return { omitted = "site" } end
+  if not asked then return nil end
 
-  local parts, from, at = {}, 1, 1
-  while true do
-    local slash = string.find(literal, "\\", at, true)
-    if slash == nil then break end
+  local size = body.streamed and body.streamed.size or #body.data
+  if size > M.SEND_BODY_MAX_BYTES then return { omitted = "too-large" } end
 
-    local unit = string.match(literal, "^u([dD][89a-fA-F]%x%x)", slash + 1)
-    if unit == nil then
-      at = slash + 2
-    elseif tonumber(unit, 16) < 0xDC00 and string.find(literal, "^\\u[dD][c-fC-F]%x%x", slash + 6) then
-      at = slash + 12
-    else
-      parts[#parts + 1] = string.sub(literal, from, slash - 1) .. "\\ufffd"
-      from, at = slash + 6, slash + 6
-    end
+  local data = body.data or read_spooled_body(size)
+  -- Named, never sent as empty: DNA would judge a body the visitor did not send.
+  if data == nil then
+    M.log_every("spooled body", 60, ngx.ERR, "dna: cannot read a request body from disk, so DNA decides without it")
+    return { omitted = "unreadable" }
   end
-  parts[#parts + 1] = string.sub(literal, from)
-  return table.concat(parts)
-end
-
-local function closing_quote(text, open)
-  local at = open + 1
-  while true do
-    local stop = string.find(text, '["\\]', at)
-    if stop == nil or string.sub(text, stop, stop) == '"' then return stop end
-    at = stop + 2
-  end
-end
-
--- The body rewritten so cjson reads every value a lift can send as JSON.parse reads it.
-function M.as_json_parse_reads(text)
-  local long_integer = string.find(text, "%d%d%d%d%d%d%d%d%d%d%d%d%d%d%d%d%d%d%d")
-  if not long_integer and not string.find(text, "\\u[dD][89a-fA-F]") then
-    return text
-  end
-
-  local parts, from = {}, 1
-  while true do
-    local open = string.find(text, '"', from, true)
-    parts[#parts + 1] = long_integers_as_decimals(string.sub(text, from, open and open - 1 or -1))
-    if open == nil then break end
-
-    local close = closing_quote(text, open)
-    parts[#parts + 1] = without_lone_surrogates(string.sub(text, open, close or -1))
-    if close == nil then break end
-    from = close + 1
-  end
-  return table.concat(parts)
-end
-
-function M.json_parse_body(body)
-  if string.sub(body, 1, 3) == "\239\187\191" then body = string.sub(body, 4) end
-  if json_parse_refuses_text(body) then return nil end
-  return strict_json.decode(M.as_json_parse_reads(body))
-end
-
-local function liftable_value(value)
-  local text
-  if type(value) == "string" then
-    text = value
-  elseif type(value) == "number" and value == value and math.abs(value) < math.huge then
-    text = js_number_string(value)
-  elseif type(value) == "boolean" then
-    text = tostring(value)
-  end
-  if text ~= nil and #text > 0 and #text <= M.LIFTED_VALUE_MAX_LENGTH and is_printable(text) then return text end
-  return nil
-end
-
--- liftedValues: what each matching lift reads from a JSON body, by `as`. A body too large, not
--- JSON, or a value that is not a short scalar leaves the name out, and the worker decides without it.
-function M.lifted_values(lift, facts, content_type, body)
-  local wanted = {}
-  for _, rule in ipairs(lift or {}) do
-    if M.matches_request(rule.match, facts) then wanted[#wanted + 1] = rule end
-  end
-  if #wanted == 0 or not is_json_type(content_type) then return {} end
-  if body == nil or #body == 0 or #body > M.MCP_BODY_MAX_BYTES then return {} end
-
-  local document = M.json_parse_body(body)
-  if document == nil then return {} end
-
-  local lifted = {}
-  for _, rule in ipairs(wanted) do
-    lifted[rule.as] = liftable_value(M.read_pointer(document, rule.pointer))
-  end
-  return lifted
+  return { base64 = ngx.encode_base64(data) }
 end
 
 -- ── Budgets, sampling and again (budgets.ts, sampling.ts, again.ts) ──────────
@@ -2002,6 +1867,12 @@ end
 -- asksAgain: only a pass without a payment asks again, and only with an object: `true` or `null` is not an `again`.
 function M.asks_again(decision)
   return is_record(decision.again) and decision.action == "pass" and decision.payment == nil
+end
+
+-- againAsksForBody: a name this build does not know is not sent.
+function M.again_asks_for_body(decision)
+  local send = decision.again.send
+  return is_array(send) and contains(send, "body")
 end
 
 -- againBudgetMs: how long the one extra call may take: the budget asked for, within the request kind's bounds,
@@ -2215,6 +2086,7 @@ function M.read_body(method, content_type, max_bytes)
   f:close()
 
   return { streamed = {
+    size = size,
     digest = "sha-256=:" .. ngx.encode_base64(digest:final()) .. ":",
     names_credential = names,
     jsonrpc = jsonrpc and looks_json,
@@ -2489,12 +2361,10 @@ function M.access(revision, has_relay)
     payload.supportsSiteMcp = true
   end
 
-  local function call_under(held)
+  local function call_under(held, body_asked)
     payload.profileId = held and held.id or nil
-    local lifted = held and M.lifted_values(held.lift, facts, by_name["content-type"], body.data) or {}
-    payload.lifted = next(lifted) ~= nil and lifted or nil
+    payload.body = M.request_body_field(body, body_asked or M.profile_asks_for_body(held, facts), settings.send_body)
   end
-  call_under(profile)
 
   local state = {
     ref = request_id,
@@ -2551,6 +2421,7 @@ function M.access(revision, has_relay)
     return nil, res, err
   end
 
+  call_under(profile, false)
   if profile then M.note_call(profile_host) end
   local decision, res, err = ask(paying and budgets.payment_timeout_ms or budgets.timeout_ms)
   -- One more call, under the profile the first answer carried, whose credentials make the request
@@ -2559,7 +2430,7 @@ function M.access(revision, has_relay)
     if holds_profiles then M.take_profile(profile_host, decision.profile) end
     local held = holds_profiles and M.held_profile(profile_host) or nil
     paying = paying or M.presents_profile_credential(held, facts)
-    call_under(held)
+    call_under(held, M.again_asks_for_body(decision))
     decision, res, err = ask(M.again_budget_ms(decision, paying, M.decision_budgets(settings, held), settings.chosen_by_site))
     if decision and M.asks_again(decision) then decision, err = nil, "again twice in a row" end
   end

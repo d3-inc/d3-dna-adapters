@@ -42,11 +42,12 @@ import {
   applyHeaderStep,
   applyRequestSteps,
   conditionHolds,
+  hasUnreadRequiredStep,
   isHeaderStep,
+  isRequiredStep,
   parsePlanWith,
   plannedRequestRelay,
   stepUnavailableResponse,
-  type PlannedRelay,
 } from '../../packages/protocol/src/adapter/plan';
 import {
   canFallBackToOrigin,
@@ -58,12 +59,11 @@ import {
 import { SAMPLE_RATE_HEADER } from '../../packages/protocol/src/adapter/sampling';
 import { countableSampleRate, isSwitchedOff } from '../../packages/protocol/src/adapter/settings.utils';
 import type {
-  BodyStep,
   ClientDecision,
   PaymentInstruction,
   Plan,
+  RelayTarget,
   RequestPayload,
-  RequestStep,
   ResponseStep,
 } from '../../packages/protocol/src/types';
 import { requestPresentsPayment, stripPaymentHeaders } from '../../packages/protocol/src/x402/payment-header';
@@ -89,7 +89,7 @@ export interface SnippetConfig {
   /** Comma-separated names DNA is never sent; it reads each as kept back rather than absent. */
   excludeHeaders?: string;
   excludeCookies?: string;
-  /** `false` turns relay off: a relay step is then one this build cannot run, so a `must` one answers 502 and any other is skipped. */
+  /** `false` turns relay off: a relay step then goes to the origin, or answers 502 under `onFail: "error"`. */
   relay?: boolean;
 }
 
@@ -182,22 +182,21 @@ export function createSnippet(config: SnippetConfig): { fetch(request: Request):
         return buildPaymentResponse(payment, paymentEdgeMode(payment.status));
       }
 
-      // A plan this build cannot read may hold a `must` step, so it is answered as a call that failed.
-      const plan = parsePlanWith(decision.plan, bodyStepItNeverRuns);
+      const plan = parsePlanWith(decision.plan, noPageEdits);
       if (plan === null) {
         console.error('d3-edge plan refused');
         return withPaymentHeaders(await answerFailedCall(request, paying, config), payment);
       }
 
-      if (plan !== undefined && hasMustStepUnavailable(plan, relayAt !== null)) {
-        return stepUnavailableResponse(payment);
-      }
+      if (plan !== undefined && holdsRequiredStepItCannotRun(plan)) return stepUnavailableResponse(payment);
 
       const requestSteps = plan?.request ?? [];
       const relay = plannedRequestRelay(requestSteps);
-      if (relay && relayAt) return relayInstead(request, requestSteps, relay, relayAt, payment);
+      if (plan && relay && relayAt) return relayInstead(request, plan, relay, relayAt, payment);
 
-      const toOrigin = applyRequestSteps(stripPaymentHeaders(request), requestSteps).request;
+      if (relay?.onFail === 'error') return relayUnavailableResponse(payment);
+
+      const toOrigin = applyRequestSteps(stripPaymentHeaders(request), requestSteps);
       const response = withHeaderSteps(await fetch(toOrigin), plan?.response ?? []);
       return withPaymentHeaders(withEdgeHeader(response, 'pass'), payment);
     },
@@ -217,19 +216,15 @@ async function answerFailedCall(request: Request, paying: boolean, config: Snipp
   return withEdgeHeader(await fetch(stripPaymentHeaders(request)), 'fail-open');
 }
 
-/** A Snippet runs no body step, so only its name and `must` are read: it is skipped, or answers 502. */
-function bodyStepItNeverRuns(raw: Record<string, unknown>): BodyStep {
-  return raw as unknown as BodyStep;
+/** Page edits are left out to fit 32 KB, so an `html.insert` reads as a step this build does not know. */
+function noPageEdits(): null {
+  return null;
 }
 
-/**
- * What a Snippet cannot run: a response relay, a third subrequest on Pro; a body
- * edit, left out to fit 32 KB; and a request relay with relay switched off.
- */
-function hasMustStepUnavailable(plan: Plan, relays: boolean): boolean {
+/** Header steps are all a Snippet runs on the origin's answer: a response relay is a third subrequest on Pro. */
+function holdsRequiredStepItCannotRun({ request, response }: Plan): boolean {
   return (
-    plan.request.some((step) => step.must === true && step.do === 'relay' && !relays) ||
-    plan.response.some((step) => step.must === true && !isHeaderStep(step))
+    hasUnreadRequiredStep(request) || response.some((step) => isRequiredStep(step) && !isHeaderStep(step))
   );
 }
 
@@ -253,24 +248,27 @@ function withHeaderSteps(response: Response, steps: readonly ResponseStep[]): Re
  */
 async function relayInstead(
   request: Request,
-  steps: readonly RequestStep[],
-  target: PlannedRelay,
+  plan: Plan,
+  target: RelayTarget,
   at: RelayEndpoint,
   payment: PaymentInstruction | undefined
 ): Promise<Response> {
   const ip = request.headers.get('cf-connecting-ip');
-  const toDna = applyRequestSteps(request, steps).request;
-  const outcome = await relayToDna(toDna, at, target, ip === null ? {} : { ip });
-  if (outcome.kind === 'served') return withPaymentHeaders(outcome.response, payment);
+  const served = await relayToDna(
+    applyRequestSteps(request, plan.request),
+    at,
+    target,
+    ip === null ? {} : { ip }
+  );
+  if (served !== null) return withPaymentHeaders(served, payment);
 
-  console.error('d3-edge relay not served', outcome.kind);
-  if (target.must) return stepUnavailableResponse(payment);
-
+  console.error('d3-edge relay not served');
   if (!canFallBackToOrigin(request.method, target)) return relayUnavailableResponse(payment);
 
   try {
-    const toOrigin = applyRequestSteps(stripPaymentHeaders(request), steps).request;
-    return withPaymentHeaders(withEdgeHeader(await fetch(toOrigin), 'fail-open'), payment);
+    const toOrigin = applyRequestSteps(stripPaymentHeaders(request), plan.request);
+    const response = withHeaderSteps(await fetch(toOrigin), plan.response);
+    return withPaymentHeaders(withEdgeHeader(response, 'fail-open'), payment);
   } catch (err) {
     console.error('d3-edge origin fallback failed', err);
     return relayUnavailableResponse(payment);

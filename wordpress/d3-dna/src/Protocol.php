@@ -105,6 +105,7 @@ final class Protocol
         'exclude_cookies' => ['DNA_EXCLUDE_COOKIES'],
         'sample_rate' => ['DNA_SAMPLE_RATE'],
         'local_rules' => ['DNA_LOCAL_RULES'],
+        'send_body' => ['DNA_SEND_BODY'],
     ];
 
     public static function mcpKeyArgumentSchema()
@@ -251,6 +252,7 @@ final class Protocol
             ],
             'sample_rate' => self::siteSampleRate($read($names['sample_rate'])),
             'local_rules' => !self::isSwitchedOff($read($names['local_rules'])),
+            'send_body' => !self::isSwitchedOff($read($names['send_body'])),
             'chosen_by_site' => [
                 'timeout_ms' => $read($names['timeout_ms']) !== null,
                 'payment_timeout_ms' => $read($names['payment_timeout_ms']) !== null,
@@ -1372,12 +1374,10 @@ final class Protocol
     const PROFILE_VALUE_MAX_LENGTH = 1024;
     const PROFILE_NAME_MAX_LENGTH = 256;
     const PROFILE_MAX_CREDENTIALS = 8;
-    const PROFILE_MAX_LIFTS = 8;
-    const PROFILE_POINTER_MAX_LENGTH = 256;
+    const PROFILE_MAX_SEND_BODY = 8;
     const PROFILE_BUDGET_MAX_MS = 600000;
 
     const PROFILE_ID = '/^[A-Za-z0-9_-]{1,64}$/D';
-    const PROFILE_LIFT_NAME = '/^[a-z][a-z0-9.-]{0,63}$/D';
     const PROFILE_METHOD = '/^[A-Z]{1,16}$/D';
     const PROFILE_HEADER_NAME = "/^[!#$%&'*+.^_`|~0-9a-z-]+$/D";
     const PROFILE_COOKIE_NAME = "/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/D";
@@ -1418,16 +1418,13 @@ final class Protocol
 
     /**
      * parseProfile: the profile a decision carried, as arrays, or null when any
-     * part of it is not exactly what this build reads. All or nothing: one
-     * skipped rule could be the rate-1 rule that keeps a priced path out of the draw.
-     * `standing` is never read: this build runs no standing steps, and they change no rule or draw.
+     * field this build knows is not exactly what it reads: one skipped rule could be
+     * the rate-1 rule that keeps a priced path out of the draw. A field it does not
+     * know is ignored, `standing` among them: this build runs no standing steps.
      */
     public static function parseProfile($raw)
     {
-        if (!self::isRecord($raw) || !self::hasOnly($raw, ['id', 'ttlSeconds', 'rules', 'budgets', 'credentials', 'lift', 'standing'])) {
-            return null;
-        }
-        if (!self::fitsProfileSize($raw)) return null;
+        if (!self::isRecord($raw) || !self::fitsProfileSize($raw)) return null;
 
         $id = self::prop($raw, 'id');
         if (!is_string($id) || preg_match(self::PROFILE_ID, $id) !== 1) return null;
@@ -1453,10 +1450,10 @@ final class Protocol
             $profile['credentials'] = $credentials;
         }
 
-        if (self::has($raw, 'lift')) {
-            $lift = self::parseList($raw->lift, 1, self::PROFILE_MAX_LIFTS, [self::class, 'parseLift']);
-            if ($lift === null || count(array_unique(array_column($lift, 'as'))) !== count($lift)) return null;
-            $profile['lift'] = $lift;
+        if (self::has($raw, 'sendBody')) {
+            $sendBody = self::parseList($raw->sendBody, 1, self::PROFILE_MAX_SEND_BODY, [self::class, 'parsePathedMatch']);
+            if ($sendBody === null) return null;
+            $profile['sendBody'] = $sendBody;
         }
 
         return $profile;
@@ -1594,7 +1591,13 @@ final class Protocol
         return null;
     }
 
-    /** A block on every path would take the site down, and would stop the calls that could correct it. */
+    private static function parsePathedMatch($raw)
+    {
+        $match = self::parseMatch($raw);
+        return $match !== null && self::namesPaths($match) ? $match : null;
+    }
+
+    /** A block on every path would take the site down, and `sendBody` on every path would send every upload. */
     private static function namesPaths(array $match)
     {
         if (!isset($match['path'])) return false;
@@ -1775,27 +1778,6 @@ final class Protocol
         }
 
         return false;
-    }
-
-    private static function parseLift($raw)
-    {
-        if (!self::isRecord($raw) || !self::hasOnly($raw, ['match', 'pointer', 'as'])) return null;
-
-        $match = self::parseMatch(self::prop($raw, 'match'));
-        if ($match === null || !self::namesPaths($match)) return null;
-
-        $pointer = self::prop($raw, 'pointer');
-        $as = self::prop($raw, 'as');
-        if (!self::isPointer($pointer) || !is_string($as) || preg_match(self::PROFILE_LIFT_NAME, $as) !== 1) return null;
-
-        return ['match' => $match, 'pointer' => $pointer, 'as' => $as];
-    }
-
-    /** RFC 6901, refusing the empty pointer: a lift reads one value, never the whole document. */
-    private static function isPointer($value)
-    {
-        return is_string($value) && strlen($value) > 1 && strlen($value) <= self::PROFILE_POINTER_MAX_LENGTH
-            && $value[0] === '/' && preg_match(self::PRINTABLE, $value) === 1 && preg_match('/~[^01]|~$/D', $value) !== 1;
     }
 
     // ── Local rules (local-rules.ts) ─────────────────────────────────────────
@@ -2042,111 +2024,31 @@ final class Protocol
         return self::blockAnswer((object) ['ruleId' => $ruleId], 'local-block');
     }
 
-    // ── Lift (lift.ts) ───────────────────────────────────────────────────────
+    // ── The request body (send-body.ts) ──────────────────────────────────────
 
-    const LIFTED_VALUE_MAX_LENGTH = 256;
+    /** Raw bytes. A larger body is named as kept back, never cut: a cut one would parse as something else. */
+    const SEND_BODY_MAX_BYTES = 1048576;
 
-    /**
-     * liftedValues: what each matching lift reads from a JSON body, by `as`. Only
-     * a scalar under its cap travels; anything else leaves the name out. `$body`
-     * is null when PHP did not hold the body whole.
-     */
-    public static function liftedValues(array $lift, array $facts, $contentType, $body)
+    public static function profileAsksForBody($profile, array $facts)
     {
-        $wanted = [];
-        foreach ($lift as $rule) {
-            if (self::matchesRequest($rule['match'], $facts)) $wanted[] = $rule;
-        }
-        if ($wanted === [] || !self::isJsonType($contentType) || !is_string($body)) return [];
-        if ($body === '' || strlen($body) > self::MCP_BODY_MAX_BYTES) return [];
-
-        $document = self::readJsonAsJs($body);
-        if ($document === null) return [];
-
-        $lifted = [];
-        foreach ($wanted as $rule) {
-            list($found, $value) = self::readPointer($document, $rule['pointer']);
-            $text = $found ? self::liftableText($value) : null;
-            if ($text !== null) $lifted[$rule['as']] = $text;
+        foreach ($profile['sendBody'] ?? [] as $match) {
+            if (self::matchesRequest($match, $facts)) return true;
         }
 
-        return $lifted;
+        return false;
     }
 
-    // PHP's parser stops near 5,000 levels by itself, so this lifts only json_decode's default of 512.
-    const JSON_READ_DEPTH = 2147483647;
-
-    /**
-     * readJsonAsJs: a JSON text read as TextDecoder and JSON.parse read it, as arrays, or null when PHP cannot.
-     * As arrays, an object keyed 0..n-1 reads like a list, and a pointer reads both the same.
-     */
-    public static function readJsonAsJs($text)
+    /** requestBodyField, over what Runtime::readBody read: a site that keeps bodies back says so on every call, so DNA never asks in vain. */
+    public static function requestBodyField(array $body, $asked, $allowed)
     {
-        if (strncmp($text, "\xEF\xBB\xBF", 3) === 0) $text = substr($text, 3);
+        if (!$allowed) return ['omitted' => 'site'];
+        if (!$asked) return null;
 
-        $document = json_decode($text, true, self::JSON_READ_DEPTH, JSON_INVALID_UTF8_SUBSTITUTE);
-        if (json_last_error() === JSON_ERROR_UTF16) {
-            $document = json_decode(self::withoutLoneSurrogates($text), true, self::JSON_READ_DEPTH, JSON_INVALID_UTF8_SUBSTITUTE);
-        }
+        if (!empty($body['unavailable'])) return ['omitted' => $body['too_large'] ? 'too-large' : 'unreadable'];
+        if (!isset($body['data']) || strlen($body['data']) > self::SEND_BODY_MAX_BYTES) return ['omitted' => 'too-large'];
+        if (!empty($body['cut'])) return ['omitted' => 'unreadable'];
 
-        return json_last_error() === JSON_ERROR_NONE ? $document : null;
-    }
-
-    /**
-     * Each lone surrogate escape, which JSON.parse keeps and json_decode refuses, as `\ufffd`. Neither is
-     * printable ASCII, so no pointer names one and no lifted value carries one: the swap changes no lift.
-     */
-    private static function withoutLoneSurrogates($text)
-    {
-        return preg_replace_callback(
-            '/\\\\(u[dD][89abAB][0-9a-fA-F]{2}\\\\u[dD][c-fC-F][0-9a-fA-F]{2}|u[dD][89a-fA-F][0-9a-fA-F]{2}|.)/s',
-            function ($m) {
-                return strlen($m[1]) === 5 ? '\\ufffd' : $m[0];
-            },
-            $text
-        );
-    }
-
-    /** readPointer over a document decoded as arrays: [found, value]. A missing member, an index past the end or `-` is not found. */
-    public static function readPointer($document, $pointer)
-    {
-        $node = $document;
-        foreach (explode('/', substr($pointer, 1)) as $token) {
-            $key = str_replace('~0', '~', str_replace('~1', '/', $token));
-            if (!is_array($node)) return [false, null];
-
-            if (self::isListArray($node)) {
-                if (preg_match('/^(0|[1-9][0-9]{0,17})$/D', $key) !== 1 || (int) $key >= count($node)) return [false, null];
-                $node = $node[(int) $key];
-            } elseif (array_key_exists($key, $node)) {
-                $node = $node[$key];
-            } else {
-                return [false, null];
-            }
-        }
-
-        return [true, $node];
-    }
-
-    private static function isListArray(array $a)
-    {
-        return $a === [] || array_keys($a) === range(0, count($a) - 1);
-    }
-
-    /** A string, a finite number or a boolean as text, when it is 1 to 256 printable ASCII characters. */
-    private static function liftableText($value)
-    {
-        if (is_string($value)) {
-            $text = $value;
-        } elseif ((is_int($value) || is_float($value)) && is_finite((float) $value)) {
-            $text = self::jsNumberText($value);
-        } elseif (is_bool($value)) {
-            $text = $value ? 'true' : 'false';
-        } else {
-            return null;
-        }
-
-        return strlen($text) <= self::LIFTED_VALUE_MAX_LENGTH && preg_match(self::PRINTABLE, $text) === 1 ? $text : null;
+        return ['base64' => base64_encode($body['data'])];
     }
 
     /** The profile a host holds once a decision is taken: the one it carried, none if refused or dropped, else the one held. */
@@ -2155,15 +2057,12 @@ final class Protocol
         return self::has($decision, 'profile') ? self::parseProfile($decision->profile) : $held;
     }
 
-    /** The payload under a profile: its id, and what its lifts read. Rebuilt whole for a second call under a new profile. */
-    public static function withProfile(array $payload, $profile, array $facts, $contentType, $body)
+    /** The payload under a profile: its id, and the body or why it was kept back. Rebuilt for a second call under a new profile. */
+    public static function withProfile(array $payload, $profile, $bodyField)
     {
-        unset($payload['profileId'], $payload['lifted']);
-        if ($profile === null) return $payload;
-
-        $payload['profileId'] = $profile['id'];
-        $lifted = self::liftedValues($profile['lift'] ?? [], $facts, $contentType, $body);
-        if ($lifted !== []) $payload['lifted'] = $lifted;
+        unset($payload['profileId'], $payload['body']);
+        if ($profile !== null) $payload['profileId'] = $profile['id'];
+        if ($bodyField !== null) $payload['body'] = $bodyField;
 
         return $payload;
     }
@@ -2234,6 +2133,13 @@ final class Protocol
     {
         return self::isRecord(self::prop($decision, 'again')) && self::prop($decision, 'action') === 'pass'
             && !self::has($decision, 'payment');
+    }
+
+    /** againAsksForBody: a name this build does not know is not sent, and a `send` that is not a list asks for nothing. */
+    public static function againAsksForBody($decision)
+    {
+        $send = self::prop(self::prop($decision, 'again'), 'send');
+        return is_array($send) && in_array('body', $send, true);
     }
 
     /** againBudgetMs: the budget the `again` asks for, within the request kind's bounds, unless the site set its own. */

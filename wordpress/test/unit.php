@@ -274,7 +274,7 @@ foreach ($parity->settings as $case) {
         'endpoint' => $s['endpoint'], 'apiKey' => $s['api_key'], 'failMode' => $s['fail_mode'],
         'timeoutMs' => $s['timeout_ms'], 'paymentTimeoutMs' => $s['payment_timeout_ms'],
         'debugLogRawPayload' => $s['debug_log_raw_payload'], 'exclude' => $s['exclude'],
-        'sampleRate' => $s['sample_rate'], 'localRules' => $s['local_rules'],
+        'sampleRate' => $s['sample_rate'], 'localRules' => $s['local_rules'], 'sendBody' => $s['send_body'],
         'chosenBySite' => [
             'timeoutMs' => $s['chosen_by_site']['timeout_ms'], 'paymentTimeoutMs' => $s['chosen_by_site']['payment_timeout_ms'],
             'sampleRate' => $s['chosen_by_site']['sample_rate'],

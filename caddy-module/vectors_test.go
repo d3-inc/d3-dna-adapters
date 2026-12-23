@@ -176,34 +176,3 @@ func TestLocalRuleVectors(t *testing.T) {
 		}
 	}
 }
-
-func TestLiftVectors(t *testing.T) {
-	var file struct {
-		Cases []struct {
-			Name    string          `json:"name"`
-			Body    json.RawMessage `json:"body"`
-			Raw     *string         `json:"raw"`
-			Pointer string          `json:"pointer"`
-			Expect  *string         `json:"expect"`
-		} `json:"cases"`
-	}
-	readVectors(t, "lift.json", &file)
-	for _, vector := range file.Cases {
-		t.Run(vector.Name, func(t *testing.T) {
-			lift := liftRule{match: requestMatch{path: &pathTest{op: "exact", value: "/a"}}, pointer: vector.Pointer, as: "x"}
-			r := httptest.NewRequest(http.MethodPost, "https://ai.d3.com/a", nil)
-			body := []byte(vector.Body)
-			if vector.Raw != nil {
-				body = []byte(*vector.Raw)
-			}
-			lifted := liftedValues([]liftRule{lift}, factsOf(r, targetOf(r), exclusions{}), "application/json", body)
-			got, ok := lifted["x"]
-			switch {
-			case vector.Expect == nil && ok:
-				t.Fatalf("lifted %q, want nothing", got)
-			case vector.Expect != nil && got != *vector.Expect:
-				t.Fatalf("lifted %q (%v), want %q", got, ok, *vector.Expect)
-			}
-		})
-	}
-}
