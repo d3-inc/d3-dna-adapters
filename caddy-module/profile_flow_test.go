@@ -193,16 +193,34 @@ func TestAnswersAPaying502WhenItsMinuteCallFails(t *testing.T) {
 	expectEdge(t, site.serve(r), http.StatusBadGateway, modeFailClosed)
 }
 
-func TestForgetsTheOldestCallPastTheHostLimit(t *testing.T) {
+func TestGivesOneTurnAMinutePastTheHostLimit(t *testing.T) {
 	store := newProfileStore(2)
-	now := time.Unix(1000, 0)
-	for i, host := range []string{"a.example", "b.example", "c.example"} {
-		store.noteCall(host, now.Add(time.Duration(i)*time.Second))
+	start := time.Unix(1000, 0)
+	for _, round := range []struct {
+		at   time.Duration
+		want [3]bool
+	}{
+		{0, [3]bool{true, true, false}},
+		{time.Second, [3]bool{false, false, false}},
+		{time.Minute, [3]bool{true, true, false}},
+	} {
+		var got [3]bool
+		for i, host := range []string{"a.example", "b.example", "c.example"} {
+			got[i] = store.claimRefresh(host, start.Add(round.at))
+		}
+		if got != round.want {
+			t.Fatalf("after %v: turns %v, want %v", round.at, got, round.want)
+		}
 	}
+}
 
-	if len(store.lastCallAt) != 2 || store.claimRefresh("c.example", now.Add(3*time.Second)) {
-		t.Fatalf("remembered %v", store.lastCallAt)
-	}
+func TestFailsClosedOnARequestSamplingNeverSkips(t *testing.T) {
+	endpoint := newFakeEndpoint(t, endpointAnswer{status: http.StatusServiceUnavailable})
+	site := newTestSite(t, Handler{SampleRate: ptr(0.5), FailMode: "closed"}, endpoint)
+	r := httptest.NewRequest(http.MethodGet, "https://shop.example/", nil)
+	r.Header.Set("Signature", "sig1=:a:")
+
+	expectEdge(t, site.serve(r), http.StatusForbidden, modeFailClosed)
 }
 
 func TestDrawsAnUnreadablePathAtTheHighestRuleRate(t *testing.T) {

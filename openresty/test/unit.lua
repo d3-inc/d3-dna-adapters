@@ -714,7 +714,24 @@ for _, dict_name in ipairs({ "dna_profiles", "dna_not_declared" }) do
   check(label .. "the first request after a profile runs out claims a turn, however recent the last call",
     dna.claim_refresh(host, false) and not dna.claim_refresh(host, false))
 end
+
+local turns = 0
+for _ = 1, 2 do
+  for i = 1, 1000 do
+    if dna.claim_refresh("busy" .. i .. ".example", false) then turns = turns + 1 end
+  end
+end
+check("per worker store: past its host limit a host claims no turn, rather than one per request", turns > 0 and turns <= 256)
+
 dna.PROFILE_DICT = "dna_profiles"
+
+dna.note_call("short.example", false)
+dna.take_profile("short.example", stored)
+ngx.sleep(1.05)
+check("refresh: a profile that lives under a minute leaves no clock that delays the next call",
+  dna.held_profile("short.example") == nil and dna.claim_refresh("short.example", false))
+dna.give_back_turn("short.example", false)
+check("refresh: a turn given back goes to the next request", dna.claim_refresh("short.example", false))
 
 dna.PROFILE_REFRESH_S = 0.05
 dna.take_profile("refresh.example", stored)

@@ -135,6 +135,7 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
       profiles,
       host,
       profile,
+      request,
       facts,
       settings,
       relays: relayAt !== null,
@@ -316,6 +317,8 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
     };
 
     if (mcp?.unreadableCredential) {
+      if (refresh) profiles.giveBackTurn(host);
+
       return reportBuilt('fail-closed', unreadableCallResponse(mcp.unreadableReason));
     }
 

@@ -27,7 +27,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 	facts := factsOf(r, target, h.exclude)
 	local := outcomeOf(held, facts, h.switches)
 	rate := sampleRateFor(local, h.sampleRate)
-	refresh := (local.kind == outcomeBlock || rate < 1) && h.profiles.claimRefresh(host, now)
+	samplingPath := samplingPathOf(target, facts)
+	mayTakeNoCall := local.kind == outcomeBlock || mayBeSkipped(r, samplingPath, rate)
+	refresh := mayTakeNoCall && h.profiles.claimRefresh(host, now)
 	if local.kind == outcomeBlock && !refresh {
 		return answerLocalBlock(w, local)
 	}
@@ -36,7 +38,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 	if refresh {
 		rate = 1
 	}
-	drawn := drawSampleRate(r, samplingPathOf(target, facts), rate, paying, h.random)
+	drawn := drawSampleRate(r, samplingPath, rate, paying, h.random)
 	if drawn == 0 {
 		return forwardToOrigin(w, r, next, modeUnsampled, nil)
 	}

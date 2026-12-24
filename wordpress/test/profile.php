@@ -233,6 +233,9 @@ check('payload: the body goes as a JSON object', strpos(P::encodePayload(['url' 
 check('sampling: a rate of 1 always sends', P::drawSampleRate(1, false, [], '/a', 0.99) === 1.0);
 check('sampling: a request drawn in is sent at its rate', P::drawSampleRate(0.25, false, [], '/a', 0.1) === 0.25);
 check('sampling: a request drawn out is skipped', P::drawSampleRate(0.25, false, [], '/a', 0.3) === null);
+check('sampling: only a request the draw could skip may take the once-a-minute call', P::mayBeSkipped(0.25, [], '/a')
+    && !P::mayBeSkipped(1.0, [], '/a') && !P::mayBeSkipped(0.25, ['signature' => 'x'], '/a')
+    && !P::mayBeSkipped(0.25, [], '/x/../.well-known/d3/pay'));
 check('sampling: a paying request is never skipped', P::drawSampleRate(0.001, true, [], '/a', 0.99) === 1.0);
 check('sampling: a signed request is never skipped', P::drawSampleRate(0.001, false, ['signature-input' => 'x'], '/a', 0.99) === 1.0);
 check('sampling: DNA\'s own endpoints are never skipped', P::drawSampleRate(0.001, false, [], '/.well-known/d3/check', 0.99) === 1.0

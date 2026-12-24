@@ -1996,13 +1996,20 @@ M.PROFILE_DICT = "dna_profiles"
 M.PROFILE_REFRESH_S = 60
 local PROFILE_MAX_HOSTS_PER_WORKER = 256
 
-local function worker_dict(size)
+local function worker_dict(size, adds_per_ttl)
   local cache = lrucache.new(size)
+  local window_ends, adds = 0, 0
   return {
     get = function(_, key) return cache:get(key) end,
     set = function(_, key, value, ttl) cache:set(key, value, ttl) return true end,
     add = function(_, key, value, ttl)
       if cache:get(key) ~= nil then return false end
+
+      -- Past this many, a key added would push out one still counting, and every host would claim a turn again.
+      if ngx.now() >= window_ends then window_ends, adds = ngx.now() + ttl, 0 end
+      if adds >= adds_per_ttl then return false end
+
+      adds = adds + 1
       cache:set(key, value, ttl)
       return true
     end,
@@ -2010,7 +2017,7 @@ local function worker_dict(size)
   }
 end
 
-local per_worker_profiles = worker_dict(3 * PROFILE_MAX_HOSTS_PER_WORKER)
+local per_worker_profiles = worker_dict(3 * PROFILE_MAX_HOSTS_PER_WORKER, PROFILE_MAX_HOSTS_PER_WORKER)
 local parsed_profiles = lrucache.new(PROFILE_MAX_HOSTS_PER_WORKER)
 
 local function profile_dict()
@@ -2077,6 +2084,8 @@ function M.take_profile(host, raw)
     return "refused"
   end
   M.note_call(host, true)
+  -- A profile that lives under a minute must not run out while this clock still counts.
+  M.give_back_turn(host, false)
   parsed_profiles:set(host, { stored = stored, profile = profile })
   return "taken"
 end
@@ -2085,6 +2094,11 @@ end
 -- claims the turn.
 function M.claim_refresh(host, held)
   return profile_dict():add(refresh_key(host, held), true, M.PROFILE_REFRESH_S) == true
+end
+
+-- giveBackTurn: the request that claimed the turn ended without a call, so the next one may claim it.
+function M.give_back_turn(host, held)
+  profile_dict():delete(refresh_key(host, held))
 end
 
 -- noteCall: a call is being made, so the host's next refresh turn is a minute from now.
@@ -2448,7 +2462,8 @@ function M.access(revision, has_relay)
   local outcome = profile and M.local_outcome(profile, facts, M.local_rule_switches(settings)) or M.NO_LOCAL_OUTCOME
   -- Not reported: the endpoint already applies the same rule, and a refresh turn is how it corrects one.
   local rate = M.sample_rate_for(outcome, settings.sample_rate)
-  local refresh = holds_profiles and (outcome.kind == "block" or rate < 1)
+  local always_sent = M.always_sent(by_name, { M.path_of(request_uri), ngx.var.uri })
+  local refresh = holds_profiles and (outcome.kind == "block" or (rate < 1 and not always_sent))
     and M.claim_refresh(profile_host, profile ~= nil)
   if refresh then rate = 1 end
   if outcome.kind == "block" and not refresh then return respond(M.local_block_answer(outcome.ruleId)) end
@@ -2516,9 +2531,12 @@ function M.access(revision, has_relay)
   local paying = M.presents_payment(by_name, ngx.var.args, payload.headers)
     or M.presents_profile_credential(profile, facts)
 
-  if mcp and mcp.unreadable_credential then return send(M.unreadable_call_answer(mcp.unreadable_reason)) end
+  if mcp and mcp.unreadable_credential then
+    if refresh then M.give_back_turn(profile_host, profile ~= nil) end
+    return send(M.unreadable_call_answer(mcp.unreadable_reason))
+  end
 
-  local drawn = M.draw_sample_rate(rate, paying, M.always_sent(by_name, { M.path_of(request_uri), ngx.var.uri }))
+  local drawn = M.draw_sample_rate(rate, paying, always_sent)
   -- No decision and no report: an unsampled request costs what the install costs uninstalled.
   if drawn == nil then
     to_origin()

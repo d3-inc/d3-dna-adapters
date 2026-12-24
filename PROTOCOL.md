@@ -658,7 +658,7 @@ take the site down and stop the calls that could correct it.
 
 **Give the call one request a minute.** When a host has had no call for 60
 seconds, a request that would take none still takes it, drawn at 1. That is
-a request a block or relay rule matches, or one whose rate is below 1. One
+a request a block or relay rule matches, or one the draw could skip. One
 request claims the turn, before the draw. A profile that blocks, relays or
 skips too much is then replaced within a minute.
 

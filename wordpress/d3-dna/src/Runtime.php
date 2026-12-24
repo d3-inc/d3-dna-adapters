@@ -107,7 +107,7 @@ final class Runtime
         $rate = Protocol::sampleRateFor($local, $settings['sample_rate']);
         $refresh = $local['kind'] === 'block'
             ? self::claimProfileRefresh($host)
-            : $rate < 1 && self::claimSampledCall($host, $profile !== null);
+            : Protocol::mayBeSkipped($rate, $byName, Protocol::pathOf($target)) && self::claimSampledCall($host, $profile !== null);
         if ($refresh) $rate = 1.0;
         if ($local['kind'] === 'block' && !$refresh) self::send(Protocol::localBlockAnswer($local['ruleId']));
 
@@ -162,6 +162,7 @@ final class Runtime
         });
 
         if ($mcp !== null && $mcp['unreadable_credential']) {
+            if ($refresh) self::giveBackTurn($host, $profile !== null);
             self::send(Protocol::unreadableCallAnswer($mcp['unreadable_reason']));
         }
 
@@ -1009,6 +1010,8 @@ final class Runtime
         $held = Protocol::jsonEncode((object) ['host' => $key, 'profile' => $decision->profile]);
         Memory::remember('profile ' . self::profileSlot($key), $held, $profile['ttlSeconds']);
         self::noteProfileCall($key, true);
+        // A profile that lives under a minute must not run out while this clock still counts.
+        self::giveBackTurn($key, false);
         return 'taken';
     }
 
@@ -1039,6 +1042,13 @@ final class Runtime
     private static function callKey($key, $held)
     {
         return ($held ? 'profile call ' : 'call without a profile ') . self::profileSlot($key);
+    }
+
+    /** The request that claimed the turn ended without a call, so the next one may claim it. */
+    private static function giveBackTurn($host, $held)
+    {
+        $key = Protocol::profileHostOf($host);
+        if ($key !== null) Memory::drop(self::callKey($key, $held));
     }
 
     /** A call is being made, so the host's next refresh turn is a minute from now. */

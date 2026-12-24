@@ -144,6 +144,7 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
       profiles,
       host,
       profile,
+      request,
       facts,
       settings: cfg,
       relays: relayAt !== null,

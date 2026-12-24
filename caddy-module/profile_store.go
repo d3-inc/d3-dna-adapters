@@ -88,7 +88,7 @@ func (s *profileStore) remember(host string, p *profile, now time.Time) {
 		expiresAt: now.Add(time.Duration(p.ttlSeconds) * time.Second),
 		order:     s.next,
 	}
-	s.lastCallAt[key] = now
+	s.rememberCall(key, now)
 	s.dropOldestPastLimit()
 }
 
@@ -142,9 +142,7 @@ func (s *profileStore) claimRefresh(host string, now time.Time) bool {
 	if last, called := s.lastCallAt[key]; called && now.Sub(last) < profileRefreshInterval {
 		return false
 	}
-	s.lastCallAt[key] = now
-	s.dropOldestPastLimit()
-	return true
+	return s.rememberCall(key, now)
 }
 
 func (s *profileStore) noteCall(host string, now time.Time) {
@@ -154,8 +152,26 @@ func (s *profileStore) noteCall(host string, now time.Time) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.rememberCall(key, now)
+}
+
+// rememberCall is false where remembering this call would forget another host's from the last minute. Past that many
+// busy hosts every request would otherwise find its host forgotten, claim a turn, and switch sampling off.
+func (s *profileStore) rememberCall(key string, now time.Time) bool {
+	if _, known := s.lastCallAt[key]; !known && len(s.lastCallAt) >= s.maxHosts {
+		oldestHost, oldest := "", time.Time{}
+		for host, at := range s.lastCallAt {
+			if oldestHost == "" || at.Before(oldest) {
+				oldestHost, oldest = host, at
+			}
+		}
+		if now.Sub(oldest) < profileRefreshInterval {
+			return false
+		}
+		delete(s.lastCallAt, oldestHost)
+	}
 	s.lastCallAt[key] = now
-	s.dropOldestPastLimit()
+	return true
 }
 
 func (s *profileStore) dropOldestPastLimit() {
@@ -167,14 +183,5 @@ func (s *profileStore) dropOldestPastLimit() {
 			}
 		}
 		delete(s.held, oldestHost)
-	}
-	for len(s.lastCallAt) > s.maxHosts {
-		oldestHost, oldest := "", time.Time{}
-		for host, at := range s.lastCallAt {
-			if oldestHost == "" || at.Before(oldest) {
-				oldestHost, oldest = host, at
-			}
-		}
-		delete(s.lastCallAt, oldestHost)
 	}
 }

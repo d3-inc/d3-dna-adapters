@@ -74,7 +74,8 @@ export class ProfileStore {
 
     this.held.delete(key);
     this.held.set(key, { profile, expiresAt: now + profile.ttlSeconds * 1000 });
-    this.noteCall(key, now);
+    this.rememberCall(key, now);
+    this.trim();
   }
 
   /**
@@ -108,18 +109,19 @@ export class ProfileStore {
     const last = this.lastCallAt.get(key);
     if (last !== undefined && now - last < PROFILE_REFRESH_MS) return false;
 
-    this.noteCall(key, now);
-    return true;
+    return this.rememberCall(key, now);
+  }
+
+  /** The request that claimed the host's turn ended without a call, so the next one may claim it. */
+  giveBackTurn(host: string): void {
+    const key = profileHostOf(host);
+    if (key !== null) this.lastCallAt.delete(key);
   }
 
   /** A call is being made, so the host's next refresh turn is a minute from now. */
   noteCall(host: string, now: number): void {
     const key = profileHostOf(host);
-    if (key === null) return;
-
-    this.lastCallAt.delete(key);
-    this.lastCallAt.set(key, now);
-    this.trim();
+    if (key !== null) this.rememberCall(key, now);
   }
 
   /** A relay failed: the host's relay rules are skipped, as under `DNA_RELAY=false`, until the pause ends. */
@@ -145,8 +147,25 @@ export class ProfileStore {
     return false;
   }
 
+  /**
+   * False where remembering this call would forget another host's from the last minute. Past that many busy hosts every
+   * request would otherwise find its host forgotten, claim a turn, and switch sampling off.
+   */
+  private rememberCall(key: string, now: number): boolean {
+    const oldest = this.lastCallAt.entries().next().value;
+    if (oldest !== undefined && !this.lastCallAt.has(key) && this.lastCallAt.size >= this.maxHosts) {
+      if (now - oldest[1] < PROFILE_REFRESH_MS) return false;
+
+      this.lastCallAt.delete(oldest[0]);
+    }
+
+    this.lastCallAt.delete(key);
+    this.lastCallAt.set(key, now);
+    return true;
+  }
+
   private trim(): void {
-    for (const map of [this.held, this.lastCallAt, this.relaysPausedUntil]) {
+    for (const map of [this.held, this.relaysPausedUntil]) {
       while (map.size > this.maxHosts) {
         const oldest = map.keys().next().value;
         if (oldest === undefined) break;

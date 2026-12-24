@@ -2,7 +2,7 @@ import type { Profile } from '../types';
 import type { AdapterSettings } from './adapter-settings';
 import { localOutcome, type LocalOutcome, type RequestFacts } from './local-rules';
 import type { ProfileStore } from './profile-store';
-import { sampleRateFor } from './sampling';
+import { mayBeSkipped, sampleRateFor } from './sampling';
 
 export interface LocalTurn {
   outcome: LocalOutcome;
@@ -14,6 +14,7 @@ export interface LocalTurnInput {
   profiles: ProfileStore;
   host: string;
   profile: Profile | null;
+  request: Request;
   facts: RequestFacts;
   settings: Pick<AdapterSettings, 'localRules' | 'sampleRate' | 'chosenBySite'>;
   /** False when this build has no relay endpoint, or relay is switched off. */
@@ -30,6 +31,7 @@ export function takeLocalTurn({
   profiles,
   host,
   profile,
+  request,
   facts,
   settings,
   relays,
@@ -45,10 +47,12 @@ export function takeLocalTurn({
         });
   return {
     outcome,
-    refresh: mayTakeNoCall(outcome, settings.sampleRate) && profiles.claimRefresh(host, now),
+    refresh: mayTakeNoCall(request, outcome, settings.sampleRate) && profiles.claimRefresh(host, now),
   };
 }
 
-function mayTakeNoCall(outcome: LocalOutcome, siteRate: number): boolean {
-  return outcome.kind === 'block' || outcome.kind === 'relay' || sampleRateFor(outcome, siteRate) < 1;
+function mayTakeNoCall(request: Request, outcome: LocalOutcome, siteRate: number): boolean {
+  if (outcome.kind === 'block' || outcome.kind === 'relay') return true;
+
+  return mayBeSkipped(request, sampleRateFor(outcome, siteRate));
 }

@@ -20,12 +20,13 @@ const SETTINGS: LocalTurnInput['settings'] = {
 };
 
 function turnAt(store: ProfileStore, path: string, now: number, relays = true) {
-  const facts = requestFacts(new Request(`https://a.example${path}`), NO_EXCLUSIONS);
+  const request = new Request(`https://a.example${path}`);
   return takeLocalTurn({
     profiles: store,
     host: 'a.example',
     profile,
-    facts,
+    request,
+    facts: requestFacts(request, NO_EXCLUSIONS),
     settings: SETTINGS,
     relays,
     now,
@@ -59,14 +60,21 @@ describe('takeLocalTurn', () => {
   });
 
   describe('a request sampling could skip', () => {
-    const turn = (store: ProfileStore, now: number, rate: number, bySite: boolean) =>
+    const turn = (
+      store: ProfileStore,
+      now: number,
+      rate: number,
+      bySite: boolean,
+      request = new Request('https://a.example/')
+    ) =>
       takeLocalTurn({
         profiles: store,
         host: 'a.example',
         profile: bySite
           ? null
           : { ...profile, rules: [{ id: 'site-rate', then: 'sample', rate, match: {} }] },
-        facts: requestFacts(new Request('https://a.example/'), NO_EXCLUSIONS),
+        request,
+        facts: requestFacts(request, NO_EXCLUSIONS),
         settings: bySite
           ? { ...SETTINGS, sampleRate: rate, chosenBySite: { ...SETTINGS.chosenBySite, sampleRate: true } }
           : SETTINGS,
@@ -85,6 +93,13 @@ describe('takeLocalTurn', () => {
       expect(turn(store, PROFILE_REFRESH_MS, 0.1, bySite)).toBe(false);
     });
 
+    it.each([
+      ['a signed request', new Request('https://a.example/', { headers: { signature: 'sig1=:a:' } })],
+      ["DNA's own endpoint", new Request('https://a.example/.well-known/d3/pay')],
+    ])('gives no turn to %s, which is always sent', (_, request) => {
+      expect(turn(new ProfileStore(), 0, 0.1, true, request)).toBe(false);
+    });
+
     it('needs no turn at rate 1, where it takes the call anyway', () => {
       expect(turn(held(), PROFILE_REFRESH_MS, 1, false)).toBe(false);
       expect(turn(held(), PROFILE_REFRESH_MS, 1, true)).toBe(false);
@@ -92,7 +107,7 @@ describe('takeLocalTurn', () => {
   });
 
   it('decides nothing without a profile', () => {
-    const facts = requestFacts(new Request('https://a.example/.env'), NO_EXCLUSIONS);
+    const request = new Request('https://a.example/.env');
     const store = new ProfileStore();
 
     expect(
@@ -100,7 +115,8 @@ describe('takeLocalTurn', () => {
         profiles: store,
         host: 'a.example',
         profile: null,
-        facts,
+        request,
+        facts: requestFacts(request, NO_EXCLUSIONS),
         settings: SETTINGS,
         relays: true,
         now: 0,

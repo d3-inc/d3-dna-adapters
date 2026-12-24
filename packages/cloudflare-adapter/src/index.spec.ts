@@ -1819,6 +1819,27 @@ describe('profile', () => {
     }
   });
 
+  it('keeps the once-a-minute call for the next request when a refused MCP call claimed it', async () => {
+    const log = stubOutbound({ action: 'pass' });
+    const draw = vi.spyOn(Math, 'random').mockReturnValue(0.9);
+    const sampling = { DNA_SAMPLE_RATE: '0.1' };
+    const batch = new Request('https://turn-kept.example/mcp', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify([{ jsonrpc: '2.0', id: 1, params: { _meta: { 'dna.d3.com/key': 'k' } } }]),
+    }) as IncomingRequest;
+    try {
+      const refused = await run(batch, sampling);
+      const next = await run(at('turn-kept.example', '/'), sampling);
+
+      expect(refused.status).toBe(400);
+      expect(next.headers.get('x-d3-edge')).toBe('pass');
+      expect(log.policyCalls).toHaveLength(1);
+    } finally {
+      draw.mockRestore();
+    }
+  });
+
   it('gives one blocked request a minute the call, so a corrected profile can arrive', async () => {
     stubOutbound({ action: 'pass', profile: blocksEnv });
     const clock = vi.spyOn(Date, 'now');

@@ -103,6 +103,23 @@ describe('ProfileStore', () => {
     expect(store.claimRefresh('a.example', 60_001)).toBe(false);
   });
 
+  it('gives each host one turn a minute past its host limit, and no turn it could not remember', () => {
+    const store = new ProfileStore({ maxHosts: 2 });
+    const claims = (now: number) => ['a', 'b', 'c'].map((name) => store.claimRefresh(`${name}.example`, now));
+
+    expect(claims(0)).toEqual([true, true, false]);
+    expect(claims(1)).toEqual([false, false, false]);
+    expect(claims(PROFILE_REFRESH_MS)).toEqual([true, true, false]);
+  });
+
+  it('gives the turn to the next request where the one that claimed it made no call', () => {
+    const store = new ProfileStore();
+    store.claimRefresh('a.example', 0);
+    store.giveBackTurn('a.example');
+
+    expect(store.claimRefresh('a.example', 1)).toBe(true);
+  });
+
   it('gives no turn to a host it cannot key, which it could not remember giving one', () => {
     expect(new ProfileStore().claimRefresh('b\u00fccher.example', 0)).toBe(false);
   });

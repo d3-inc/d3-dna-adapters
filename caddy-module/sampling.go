@@ -28,13 +28,17 @@ func sampleRateFor(outcome localOutcome, siteRate float64) float64 {
 // drawSampleRate is the rate to report for a sent request, or 0 to skip it. A paying request is never skipped (that
 // serves a paid page free), nor a signed one, nor one for DNA's own endpoints.
 func drawSampleRate(r *http.Request, path string, rate float64, paying bool, random func() float64) float64 {
-	if rate >= 1 || paying || isSigned(r) || isDNAEndpoint(path) {
+	if paying || !mayBeSkipped(r, path, rate) {
 		return 1
 	}
 	if random() < rate {
 		return rate
 	}
 	return 0
+}
+
+func mayBeSkipped(r *http.Request, path string, rate float64) bool {
+	return rate < 1 && !isSigned(r) && !isDNAEndpoint(path)
 }
 
 func isSigned(r *http.Request) bool {
