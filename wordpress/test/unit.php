@@ -7,7 +7,9 @@ require __DIR__ . '/../d3-dna/src/Memory.php';
 require __DIR__ . '/../d3-dna/src/InputStream.php';
 require __DIR__ . '/../d3-dna/src/Runtime.php';
 require __DIR__ . '/../d3-dna/src/Stamp.php';
+require __DIR__ . '/../d3-dna/src/PayLink.php';
 
+use D3\Dna\PayLink;
 use D3\Dna\Protocol as P;
 use D3\Dna\Runtime;
 use D3\Dna\Stamp;
@@ -661,6 +663,70 @@ check('no key list is no keys', Stamp::keysIn('<html>') === [] && Stamp::keysIn(
 check('the issuer is the endpoint\'s origin', Stamp::issuerOf('https://edge-api.d3.com/v1/decision') === 'https://edge-api.d3.com');
 check('its port stays', Stamp::issuerOf('http://mock:9010/v1/decision') === 'http://mock:9010');
 check('no endpoint, no issuer', Stamp::issuerOf(null) === null && Stamp::issuerOf('nonsense') === null);
+
+// ── A WooCommerce payment link ───────────────────────────────────────────────
+
+/** WordPress's, for the one salt a session id is signed with. */
+function wp_salt($scheme)
+{
+    return "salt for $scheme";
+}
+
+foreach ([
+    'the usual path' => ['/checkout/order-pay', '/checkout/order-pay'],
+    'slashes at the ends' => ['checkout/order-pay/', '/checkout/order-pay'],
+    'a whole site is no pay path' => ['/', null],
+    'unset' => [null, null],
+    'empty' => ['', null],
+    'a URL' => ['https://shop.example/checkout', null],
+    'a query' => ['/checkout?x=1', null],
+    'one that climbs' => ['/checkout/../wp-admin', null],
+] as $name => $case) {
+    check("the pay path setting: $name", P::payLinkPath($case[0]) === $case[1], P::payLinkPath($case[0]));
+}
+
+$pay = '/checkout/order-pay';
+$link = ['order' => 123, 'key' => 'wc_order_abc'];
+check('a payment link names its order and key', PayLink::target('/checkout/order-pay/123/?pay_for_order=true&key=wc_order_abc', $pay) === $link);
+check('with no slash at the end, as DNA signs it', PayLink::target('/checkout/order-pay/123?pay_for_order=true&key=wc_order_abc', $pay) === $link);
+foreach ([
+    'another path' => '/checkout/order-received/123/?key=wc_order_abc',
+    'a path under it' => '/checkout/order-pay/123/x/?key=wc_order_abc',
+    'a path before it' => '/x/checkout/order-pay/123/?key=wc_order_abc',
+    'a path that only starts like it' => '/checkout/order-payments/123/?key=wc_order_abc',
+    'no key' => '/checkout/order-pay/123/?pay_for_order=true',
+    'an empty key' => '/checkout/order-pay/123/?key=',
+    'a key that is a list' => '/checkout/order-pay/123/?key[]=wc_order_abc',
+    'order 0' => '/checkout/order-pay/0/?key=wc_order_abc',
+    'a negative order' => '/checkout/order-pay/-1/?key=wc_order_abc',
+    'an order past what PHP counts to' => '/checkout/order-pay/99999999999999999999/?key=wc_order_abc',
+    'a line break after the order' => "/checkout/order-pay/123\n?key=wc_order_abc",
+    'another site' => 'https://other.example/checkout/order-pay/123/?key=wc_order_abc',
+    'nothing' => '',
+] as $name => $item) {
+    check("no payment link: $name", PayLink::target($item, $pay) === null, PayLink::target($item, $pay));
+}
+check('no payment link: not a string', PayLink::target(['/checkout/order-pay/123/?key=a'], $pay) === null);
+
+$session = PayLink::sessionId(123, 1249, 1800000900);
+check('a session id reads back', PayLink::readSessionId($session, 1800000000) === ['order' => 123, 'cents' => 1249, 'expires' => 1800000900], $session);
+check('two sessions for one order differ', $session !== PayLink::sessionId(123, 1249, 1800000900));
+check('a session id is short and plain', strlen(PayLink::sessionId(PHP_INT_MAX, PHP_INT_MAX, 9999999999)) <= 200 && preg_match('/^[A-Za-z0-9_]+$/D', $session) === 1);
+check('it outlives its price', PayLink::readSessionId($session, 1800000900 + 3600) !== null);
+check('but not for ever', PayLink::readSessionId($session, 1800000900 + 3601) === null);
+for ($i = 0, $forged = 0; $i < strlen($session); $i++) {
+    $changed = $session;
+    $changed[$i] = $changed[$i] === '1' ? '2' : '1';
+    if (PayLink::readSessionId($changed, 1800000000) !== null) $forged++;
+}
+check('a session id with one changed character is refused', $forged === 0, $forged);
+check('and one with anything after it', PayLink::readSessionId($session . "\n", 1800000000) === null && PayLink::readSessionId($session . '0', 1800000000) === null);
+check('and what is no session id', PayLink::readSessionId('', 1800000000) === null && PayLink::readSessionId('wcp_1_1_1_1_1', 1800000000) === null);
+
+check('an amount is read in cents', PayLink::centsOf('12.490000') === 1249 && PayLink::centsOf('12.49') === 1249 && PayLink::centsOf('7') === 700);
+foreach (['12.495', '12.490001', '-1.00', '1e3', '', ' 12.49', '12.49 ', '.5', '12.4900000', "12.49\n", null, 12.49] as $amount) {
+    check('no amount: ' . json_encode($amount), PayLink::centsOf($amount) === null);
+}
 
 // The plugin header names the version this build sends.
 $plugin = file_get_contents(__DIR__ . '/../d3-dna/d3-dna.php');

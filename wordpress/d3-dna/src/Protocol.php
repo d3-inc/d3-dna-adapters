@@ -103,6 +103,7 @@ final class Protocol
         'debug' => ['DNA_DEBUG_LOG_RAW_PAYLOAD', 'DEBUG_LOG_RAW_PAYLOAD'],
         'exclude_headers' => ['DNA_EXCLUDE_HEADERS'],
         'exclude_cookies' => ['DNA_EXCLUDE_COOKIES'],
+        'pay_link_path' => ['DNA_PAY_LINK_PATH'],
     ];
 
     public static function mcpKeyArgumentSchema()
@@ -220,6 +221,13 @@ final class Protocol
         return $n > 0 && is_finite($n) ? $n : $fallback;
     }
 
+    /** The path WooCommerce's payment links sit under, or null: unset, or no plain path below the root. */
+    public static function payLinkPath($raw)
+    {
+        $path = '/' . trim((string) $raw, "/ \t");
+        return preg_match('~^(?:/(?!\.\.?(?:/|$))[A-Za-z0-9._\~%-]+)+$~D', $path) === 1 ? $path : null;
+    }
+
     /** readAdapterSettings. `$lookup(name)` is a string or null. */
     public static function settings(callable $lookup)
     {
@@ -247,6 +255,7 @@ final class Protocol
                 'headers' => self::parseExclusionList($read($names['exclude_headers']), true),
                 'cookies' => self::parseExclusionList($read($names['exclude_cookies']), false),
             ],
+            'pay_link_path' => self::payLinkPath($read($names['pay_link_path'])),
         ];
     }
 

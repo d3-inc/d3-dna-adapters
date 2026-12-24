@@ -23,3 +23,8 @@ if (is_file(__DIR__ . '/src/Admin.php')) {
     register_deactivation_hook(__FILE__, ['D3\\Dna\\Admin', 'removeLoader']);
     \D3\Dna\Admin::register();
 }
+
+if (is_file(__DIR__ . '/src/WooCommerce.php')) {
+    require_once __DIR__ . '/src/WooCommerce.php';
+    \D3\Dna\WooCommerce::register(__FILE__);
+}
