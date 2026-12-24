@@ -235,7 +235,10 @@ final class PayLink
         if ($order !== null && !self::hasMeta($order, self::REFUSED_META, $claims['order'])) {
             $order->add_meta_data(self::REFUSED_META, $claims['order']);
             // A shop that died while it saved this payment may have left it here.
-            if ($order->get_meta(self::ORDER_META) === $claims['order']) $order->delete_meta_data(self::ORDER_META);
+            if ($order->get_meta(self::ORDER_META) === $claims['order']) {
+                $order->delete_meta_data(self::ORDER_META);
+                $order->delete_meta_data(self::SESSION_META);
+            }
             $order->save_meta_data();
         }
 

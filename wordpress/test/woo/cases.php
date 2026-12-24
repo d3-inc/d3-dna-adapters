@@ -416,10 +416,12 @@ $half = order();
 $halfSession = session_for($half);
 $halfClaims = claims_for($half, $halfSession);
 $half->update_meta_data(PayLink::ORDER_META, $halfClaims['order']);
+$half->update_meta_data(PayLink::SESSION_META, $halfSession);
 $half->save_meta_data();
 same('refused at the deadline, when only a part of the payment was saved', PayLink::complete(['fulfil_by' => time() - 1] + $halfClaims, $halfSession), 'canceled');
 fresh($half)->payment_complete('card-55');
 same('a person who pays later does not turn that refusal round', PayLink::complete($halfClaims, $halfSession), 'canceled');
+same('nor does its session read as paid', PayLink::paidOrder($halfSession), null);
 same('and nobody is told it was paid twice', notes_with($half, 'was paid twice') + notes_with($half, 'It was paid twice'), 0);
 
 $deleted = order();
