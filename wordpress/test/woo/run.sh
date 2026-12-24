@@ -53,10 +53,10 @@ failed=0
 for storage in yes no; do
   shop "$storage"
   for php in php83 php74; do
-    run=(compose run --rm -T --no-deps "$php")
-    [ "$php" = php83 ] && run+=(wp)
+    wp=(); [ "$php" = php83 ] && wp=(wp)
     echo "--- $php, $([ "$storage" = yes ] && echo 'new order tables' || echo 'orders as posts')"
-    "${run[@]}" eval-file /cases/cases.php "$storage" "$php" || failed=1
+    compose run --rm -T --no-deps "$php" ${wp[@]+"${wp[@]}"} eval-file /cases/cases.php "$storage" "$php" || failed=1
+    compose run --rm -T --no-deps -e DNA_PAY_LINK_PATH= "$php" ${wp[@]+"${wp[@]}"} eval-file /cases/off.php || failed=1
   done
 done
 exit "$failed"

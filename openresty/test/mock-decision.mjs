@@ -80,6 +80,23 @@ const SCENARIOS = {
   paidmeta: () =>
     pass({ payment: { headers: paidHeaders, meta: { 'x402/payment-response': { success: true } } } }),
   meta: () => pass({ payment: { meta: { 'x402/payment-response': { success: true } } } }),
+  // What DNA answers in the site's place on a host whose orders it sells to agents.
+  discovery: () =>
+    pass({
+      payment: { status: 200, headers: { 'content-type': 'application/json' }, body: '{"dna":"discovery"}' },
+    }),
+  discoverylinks: () =>
+    pass({
+      payment: {
+        headers: {
+          Link: '<https://dna.d3.com/ucp>; rel="service"',
+          'X-Agent-Checkout': 'https://dna.d3.com/ucp',
+        },
+      },
+    }),
+  unproved: () => pass({ payment: { status: 403, headers: {}, body: '{"error":"host_not_proved"}' } }),
+  noprice: () => pass({ payment: { status: 503, headers: {}, body: '{"error":"price_unavailable"}' } }),
+  alreadypaid: () => pass({ payment: { status: 409, headers: {}, body: '{"error":"order_already_paid"}' } }),
   keyarg: () => pass({ mcpKeyArgument: true }),
   keyargoff: () => pass({ mcpKeyArgument: false }),
   jsonrpc402: () =>

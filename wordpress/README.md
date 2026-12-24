@@ -105,6 +105,7 @@ PHP's environment. A constant wins. Nothing is stored in the database.
 | `DNA_EXCLUDE_COOKIES`       | unset                                 | Comma-separated cookie names that never leave your server. Up to 128, likewise.                       |
 | `DNA_DEBUG_LOG_RAW_PAYLOAD` | unset                                 | `true` stores every request header on DNA's record, except excluded ones and credentials. Debug only. |
 | `DNA_HOSTS`                 | unset                                 | Comma-separated hosts your rules are for. A request naming another is decided as the first.           |
+| `DNA_PAY_LINK_PATH`         | unset                                 | Lets agents pay WooCommerce orders: see [WooCommerce](#woocommerce-agents-pay-an-order).              |
 | `DNA_ENDPOINT`              | `https://edge-api.d3.com/v1/decision` | Leave unset unless we give you another.                                                               |
 
 `DNA_HOSTS` matters because the `Host` header is the visitor's to write: on a
@@ -172,6 +173,26 @@ when a browser is navigating, and serves the page once the visitor pays.
   a `GET` or `DELETE` the override turns into another method gets a `400`. A
   streamed or compressed result goes out without the receipt.
 
+## WooCommerce: agents pay an order
+
+WooCommerce 11.4 sells to agents over [UCP](https://ucp.dev), and hands the
+payment to a person at a payment link. With `DNA_PAY_LINK_PATH` set to the path
+those links sit under, usually `/checkout/order-pay`, and a DNA rule that
+charges for it, an agent pays the link itself and WooCommerce completes the
+order as for any other payment. People see the normal payment page.
+
+- **What can be paid**: an unpaid guest order in US dollars, still in stock, at
+  its own total. Any other gets the normal page, and so does every order while
+  DNA can't sell it.
+- **An order is marked paid only from a note DNA signed** for this shop, this
+  order and this exact total. The same note twice changes nothing.
+- **The money is in your D3 wallet.** When an order was cancelled, changed or
+  paid in the meantime, or a person pays it as well, the order gets a note and
+  whoever receives new-order emails gets one: refund the payer from that wallet.
+- **WooCommerce's `/.well-known/ucp` and `/llms.txt` are served**, not DNA's.
+- WooCommerce's agent checkout has to be on, with guest checkout. Leave
+  `/wp-json/d3-dna/` out of rules that block unknown agents: DNA calls it.
+
 ## Outcome reports
 
 After each response the plugin tells DNA what WordPress answered (status,
@@ -194,3 +215,5 @@ on in APCu where PHP has it, otherwise as small files in PHP's temp directory.
 PHP-FPM with nginx and under Apache on PHP 8.3 and 7.4, against a mock DNA. It
 first checks the port against the protocol package's own answers
 (`openresty/test/parity.json`) on PHP 7.4 and 8.3.
+`wordpress/test/woo/run.sh` runs the WooCommerce half in a real shop, with both
+of WooCommerce's order storages on PHP 7.4 and 8.3.

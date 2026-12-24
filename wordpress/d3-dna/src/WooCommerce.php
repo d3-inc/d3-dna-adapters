@@ -7,7 +7,7 @@ final class WooCommerce
 {
     // The first with an agent checkout; its order lock came one version before.
     const OLDEST = '11.4';
-    const FILES = ['Protocol', 'Memory', 'InputStream', 'Runtime', 'Stamp', 'PayLink', 'SellerRoutes'];
+    const FILES = ['Protocol', 'Memory', 'InputStream', 'Runtime', 'Stamp', 'PayLink', 'SellerRoutes', 'AgentHint'];
 
     public static function register($pluginFile)
     {
@@ -25,7 +25,10 @@ final class WooCommerce
 
         // Whatever the setting says now: an order DNA paid earlier can still be paid twice.
         add_action('woocommerce_pre_payment_complete', [PayLink::class, 'flagSecondPayment'], 10, 2);
-        if (self::on()) add_action('rest_api_init', [SellerRoutes::class, 'register']);
+        if (!self::on()) return;
+
+        add_action('rest_api_init', [SellerRoutes::class, 'register']);
+        add_filter('rest_request_after_callbacks', [AgentHint::class, 'apply'], 10, 3);
     }
 
     /** Whether agents may pay this shop's payment links: a pay path is set, and DNA is on. */

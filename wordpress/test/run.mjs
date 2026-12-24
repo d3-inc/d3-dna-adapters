@@ -1225,6 +1225,54 @@ async function prefix() {
   );
 }
 
+/** A shop whose payment links agents pay: DNA_PAY_LINK_PATH is set. */
+async function payLink() {
+  const { port } = SITES.fpm;
+  const ask = (path, scenario, headers = {}) =>
+    send(port, `${path}?t=${tag()}&scenario=${scenario}`, { headers });
+  const isSite = (res) => res.status === 200 && res.json?.origin && res.headers['x-d3-edge'] === 'pass';
+
+  for (const path of ['/.well-known/ucp', '/llms.txt', '/.well-known/x402']) {
+    let res = await ask(path, 'discovery');
+    check(`pay link: ${path} is the site's own`, isSite(res), res.text);
+    res = await ask(path, 'unproved');
+    check(`pay link: ${path} is the site's own on a host not proved yet`, isSite(res), res.text);
+    res = await ask(path, 'gate402');
+    check(`pay link: ${path} keeps the 402 of a site that charges for it`, res.status === 402, res.status);
+    res = await ask(path, 'block');
+    check(`pay link: ${path} keeps a rule's block`, res.status === 403 && res.json?.blocked, res.text);
+  }
+
+  const link = '/checkout/order-pay/12/';
+  let res = await ask(link, 'gate402');
+  check('pay link: an agent gets the 402', res.status === 402 && res.headers['payment-required'], res.status);
+  for (const scenario of ['unproved', 'noprice']) {
+    res = await ask(link, scenario);
+    check(`pay link: ${scenario}: the normal page`, isSite(res), res.text);
+    res = await ask(link, scenario, { 'payment-signature': 'x' });
+    check(`pay link: ${scenario}: a paying request gets DNA's answer`, !res.json?.origin, res.text);
+  }
+  res = await ask(link, 'alreadypaid');
+  check("pay link: an order already paid for is DNA's answer", res.status === 409, res.status);
+  res = await ask(link, 'block');
+  check("pay link: a rule's block stands", res.status === 403 && res.json?.blocked, res.text);
+  res = await ask('/shop', 'noprice');
+  check("pay link: DNA's answer stands on every other page", res.status === 503, res.status);
+
+  res = await ask('/page', 'discoverylinks');
+  check(
+    "pay link: DNA's own checkout is not named on the site's pages",
+    isSite(res) && !res.headers.link?.includes('dna.d3.com') && !res.headers['x-agent-checkout'],
+    res.headers
+  );
+  res = await ask('/page', 'paid');
+  check('pay link: a receipt still is', res.headers['payment-receipt'] === 'receipt-1', res.headers);
+  res = await send(SITES.apache.port, `/llms.txt?t=${tag()}&scenario=discovery`);
+  check("pay link: off, DNA's discovery files are its own", res.json?.dna === 'discovery', res.text);
+  res = await send(SITES.apache.port, `/page?t=${tag()}&scenario=discoverylinks`);
+  check('pay link: off, its headers too', res.headers['x-agent-checkout'] !== undefined, res.headers);
+}
+
 async function unloaded() {
   let res = await send(SITES.fpm.port, `/page?t=${tag()}`, {
     headers: { cookie: 'a=1', 'x-d3-tier': 'proven' },
@@ -1285,6 +1333,7 @@ const PHASES = {
   dead,
   closed,
   disabled,
+  'pay-link': payLink,
   'mu-plugin': () => fromPlugin('mu-plugin'),
   plugin: () => fromPlugin('plugin'),
   unloaded,

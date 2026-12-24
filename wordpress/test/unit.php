@@ -728,6 +728,28 @@ foreach (['12.495', '12.490001', '-1.00', '1e3', '', ' 12.49', '12.49 ', '.5', '
     check('no amount: ' . json_encode($amount), PayLink::centsOf($amount) === null);
 }
 
+foreach (['/.well-known/ucp', '/.well-known/ucp/', '/llms.txt', '/.well-known/x402'] as $path) {
+    check("$path is WordPress's", Runtime::siteAnswers($path, 200, false, $pay) === true);
+    check("$path is DNA's when the feature is off", Runtime::siteAnswers($path, 200, false, null) === false);
+}
+check('an unproved host does not hide the UCP file', Runtime::siteAnswers('/.well-known/ucp', 403, false, $pay) === true);
+check('the site proof is still DNA\'s', Runtime::siteAnswers('/.well-known/d3/host-check/' . str_repeat('a', 32), 200, false, $pay) === false);
+check('a paid site keeps its 402 on /llms.txt', Runtime::siteAnswers('/llms.txt', 402, false, $pay) === false);
+check('and its redirect to pay', Runtime::siteAnswers('/llms.txt', 302, false, $pay) === false);
+check('an unproved shop shows the normal page', Runtime::siteAnswers("$pay/12/", 403, false, $pay) === true);
+check('so does a link too long to sign', Runtime::siteAnswers("$pay/12/", 414, false, $pay) === true);
+check('the 402 is DNA\'s', Runtime::siteAnswers("$pay/12/", 402, false, $pay) === false);
+check('the order received is DNA\'s', Runtime::siteAnswers("$pay/12/", 202, false, $pay) === false);
+check('no price: the normal page', Runtime::siteAnswers("$pay/12/", 503, false, $pay) === true);
+check('an order already paid for is DNA\'s to say, or its link would be paid again', Runtime::siteAnswers("$pay/12/", 409, false, $pay) === false);
+check('a paying request is always DNA\'s', Runtime::siteAnswers("$pay/12/", 503, true, $pay) === false && Runtime::siteAnswers('/llms.txt', 200, true, $pay) === false);
+check('another page is DNA\'s', Runtime::siteAnswers('/shop', 503, false, $pay) === false && Runtime::siteAnswers('/checkout/order-payments/1', 503, false, $pay) === false);
+check('the feature off leaves the pay path to DNA', Runtime::siteAnswers("$pay/12/", 503, false, null) === false);
+
+$sent = json_decode('{"Link":"a","X-Agent-Checkout":"b","payment-receipt":"c"}');
+check('DNA\'s own checkout is not advertised beside WooCommerce\'s', Runtime::withoutDiscovery(P::headerSafePaymentHeaders($sent), $pay) === ['payment-receipt' => 'c']);
+check('and is with the feature off', count(Runtime::withoutDiscovery(P::headerSafePaymentHeaders($sent), null)) === 3);
+
 // The plugin header names the version this build sends.
 $plugin = file_get_contents(__DIR__ . '/../d3-dna/d3-dna.php');
 preg_match('/^\s*\*\s*Version:\s*(\S+)/m', $plugin, $m);

@@ -77,6 +77,9 @@ phase closed; closed=$?
 restart_fpm DNA_ENABLED=false
 phase disabled; off=$?
 
+restart_fpm DNA_PAY_LINK_PATH=/checkout/order-pay
+phase pay-link; pay=$?
+
 # No wp-config.php line: the must-use loader runs it, then the plugin alone once the loader is gone.
 restart_fpm DNA_TEST_BOOT=no
 phase mu-plugin; mu=$?
@@ -93,6 +96,6 @@ restart_fpm DNA_TEST_REST_PREFIX=wp-api
 compose run --rm -T -e DNA_TEST_REST_PREFIX=wp-api cli wp rewrite flush >>"$setup_log" 2>&1 || fail 'wp rewrite flush'
 phase prefix; prefix=$?
 
-failed=$(( live || dead || closed || off || mu || plugin || unloaded || prefix ))
+failed=$(( live || dead || closed || off || pay || mu || plugin || unloaded || prefix ))
 [ "$failed" -eq 0 ] || { echo "--- fpm log"; compose logs --tail 40 fpm; }
 exit "$failed"

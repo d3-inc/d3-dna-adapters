@@ -31,6 +31,10 @@ final class Runtime
     // Headers that describe WordPress's bytes, which a rewritten MCP result no longer is.
     const BYTE_HEADERS = ['Content-Length', 'Content-Digest', 'Repr-Digest', 'Content-MD5', 'ETag'];
 
+    const DISCOVERY_FILES = ['/.well-known/ucp', '/llms.txt', '/.well-known/x402'];
+    // The host is not proved yet, the link is too long to sign, or the shop gave no price.
+    const NOT_FOR_SALE = [403, 414, 503];
+
     /** This request's state once DNA decided it; null before, and on a request DNA never asked about. */
     private static $state = null;
     private static $settings = null;
@@ -168,11 +172,14 @@ final class Runtime
         $payment = Protocol::isRecord($decision->payment ?? null) ? $decision->payment : null;
         if ($payment !== null && property_exists($payment, 'status')) {
             $status = is_int($payment->status) ? $payment->status : 502;
-            self::send(Protocol::buildPaymentAnswer($payment, Protocol::paymentEdgeMode($status), $mcp['rpc'] ?? null));
+            if (!self::siteAnswers(self::$state['path'], $status, $paying, $settings['pay_link_path'])) {
+                self::send(Protocol::buildPaymentAnswer($payment, Protocol::paymentEdgeMode($status), $mcp['rpc'] ?? null));
+            }
+            $payment = null;
         }
 
         self::toOrigin($mcp);
-        self::$state['payment_headers'] = Protocol::headerSafePaymentHeaders($payment->headers ?? null);
+        self::$state['payment_headers'] = self::withoutDiscovery(Protocol::headerSafePaymentHeaders($payment->headers ?? null), $settings['pay_link_path']);
         self::$state['payment_cookies'] = Protocol::headerSafeSetCookies($payment->setCookies ?? null);
         if ($mcp !== null && $mcp['rpc'] !== null) {
             $keyArgument = property_exists($decision, 'mcpKeyArgument') ? $decision->mcpKeyArgument === true : self::keyArgumentOn($host);
@@ -191,6 +198,30 @@ final class Runtime
         }
 
         self::passOn('pass');
+    }
+
+    /**
+     * Whether WordPress answers in place of DNA, on a shop whose payment links
+     * agents pay. Its own discovery files win over DNA's, which know nothing of
+     * its catalog, and a link DNA cannot sell right now is the page people see.
+     */
+    public static function siteAnswers($path, $status, $paying, $payPath)
+    {
+        if ($payPath === null || $paying) return false;
+
+        if (in_array(rtrim($path, '/'), self::DISCOVERY_FILES, true)) return $status !== 402 && ($status < 300 || $status > 399);
+
+        return strncmp($path, $payPath . '/', strlen($payPath) + 1) === 0 && in_array($status, self::NOT_FOR_SALE, true);
+    }
+
+    /** DNA names its own checkout on every page it passes; a shop with a pay path has WooCommerce's. */
+    public static function withoutDiscovery(array $headers, $payPath)
+    {
+        if ($payPath === null) return $headers;
+
+        return array_filter($headers, function ($name) {
+            return !in_array(strtolower($name), ['link', 'x-agent-checkout'], true);
+        }, ARRAY_FILTER_USE_KEY);
     }
 
     /** Opens the breaker once DNA has timed out BREAKER_TIMEOUTS times within the window. */
