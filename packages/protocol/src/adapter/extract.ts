@@ -10,11 +10,12 @@ import {
   readCookie,
 } from '../pay-session';
 import { PURPOSE_HEADERS } from '../purpose';
-import type { HandshakeAttestation, NetworkFacts, RequestPayload } from '../types';
+import type { HandshakeAttestation, NamedValues, NetworkFacts, RequestPayload } from '../types';
 import { PAYMENT_HEADER_CAPS, X402_PAYMENT_HEADERS } from '../x402/payment-header';
 import { debugHeadersOf } from './debug-headers';
-import { forwardAll, NO_EXCLUSIONS, withheldOf, type ForwardExclusions } from './forward-all';
+import { forwardAll, heldField, NO_EXCLUSIONS, withheldOf, type ForwardExclusions } from './forward-all';
 import { CARRIES_MCP_SINCE, FORWARDS_ALL_SINCE } from './forwarding.constants';
+import { NO_VALUES } from './held-values';
 import { liftedPaymentToForward, mcpCarriageOf, type McpCarriage } from './mcp';
 import { requestBodyField } from './send-body';
 
@@ -104,7 +105,7 @@ export interface ExtractOptions {
   ip?: string;
   /** Client cert as the TLS terminator saw it — only a terminator may set it (ADR 0021 decision 3). */
   handshake?: HandshakeAttestation;
-  /** Every header but the credentials as `debugHeaders`, for the request record alone; off in production. */
+  /** Every header but the credentials and what stays at the site as `debugHeaders`, for the request record alone; off in production. */
   debugHeaders?: boolean;
   /** Connection facts the platform exposes (Cloudflare `request.cf`, Vercel geolocation); logged, never verified. */
   network?: NetworkFacts;
@@ -112,6 +113,8 @@ export interface ExtractOptions {
   adapterSet?: number;
   /** Names the site keeps back, from revision 2 on. */
   exclude?: ForwardExclusions;
+  /** Values that go though they would otherwise stay at the site, from revision 2 on. */
+  sendValues?: NamedValues;
   /** DNA asked for this request's body, by the held profile or by an `again`. */
   sendBody?: boolean;
   /** False when the site keeps bodies back (`DNA_SEND_BODY=false`). */
@@ -137,14 +140,15 @@ export async function extractEdgeRequest(request: Request, opts: ExtractOptions 
   const forwardsAll = revision >= FORWARDS_ALL_SINCE;
 
   const forwarded = forwardsAll
-    ? forwardAll(request.headers, exclude, HEADER_LENGTH_CAPS)
+    ? forwardAll(request.headers, exclude, HEADER_LENGTH_CAPS, opts.sendValues)
     : {
         ...allowlisted(request.headers),
         cookies: {},
         droppedCookies: [],
+        held: NO_VALUES,
         droppedUnlisted: { headers: false, cookies: false },
       };
-  const { headers, droppedHeaders, cookies, droppedCookies, droppedUnlisted } = forwarded;
+  const { headers, droppedHeaders, cookies, droppedCookies, held, droppedUnlisted } = forwarded;
 
   // The `Cookie` header itself is the site's and stays there.
   Object.assign(headers, ownCredentialHeaders(request.headers.get('cookie')));
@@ -186,6 +190,7 @@ export async function extractEdgeRequest(request: Request, opts: ExtractOptions 
     headers,
     ...(forwardsAll ? { cookies } : {}),
     ...(droppedCookies.length > 0 ? { droppedCookies } : {}),
+    ...heldField(held),
     ...(forwardsAll ? withheldOf(exclude, droppedUnlisted) : {}),
     ...(mcp?.facts ? { mcp: mcp.facts } : {}),
     ...requestBodyField(body, { asked: opts.sendBody ?? false, allowed: opts.bodyAllowed ?? true }),

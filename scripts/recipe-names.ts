@@ -56,6 +56,7 @@ export const RECIPES = [
       'caddy-module/decision.go',
       'caddy-module/forward.go',
       'caddy-module/handler.go',
+      'caddy-module/heldvalues.go',
       'caddy-module/jsonvalue.go',
       'caddy-module/match.go',
       'caddy-module/module.go',

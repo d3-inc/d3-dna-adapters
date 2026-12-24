@@ -22,6 +22,7 @@ import {
   NO_EXCLUSIONS,
   exclusionOverflowWarning,
   forwardAll,
+  heldField,
   parseExclusionList,
   withheldOf,
   type ForwardExclusions,
@@ -60,6 +61,7 @@ import { SAMPLE_RATE_HEADER } from '../../packages/protocol/src/adapter/sampling
 import { countableSampleRate, isSwitchedOff } from '../../packages/protocol/src/adapter/settings.utils';
 import type {
   ClientDecision,
+  NamedValues,
   PaymentInstruction,
   Plan,
   RelayTarget,
@@ -89,6 +91,9 @@ export interface SnippetConfig {
   /** Comma-separated names DNA is never sent; it reads each as kept back rather than absent. */
   excludeHeaders?: string;
   excludeCookies?: string;
+  /** Comma-separated names whose value DNA always gets. A cookie, or a header that reads like a credential, otherwise goes by name alone. */
+  sendHeaders?: string;
+  sendCookies?: string;
   /** `false` turns relay off: a relay step then goes to the origin, or answers 502 under `onFail: "error"`. */
   relay?: boolean;
 }
@@ -97,7 +102,7 @@ const DEFAULT_ENDPOINT = 'https://edge-api.d3.com/v1/decision';
 
 /**
  * What this recipe does with the endpoint's answer (ADR 0068), not a version.
- * 2 forwards every header and cookie but the site's exclusions, which is what
+ * 2 forwards every header, and names every cookie, but the site's exclusions, which is what
  * carries a visitor id back to the endpoint — read the row in README.md before
  * changing it, and bump it only with the behaviour.
  */
@@ -124,6 +129,10 @@ export function createSnippet(config: SnippetConfig): { fetch(request: Request):
   const apiKey = config.apiKey || config.adapterKey;
   const endpoint = dnaEndpoint(config);
   const exclude = exclusionsOf(config);
+  const send = {
+    headers: parseExclusionList(config.sendHeaders, { lowercase: true }),
+    cookies: parseExclusionList(config.sendCookies, { lowercase: false }),
+  };
   const relayAt = endpoint
     ? relayEndpoint({
         decisionUrl: endpoint,
@@ -161,7 +170,7 @@ export function createSnippet(config: SnippetConfig): { fetch(request: Request):
             'dna-adapter': DNA_ADAPTER,
             ...(config.sampleRate < 1 ? { [SAMPLE_RATE_HEADER]: String(sampleRate) } : {}),
           },
-          body: JSON.stringify(await extractPayload(request, exclude)),
+          body: JSON.stringify(await extractPayload(request, exclude, send)),
           signal: AbortSignal.timeout(paying ? config.paymentTimeoutMs : config.timeoutMs),
         });
         if (!res.ok) throw new Error(`policy worker HTTP ${res.status}`);
@@ -308,9 +317,13 @@ function isSigned(request: Request): boolean {
  * buffers whatever arrives. Everything else it does — the caps, the forwarding,
  * what the payload says it held back — is the protocol's own code.
  */
-async function extractPayload(request: Request, exclude: ForwardExclusions): Promise<RequestPayload> {
+async function extractPayload(
+  request: Request,
+  exclude: ForwardExclusions,
+  send: NamedValues
+): Promise<RequestPayload> {
   const url = new URL(request.url);
-  const forwarded = forwardAll(request.headers, exclude, HEADER_LENGTH_CAPS);
+  const forwarded = forwardAll(request.headers, exclude, HEADER_LENGTH_CAPS, send);
   const { headers, droppedHeaders, cookies, droppedCookies, droppedUnlisted } = forwarded;
 
   Object.assign(headers, ownCredentialHeaders(request.headers.get('cookie')));
@@ -353,6 +366,7 @@ async function extractPayload(request: Request, exclude: ForwardExclusions): Pro
     cookies,
     ...(droppedHeaders.length > 0 ? { droppedHeaders } : {}),
     ...(droppedCookies.length > 0 ? { droppedCookies } : {}),
+    ...heldField(forwarded.held),
     ...withheldOf(exclude, droppedUnlisted),
   };
 }

@@ -1147,6 +1147,202 @@
       },
       "valid": false,
       "ignoredWithout": ["standing"]
+    },
+    {
+      "name": "values asked for by name, of both kinds",
+      "valid": true,
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "sendValues": {
+          "headers": ["x-api-key"],
+          "cookies": ["tier", "Tier"]
+        }
+      }
+    },
+    {
+      "name": "values of one kind alone",
+      "valid": true,
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "sendValues": {
+          "cookies": ["tier"]
+        }
+      }
+    },
+    {
+      "name": "32 values of a kind",
+      "valid": true,
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "sendValues": {
+          "cookies": [
+            "c0",
+            "c1",
+            "c2",
+            "c3",
+            "c4",
+            "c5",
+            "c6",
+            "c7",
+            "c8",
+            "c9",
+            "c10",
+            "c11",
+            "c12",
+            "c13",
+            "c14",
+            "c15",
+            "c16",
+            "c17",
+            "c18",
+            "c19",
+            "c20",
+            "c21",
+            "c22",
+            "c23",
+            "c24",
+            "c25",
+            "c26",
+            "c27",
+            "c28",
+            "c29",
+            "c30",
+            "c31"
+          ]
+        }
+      }
+    },
+    {
+      "name": "33 values of a kind",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "sendValues": {
+          "cookies": [
+            "c0",
+            "c1",
+            "c2",
+            "c3",
+            "c4",
+            "c5",
+            "c6",
+            "c7",
+            "c8",
+            "c9",
+            "c10",
+            "c11",
+            "c12",
+            "c13",
+            "c14",
+            "c15",
+            "c16",
+            "c17",
+            "c18",
+            "c19",
+            "c20",
+            "c21",
+            "c22",
+            "c23",
+            "c24",
+            "c25",
+            "c26",
+            "c27",
+            "c28",
+            "c29",
+            "c30",
+            "c31",
+            "c32"
+          ]
+        }
+      }
+    },
+    {
+      "name": "values that name nothing",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "sendValues": {}
+      }
+    },
+    {
+      "name": "an empty list of values",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "sendValues": {
+          "headers": []
+        }
+      }
+    },
+    {
+      "name": "values as a list",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "sendValues": ["x-api-key"]
+      }
+    },
+    {
+      "name": "values of a kind this contract does not know",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "sendValues": {
+          "query": ["q"]
+        }
+      }
+    },
+    {
+      "name": "a value asked for under a header never forwarded",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "sendValues": {
+          "headers": ["authorization"]
+        }
+      }
+    },
+    {
+      "name": "a value asked for under a header name in capitals",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "sendValues": {
+          "headers": ["X-Api-Key"]
+        }
+      }
+    },
+    {
+      "name": "a value asked for under a cookie of ours",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "sendValues": {
+          "cookies": ["__Host-d3pay"]
+        }
+      }
+    },
+    {
+      "name": "a value asked for under a number",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "sendValues": {
+          "cookies": [1]
+        }
+      }
     }
   ]
 }

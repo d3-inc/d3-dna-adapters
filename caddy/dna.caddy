@@ -145,6 +145,22 @@ http://:8114 {
 		header_up -Authorization
 		header_up -Proxy-Authorization
 		header_up -Cookie
+		header_up -X-Api-Key
+		header_up -Api-Key
+		header_up -Apikey
+		header_up -X-Auth-Token
+		header_up -X-Access-Token
+		header_up -X-Session-Token
+		header_up -X-Csrf-Token
+		header_up -X-Xsrf-Token
+		header_up -X-Amz-Security-Token
+		header_up -X-Goog-Api-Key
+		header_up -Ocp-Apim-Subscription-Key
+		header_up -X-Shopify-Access-Token
+		header_up -X-Gitlab-Token
+		header_up -Private-Token
+		header_up -X-Vault-Token
+		header_up -X-Functions-Key
 		header_up -Mcp-Param-Dna-Key
 		header_up -X-Vercel-Oidc-Token
 		header_up -Cf-Access-Jwt-Assertion
@@ -385,9 +401,9 @@ http://:8114 {
 			# The pinned client IP: the endpoint never trusts X-Forwarded-For.
 			# The relay bit must precede both visitor fields. Older recipes copy arbitrary headers and queries.
 			header_up x-d3-real-ip "{client_ip}; site-mcp={vars.d3_site_mcp}; cf-connecting-ip={http.request.header.CF-Connecting-IP}; cf-worker={http.request.header.CF-Worker}"
-			# Our two cookies by name. The rest of the jar goes too: revision 2
-			# forwards every header and cookie but the site's exclusions. Ours leave
-			# the jar, so an oversized one never crosses twice.
+			# Our two cookies by name. Ours leave the jar, so an oversized one never
+			# crosses twice. The site's go by name alone: a pair with no = tells DNA
+			# the cookie is there and its value stayed here.
 			#
 			# Only the two lifted here. Every other cookie of ours — the visitor id
 			# — rides the jar and is DNA's only sight of it on this path; stripping
@@ -397,14 +413,33 @@ http://:8114 {
 			header_up d3pay-person {http.request.cookie.__Host-d3person}
 			header_up Cookie "(^|;\s*)__Host-d3(?:pay|person)\s*=[^;]*" ""
 			header_up Cookie "^;\s*" ""
+			header_up Cookie "(^|;\s*)(__(?:Host|Secure)-d3[a-z][^=;]*=[^;]*|[^=;]*)(?:=[^;]*)?" "$1$2"
 			header_up -Authorization
 			header_up -Proxy-Authorization
+			# Common credentials for the site. Named below as kept back, so DNA
+			# reads one as unknown, never as absent.
+			header_up -X-Api-Key
+			header_up -Api-Key
+			header_up -Apikey
+			header_up -X-Auth-Token
+			header_up -X-Access-Token
+			header_up -X-Session-Token
+			header_up -X-Csrf-Token
+			header_up -X-Xsrf-Token
+			header_up -X-Amz-Security-Token
+			header_up -X-Goog-Api-Key
+			header_up -Ocp-Apim-Subscription-Key
+			header_up -X-Shopify-Access-Token
+			header_up -X-Gitlab-Token
+			header_up -Private-Token
+			header_up -X-Vault-Token
+			header_up -X-Functions-Key
 			# Set, never deleted: Caddy deletes after it sets, and a name a visitor
 			# marked withheld would skip the condition that should hold it. Caddy
 			# cannot drop a listed name here, so DNA drops these on arrival.
 			# Read from Caddy's own environment, as the key is, so a reload from
 			# another shell cannot empty them.
-			header_up x-d3-excluded-headers "{env.DNA_EXCLUDE_HEADERS}"
+			header_up x-d3-excluded-headers "{env.DNA_EXCLUDE_HEADERS},x-api-key,api-key,apikey,x-auth-token,x-access-token,x-session-token,x-csrf-token,x-xsrf-token,x-amz-security-token,x-goog-api-key,ocp-apim-subscription-key,x-shopify-access-token,x-gitlab-token,private-token,x-vault-token,x-functions-key"
 			header_up x-d3-excluded-cookies "{env.DNA_EXCLUDE_COOKIES}"
 			# A visitor must not pin its own tuple, key, or digest.
 			header_up -x-d3-method

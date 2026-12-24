@@ -111,6 +111,18 @@ describe('relayRequestHeaders', () => {
     }
   });
 
+  it('keeps back a header that reads like a credential unless both locks are open, but not the MCP session', () => {
+    const request = visit({ headers: { 'x-api-key': 'k', 'x-partner': 'p', 'mcp-session-id': 's' } });
+    const sent = relayRequestHeaders(request, ENDPOINT, { to: 'mcp' });
+    expect(sent.has('x-api-key')).toBe(false);
+    expect(sent.get('x-partner')).toBe('p');
+    expect(sent.get('mcp-session-id')).toBe('s');
+
+    const open = endpointWith({ carryAllowed: true })!;
+    expect(relayRequestHeaders(request, open, { to: 'mcp', carry: 'all' }).get('x-api-key')).toBe('k');
+    expect(relayRequestHeaders(request, open, { to: 'mcp' }).has('x-api-key')).toBe(false);
+  });
+
   it('keeps back every name the site excludes', () => {
     const kept = endpointWith({ exclude: { headers: ['user-agent'], cookies: [] } })!;
 

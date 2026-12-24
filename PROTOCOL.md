@@ -90,7 +90,8 @@ build can do, and that site's visitors pay for it.
 | `supportsSiteMcp`                  | `true`                          | no       | This install can serve the [same-site MCP relay](#same-site-mcp-relay) on this origin.                                                |
 | `profileId`                        | string                          | no       | The id of the [profile](#the-profile) you hold for this host. Absent when you hold none.                                              |
 | `body`                             | object                          | no       | The request's [body](#the-request-body), or why it was kept back. Absent unless DNA asked or the site keeps bodies back.              |
-| `cookies`                          | object                          | no       | From revision 2: every cookie by name — see **Forwarding everything**.                                                                |
+| `cookies`                          | object                          | no       | From revision 2: cookie values by name — see **Forwarding everything**.                                                               |
+| `held`                             | `{ headers, cookies }` string[] | no       | Names on this request whose value [stays at the site](#what-stays-at-the-site). Absent when there are none.                           |
 | `droppedHeaders`, `droppedCookies` | string[]                        | no       | Names sent but dropped for length.                                                                                                    |
 | `droppedUnlisted`                  | `{ headers, cookies }` booleans | no       | More drops than a list holds: any unlisted name may have been sent.                                                                   |
 | `excluded`                         | `{ headers, cookies }` string[] | no       | The names the site keeps back, so they read as withheld, not absent.                                                                  |
@@ -115,8 +116,8 @@ else: no cookies, no `authorization`.
 
 ### Forwarding everything
 
-From revision 2 an adapter forwards every header and cookie so rules can
-read them, minus three sets:
+From revision 2 an adapter forwards every header and names every cookie so
+rules can read them, minus three sets:
 
 - **Never sent:** `authorization`, `proxy-authorization`, `cookie` (cookies
   go by name in `cookies`), the hop headers, `mcp-param-dna-key`, and the
@@ -135,6 +136,48 @@ whether ours arrived. Past 128 names a list stops and
 then reads every unlisted name of that kind as withheld, so a rule on one the
 request lacks is skipped; an adapter warns once when a site's list is that
 long. The endpoint reads these values for rules and does not store them.
+
+### What stays at the site
+
+Some values are credentials for the site, so the adapter sends their names
+alone, in `held`, until the endpoint asks for one by name:
+
+- **Every cookie** but [ours](#our-names).
+- **Every header whose name contains** `auth`, `token`, `secret`, `key`,
+  `session`, `cookie`, `passw`, `csrf`, `xsrf`, `jwt`, `credential`, `oidc`
+  or `nonce`. Four names are exempt, `payment-authorization`,
+  `x-ans-status-token`, `idempotency-key` and `signature-key`, and so is
+  any name starting `sec-`.
+
+```json
+"cookies": { "__Secure-d3visitor": "…" },
+"held": { "headers": ["x-api-key"], "cookies": ["session", "tier"] }
+```
+
+`held` names what is on this request. `excluded` echoes the site's setting,
+whether or not the name is there. A name is never in both, and a name never
+forwarded is in neither. Name a repeated cookie once. Leave out a name longer
+than 256 characters. Past 128 names a list stops and `droppedUnlisted` says so.
+
+Three things send a held value, each by exact name:
+
+| Asked by                                         | For                                  |
+| ------------------------------------------------ | ------------------------------------ |
+| The site: `DNA_SEND_HEADERS`, `DNA_SEND_COOKIES` | Every call                           |
+| The profile's [`sendValues`](#held-values)       | Every call while the profile is held |
+| An [`again`](#again) naming `values`             | That one call                        |
+
+A value asked for then travels as any other: in `headers` or `cookies`, under
+the caps above, and named in `droppedHeaders` or `droppedCookies` past them.
+Nothing asks past the site's exclusions or the names never sent. An adapter
+that holds no profile and makes no second call can only be asked by the site.
+
+The endpoint reads a held name as present, with a value it does not know. A
+rule on whether the name exists still decides; a rule on its value waits for
+the value, or is skipped.
+
+The same values stay out of `debugHeaders`, and out of a [relay](#relay)
+unless it carries the site's credentials.
 
 An adapter that enforces [paid routes](#paid-routes) forwards four more
 groups, each with a length past which the value is dropped rather than
@@ -580,6 +623,7 @@ lets a visitor naming many ports fill it and push the site's profile out.
 | `budgets`     | Decision budgets in ms, for an ordinary request and a paying one: whole, 1 to 600000. A larger one refuses the profile. Optional.                        |
 | `credentials` | More ways a request [pays](#credentials). Optional.                                                                                                      |
 | `sendBody`    | Requests whose [body](#the-request-body) goes with the call. Optional.                                                                                   |
+| `sendValues`  | [Held values](#held-values) that go with every call for the host. Optional.                                                                              |
 | `standing`    | Response steps for every matching answer from the origin. See [standing steps](#standing-steps). Optional.                                               |
 
 **All or nothing.** Refuse the whole profile, and drop the one you held,
@@ -711,7 +755,8 @@ one cookie, read the same way. Refuse the profile when an entry:
   request pay, and fail closed while DNA is out of reach.
 
 A credential stays on the request: the origin gets the header or cookie
-as the visitor sent it.
+as the visitor sent it. To read its value, the endpoint also names it in
+[`sendValues`](#held-values).
 
 ### The request body
 
@@ -745,17 +790,37 @@ way.
 The body travels as the visitor sent it. An MCP call's payment credential
 in `_meta` is inside it, whatever name the site keeps back as a header.
 
+### Held values
+
+`sendValues` names the headers and cookies whose value the endpoint's rules
+read, among those that [stay at the site](#what-stays-at-the-site):
+
+```json
+"sendValues": { "headers": ["x-api-key"], "cookies": ["tier"] }
+```
+
+One or both kinds, each 1 to 32 names. A name must be one a `match` may
+name. Naming a value that is sent anyway changes nothing.
+
 ### Again
 
 A decision may answer `again` when the call lacked something the endpoint
-needs, such as the body:
+needs, such as the body or a [held value](#what-stays-at-the-site):
 
 ```json
 { "action": "pass", "again": { "send": ["body"], "budgetMs": 3000 } }
+{ "action": "pass", "again": { "send": ["values"], "values": { "cookies": ["tier"] } } }
 ```
 
-`send` lists what to add. `body` is the one name so far; ignore any other,
-and a `send` that is not a list. The answer may carry a `profile` too.
+`send` lists what to add:
+
+- **`body`**: the request's [body](#the-request-body).
+- **`values`**: the values of the names in `values`, a `sendValues` of its
+  own. Skip a name you may not send, and any past 32 of a kind; the call
+  still goes.
+
+Ignore any other name, and a `send` that is not a list. The answer may
+carry a `profile` too.
 
 1. Take the profile the answer carries, as from any decision.
 2. Build the call again under that profile and with what `send` names,
@@ -783,6 +848,8 @@ build with the `profile` mechanism is sent `again`.
   sample rule with the same rate or a lower one. A rule with a higher
   rate still applies, so a priced path stays out of the site's draw.
 - **`DNA_SEND_BODY=false`** keeps every request body back.
+- **`DNA_EXCLUDE_HEADERS`** and **`DNA_EXCLUDE_COOKIES`** win over `sendValues`
+  and over an `again` for values.
 - **A budget the site set itself** wins over `budgets`. Otherwise hold
   `decisionMs` between 1000 and 10000, and `payingMs` between 5000 and 25000.
 
@@ -844,7 +911,9 @@ X-D3-Real-Ip: 203.0.113.7
 - **Headers.** The visitor's headers, except: `Authorization`, `Cookie`,
   the framing headers, every name [never forwarded](#forwarding-everything)
   (`mcp-param-dna-key`, `x-vercel-oidc-token`, `cf-access-jwt-assertion`,
-  `cf-access-client-id`, `cf-access-client-secret`), every name the site
+  `cf-access-client-id`, `cf-access-client-secret`), every header whose value
+  [stays at the site](#what-stays-at-the-site) but `mcp-session-id`, which is
+  DNA's own there, every name the site
   keeps back, and any `x-d3-*` or `d3pay-*` name, which only you set.
 - **The answer.** Serve it only when it carries `X-D3-Relay: served`:
   its status, its body streamed, and its headers but the framing ones and
@@ -870,7 +939,8 @@ the receipt is its proof.
 **`carry: "all"`.** A relay target may ask to carry the visitor's own
 credentials, so DNA can fetch the page that visitor would get, signed in.
 Send them only when the site also set `DNA_RELAY_CARRY=true`; it is off
-by default. Both locks open, send the visitor's cookies as `Cookie`, and
+by default. Both locks open, send the visitor's cookies as `Cookie`, the
+headers whose value stays at the site, and
 their `Authorization` as `X-D3-Carry-Authorization`, since the relay's own
 `Authorization` is your key. A header or cookie the site keeps back, our
 own cookies (they travel as their headers), the names never forwarded,
@@ -1222,6 +1292,8 @@ rewrites bodies, which no forward-auth hook can. From `2` the endpoint:
 - drops on arrival the names the proxy lists, comma-separated, in
   `x-d3-excluded-headers` and `x-d3-excluded-cookies`, and reads them as
   withheld, as an [exclusion](#forwarding-everything) reads;
+- reads a pair with no `=` in `Cookie` as a cookie whose value
+  [stays at the site](#what-stays-at-the-site);
 - reads `d3pay-session` and `d3pay-person`, which the proxy sets from the
   `__Host-d3pay` and `__Host-d3person` cookies;
 - answers a gate, below.

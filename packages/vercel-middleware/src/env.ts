@@ -23,9 +23,9 @@ export interface D3MiddlewareConfig {
   /** Forward every request header but the credentials, for the worker's request
    *  record (kept only under its own DEBUG_LOG_RAW_PAYLOAD). Off in production. */
   debugLogRawPayload?: boolean;
-  /** Request headers kept back from DNA; every other header is forwarded (ADR 0081). */
+  /** Request headers kept back from DNA: it is told the name is kept back and can never ask for it. */
   excludeHeaders?: string | string[];
-  /** Cookies kept back from DNA by name; every other cookie is forwarded. */
+  /** Cookies kept back from DNA: it is told the name is kept back and can never ask for it. */
   excludeCookies?: string | string[];
   /** Share of requests sent for a decision, as 1/n (default 1); payments and signed requests are always sent. Set, it wins over any of DNA's sample rules that would lower it. */
   sampleRate?: number;
@@ -37,6 +37,9 @@ export interface D3MiddlewareConfig {
   relayCarry?: boolean;
   /** `false` keeps every request body back from DNA. Otherwise a call carries one only where a rule needs it. */
   sendBody?: boolean;
+  /** Headers and cookies whose value DNA always gets. A cookie, or a header that reads like a credential, otherwise goes by name until a rule needs it. */
+  sendHeaders?: string | string[];
+  sendCookies?: string | string[];
   /** @deprecated `endpoint`. Unlike `apiKey`, the old key names need this set to switch DNA on. */
   policyWorkerUrl?: string;
   /** @deprecated `apiKey` */
@@ -70,6 +73,8 @@ function configLookup(config: D3MiddlewareConfig): SettingLookup {
     DNA_RELAY: config.relay?.toString(),
     DNA_RELAY_CARRY: config.relayCarry?.toString(),
     DNA_SEND_BODY: config.sendBody?.toString(),
+    DNA_SEND_HEADERS: listSetting(config.sendHeaders),
+    DNA_SEND_COOKIES: listSetting(config.sendCookies),
   };
   return (name) => byName[name];
 }

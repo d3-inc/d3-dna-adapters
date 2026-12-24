@@ -144,7 +144,7 @@ feature of yours needs it:
 
 ## What reaches DNA, and the origin
 
-On ordinary decisions from 0.10.0 every request header and cookie reaches DNA so rules can read them,
+On ordinary decisions request headers and cookie names reach DNA so rules can read them,
 except `Authorization`, `Proxy-Authorization` and anything listed in
 `DNA_EXCLUDE_HEADERS` or `DNA_EXCLUDE_COOKIES`. DNA reads them
 for rules and doesn't store them. Our two cookies
@@ -152,6 +152,13 @@ travel under their own headers: `__Host-d3pay` (a DNA session) and
 `__Host-d3person` (a browser-check pass). Keep each list to 128 names: past
 that the adapter logs a warning, and a rule on a header or cookie a request
 lacks is skipped.
+
+**Cookies and credentials stay with your site.** From 0.15.0 DNA gets only the
+names of your site's cookies, and of headers that read like a credential, such as
+`X-Api-Key` ([the full rule](../../PROTOCOL.md#what-stays-at-the-site)). When a rule
+of yours checks one's value, DNA asks for that one by name. The first such
+request takes a second call. To send a value
+on every call instead, list its name in `DNA_SEND_HEADERS` or `DNA_SEND_COOKIES`.
 
 The origin sees neither cookie, nor a payment header, nor a payment in an MCP
 call's `_meta`, nor a `d3pay_handoff`, `d3pay_check` or `d3pay_browser` query

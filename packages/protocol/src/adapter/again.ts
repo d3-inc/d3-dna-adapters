@@ -1,9 +1,10 @@
-import type { ClientDecision, Profile } from '../types';
+import type { ClientDecision, NamedValues, Profile } from '../types';
 import { BUDGET_BOUNDS, budgetMs, decisionBudgets, type DecisionBudgets, type SiteBudgets } from './budgets';
 import { presentsProfileCredential } from './credentials';
 import type { RequestFacts } from './local-rules';
 import type { ProfileStore } from './profile-store';
 import { profileAsksForBody } from './send-body';
+import { againAsksForValues } from './send-values';
 
 /** A second `again` in a row: the worker asked twice, so the call is treated as failed rather than looped. */
 export class RepeatedAgainError extends Error {
@@ -60,6 +61,8 @@ export interface AgainTerms {
   paying: boolean;
   budgetMs: number;
   sendBody: boolean;
+  /** What this one call adds to the values the profile names. */
+  sendValues: NamedValues;
 }
 
 /** `decideAllowingOneAgain` under the profile the first answer carried, which may make the request pay. */
@@ -82,6 +85,7 @@ function againTerms(first: ClientDecision, input: AgainInput): AgainTerms {
     paying,
     budgetMs: againBudgetMs(first, paying, budgets, input.settings.chosenBySite),
     sendBody: againAsksForBody(first) || profileAsksForBody(profile, input.facts),
+    sendValues: againAsksForValues(first),
   };
 }
 

@@ -102,11 +102,13 @@ export interface RequestPayload {
   secure?: boolean;
   /** Forwarded headers the adapter dropped for length: present on the wire, so their absence is the cap's, not the visitor's. */
   droppedHeaders?: string[];
-  /** From revision 2: every cookie but the site's exclusions and our two; never stored. */
+  /** From revision 2: our own cookies but the two sent as headers, and the site's cookies DNA asked for; never stored. */
   cookies?: Record<string, string>;
   droppedCookies?: string[];
   /** More drops than a list holds: any unlisted name of that kind may have been sent. */
   droppedUnlisted?: { headers: boolean; cookies: boolean };
+  /** On this request, with the value kept at the site until DNA asks for it by name. Absent when nothing was. */
+  held?: NamedValues;
   /** The names the site keeps back, echoed so the worker reads them as withheld rather than absent. */
   excluded?: { headers: string[]; cookies: string[] };
   /** From revision 3; `source: 'headers'` is the client's own `Mcp-*` claim, not a call the adapter read. */
@@ -454,6 +456,12 @@ export type ProfileRule =
   | { id: string; then: 'sample'; rate: number; match: RequestMatch }
   | ({ id: string; then: 'relay'; match: RequestMatch } & RelayTarget);
 
+/** Header names are lowercase; cookie names are as sent. */
+export interface NamedValues {
+  headers: string[];
+  cookies: string[];
+}
+
 /** What a build applies before it calls, remembered per host until `ttlSeconds` pass. */
 export interface Profile {
   id: string;
@@ -465,6 +473,8 @@ export interface Profile {
   credentials?: RequestMatch[];
   /** Requests whose body goes with the call. Each names paths, so a profile never asks for every body. */
   sendBody?: RequestMatch[];
+  /** Headers and cookies whose value goes with every call for the host, though it would otherwise stay at the site. */
+  sendValues?: Partial<NamedValues>;
   standing?: StandingSteps[];
 }
 

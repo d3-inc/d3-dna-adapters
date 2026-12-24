@@ -23,9 +23,9 @@ export interface Env {
   /** "true" forwards every request header but the credentials, for the request record
    *  (kept only under the policy worker's own flag). Unset in production. */
   DNA_DEBUG_LOG_RAW_PAYLOAD?: string;
-  /** Request headers kept back from DNA, comma-separated; every other header is forwarded (ADR 0081). */
+  /** Request headers kept back from DNA, comma-separated: it is told the name is kept back and can never ask for it. */
   DNA_EXCLUDE_HEADERS?: string;
-  /** Cookies kept back from DNA by name, comma-separated; every other cookie is forwarded. */
+  /** Cookies kept back from DNA, comma-separated: it is told the name is kept back and can never ask for it. */
   DNA_EXCLUDE_COOKIES?: string;
   /** Share of requests sent for a decision, as 1/n (default 1); payments and signed requests are always sent. Set, it wins over any of DNA's sample rules that would lower it. */
   DNA_SAMPLE_RATE?: string;
@@ -37,6 +37,10 @@ export interface Env {
   DNA_RELAY_CARRY?: string;
   /** `false` keeps every request body back from DNA. Otherwise a call carries one only where a rule needs it. */
   DNA_SEND_BODY?: string;
+  /** Headers whose value DNA always gets, comma-separated. One that reads like a credential otherwise goes by name until a rule needs it. */
+  DNA_SEND_HEADERS?: string;
+  /** Cookies whose value DNA always gets, comma-separated. A cookie otherwise goes by name until a rule needs it. */
+  DNA_SEND_COOKIES?: string;
   /** @deprecated DNA_ENDPOINT. Unlike DNA_API_KEY, the old key names need this set to switch DNA on. */
   POLICY_WORKER_URL?: string;
   /** @deprecated DNA_API_KEY */

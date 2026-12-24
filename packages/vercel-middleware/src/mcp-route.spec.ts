@@ -202,7 +202,7 @@ describe('withD3Mcp', () => {
     }
   });
 
-  it('forwards every header and cookie but what the config keeps back, and echoes it', async () => {
+  it('forwards headers and names cookies, but what the config keeps back, which it echoes', async () => {
     const h = harness({ action: 'pass' });
     await withD3Mcp(
       h.handler,
@@ -212,8 +212,21 @@ describe('withD3Mcp', () => {
 
     expect(h.decisions[0].headers['x-partner']).toBe('acme');
     expect(h.decisions[0].headers['x-api-key']).toBeUndefined();
-    expect(h.decisions[0].cookies).toEqual({ plan: 'pro' });
+    expect(h.decisions[0].held).toEqual({ headers: [], cookies: ['plan'] });
     expect(h.decisions[0].excluded).toEqual({ headers: ['x-api-key'], cookies: ['sid'] });
+  });
+
+  it('sends the values the config lists, since DNA cannot ask this route for one', async () => {
+    const h = harness({ action: 'pass' });
+    await withD3Mcp(
+      h.handler,
+      { ...CONFIG, sendHeaders: ['X-Api-Key'], sendCookies: 'plan' },
+      h.deps
+    )(call({ name: 'a' }, { headers: { 'x-api-key': 'k', cookie: 'sid=s; plan=pro' } }));
+
+    expect(h.decisions[0].headers['x-api-key']).toBe('k');
+    expect(h.decisions[0].cookies).toEqual({ plan: 'pro' });
+    expect(h.decisions[0].held).toEqual({ headers: [], cookies: ['sid'] });
   });
 
   it("puts our Set-Cookie after the route's own, and the receipt, on the route's response", async () => {

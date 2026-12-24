@@ -108,6 +108,7 @@ describe('readAdapterSettings', () => {
       relay: true,
       relayCarry: false,
       sendBody: true,
+      sendValues: { headers: [], cookies: [] },
       chosenBySite: { timeoutMs: true, paymentTimeoutMs: true, sampleRate: false },
     });
   });
@@ -117,6 +118,13 @@ describe('readAdapterSettings', () => {
     for (const value of ['false', 'False', ' FALSE ']) {
       expect(readAdapterSettings(from({ DNA_API_KEY: KEY, DNA_SEND_BODY: value })).sendBody).toBe(false);
     }
+  });
+
+  it('should read the values the site always sends, header names in any case', () => {
+    const settings = readAdapterSettings(
+      from({ DNA_API_KEY: KEY, DNA_SEND_HEADERS: 'X-Api-Key, x-token', DNA_SEND_COOKIES: 'Tier' })
+    );
+    expect(settings.sendValues).toEqual({ headers: ['x-api-key', 'x-token'], cookies: ['Tier'] });
   });
 
   it('should open the carry lock only on exactly true', () => {
@@ -166,6 +174,7 @@ describe('readAdapterSettings', () => {
       relay: true,
       relayCarry: false,
       sendBody: true,
+      sendValues: { headers: [], cookies: [] },
       chosenBySite: { timeoutMs: true, paymentTimeoutMs: true, sampleRate: false },
     });
   });

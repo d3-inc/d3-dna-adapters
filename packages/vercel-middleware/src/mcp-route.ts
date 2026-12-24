@@ -65,6 +65,7 @@ export function withD3Mcp<R extends Request, A extends unknown[]>(
       debugHeaders: cfg.debugLogRawPayload,
       adapterSet: ADAPTER_SET,
       exclude: cfg.exclude,
+      sendValues: cfg.sendValues,
     });
     const requestId = crypto.randomUUID();
     payload.requestId = requestId;

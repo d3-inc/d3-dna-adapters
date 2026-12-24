@@ -675,13 +675,14 @@ describe('revision 2 forwarding', () => {
     return siteRequest({ headers: { 'user-agent': 'Mozilla/5.0', cookie, ...headers } });
   }
 
-  it('should send the site every header and cookie it did not keep back', async () => {
+  it('should send headers, and name cookies whose value stays at the site', async () => {
     const log = stubOutbound({ action: 'pass' });
     await run(jarRequest('sid=abc; theme=dark', { 'x-tenant': 'acme' }));
 
     const { payload } = log.policyCalls[0];
     expect(payload.headers['x-tenant']).toBe('acme');
-    expect(payload.cookies).toMatchObject({ sid: 'abc', theme: 'dark' });
+    expect(payload.cookies).toEqual({});
+    expect(payload.held).toEqual({ headers: [], cookies: ['sid', 'theme'] });
     expect(payload.headerSet).toBeGreaterThanOrEqual(2);
     expect(payload.secure).toBe(true);
   });
@@ -695,11 +696,23 @@ describe('revision 2 forwarding', () => {
 
     const { payload } = log.policyCalls[0];
     expect(payload.headers['x-tenant']).toBeUndefined();
-    expect(payload.cookies?.sid).toBeUndefined();
-    expect(payload.cookies?.theme).toBe('dark');
+    expect(payload.held).toEqual({ headers: [], cookies: ['theme'] });
     // Echoed, not silent: a rule on an excluded name is skipped rather than
     // matching on a value the site never sent.
     expect(payload.excluded).toEqual({ headers: ['x-tenant'], cookies: ['sid'] });
+  });
+
+  it('should send the values CONFIG lists, since DNA cannot ask a Snippet for one', async () => {
+    const log = stubOutbound({ action: 'pass' });
+    await run(jarRequest('sid=abc; tier=gold', { 'x-api-key': 'k', 'x-auth-token': 't' }), {
+      sendHeaders: 'X-Api-Key',
+      sendCookies: 'tier',
+    });
+
+    const { payload } = log.policyCalls[0];
+    expect(payload.headers['x-api-key']).toBe('k');
+    expect(payload.cookies).toEqual({ tier: 'gold' });
+    expect(payload.held).toEqual({ headers: ['x-auth-token'], cookies: ['sid'] });
   });
 
   it('should never forward the credentials the platform owns', async () => {

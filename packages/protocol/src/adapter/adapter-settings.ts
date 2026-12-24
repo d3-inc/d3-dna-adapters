@@ -1,4 +1,5 @@
 import { edgeLogger } from '../logging/logger';
+import type { NamedValues } from '../types';
 import { exclusionOverflowWarning, parseExclusionList, type ForwardExclusions } from './forward-all';
 import { DEFAULT_PAYMENT_TIMEOUT_MS, DEFAULT_POLICY_TIMEOUT_MS } from './http-policy-client';
 import { countableSampleRate, isSwitchedOff } from './settings.utils';
@@ -27,6 +28,8 @@ const ADAPTER_SETTING_NAMES = {
   relay: ['DNA_RELAY'],
   relayCarry: ['DNA_RELAY_CARRY'],
   sendBody: ['DNA_SEND_BODY'],
+  sendHeaders: ['DNA_SEND_HEADERS'],
+  sendCookies: ['DNA_SEND_COOKIES'],
 } as const;
 
 type SettingNames = typeof ADAPTER_SETTING_NAMES;
@@ -55,6 +58,8 @@ export interface AdapterSettings {
   relayCarry: boolean;
   /** False under `DNA_SEND_BODY=false`: no call carries a request body, whatever DNA asks. */
   sendBody: boolean;
+  /** Values the site sends on every call, without waiting for DNA to ask. */
+  sendValues: NamedValues;
   /** Which values the site set itself. DNA's profile never moves one the site chose. */
   chosenBySite: { timeoutMs: boolean; paymentTimeoutMs: boolean; sampleRate: boolean };
 }
@@ -108,6 +113,10 @@ export function readAdapterSettings(...sources: SettingLookup[]): AdapterSetting
     relay: !isSwitchedOff(read(names.relay)),
     relayCarry: read(names.relayCarry) === 'true',
     sendBody: !isSwitchedOff(read(names.sendBody)),
+    sendValues: {
+      headers: parseExclusionList(read(names.sendHeaders), { lowercase: true }),
+      cookies: parseExclusionList(read(names.sendCookies), { lowercase: false }),
+    },
     chosenBySite: {
       timeoutMs: read(names.timeoutMs) !== undefined,
       paymentTimeoutMs: read(names.paymentTimeoutMs) !== undefined,

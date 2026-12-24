@@ -106,7 +106,7 @@ describe('createD3Middleware', () => {
     });
   });
 
-  it('forwards every header and cookie but what the config keeps back, and echoes it', async () => {
+  it('forwards headers and names cookies, but what the config keeps back, which it echoes', async () => {
     const h = harness({ action: 'pass' });
     await createD3Middleware(
       { ...BASE_CONFIG, excludeHeaders: ['X-Api-Key'], excludeCookies: 'sid' },
@@ -123,13 +123,37 @@ describe('createD3Middleware', () => {
     );
     const body = h.policyCalls[0].body as {
       headers: Record<string, string>;
-      cookies: unknown;
+      held: unknown;
       excluded: unknown;
     };
     expect(body.headers['x-partner']).toBe('acme');
     expect(body.headers['x-api-key']).toBeUndefined();
-    expect(body.cookies).toEqual({ plan: 'pro' });
+    expect(body.held).toEqual({ headers: [], cookies: ['plan'] });
     expect(body.excluded).toEqual({ headers: ['x-api-key'], cookies: ['sid'] });
+  });
+
+  it('sends the values an again asks for, then those its profile names, and no other', async () => {
+    const profile = { id: 'v1', rules: [], sendValues: { cookies: ['tier'] } };
+    const again = { send: ['values'], values: { headers: ['x-api-key'] } };
+    const h = harness([{ action: 'pass', profile, again }, { action: 'pass' }, { action: 'pass' }]);
+    const middleware = createD3Middleware(BASE_CONFIG, h.deps);
+    const visit = () =>
+      middleware(
+        new Request('https://values.example/offers', {
+          headers: { 'x-api-key': 'k3y', cookie: 'tier=gold; session=s3cret' },
+        })
+      );
+    await visit();
+    await visit();
+
+    const [first, second, next] = h.policyCalls.map(
+      (sent) => sent.body as { headers: Record<string, string>; cookies: unknown; held: unknown }
+    );
+    expect(JSON.stringify(first)).not.toMatch(/k3y|gold|s3cret/);
+    expect(second.headers['x-api-key']).toBe('k3y');
+    expect(second.cookies).toEqual({ tier: 'gold' });
+    expect(next.cookies).toEqual({ tier: 'gold' });
+    expect(next.held).toEqual({ headers: ['x-api-key'], cookies: ['session'] });
   });
 
   it('forwards every header but the credentials as debugHeaders only when configured', async () => {
@@ -549,10 +573,7 @@ describe('the request the site receives', () => {
       );
 
       expect(res.headers.get('x-d3-edge')).toBe(mode);
-      expect((h.policyCalls[0].body as { cookies: unknown }).cookies).toEqual({
-        theme: 'dark',
-        '__Host-d3visitor': 'V1',
-      });
+      expect((h.policyCalls[0].body as { cookies: unknown }).cookies).toEqual({ '__Host-d3visitor': 'V1' });
       expect(h.nextCalls[0]?.request?.headers?.get('cookie')).toBe('theme=dark');
     }
   });

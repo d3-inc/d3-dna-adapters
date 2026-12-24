@@ -4,6 +4,7 @@ import { ownCredentialHeaders } from './extract';
 import { failClosedResponse } from './edge-response';
 import type { ForwardExclusions } from './forward-all';
 import { HOP_BY_HOP_HEADERS, NEVER_FORWARDED_HEADERS } from './forwarding.constants';
+import { isHeldHeader } from './held-values';
 import { forwardAuthPaymentHeaders, withPaymentHeaders } from './payment-response';
 import type { ProfileStore } from './profile-store';
 import { RELAY_BUDGET_MS } from './relay-target';
@@ -21,6 +22,9 @@ export const FORWARD_AUTH_RELAY_FALLBACK_HEADER = 'x-d3-relay-fallback';
 
 // What the visitor sent the site, not DNA: the site's own login and session stay with the site.
 const SITE_CREDENTIALS = new Set(['authorization', 'cookie']);
+
+/** Names a session of the MCP server the relay answers for, which is DNA's own. */
+const MCP_SESSION_HEADER = 'mcp-session-id';
 
 export interface RelayEndpoint {
   url: string;
@@ -99,7 +103,7 @@ function isRelayed(name: string, exclude: ForwardExclusions, carries: boolean): 
 
   if (name.startsWith('x-d3-') || name.startsWith('d3pay-')) return false;
 
-  if (SITE_CREDENTIALS.has(name)) return carries;
+  if (SITE_CREDENTIALS.has(name) || (isHeldHeader(name) && name !== MCP_SESSION_HEADER)) return carries;
 
   return !NEVER_FORWARDED_HEADERS.has(name);
 }

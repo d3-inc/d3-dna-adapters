@@ -140,9 +140,12 @@ A good key prints `malformed-tuple`: this check sends no request to judge.
 
 To DNA:
 
-- The visitor's headers and cookies, minus `Authorization` and
-  `Proxy-Authorization`. `__Host-d3pay` and `__Host-d3person` also travel as
-  `d3pay-session` and `d3pay-person`.
+- The visitor's headers, minus `Authorization`, `Proxy-Authorization` and
+  common credentials such as `X-Api-Key` and `X-Auth-Token` (the full list is
+  in `dna.caddy`).
+- The names of your site's cookies, never their values. A rule can check that
+  a cookie exists, but not what it holds. Our own cookies travel whole;
+  `__Host-d3pay` and `__Host-d3person` as `d3pay-session` and `d3pay-person`.
 - Names in `DNA_EXCLUDE_HEADERS` and `DNA_EXCLUDE_COOKIES` (comma-separated, in
   Caddy's environment) still travel; DNA drops them on arrival and reads them as
   withheld. To keep a header on your server, add `header_up -Name` to two

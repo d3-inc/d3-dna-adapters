@@ -1,6 +1,14 @@
 import { isNamespaceCookie, isNamespaceParam } from '../namespace';
 import { RESERVED_COOKIES } from '../pay-session';
-import type { PathTest, Profile, ProfileRule, RequestMatch, StandingSteps, ValueTest } from '../types';
+import type {
+  NamedValues,
+  PathTest,
+  Profile,
+  ProfileRule,
+  RequestMatch,
+  StandingSteps,
+  ValueTest,
+} from '../types';
 import { DNA_CREDENTIAL_HEADERS } from '../x402/payment-header';
 import { MCP_METHOD_HEADER, MCP_NAME_HEADER, NEVER_FORWARDED_HEADERS } from './forwarding.constants';
 import {
@@ -29,6 +37,8 @@ export const PROFILE_LIMITS = {
   nameLength: 256,
   credentials: 8,
   sendBody: 8,
+  /** Names of each kind. */
+  sendValues: 32,
   standing: 8,
   standingSteps: 16,
   /** Each budget the profile may ask for; a larger one refuses the profile. */
@@ -76,10 +86,18 @@ type NameCheck = (name: string) => boolean;
 
 /** Each kind's names as the worker can read them. A header name in capitals would never match, so it is refused. */
 const NAME_CHECKS: Record<'header' | 'query' | 'cookie', NameCheck> = {
-  header: (name) => HEADER_NAME.test(name) && !UNREADABLE_HEADERS.has(name),
+  header: isReadableHeader,
   query: (name) => QUERY_NAME.test(name) && !/[%+&=;#]/.test(name) && !isNamespaceParam(name),
-  cookie: (name) => COOKIE_NAME.test(name) && !RESERVED_COOKIES.includes(name) && !isNamespaceCookie(name),
+  cookie: isReadableCookie,
 };
+
+export function isReadableHeader(name: string): boolean {
+  return HEADER_NAME.test(name) && !UNREADABLE_HEADERS.has(name);
+}
+
+export function isReadableCookie(name: string): boolean {
+  return COOKIE_NAME.test(name) && !RESERVED_COOKIES.includes(name) && !isNamespaceCookie(name);
+}
 
 export interface ProfileReading {
   /**
@@ -113,6 +131,9 @@ export function parseProfile(raw: unknown, reading: ProfileReading = { standing:
   const sendBody = parseList(raw.sendBody, PROFILE_LIMITS.sendBody, parsePathedMatch);
   if (sendBody === null) return null;
 
+  const sendValues = parseSendValues(raw.sendValues);
+  if (sendValues === null) return null;
+
   const standing = reading.standing
     ? parseList(raw.standing, PROFILE_LIMITS.standing, parseStanding)
     : undefined;
@@ -125,6 +146,7 @@ export function parseProfile(raw: unknown, reading: ProfileReading = { standing:
     ...(budgets === undefined ? {} : { budgets }),
     ...(credentials === undefined ? {} : { credentials }),
     ...(sendBody === undefined ? {} : { sendBody }),
+    ...(sendValues === undefined ? {} : { sendValues }),
     ...(standing === undefined ? {} : { standing }),
   };
 }
@@ -138,6 +160,24 @@ function parseStanding(raw: unknown): StandingSteps | null {
   if (match === null || steps === null || steps === undefined || hasUnreadRequiredStep(steps)) return null;
 
   return { match, response: steps };
+}
+
+function parseSendValues(raw: unknown): Partial<NamedValues> | null | undefined {
+  if (raw === undefined) return undefined;
+
+  if (!isRecord(raw) || !hasOnly(raw, ['headers', 'cookies'])) return null;
+
+  const headers = parseList(raw.headers, PROFILE_LIMITS.sendValues, nameThat(isReadableHeader));
+  const cookies = parseList(raw.cookies, PROFILE_LIMITS.sendValues, nameThat(isReadableCookie));
+  if (headers === null || cookies === null) return null;
+
+  if (headers === undefined && cookies === undefined) return null;
+
+  return { ...(headers === undefined ? {} : { headers }), ...(cookies === undefined ? {} : { cookies }) };
+}
+
+function nameThat(isReadable: NameCheck): (name: unknown) => string | null {
+  return (name) => (typeof name === 'string' && isReadable(name) ? name : null);
 }
 
 /** An optional list: absent, or one to `max` entries. */

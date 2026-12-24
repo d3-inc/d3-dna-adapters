@@ -212,7 +212,8 @@ describe('fail-open (§8: enforcement failure must never take the site down)', (
     expect(sent.debugHeaders).toEqual({ 'user-agent': 'GPTBot/1.0', 'x-custom': 'v' });
     // Revision 2 forwards the rest either way, but never `authorization` nor the raw `Cookie`.
     expect(Object.keys(sent.headers).sort()).toEqual(['user-agent', 'x-custom']);
-    expect(sent.cookies).toEqual({ session: 'secret' });
+    expect(sent.held).toEqual({ headers: [], cookies: ['session'] });
+    expect(JSON.stringify(sent)).not.toContain('secret');
   });
 
   it('should pass traffic when the policy call exceeds its timeout budget', async () => {
@@ -1325,7 +1326,7 @@ describe('forwarding and MCP carriage (ADR 0081)', () => {
       body: JSON.stringify({ jsonrpc: '2.0', id: 42, method, params }),
     }) as IncomingRequest;
 
-  it('declares revision 3, forwards every header and cookie, and keeps back what the site lists', async () => {
+  it('declares revision 3, forwards headers, names cookies, and keeps back what the site lists', async () => {
     const log = stubOutbound({ action: 'pass' });
     await run(
       siteRequest({
@@ -1343,8 +1344,67 @@ describe('forwarding and MCP carriage (ADR 0081)', () => {
     expect(ADAPTER_SET).toBe(3);
     expect(sent.headers['x-partner']).toBe('acme');
     expect(sent.headers['x-api-key']).toBeUndefined();
-    expect(sent.cookies).toEqual({ plan: 'pro' });
+    expect(sent.held).toEqual({ headers: [], cookies: ['plan'] });
     expect(sent.excluded).toEqual({ headers: ['x-api-key'], cookies: ['sid'] });
+  });
+
+  const withSecrets = (host: string) =>
+    siteRequest({
+      url: `https://${host}/offers`,
+      headers: { 'user-agent': 'GPTBot/1.0', 'x-api-key': 'k3y', cookie: 'tier=gold; session=s3cret' },
+    });
+
+  it('sends the values an again asks for on that second call alone, and still gives the origin all of them', async () => {
+    const log = stubOutbound([
+      { action: 'pass', again: { send: ['values'], values: { headers: ['x-api-key'], cookies: ['tier'] } } },
+      { action: 'pass' },
+      { action: 'pass' },
+    ]);
+    await run(withSecrets('again-values.example'));
+    await run(withSecrets('again-values.example'));
+
+    const [first, second, next] = log.policyCalls.map((call) => call.payload);
+    expect(JSON.stringify([first, next])).not.toMatch(/k3y|gold|s3cret/);
+    expect(second.headers['x-api-key']).toBe('k3y');
+    expect(second.cookies).toEqual({ tier: 'gold' });
+    expect(second.held).toEqual({ headers: [], cookies: ['session'] });
+    expect(log.originCalls[0].headers.get('cookie')).toBe('tier=gold; session=s3cret');
+    expect(log.originCalls[0].headers.get('x-api-key')).toBe('k3y');
+  });
+
+  it('sends the values its profile names on every later call, with no second call', async () => {
+    const profile = { id: 'v1', rules: [], sendValues: { cookies: ['tier'] } };
+    const log = stubOutbound([{ action: 'pass', profile }, { action: 'pass' }]);
+    await run(withSecrets('profile-values.example'));
+    await run(withSecrets('profile-values.example'));
+
+    expect(log.policyCalls).toHaveLength(2);
+    expect(log.policyCalls[0].payload.cookies).toEqual({});
+    expect(log.policyCalls[1].payload.cookies).toEqual({ tier: 'gold' });
+    expect(log.policyCalls[1].payload.held).toEqual({ headers: ['x-api-key'], cookies: ['session'] });
+  });
+
+  it('sends the values the site lists on the first call', async () => {
+    const log = stubOutbound({ action: 'pass' });
+    await run(withSecrets('site-values.example'), {
+      DNA_SEND_HEADERS: 'X-Api-Key',
+      DNA_SEND_COOKIES: 'tier',
+    });
+    expect(log.policyCalls[0].payload.headers['x-api-key']).toBe('k3y');
+    expect(log.policyCalls[0].payload.cookies).toEqual({ tier: 'gold' });
+  });
+
+  it('never sends a value the site keeps back, though DNA asks for it', async () => {
+    const log = stubOutbound([
+      { action: 'pass', again: { send: ['values'], values: { headers: ['x-api-key'], cookies: ['tier'] } } },
+      { action: 'pass' },
+    ]);
+    await run(withSecrets('kept-values.example'), {
+      DNA_EXCLUDE_HEADERS: 'x-api-key',
+      DNA_EXCLUDE_COOKIES: 'tier',
+    });
+    expect(log.policyCalls).toHaveLength(2);
+    expect(JSON.stringify(log.policyCalls.map((call) => call.payload))).not.toMatch(/k3y|gold/);
   });
 
   it("lifts a call's payment for the decision and never lets it reach the origin", async () => {

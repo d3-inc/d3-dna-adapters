@@ -37,6 +37,8 @@ variables where they exist:
 | `alwaysSampleSigned` | —                        | `false`                               | Call on every request carrying signature headers, whatever `sampleRate` says.                                    |
 | `excludeHeaders`     | `DNA_EXCLUDE_HEADERS`    | `''`                                  | Comma-separated header names DNA is never sent — see What DNA is sent.                                           |
 | `excludeCookies`     | `DNA_EXCLUDE_COOKIES`    | `''`                                  | Comma-separated cookie names DNA is never sent.                                                                  |
+| `sendHeaders`        | `DNA_SEND_HEADERS`       | `''`                                  | Comma-separated headers whose value DNA gets though they read like a credential.                                 |
+| `sendCookies`        | `DNA_SEND_COOKIES`       | `''`                                  | Comma-separated cookies whose value DNA gets.                                                                    |
 | `relay`              | `DNA_RELAY`              | `true`                                | `false` turns relay off — see A decision's plan.                                                                 |
 
 A `CONFIG` from an earlier copy of this file still works pasted into this
@@ -67,6 +69,17 @@ that checks it is skipped rather than matching on nothing. Our own
 `__Host-d3pay` and `__Host-d3person` ride headers of their own and are
 not repeated in the cookie map.
 
+**DNA gets the names of your site's cookies, not their values.** The same goes
+for headers that read like a credential, such as `X-Api-Key`
+([the full rule](../PROTOCOL.md#what-stays-at-the-site)). A rule can check that
+one exists. For a rule that checks its value, list the name; until you do, DNA
+skips that rule:
+
+```js
+sendHeaders: 'X-Partner-Key',
+sendCookies: 'tier',
+```
+
 Keep your own names back with `excludeHeaders` and `excludeCookies`:
 
 ```js
@@ -77,7 +90,7 @@ excludeCookies: 'session_id, csrf_token',
 **Cookie names are matched exactly; header names are not.** Headers are
 lowercased before the comparison, cookies are compared as your site sets
 them — so `excludeCookies: 'Session_ID'` does **not** keep back a cookie
-named `session_id`, and that cookie would be sent. Copy the name from
+named `session_id`, and DNA would be told its name. Copy the name from
 your own `Set-Cookie`.
 
 An excluded name is **declared, not hidden** — DNA is told you kept it

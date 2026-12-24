@@ -85,7 +85,14 @@ export type { AdapterMechanism } from './adapter/mechanisms';
 export { DEFAULT_DNA_ENDPOINT, readAdapterSettings } from './adapter/adapter-settings';
 export { isSwitchedOff } from './adapter/settings.utils';
 export { drawSampleRate, SAMPLE_RATE_HEADER, sampleRateFor } from './adapter/sampling';
-export { isEverydayHeader, parseProfile, PROFILE_LIMITS, sampleRateOf } from './adapter/profile';
+export {
+  isEverydayHeader,
+  isReadableCookie,
+  isReadableHeader,
+  parseProfile,
+  PROFILE_LIMITS,
+  sampleRateOf,
+} from './adapter/profile';
 export {
   canonicalLocalPath,
   isExemptPath,
@@ -139,6 +146,8 @@ export {
 export { ORIGIN_STATUS_HEADER, responseRelayFor } from './adapter/response-relay';
 export type { ResponseRelay, ResponseRelayHost } from './adapter/response-relay';
 export { profileAsksForBody, SEND_BODY_MAX_BYTES } from './adapter/send-body';
+export { isHeldHeader, NO_VALUES } from './adapter/held-values';
+export { valuesToSend } from './adapter/send-values';
 export type { DecisionBudgets, SiteBudgets } from './adapter/budgets';
 export {
   FORWARDED_MAX_TOTAL_LENGTH,

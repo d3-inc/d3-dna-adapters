@@ -14,6 +14,7 @@ import {
   stepUnavailableResponse,
   plannedRequestRelay,
   profileAsksForBody,
+  valuesToSend,
   hasUnreadRequiredStep,
   isRequiredStep,
   requestResults,
@@ -46,6 +47,7 @@ import {
   type ClientDecision,
   type EdgeMode,
   type HostRelay,
+  type NamedValues,
   type Profile,
   type RelayTarget,
   type RequestStep,
@@ -194,7 +196,7 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
       Math.min(paying ? budgets.paymentTimeoutMs : budgets.timeoutMs, msLeftBeforeDeadline(startedAt))
     );
     const requestId = crypto.randomUUID();
-    const extractUnder = async (held: Profile | null, sendBody: boolean) => {
+    const extractUnder = async (held: Profile | null, sendBody: boolean, again?: NamedValues) => {
       const extracted = await extractPayload(request, {
         ip: ipFn(request),
         network: networkFactsFromVercel(request),
@@ -203,6 +205,7 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
         // `withD3Mcp`'s on its own route; the forwarding is this one's.
         adapterSet: FORWARDS_ALL_SINCE,
         exclude: cfg.exclude,
+        sendValues: valuesToSend(cfg.sendValues, held, again),
         sendBody,
         bodyAllowed: cfg.sendBody,
       });
@@ -282,7 +285,7 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
         async (again) => {
           paying = again.paying;
           return clientWithin(Math.min(again.budgetMs, msLeftBeforeDeadline(startedAt))).getDecision(
-            await extractUnder(again.profile, again.sendBody)
+            await extractUnder(again.profile, again.sendBody, again.sendValues)
           );
         }
       );

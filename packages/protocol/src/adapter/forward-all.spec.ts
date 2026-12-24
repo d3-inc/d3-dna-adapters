@@ -14,6 +14,8 @@ import { NAMESPACE_MAX_TOTAL_LENGTH, NAMESPACE_NAME_MAX_LENGTH } from '../namesp
 
 const NO_CAPS = new Map<string, number>();
 
+const cookiesSent = (...cookies: string[]) => ({ headers: [], cookies });
+
 describe('forwardAll', () => {
   it('forwards every header but the never-forwarded, lowercased', () => {
     const headers = new Headers({
@@ -41,7 +43,8 @@ describe('forwardAll', () => {
     const out = forwardAll(
       new Headers({ 'x-api-key': 'k', 'x-other': 'o', cookie: 'sid=1; cart=2' }),
       { headers: ['x-api-key'], cookies: ['sid'] },
-      NO_CAPS
+      NO_CAPS,
+      cookiesSent('sid', 'cart')
     );
     expect(out.headers).toEqual({ 'x-other': 'o' });
     expect(out.cookies).toEqual({ cart: '2' });
@@ -51,7 +54,8 @@ describe('forwardAll', () => {
     const out = forwardAll(
       new Headers({ cookie: 'theme=dark; __Host-d3pay=s; __Host-d3person=p; a=b=c' }),
       NO_EXCLUSIONS,
-      NO_CAPS
+      NO_CAPS,
+      cookiesSent('theme', 'a')
     );
     expect(out.headers).toEqual({});
     expect(out.cookies).toEqual({ theme: 'dark', a: 'b=c' });
@@ -62,7 +66,8 @@ describe('forwardAll', () => {
     const out = forwardAll(
       new Headers({ 'x-long': long, 'x-ok': 'v', cookie: `big=${long}` }),
       NO_EXCLUSIONS,
-      NO_CAPS
+      NO_CAPS,
+      cookiesSent('big')
     );
     expect(out.headers).toEqual({ 'x-ok': 'v' });
     expect(out.droppedHeaders).toEqual(['x-long']);
@@ -99,7 +104,8 @@ describe('forwardAll', () => {
 describe('forwardAll, hostile shapes', () => {
   it('keeps the first of a repeated cookie, as the origin reads it', () => {
     expect(
-      forwardAll(new Headers({ cookie: 'plan=free; plan=pro' }), NO_EXCLUSIONS, NO_CAPS).cookies
+      forwardAll(new Headers({ cookie: 'plan=free; plan=pro' }), NO_EXCLUSIONS, NO_CAPS, cookiesSent('plan'))
+        .cookies
     ).toEqual({
       plan: 'free',
     });
@@ -112,7 +118,8 @@ describe('forwardAll, hostile shapes', () => {
         ['cookie', '__proto__=c'],
       ]),
       NO_EXCLUSIONS,
-      NO_CAPS
+      NO_CAPS,
+      cookiesSent('__proto__')
     );
     expect(Object.keys(out.headers)).toEqual(['__proto__']);
     expect(Object.keys(out.cookies)).toEqual(['__proto__']);
@@ -206,7 +213,12 @@ describe('forwardAll and the names that are ours', () => {
     Object.fromEntries(Array.from({ length: count }, (_, i) => [`c${i}`, 'v']));
 
   it('forwards the visitor id behind a jar past the shared cap', () => {
-    const out = forwardAll(jarOf({ ...crowd(400), '__Secure-d3visitor': 'token' }), NO_EXCLUSIONS, NO_CAPS);
+    const out = forwardAll(
+      jarOf({ ...crowd(400), '__Secure-d3visitor': 'token' }),
+      NO_EXCLUSIONS,
+      NO_CAPS,
+      cookiesSent(...Object.keys(crowd(400)))
+    );
 
     expect(out.cookies['__Secure-d3visitor']).toBe('token');
     expect(Object.keys(out.cookies).filter((n) => n.startsWith('c'))).toHaveLength(256);
@@ -233,7 +245,12 @@ describe('forwardAll and the names that are ours', () => {
     const fat = Object.fromEntries(
       Array.from({ length: 20 }, (_, i) => [`c${i}`, 'v'.repeat(FORWARDED_VALUE_MAX_LENGTH)])
     );
-    const out = forwardAll(jarOf({ ...fat, '__Secure-d3visitor': 'token' }), NO_EXCLUSIONS, NO_CAPS);
+    const out = forwardAll(
+      jarOf({ ...fat, '__Secure-d3visitor': 'token' }),
+      NO_EXCLUSIONS,
+      NO_CAPS,
+      cookiesSent(...Object.keys(fat))
+    );
 
     expect(out.cookies['__Secure-d3visitor']).toBe('token');
     expect(out.droppedCookies.length).toBeGreaterThan(0);
@@ -261,7 +278,8 @@ describe('forwardAll and the names that are ours', () => {
     const out = forwardAll(
       jarOf({ ...long, ...many, '__Secure-d3visitor': 'V', sid: '1' }),
       NO_EXCLUSIONS,
-      NO_CAPS
+      NO_CAPS,
+      cookiesSent('sid')
     );
 
     expect(out.cookies['__Secure-d3visitor']).toBe('V');

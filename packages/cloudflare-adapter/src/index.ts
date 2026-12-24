@@ -34,6 +34,7 @@ import {
   parsePlan,
   hasUnreadRequiredStep,
   profileAsksForBody,
+  valuesToSend,
   paymentUnavailableResponse,
   presentsProfileCredential,
   sendReport,
@@ -57,6 +58,7 @@ import {
   type AdapterSettings,
   type EdgeMode,
   type ResponseRelayHost,
+  type NamedValues,
   type Profile,
   type RelayTarget,
   type StepResult,
@@ -193,7 +195,7 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
     // cf-connecting-ip, and the client certificate and connection facts from the
     // handshake this zone terminated (never from a header — see ExtractOptions).
     const cf = (request as Request<unknown, IncomingRequestCfProperties>).cf;
-    const extractUnder = async (held: Profile | null, sendBody: boolean) => {
+    const extractUnder = async (held: Profile | null, sendBody: boolean, again?: NamedValues) => {
       const extracted = await extractEdgeRequest(request, {
         ip: request.headers.get('cf-connecting-ip') ?? undefined,
         handshake: handshakeFromTlsClientAuth(cf?.tlsClientAuth),
@@ -202,6 +204,7 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
         // This adapter honours every revision: the forwarding, the MCP lift, strip and answer.
         adapterSet: ADAPTER_SET,
         exclude: settings.exclude,
+        sendValues: valuesToSend(settings.sendValues, held, again),
         sendBody,
         bodyAllowed: settings.sendBody,
       });
@@ -331,7 +334,7 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
         { profiles, host, facts, settings, paying },
         async (again) => {
           paying = again.paying;
-          const { payload: repeated } = await extractUnder(again.profile, again.sendBody);
+          const { payload: repeated } = await extractUnder(again.profile, again.sendBody, again.sendValues);
           repeated.requestId = requestId;
           return clientWithin(again.budgetMs).getDecision(repeated);
         }
