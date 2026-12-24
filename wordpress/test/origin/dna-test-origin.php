@@ -112,12 +112,14 @@ add_action('init', function () {
         'request' => (object) wp_unslash($_REQUEST),
         'cookies' => (object) wp_unslash($_COOKIE),
         'files' => array_keys($_FILES),
+        'post' => (object) wp_unslash($_POST),
         // The other copies of the request PHP keeps.
         'argv' => $_SERVER['argv'] ?? null,
         'redirectQuery' => $_SERVER['REDIRECT_QUERY_STRING'] ?? null,
         'env' => array_intersect_key($_ENV, array_flip(['HTTP_COOKIE', 'HTTP_X_PAYMENT', 'HTTP_X_D3_TIER', 'QUERY_STRING', 'REQUEST_URI'])),
         'bodyBytes' => strlen($raw),
-        'body' => strlen($raw) <= 65536 ? $raw : null,
+        'bodySha256' => hash('sha256', $raw),
+        'body' => strlen($raw) <= 65536 && preg_match('//u', $raw) === 1 ? $raw : null,
     ]);
     exit;
 }, 0);

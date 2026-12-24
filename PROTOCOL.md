@@ -52,6 +52,7 @@ build can do. Any other adapter sends a type of its own, such as
 | `snippet`           | [`cloudflare-snippet/snippet.js`](./cloudflare-snippet/snippet.js) | `/v1/decision`     |
 | `openresty`         | [`openresty/`](./openresty/)                                       | `/v1/decision`     |
 | `wordpress`         | [`wordpress/`](./wordpress/)                                       | `/v1/decision`     |
+| `caddy-module`      | [`caddy-module/`](./caddy-module/)                                 | `/v1/decision`     |
 | `caddy`             | [`caddy/dna.caddy`](./caddy/dna.caddy)                             | `/v1/forward-auth` |
 | `nginx`             | [`nginx-auth-request/`](./nginx-auth-request/)                     | `/v1/forward-auth` |
 
@@ -87,7 +88,11 @@ build can do, and that site's visitors pay for it.
 | `timestamp`                        | ISO-8601 or epoch sec           | no       | When you observed the request. Informational.                                                                                         |
 | `adapterSet`                       | positive integer                | no       | What you do with the answer — see **Declaring what you can do**. Absent means nothing.                                                |
 | `supportsSiteMcp`                  | `true`                          | no       | This install can serve the [same-site MCP relay](#same-site-mcp-relay) on this origin.                                                |
-| `cookies`                          | object                          | no       | From revision 2: every cookie by name — see **Forwarding everything**.                                                                |
+| `profileId`                        | string                          | no       | The id of the [profile](#the-profile) you hold for this host. Absent when you hold none.                                              |
+| `again`                            | `true`                          | no       | This call answers an [`again`](#again).                                                                                               |
+| `body`                             | object                          | no       | The request's [body](#the-request-body), or why it was kept back. Absent unless DNA asked or the site keeps bodies back.              |
+| `cookies`                          | object                          | no       | From revision 2: cookie values by name — see **Forwarding everything**.                                                               |
+| `held`                             | `{ headers, cookies }` string[] | no       | Names on this request whose value [stays at the site](#what-stays-at-the-site). Absent when there are none.                           |
 | `droppedHeaders`, `droppedCookies` | string[]                        | no       | Names sent but dropped for length.                                                                                                    |
 | `droppedUnlisted`                  | `{ headers, cookies }` booleans | no       | More drops than a list holds: any unlisted name may have been sent.                                                                   |
 | `excluded`                         | `{ headers, cookies }` string[] | no       | The names the site keeps back, so they read as withheld, not absent.                                                                  |
@@ -112,8 +117,8 @@ else: no cookies, no `authorization`.
 
 ### Forwarding everything
 
-From revision 2 an adapter forwards every header and cookie so rules can
-read them, minus three sets:
+From revision 2 an adapter forwards every header and names every cookie so
+rules can read them, minus three sets:
 
 - **Never sent:** `authorization`, `proxy-authorization`, `cookie` (cookies
   go by name in `cookies`), the hop headers, `mcp-param-dna-key`, and the
@@ -132,6 +137,49 @@ whether ours arrived. Past 128 names a list stops and
 then reads every unlisted name of that kind as withheld, so a rule on one the
 request lacks is skipped; an adapter warns once when a site's list is that
 long. The endpoint reads these values for rules and does not store them.
+
+### What stays at the site
+
+Some values are credentials for the site, so the adapter sends their names
+alone, in `held`, until the endpoint asks for one by name:
+
+- **Every cookie** but [ours](#our-names).
+- **Every header whose name contains** `auth`, `token`, `secret`, `key`,
+  `session`, `cookie`, `passw`, `csrf`, `xsrf`, `jwt`, `credential`, `oidc`
+  or `nonce`. Four names are exempt, `payment-authorization`,
+  `x-ans-status-token`, `idempotency-key` and `signature-key`, and so is
+  any name starting `sec-`.
+
+```json
+"cookies": { "__Secure-d3visitor": "…" },
+"held": { "headers": ["x-api-key"], "cookies": ["session", "tier"] }
+```
+
+`held` names what is on this request. `excluded` echoes the site's setting,
+whether or not the name is there. A name is never in both, and a name never
+forwarded is in neither. Name a repeated cookie once. Leave out a name longer
+than 256 characters. Past 128 names a list stops and `droppedUnlisted` says so.
+
+Three things send a held value, each by exact name:
+
+| Asked by                                         | For                                  |
+| ------------------------------------------------ | ------------------------------------ |
+| The site: `DNA_SEND_HEADERS`, `DNA_SEND_COOKIES` | Every call                           |
+| The profile's [`sendValues`](#held-values)       | Every call while the profile is held |
+| An [`again`](#again) naming `values`             | That one call                        |
+
+A value asked for then travels as any other: in `headers` or `cookies`, under
+the caps above, and named in `droppedHeaders` or `droppedCookies` past them.
+Nothing asks past the site's exclusions or the names never sent. An adapter
+that holds no profile and makes no second call can only be asked by the site.
+
+The endpoint reads a held name as present, with a value it does not know. A
+rule on whether the name exists still decides, and a rule on its value waits
+for the value. Where it cannot get one, the value equals nothing: a block or
+charge on "is not" applies, and one on "is" does not.
+
+The same values stay out of `debugHeaders`, and out of a [relay](#relay)
+unless it carries the site's credentials.
 
 An adapter that enforces [paid routes](#paid-routes) forwards four more
 groups, each with a length past which the value is dropped rather than
@@ -227,6 +275,9 @@ says.
 | `verdict`      | object                           | How the agent was classified — see below.                                       |
 | `failOpen`     | boolean                          | Set when the endpoint itself fell back rather than evaluating.                  |
 | `payment`      | object                           | An answer to send instead of reaching the origin — [paid routes](#paid-routes). |
+| `profile`      | object \| `null`                 | Replaces the [profile](#the-profile) you hold for this host. `null` drops it.   |
+| `again`        | object                           | Call once more, with the profile this answer carries. See [`again`](#again).    |
+| `plan`         | object                           | Steps for this request and its response. See [the plan](#the-plan).             |
 
 Treat any `action` that is neither `pass` nor `block` as a failure and
 apply your fail mode. Do not invent a default.
@@ -281,9 +332,11 @@ this repo implements identically.
    { "blocked": true, "ruleId": "…", "tier": "…", "identity": "…" }
    ```
 5. **Tag every response** with `x-d3-edge`: `pass`, `block`, `fail-open`,
-   `fail-closed`, or `disabled` — plus `payment-required`,
+   `fail-closed`, `unsampled` or `disabled` — plus `payment-required`,
    `payment-redirect` and `payment-stub` on an adapter that enforces
-   [paid routes](#paid-routes).
+   [paid routes](#paid-routes), `local-block` on one that holds a
+   [profile](#the-profile), and `relay` on one that serves a
+   [relay](#relay).
 
 Passed traffic then flows to the origin without touching our
 infrastructure.
@@ -387,8 +440,9 @@ The endpoint sends `setCookies` only to a build it knows emits them (one
 of [our types](#naming-your-adapter), at a version that does). Any other
 adapter gets at most the one `Set-Cookie` in `headers`.
 
-Send it verbatim, plus `cache-control: no-store` and your `x-d3-edge`
-tag. Two rules the adapter owns:
+Send it verbatim, plus your `x-d3-edge` tag, and `cache-control: no-store`
+unless `headers` names its own `cache-control`: DNA also answers with
+public files this way. Two rules the adapter owns:
 
 - **A redirect (`3xx`) carries no body and no `content-type`.** A JSON
   type on a redirect misleads the client that follows it.
@@ -528,7 +582,594 @@ relay still runs directly, without a decision.
 
 Sampling still costs a site with prices: an unsampled request on a
 priced route is served free. That is inherent to ramping, and it argues
-for full coverage once you price anything.
+for full coverage once you price anything. A [profile](#the-profile)'s
+sample rules can keep priced paths out of the draw.
+
+## The profile
+
+A profile tells an adapter what to do before it calls: which requests to
+block itself, and at what rate to draw each request. It rides on a
+decision, and you keep it for the host until its life runs out. Only a
+build whose `dna-adapter` names a version with the `profile` mechanism
+gets one; any other build is never sent one.
+
+Keep it under the host as the endpoint reads it: lowercase, without its
+port or trailing dots. A host holding anything but `a-z 0-9 . _ -`, or an
+IPv6 literal, holds none and takes the call. The endpoint sends the same
+profile for every spelling of a host, so a store keyed by the spelling
+lets a visitor naming many ports fill it and push the site's profile out.
+
+```json
+{
+  "id": "7f3a",
+  "ttlSeconds": 300,
+  "rules": [
+    { "id": "env", "then": "block", "match": { "path": { "op": "exact", "value": "/.env" } } },
+    {
+      "id": "priced",
+      "then": "sample",
+      "rate": 1,
+      "match": { "path": { "op": "prefix", "value": "/premium" } }
+    },
+    { "id": "default", "then": "sample", "rate": 0.25, "match": {} }
+  ],
+  "budgets": { "decisionMs": 5000, "payingMs": 15000 }
+}
+```
+
+| Field         | Meaning                                                                                                                                                  |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`          | 1 to 64 of `A-Z a-z 0-9 _ -`. Send it back as `profileId` on every call for the host.                                                                    |
+| `ttlSeconds`  | 1 to 3600, default 300. Drop the profile once it has passed.                                                                                             |
+| `rules`       | Up to 64. Several may share an id: the site rule they come from, which the `403` names. The first rule that matches decides; with none, nothing changes. |
+| `budgets`     | Decision budgets in ms, for an ordinary request and a paying one: whole, 1 to 600000. A larger one refuses the profile. Optional.                        |
+| `credentials` | More ways a request [pays](#credentials). Optional.                                                                                                      |
+| `sendBody`    | Requests whose [body](#the-request-body) goes with the call. Optional.                                                                                   |
+| `sendValues`  | [Held values](#held-values) that go with every call for the host. Optional.                                                                              |
+| `standing`    | Response steps for every matching answer from the origin. See [standing steps](#standing-steps). Optional.                                               |
+
+**All or nothing.** Refuse the whole profile, and drop the one you held,
+when any field in this table is not exactly as this section says: an
+unknown test or action, a value past a limit, a name the endpoint cannot
+read, or more than 16 KB of UTF-8 in all. One skipped rule could be the
+rate-1 rule that keeps a priced path from being served free.
+
+Ignore a top-level field this table does not name: a later contract may
+add one, and only for what is safe to skip. A build without the `standing`
+mechanism ignores that field the same way. Its bytes still count.
+
+### Rules
+
+| `then`   | Also carries                        | You                                                                                                                                            |
+| -------- | ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `block`  | —                                   | Answer the [`403`](#what-an-adapter-must-do) yourself with `ruleId`, tag it `local-block`, and never call.                                     |
+| `sample` | `rate`                              | Draw the request at `rate`, exactly 1/n from `1` to `0.001`, in place of your own setting. Refuse a rate you would have to round.              |
+| `relay`  | `to`, `budgetMs`, `onFail`, `carry` | Send the request to DNA's [relay](#relay) instead of calling, and serve its answer. A build without the `relay` mechanism refuses the profile. |
+
+A sample rule with an empty `match` sets the rate for every request that
+no rule before it matched. Local blocks are not reported to the
+endpoint.
+
+**A block or relay rule must name paths.** It needs a `path` test, and
+one that covers every path makes the profile invalid: a `prefix` of `/`,
+or a `suffix` or `contains` of `/`. A block or relay on every path would
+take the site down and stop the calls that could correct it.
+
+**Give the call one request a minute.** While you hold a profile for a
+host, a request a block or relay rule matches still takes the call, drawn
+at 1, when the host has had no call for 60 seconds. One request claims the
+turn. A profile that blocks or relays too much is then replaced within a
+minute. When that call fails, answer as the rule would have: the `403`,
+or the relay.
+
+A `match` holds up to five tests, and every one present must hold:
+
+| Test     | Shape                          | Reads                                                             |
+| -------- | ------------------------------ | ----------------------------------------------------------------- |
+| `path`   | `{ "op", "value" }`            | The canonical path, below.                                        |
+| `method` | `["GET", "HEAD"]`              | The method, uppercase.                                            |
+| `header` | `{ "<lowercase name>": test }` | The header's value. Up to 16 names.                               |
+| `query`  | `{ "<name>": test }`           | Every value the parameter has; one satisfying the test is enough. |
+| `cookie` | `{ "<name>": test }`           | The first cookie of that name, as you read it to forward.         |
+
+A name the endpoint cannot read makes the profile invalid: a header it is
+never sent (`Cookie`, `Authorization`, `Host` and the rest of
+`NEVER_FORWARDED_HEADERS`), one you write yourself (our credential
+headers, `content-digest`, `mcp-method`, `mcp-name`, `d3-visitor`), a
+query name holding `%`, `+`, `&`, `=`, `;`, `#` or a space, and a cookie
+of ours.
+
+Each test means what the standard it is named after means. Rules are
+read in order and the first match decides, as in Envoy's
+[unified matcher](https://www.envoyproxy.io/docs/envoy/latest/xds/type/matcher/v3/matcher.proto)
+`matcher_list`.
+
+| `op`       | Shape                       | Means                                                                                                                                                                            |
+| ---------- | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `exact`    | `{ "op", "value" }`         | The whole value equals `value`. Envoy [string matcher](https://www.envoyproxy.io/docs/envoy/latest/api-v3/type/matcher/v3/string.proto) `exact`; on a path, Gateway API `Exact`. |
+| `prefix`   | `{ "op", "value" }`         | On a value, it starts with `value`: Envoy `prefix`. On a path, whole segments: Gateway API `PathPrefix`, so `/premium` covers `/premium/a`, never `/premiumfoo`.                 |
+| `suffix`   | `{ "op", "value" }`         | It ends with `value`. Envoy `suffix`.                                                                                                                                            |
+| `contains` | `{ "op", "value" }`         | It holds `value`. Envoy `contains`.                                                                                                                                              |
+| `in`       | `{ "op", "values": [...] }` | It equals one of `values`. Value tests only.                                                                                                                                     |
+| `present`  | `{ "op" }`                  | The name has a value. Envoy header matcher `present_match`. Value tests only.                                                                                                    |
+| `absent`   | `{ "op" }`                  | The name has no value. Value tests only, and held only within the limits below.                                                                                                  |
+
+Where we differ from those standards: every comparison is case-sensitive,
+there is no regular expression and no negation, a path is the canonical
+path below, and on any doubt a test does not hold. Every value is 1 to
+1024 printable ASCII characters.
+
+### On any doubt, nothing matches
+
+The endpoint applies the same rules when you call, so a rule you skip
+costs a call and nothing else. A rule that matches where the endpoint's
+would not blocks a visitor the site never meant to. So:
+
+- **Read the path the endpoint's way, or not at all.** Take the URL's
+  path, resolve `.` and `..` segments and drop empty ones. A path holding
+  `%`, `\`, `;`, `#`, `?`, or anything outside printable ASCII is read
+  by no rule. Draw it at the highest rate a sample rule could give it: one
+  with a path test, or one whose other tests hold. A priced path written
+  `/premium/%61` then stays out of the draw. With no such rule, your own
+  rate applies.
+- **Never match a well-known page.** That is anything under
+  `/.well-known/`, `/robots.txt`, `/sitemap*.xml`, `/llms.txt`,
+  `/llms-full.txt`, `/favicon.ico`, `/apple-touch-icon*.png`,
+  `/manifest.json`, `/site.webmanifest`, `/ads.txt`, `/app-ads.txt`,
+  `/security.txt` and `/humans.txt`. DNA, certificate renewals and the
+  pages a site's rules can exempt must always get through.
+- **Never match a name the site excluded,** nor a cookie or parameter of
+  ours.
+- **Never match a cookie value holding `%`.** The endpoint compares the
+  decoded value.
+- **Hold `absent` only on a request with 128 headers or fewer** (128
+  cookies for a cookie test), and 128 excluded names or fewer. Past that,
+  forwarding may drop a name without naming it, and the endpoint no longer
+  knows it was absent.
+
+### Credentials
+
+`credentials` lists 1 to 8 more ways a request presents a payment. A
+request any of them matches is paying, exactly as one carrying a built-in
+credential: the paying budget, never drawn out, and never failed open.
+That holds from the moment you hold the profile, including one that an
+[`again`](#again) answer just carried. Before the first profile arrives,
+only the built-in credentials count.
+
+```json
+"credentials": [
+  { "header": { "x-site-pay": { "op": "present" } } },
+  { "cookie": { "site-pass": { "op": "prefix", "value": "v1." } } }
+]
+```
+
+Each entry is a [`match`](#rules) with exactly one test, on one header or
+one cookie, read the same way. Refuse the profile when an entry:
+
+- tests for `absent`, or holds a path, method or query test;
+- names a header or cookie a `match` may not name;
+- names a header nearly every client sends: `accept`, `accept-encoding`,
+  `accept-language`, `cache-control`, `connection`, `content-length`,
+  `content-type`, `dnt`, `forwarded`, `origin`, `pragma`, `priority`,
+  `referer`, `te`, `true-client-ip`, `upgrade-insecure-requests`,
+  `user-agent`, `via`, `x-real-ip`, or any name starting `sec-`,
+  `x-forwarded-`, `cf-` or `x-vercel-`. Such a credential would make every
+  request pay, and fail closed while DNA is out of reach.
+
+A credential stays on the request: the origin gets the header or cookie
+as the visitor sent it. To read its value, the endpoint also names it in
+[`sendValues`](#held-values).
+
+### The request body
+
+DNA may ask for a request's body when a rule needs it: to price a quote,
+or to read a form or a query the headers do not show. Two things ask:
+
+- **The profile's `sendBody`**: 1 to 8 [`match`](#rules)es, each naming
+  paths as a block rule does. A request any of them holds for carries its
+  body on the first call.
+- **An [`again`](#again) with `"send": ["body"]`**, for one request the
+  endpoint met without it.
+
+```json
+"sendBody": [{ "path": { "op": "prefix", "value": "/api/quote" }, "method": ["POST"] }]
+```
+
+Send it on the call as `body`:
+
+| `body`                        | When                                                                                      |
+| ----------------------------- | ----------------------------------------------------------------------------------------- |
+| `{ "base64": "..." }`         | Asked, and the body is at most 1,048,576 bytes. The raw bytes; an empty body is `""`      |
+| `{ "omitted": "unreadable" }` | Asked, and your platform could not hand you the whole body, or not in time                |
+| `{ "omitted": "too-large" }`  | Asked, and it is larger. Never send part of one                                           |
+| `{ "omitted": "site" }`       | The site keeps bodies back. Send this on every call, so the endpoint does not ask in vain |
+
+Otherwise leave `body` out. The endpoint reads the format from the
+`Content-Type` you forward, and checks the bytes against the
+`content-digest` you compute. The origin gets the body unchanged either
+way.
+
+The body travels as the visitor sent it. An MCP call's payment credential
+in `_meta` is inside it, whatever name the site keeps back as a header.
+
+### Held values
+
+`sendValues` names the headers and cookies whose value the endpoint's rules
+read, among those that [stay at the site](#what-stays-at-the-site):
+
+```json
+"sendValues": { "headers": ["x-api-key"], "cookies": ["tier"] }
+```
+
+One or both kinds, each 1 to 32 names. A name must be one a `match` may
+name. Naming a value that is sent anyway changes nothing.
+
+### Again
+
+A decision may answer `again` when the call lacked something the endpoint
+needs, such as the body or a [held value](#what-stays-at-the-site):
+
+```json
+{ "action": "pass", "again": { "send": ["body"], "budgetMs": 3000 } }
+{ "action": "pass", "again": { "send": ["values"], "values": { "cookies": ["tier"] } } }
+```
+
+`send` lists what to add:
+
+- **`body`**: the request's [body](#the-request-body).
+- **`values`**: the values of the names in `values`, a `sendValues` of its
+  own. Skip a name you may not send, and any past 32 of a kind; the call
+  still goes.
+
+Ignore any other name, and a `send` that is not a list. The answer may
+carry a `profile` too.
+
+1. Take the profile the answer carries, as from any decision.
+2. Build the call again under that profile and with what `send` names,
+   with the same `requestId` and `"again": true`, so the endpoint knows not to
+   ask twice. A
+   [credential](#credentials) the new profile names makes the request
+   paying from here on.
+3. Send it once, within `budgetMs`, held between the bounds of the
+   request's budget: 1,000 to 10,000 ms, or 5,000 to 25,000 ms for a
+   paying request. Without a number, use the request's own budget. A
+   budget the site set itself wins over `budgetMs`. A platform with a
+   deadline of its own (Vercel middleware: 25 s) gives each call, the
+   first one too, only the time left before it.
+4. Act on that second answer as on any decision.
+
+Honour `again` only when it is an object, on a `pass` with no `payment`;
+ignore any other `again`. A second `again` you would honour is a failed
+call: answer as you would when the endpoint cannot be reached. Only a
+build with the `profile` mechanism is sent `again`.
+
+### What the site keeps
+
+- **`DNA_LOCAL_RULES=false`** ignores every block rule, so every request
+  takes the call.
+- **A sample rate the site set itself** (`DNA_SAMPLE_RATE`) wins over a
+  sample rule with the same rate or a lower one. A rule with a higher
+  rate still applies, so a priced path stays out of the site's draw.
+- **`DNA_SEND_BODY=false`** keeps every request body back.
+- **`DNA_EXCLUDE_HEADERS`** and **`DNA_EXCLUDE_COOKIES`** win over `sendValues`
+  and over an `again` for values.
+- **A budget the site set itself** wins over `budgets`. Otherwise hold
+  `decisionMs` between 1000 and 10000, and `payingMs` between 5000 and 25000.
+
+### What the endpoint sends
+
+The endpoint copies a site rule into a profile only when the adapter can
+apply it exactly as the endpoint would. That rule is a block in force,
+not a dry run. It covers every agent, so it never offers the browser
+check. It has no exceptions, and only exact or prefix paths. No rule above
+it could answer the same request another way.
+
+The rules in `packages/protocol/src/vectors/` are the cases an adapter must
+answer the same way: `local-rules.json` for matching, `profile-parse.json`
+for what to accept, `profile-host.json` for the host it is held under.
+
+## Relay
+
+A relay sends one request to a named DNA service instead of the origin,
+and streams the answer back. It needs the `relay` mechanism. It starts in
+one of two ways:
+
+| By                              | When                        | Decision call |
+| ------------------------------- | --------------------------- | ------------- |
+| A profile rule, `then: "relay"` | The rule matches            | None          |
+| A plan's last request step      | The decision passes with it | Made          |
+
+A [response step](#response-relay) named `relay` is the other half: it
+sends DNA the origin's answer instead of the request.
+
+A forward-auth proxy holds no profile and runs no plan, so there the
+decision's answer starts it: [relay by decision](#relay-by-decision).
+
+`to` names the service: `a-z`, then up to 31 of `a-z 0-9 -`. It is a
+name, never an address; the endpoint maps it to the service. `budgetMs` is
+1,000 to 60,000, 30,000 when absent, and bounds the wait for the answer's
+headers; its body then streams. A platform with a deadline of its own
+(Vercel middleware: 25 s) cuts it to the time left. A relay rule names
+paths, as a [block rule](#rules) does.
+
+```http
+POST /v1/relay HTTP/1.1
+Authorization: Bearer <adapter key>
+X-D3-Relay-Service: markdown
+X-D3-Method: POST
+X-D3-Host: www.example.com
+X-D3-Uri: /pricing?plan=pro
+X-D3-Real-Ip: 203.0.113.7
+```
+
+- **Where.** `/v1/relay` on the decision URL's origin, over HTTPS. A
+  service binding calls it the way it calls a decision.
+- **Which request.** The request as the visitor sent it, with a plan's
+  request steps applied, however the relay started. DNA reads our
+  credentials, so they travel as on a decision call: the payment headers,
+  a handoff on the URL, and our two cookies as their headers. The site's
+  own credentials never do.
+- **Method and body.** The visitor's method, and its body streamed as
+  it came.
+- **Headers.** The visitor's headers, except: `Authorization`, `Cookie`,
+  the framing headers, every name [never forwarded](#forwarding-everything)
+  (`mcp-param-dna-key`, `x-vercel-oidc-token`, `cf-access-jwt-assertion`,
+  `cf-access-client-id`, `cf-access-client-secret`), every header whose value
+  [stays at the site](#what-stays-at-the-site) but `mcp-session-id`, which is
+  DNA's own there, every name the site
+  keeps back, and any `x-d3-*` or `d3pay-*` name, which only you set.
+- **The answer.** Serve it only when it carries `X-D3-Relay: served`:
+  its status, its body streamed, and its headers but the framing ones and
+  that marker, with `x-d3-edge: relay`. A relay a plan started also gets
+  what a pass would put on the origin's answer: the `payment` headers and
+  `setCookies`. Anything else, a refusal, a timeout or a network error is
+  a failed relay, and pauses the host's relays for 60 seconds: skip relay
+  rules, as under `DNA_RELAY=false`, and keep the profile. A relay service
+  that is down then costs one request a minute, not every page a rule
+  names, and the next call brings a profile that no longer names it.
+
+**A failed relay.** `onFail` says what to serve:
+
+| `onFail`            | A failed relay                                                                                                                 |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `origin`, or absent | The origin, with `x-d3-edge: fail-open`, on a `GET` or `HEAD`. Any other method already sent its body, so it answers the `502` |
+| `error`             | `502` with `{ "error": "relay_unavailable" }` and `x-d3-edge: fail-closed`                                                     |
+
+For a relay a plan started, both answers get the decision's `payment`
+headers and `setCookies`, as a pass would: the agent may have paid, and
+the receipt is its proof.
+
+**`carry: "all"`.** A relay target may ask to carry the visitor's own
+credentials, so DNA can fetch the page that visitor would get, signed in.
+Send them only when the site also set `DNA_RELAY_CARRY=true`; it is off
+by default. Both locks open, send the visitor's cookies as `Cookie`, the
+headers whose value stays at the site, and
+their `Authorization` as `X-D3-Carry-Authorization`, since the relay's own
+`Authorization` is your key. A header or cookie the site keeps back, our
+own cookies (they travel as their headers), the names never forwarded,
+framing headers and `Proxy-Authorization` still never travel. DNA uses carried values for
+that one request, only toward the same host, path and method.
+
+**Proxying a page.** DNA can fetch the site's own page to edit it, through
+a relay rule that names the pages and holds an `absent` test on DNA's fetch
+header, so DNA's own fetch is not relayed again:
+
+```json
+{
+  "id": "proxy",
+  "then": "relay",
+  "to": "edit",
+  "match": { "path": { "op": "prefix", "value": "/blog" }, "header": { "x-dna-fetch": { "op": "absent" } } }
+}
+```
+
+Nothing else is asked of the adapter: DNA's own fetch takes the decision
+call as any other request, and a failed proxy falls back to the origin.
+
+**What the site keeps.** `DNA_RELAY=false` turns every relay off: relay
+rules are skipped, and a plan's request goes to the origin, with any
+method, since nothing was sent. Under `onFail: "error"` it answers the
+`502`.
+
+## The plan
+
+A plan rides on one `pass` and applies to that request alone. Only a
+build whose `dna-adapter` names a version with the `plan` mechanism gets
+one, and only steps of the mechanisms that version has: `edit-request` for
+request steps, `edit-headers` for response steps. A plan on a `block`, on
+a `payment` answer, or on the first answer of an [`again`](#again) pair is
+never run.
+
+```json
+"plan": {
+  "request": [
+    { "do": "header.set", "name": "x-dna-agent", "value": "GPTBot" },
+    { "do": "query.remove", "name": "utm_source" }
+  ],
+  "response": [
+    { "do": "header.append", "name": "link", "value": "</.well-known/poppy.json>; rel=\"alternate\"" },
+    { "do": "header.set", "name": "x-robots-tag", "value": "noai", "when": { "status": [200], "type": ["text/html"] } }
+  ],
+  "report": true
+}
+```
+
+| Step            | Phase    | Carries                             | Does                                                                                                   |
+| --------------- | -------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `header.set`    | both     | `name`, `value`                     | Replaces every value of the header with one                                                            |
+| `header.append` | both     | `name`, `value`                     | Adds a value beside any it has                                                                         |
+| `header.remove` | both     | `name`                              | Removes the header                                                                                     |
+| `cookie.remove` | request  | `name`                              | Removes the cookie from `Cookie`, and `Cookie` once empty                                              |
+| `query.remove`  | request  | `name`                              | Removes every value of the query parameter                                                             |
+| `relay`         | request  | `to`, `budgetMs`, `onFail`, `carry` | Sends the request to DNA's [relay](#relay) in place of the origin. The last request step               |
+| `relay`         | response | `to`, `budgetMs`, `onFail`, `carry` | Sends the origin's answer to DNA and serves [what comes back](#response-relay). Needs `relay-response` |
+| `html.insert`   | response | `at`, `tag`, `attrs` or `json`      | Adds one tag from the closed list at an anchor. Needs `edit-html`                                      |
+
+`query.remove` matches a parameter by its decoded name and leaves every
+other byte of the query as the visitor sent it.
+
+The three header steps mean what the Gateway API
+[header modifier](https://gateway-api.sigs.k8s.io/guides/http-header-modifier/)'s
+`set`, `add` and `remove` mean. `query.remove` means what Envoy's
+`ext_authz` `query_parameters_to_remove` means.
+
+Run request steps in order on the request the origin gets, after you
+strip our credentials. Run response steps in order on the origin's
+response, before you add anything of your own. A response step with
+`when` runs only when every part holds: `status` lists the statuses,
+`type` the media types, lowercase and without parameters. An empty
+`when` always holds. A `101` response passes untouched, its steps
+`skipped`.
+
+**A step you cannot read.** Skip a step that is not exactly as this
+section says, run the ones around it, and report it `unsupported`: a later
+contract may add steps and fields. That covers an unknown step or field, a
+header or cookie name that is not 1 to 256 token characters (header names
+lowercase), a query name that is not 1 to 256 printable ASCII characters,
+a value over 4,096 characters or outside printable ASCII and tab, a `when`
+with an empty list, more than 16 statuses or 8 types, a status outside 100
+to 599, and a protected name. Ignore a field of the plan itself this
+section does not name.
+
+**A plan you cannot read.** Refuse the whole plan when it is not an
+object, a phase is not a list of at most 32 objects, a request step
+follows a relay, `report` or `standing` is not a boolean, or it is over
+16,384 bytes as JSON. Answer it as a decision call that failed, under the
+site's fail mode, with the decision's `payment` headers and `setCookies`.
+
+**Protected names.** A step never names:
+
+- on either phase: `connection`, `content-length`, `host`, `keep-alive`,
+  `proxy-authenticate`, `proxy-authorization`, `proxy-connection`, `te`,
+  `trailer`, `transfer-encoding`, `upgrade`, `content-encoding`;
+- on the request: `authorization`, `cookie`, `content-digest`,
+  `content-type`, `mcp-method`, `mcp-name`, our credential headers,
+  every header [never forwarded](#forwarding-everything), the headers
+  that tell the origin who the visitor is, where the request came from or
+  what it asks for (`origin`, `referer`, `forwarded`, `true-client-ip`, `x-real-ip`, `x-original-url`,
+  `x-rewrite-url`, `x-http-method`, `x-http-method-override`,
+  `x-method-override`), and any name starting `cf-`, `sec-`, `x-forwarded-`,
+  `x-middleware-` or `x-vercel-`;
+- on the response: `content-security-policy`,
+  `content-security-policy-report-only`, `cross-origin-embedder-policy`,
+  `cross-origin-opener-policy`, `cross-origin-resource-policy`,
+  `permissions-policy`, `referrer-policy`, `set-cookie`,
+  `strict-transport-security`, `x-content-type-options`,
+  `x-frame-options`, `x-d3-edge`, `clear-site-data`,
+  `content-disposition`, `content-type`, `location`, `nel`, `refresh`,
+  `report-to`, `reporting-endpoints`, and any `access-control-*`.
+
+A cookie or query step never names a cookie or parameter of ours.
+
+**`link` values.** A header step on `link` never gives a link the
+relation `stylesheet`, `import`, `canonical`, `preload` or
+`modulepreload`, by `rel` or `rel*`, in any case: those are what the
+[`link` tag](#page-edits) may not add either. Any other relation, such as
+the `alternate` above, is a hint.
+
+`x-robots-tag` is not protected: DNA may set it to tell crawlers how to
+use a page, as the example above does. A `meta` tag naming a crawler is
+refused instead, so that is the one way in.
+
+**`must`.** A step marked `"must": true` that your build cannot read or
+run answers `502` with `{ "error": "step_unavailable" }` and
+`x-d3-edge: fail-closed`, with the decision's `payment` headers and
+`setCookies`. Do not call the origin when you can tell before it. Read any
+`must` but an absent or `false` one as true. A relay has no `must`: its
+`onFail` says the same. A build that never sees the origin's response,
+such as Vercel middleware, cannot run response steps.
+
+**`report`.** With `"report": true`, send each step's outcome as `steps`
+on the [outcome report](#outcome-reports-optional): `{ "phase", "index",
+"outcome" }`, where `outcome` is `applied`, `skipped` for a `when` that
+failed or a step that never ran, `failed` for a relay that was not
+served, or `unsupported`. A `502` for a `must` step reports every step
+too.
+
+### Page edits
+
+`html.insert` adds one tag to a page as it streams. Like a response relay,
+it runs only on the origin's whole answer: not to a `HEAD`, not a `204`,
+`205`, `206` or `304`, without `Content-Range`, and without `no-transform`
+in `Cache-Control`. Run it only on a body your platform hands you decoded,
+or one sent without a `Content-Encoding`. After an edit, drop
+`Content-Length`, `ETag`, `Content-Digest`, `Repr-Digest` and
+`Content-MD5`. A step that does not fit an answer is `skipped`. Whether it
+fits is read from the headers the answer came with, so an earlier header
+step never changes it.
+
+It runs on `text/html`, with `at` one of `head-start`, `head-end`,
+`body-start` or `body-end`. The tags it may add, with every value escaped:
+
+| `tag`    | May carry                                      | Must hold                                                                                                                   |
+| -------- | ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `script` | `src`, `async`, `defer`, `type`, `crossorigin` | `src` under `/.well-known/d3/`, a path with no `..`, `%2e`, `%2f` or `%5c`; `type` only `module`; `async` and `defer` empty |
+| `link`   | `rel`, `href`, `type`, `title`, `hreflang`     | `href` a site path or an `https` URL; `rel` never `stylesheet`, `import`, `canonical`, `preload` or `modulepreload`         |
+| `meta`   | `name` or `property`, `content`                | exactly one of `name` and `property`; `name` never `http-equiv`, `refresh`, `referrer`, `robots` or one holding `bot`       |
+| `json`   | `json`                                         | any JSON up to 8 KB, written as `<script type="application/ld+json">` with `<`, `>` and `&` escaped                         |
+
+Write a `src` or `href` that is a path with the visitor's scheme and host:
+a page's `<base>` would point the bare path at another host.
+
+An `html.insert` is `applied` once queued: a page without its anchor gets
+nothing, and `must` cannot tell.
+
+### Response relay
+
+A `relay` step in the response phase sends the origin's answer to DNA and
+serves what comes back: an edited API description, a Markdown copy of a
+page, or a page in place of a `404`. The edit lives at DNA, so a new kind
+of edit needs no new adapter. It needs the `relay-response` mechanism.
+
+```http
+POST /v1/relay HTTP/1.1
+Authorization: Bearer <adapter key>
+Content-Type: application/json
+X-D3-Relay-Service: edit
+X-D3-Origin-Status: 200
+X-D3-Method: GET
+X-D3-Host: www.example.com
+X-D3-Uri: /openapi.json
+
+<the origin's body>
+```
+
+- **What goes.** The answer's body, its `Content-Type`, and its status as
+  `X-D3-Origin-Status`. The other headers are those of a
+  [relay](#relay), without the visitor's `Content-*`, which described
+  another body. Always a `POST`; `X-D3-Method` is the visitor's.
+- **What fits.** The answers a [page edit](#page-edits) fits, of any
+  type and status. Use `when` to choose. A body past 4 MiB is not sent,
+  and the step is `failed`.
+- **A private answer stays.** Do not send an answer to a request that
+  carried `Authorization`, nor one that sets a cookie or says `private` or
+  `no-store` in `Cache-Control`, unless both `carry` locks are open. The
+  step is then `skipped`.
+- **What you serve.** Only an answer marked `X-D3-Relay: served`: its
+  status, body and `Content-Type`, on the origin's own headers. Let DNA's
+  other headers replace the origin's, except a
+  [protected name](#the-plan) or a forbidden `link`, so the site's
+  security headers and cookies stay its own.
+- **When it fails.** Serve the origin's answer, byte for byte, or `502`
+  `step_unavailable` under `onFail: "error"`. A failure pauses the host's
+  relays as any relay's does, and a paused one is `failed` without a call.
+
+It reads the whole body before the visitor gets any of it, so never aim
+one at an answer that streams.
+
+### Standing steps
+
+`standing` lists up to 8 entries, each a [`match`](#rules) and 1 to 16
+response steps. Run them on every matching answer from the
+origin: a passed decision, a request the draw skipped, a request that
+failed open, and a failed relay that fell back to the origin. Never on a
+[well-known page](#on-any-doubt-nothing-matches). They run before the
+plan's response steps. A plan with `"standing": false` switches them off
+for its request. They need the `standing` mechanism, and each step its
+own. Skip one you cannot read, as in a plan, but refuse a profile whose
+unreadable step is marked `must`: it would answer every page with a `502`.
+A required step you can read but not run answers `502`
+`step_unavailable`, as it would for a plan's.
 
 ## Outcome reports (optional)
 
@@ -543,8 +1184,11 @@ Authorization: Bearer <your adapter key>
 
 Body: `requestId` (matching the decision), `ts` (epoch ms), `host`,
 `path`, `method`, `mode` (the `x-d3-edge` value), and optionally
-`status`, `originLatencyMs`, `contentType`, `contentLength`. Failures are
-logged and swallowed — a report never affects a response.
+`status`, `originLatencyMs`, `contentType`, `contentLength`, and `steps`
+when a [plan](#the-plan) asked for them, on every answer to that request,
+a `502` included. `originLatencyMs` is the origin's round trip: a served
+relay leaves it out. Failures are logged and
+swallowed — a report never affects a response.
 
 Adapters that cannot defer work past the response (Cloudflare Snippets,
 config-only proxies) simply skip this. Enforcement does not depend on it.
@@ -651,6 +1295,10 @@ rewrites bodies, which no forward-auth hook can. From `2` the endpoint:
 - drops on arrival the names the proxy lists, comma-separated, in
   `x-d3-excluded-headers` and `x-d3-excluded-cookies`, and reads them as
   withheld, as an [exclusion](#forwarding-everything) reads;
+- reads a site cookie, or a header whose name reads like a credential, that
+  arrives with an empty value as one whose value
+  [stays at the site](#what-stays-at-the-site). A proxy that cannot match
+  names by a word blanks a fixed list, and drops a cookie pair with no `=`;
 - reads `d3pay-session` and `d3pay-person`, which the proxy sets from the
   `__Host-d3pay` and `__Host-d3person` cookies;
 - answers a gate, below.
@@ -716,6 +1364,39 @@ answer that refuses the page is a `2xx`: a block rule's check, a `200`
 on the JSON dialect, comes here as a `403`. The one other `2xx`,
 `payment-stub`, only replaces a page that would otherwise be served
 free.
+
+### Relay by decision
+
+When a decision relays, a build whose record lists `relay` gets an answer
+that names the service in `x-d3-relay-to`. The status is what a build that
+cannot relay does, as for any [step it cannot run](#relay):
+
+| Answer                                                                               | When                         | A build that cannot relay | A relay that fails                                                           |
+| ------------------------------------------------------------------------------------ | ---------------------------- | ------------------------- | ---------------------------------------------------------------------------- |
+| `200`, `x-d3-edge: pass`, `x-d3-relay-to`, no body                                   | `onFail` `origin`, or absent | Serves the origin         | The origin under `x-d3-relay-fallback: origin`, or `502` `relay_unavailable` |
+| `502`, `x-d3-edge: fail-closed`, `x-d3-relay-to`, `{ "error": "relay_unavailable" }` | `onFail: "error"`            | Returns the `502`         | `502` `relay_unavailable`                                                    |
+
+`x-d3-relay-fallback: origin` comes only with the `200`, on a `GET` or
+`HEAD`. Both answers carry the decision's `payment` headers and
+numbered cookies, as a pass does, and each `502` the proxy gives for the
+relay puts them on, as it would on the origin's answer.
+`forwardAuthRelayAnswer` in `packages/protocol` builds each answer. Any
+other build gets the same answer without `x-d3-relay-to`, so the header is
+additive.
+
+The proxy then sends the request to [`/v1/relay`](#relay), as an SDK does,
+and serves the answer only when it carries `X-D3-Relay: served`, with
+`x-d3-edge: relay` and what the `200` pass would put on the origin's
+response: its payment headers and cookies. A failed relay that may fall
+back serves the origin with `x-d3-edge: fail-open`.
+
+On the relay call, a proxy that cannot drop a listed name sends the site's
+list in `x-d3-excluded-headers`, and the endpoint drops those names on
+arrival, as on the [revision 2](#revision-2) side-request. The budget is
+the proxy's own: the answer carries none.
+
+`DNA_RELAY=false` makes the proxy ignore `x-d3-relay-to` and follow the
+status.
 
 ### The body is usually unattested
 

@@ -194,31 +194,32 @@ export const RESERVED_COOKIES: readonly string[] = [
 ];
 
 /**
+ * The `Cookie` header without each cookie `drop` names, or null when nothing is left.
  * Names are compared the way `readCookie` reads them, never as a `name=`
  * prefix: `__Host-d3person =x` is one cookie to every browser and to us, and a
  * prefix test leaves it in the header the origin receives.
  */
-function stripCookies(cookieHeader: string, ours: (name: string) => boolean): string | null {
+export function cookieHeaderWithout(cookieHeader: string, drop: (name: string) => boolean): string | null {
   const kept = cookieHeader
     .split(';')
     .map((pair) => pair.trim())
-    .filter((pair) => pair.length > 0 && !ours(cookieName(pair)));
+    .filter((pair) => pair.length > 0 && !drop(cookieName(pair)));
   return kept.length > 0 ? kept.join('; ') : null;
 }
 
 /** The `Cookie` header without the pay session, kept for callers that predate the browser-check pass. */
 export function stripSessionCookie(cookieHeader: string): string | null {
-  return stripCookies(cookieHeader, (name) => name === PAY_SESSION_COOKIE);
+  return cookieHeaderWithout(cookieHeader, (name) => name === PAY_SESSION_COOKIE);
 }
 
 /** The `Cookie` header with every cookie of ours removed, or null when nothing is left. */
 export function stripOwnCookies(cookieHeader: string): string | null {
-  return stripCookies(cookieHeader, isNamespaceCookie);
+  return cookieHeaderWithout(cookieHeader, isNamespaceCookie);
 }
 
 /**
  * Whether the jar holds anything of ours, which is what makes a strip worth
- * building a request for. Read the way `stripCookies` reads a name and not the
+ * building a request for. Read the way `cookieHeaderWithout` reads a name and not the
  * way `cookiesOf` does: a pair with no `=` is a cookie name to the stripper, so
  * asking a stricter question here would skip the strip that removes it.
  */

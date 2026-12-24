@@ -113,7 +113,7 @@ async function core(label, { port, reports }) {
   check(`${label}: pass: the key as a bearer`, s.decisions[0]?.auth === 'Bearer test-key');
   check(
     `${label}: pass: names this plugin, never the visitor's dna-adapter`,
-    s.decisions[0]?.adapter === 'wordpress:1.2.0',
+    s.decisions[0]?.adapter === 'wordpress:1.3.0',
     s.decisions[0]?.adapter
   );
   check(
@@ -126,8 +126,8 @@ async function core(label, { port, reports }) {
   );
   check(
     `${label}: pass: the site cookies but sid and ours`,
-    p.cookies?.theme === 'dark' && !p.cookies?.sid && !p.cookies?.['__Host-d3pay'],
-    p.cookies
+    JSON.stringify(p.held?.cookies) === '["theme"]' && JSON.stringify(p.cookies) === '{}',
+    { held: p.held, cookies: p.cookies }
   );
   // One cookie a request: nginx and Apache refuse a header line past 8k, and both at the cap make one.
   const forwardedAt = async (length) => {
@@ -998,7 +998,7 @@ async function core(label, { port, reports }) {
   check(
     `${label}: a WordPress login cookie stays on the server, named as kept back`,
     s.decisions[0]?.payload.cookies?.[`wordpress_logged_in_${hash}`] === undefined &&
-      s.decisions[0]?.payload.cookies?.theme === 'dark' &&
+      JSON.stringify(s.decisions[0]?.payload.held?.cookies) === '["theme"]' &&
       s.decisions[0]?.payload.excluded?.cookies.includes(`wordpress_logged_in_${hash}`) &&
       res.json?.cookies[`wordpress_logged_in_${hash}`] !== undefined,
     s.decisions[0]?.payload
@@ -1280,6 +1280,378 @@ async function unloaded() {
   );
 }
 
+// ── The profile, from profile-mock.mjs ───────────────────────────────────────
+
+const PROFILE_MOCK = 'http://127.0.0.1:9021';
+
+async function profileCalls(id) {
+  await sleep(300);
+  const { decisions } = await (await fetch(`${PROFILE_MOCK}/__log`)).json();
+  return decisions.filter((d) => d.payload.url.includes(`t=${id}`));
+}
+
+/** A request and the decision calls it made. */
+async function sendSeen(path, options) {
+  const id = tag();
+  const at = path.includes('?') ? '&' : '?';
+  const res = await send(SITES.fpm.port, `${path}${at}t=${id}`, options);
+  return { res, calls: await profileCalls(id) };
+}
+
+/** The body a call carried, as text; undefined when it carried none. */
+const sentBody = (call) => {
+  const base64 = call?.payload.body?.base64;
+  return base64 === undefined ? undefined : Buffer.from(base64, 'base64').toString('utf8');
+};
+
+/** Ages every flag and value the plugin keeps in its directory in FPM's temp directory, as time passing would. */
+function ageMemory(seconds) {
+  execFileSync('docker', [
+    'compose',
+    '-f',
+    'compose.yml',
+    'exec',
+    '-T',
+    'fpm',
+    'sh',
+    '-c',
+    `touch -d "@$(( $(date +%s) - ${seconds} ))" /tmp/d3-dna-*/*`,
+  ]);
+}
+
+async function profile() {
+  let { res, calls } = await sendSeen('/page?scenario=profile');
+  check(
+    'profile: the first request takes the call, with no profile to name',
+    res.headers['x-d3-edge'] === 'pass' && calls.length === 1 && calls[0].payload.profileId === undefined,
+    calls
+  );
+  check(
+    'profile: names the build that holds one',
+    calls[0]?.adapter === 'wordpress:1.3.0',
+    calls[0]?.adapter
+  );
+
+  ({ res, calls } = await sendSeen('/premium/a'));
+  check(
+    'profile: sends the id of the profile it holds on the next call',
+    calls.length === 1 && calls[0].payload.profileId === 'p1',
+    calls
+  );
+  check(
+    'profile: a rate-1 rule keeps a priced path out of the draw, and states no rate',
+    res.headers['x-d3-edge'] === 'pass' && calls[0]?.sampleRate === undefined,
+    { edge: res.headers['x-d3-edge'], rate: calls[0]?.sampleRate }
+  );
+
+  ({ res, calls } = await sendSeen('/blocked'));
+  check(
+    'profile: blocks a request a block rule matches, with no decision call',
+    res.status === 403 &&
+      res.headers['x-d3-edge'] === 'local-block' &&
+      res.json?.blocked === true &&
+      res.json?.ruleId === 'blocked-rule' &&
+      calls.length === 0,
+    { status: res.status, edge: res.headers['x-d3-edge'], body: res.text, calls: calls.length }
+  );
+
+  ({ res, calls } = await sendSeen('/.well-known/d3/x'));
+  check(
+    'profile: never answers a well-known path locally',
+    res.headers['x-d3-edge'] === 'pass' && calls.length === 1,
+    { edge: res.headers['x-d3-edge'], calls: calls.length }
+  );
+
+  const draws = [];
+  for (let i = 0; i < 5; i++) {
+    draws.push(await sendSeen('/page', { headers: { cookie: '__Host-d3person=pass1; a=1' } }));
+  }
+
+  const drawnOut = draws.filter(
+    ({ res: r, calls: c }) => r.headers['x-d3-edge'] === 'unsampled' && c.length === 0
+  );
+  check(
+    "profile: draws at a sample rule's rate and states it on the call",
+    drawnOut.length >= 1 &&
+      draws.every((d) => drawnOut.includes(d) || (d.calls.length === 1 && d.calls[0].sampleRate === '0.001')),
+    draws.map((d) => [d.res.headers['x-d3-edge'], d.calls.map((c) => c.sampleRate)])
+  );
+  check(
+    'profile: a request drawn out is served without ours',
+    drawnOut.every(({ res: r }) => r.json?.origin && r.json?.headers.cookie === 'a=1'),
+    drawnOut.map(({ res: r }) => r.json?.headers.cookie)
+  );
+
+  ({ res, calls } = await sendSeen('/page?scenario=slowish', { headers: { 'x-site-pay': '1' } }));
+  check(
+    'profile: a profile credential pays: never drawn out, and given the paying budget',
+    res.headers['x-d3-edge'] === 'pass' && res.json?.origin && calls.length === 1,
+    { edge: res.headers['x-d3-edge'], calls: calls.length }
+  );
+  ({ res } = await sendSeen('/page?scenario=error500', { headers: { 'x-site-pay': '1' } }));
+  check(
+    'profile: a profile credential never falls open',
+    res.status === 502 && res.json?.error === 'payment_unavailable',
+    res.text
+  );
+
+  await bodies();
+  await heldValues();
+  await sendSeen('/page?scenario=profile');
+
+  ageMemory(120);
+  ({ res, calls } = await sendSeen('/blocked'));
+  check(
+    'profile: gives one blocked request a minute the call, so a corrected profile can arrive',
+    res.headers['x-d3-edge'] === 'pass' && calls.length === 1 && calls[0].payload.profileId === 'p1',
+    { edge: res.headers['x-d3-edge'], calls }
+  );
+  ({ res, calls } = await sendSeen('/blocked'));
+  check(
+    'profile: and blocks locally again once that turn is taken',
+    res.headers['x-d3-edge'] === 'local-block' && calls.length === 0,
+    { edge: res.headers['x-d3-edge'], calls: calls.length }
+  );
+
+  ageMemory(120);
+  ({ res, calls } = await sendSeen('/blocked?scenario=error500'));
+  check(
+    'profile: a refresh turn whose call fails answers the local block, never WordPress',
+    res.status === 403 &&
+      res.headers['x-d3-edge'] === 'local-block' &&
+      res.json?.ruleId === 'blocked-rule' &&
+      calls.length === 1,
+    { status: res.status, edge: res.headers['x-d3-edge'], body: res.text, calls: calls.length }
+  );
+
+  const text = JSON.stringify({ params: { name: 'search' } });
+  ({ res, calls } = await sendSeen('/premium/again?scenario=again', {
+    method: 'POST',
+    headers: JSON_TYPE,
+    body: text,
+  }));
+  check(
+    'again: calls once more, with the same requestId, under the profile the answer carried, whose paths want the body',
+    calls.length === 2 &&
+      calls[0].payload.requestId === calls[1].payload.requestId &&
+      calls[0].payload.body === undefined &&
+      calls[0].payload.again === undefined &&
+      calls[1].payload.again === true &&
+      calls[1].payload.profileId === 'p-again' &&
+      sentBody(calls[1]) === text,
+    calls.map((c) => c.payload)
+  );
+  check(
+    'again: acts on the second answer',
+    res.headers['x-d3-edge'] === 'pass' && res.json?.origin,
+    res.headers
+  );
+
+  ({ res, calls } = await sendSeen('/premium/a?scenario=againbody', {
+    method: 'POST',
+    headers: JSON_TYPE,
+    body: text,
+  }));
+  check(
+    'again: carries the body when the answer asks for it, on a path the profile does not name',
+    calls.length === 2 && calls[0].payload.body === undefined && sentBody(calls[1]) === text,
+    calls.map((c) => c.payload)
+  );
+  check('again: WordPress still reads the body', res.json?.body === text, res.json);
+
+  ({ res, calls } = await sendSeen('/premium/a?scenario=againtwice'));
+  check(
+    'again: a second again in a row is a failed call',
+    calls.length === 2 && res.headers['x-d3-edge'] === 'fail-open',
+    { edge: res.headers['x-d3-edge'], calls: calls.length }
+  );
+
+  await sendSeen('/premium/a?scenario=drop');
+  ({ res, calls } = await sendSeen('/premium/a?scenario=againpaying', { headers: { 'x-site-pay': '1' } }));
+  check(
+    'again: a credential the new profile names makes the request paying, so it never falls open',
+    calls.length === 2 && res.status === 502 && res.json?.error === 'payment_unavailable',
+    { status: res.status, edge: res.headers['x-d3-edge'], calls: calls.length }
+  );
+
+  await sendSeen('/premium/a?scenario=unreadable');
+  ({ res, calls } = await sendSeen('/blocked'));
+  check(
+    'profile: drops the profile it holds when a decision carries one it cannot read',
+    res.headers['x-d3-edge'] === 'pass' && calls.length === 1 && calls[0].payload.profileId === undefined,
+    { edge: res.headers['x-d3-edge'], calls }
+  );
+  check('profile: says so in the error log', /a profile this build cannot read/.test(phpLog()));
+
+  await sendSeen('/page?scenario=profile');
+  await sendSeen('/premium/a?scenario=drop');
+  ({ res, calls } = await sendSeen('/blocked'));
+  check(
+    'profile: a null profile drops the one held',
+    res.headers['x-d3-edge'] === 'pass' && calls.length === 1 && calls[0].payload.profileId === undefined,
+    { edge: res.headers['x-d3-edge'], calls }
+  );
+}
+
+/** Request bodies, on a path the held profile asks for them on. */
+async function bodies() {
+  const post = (body, headers = JSON_TYPE) => sendSeen('/premium/body', { method: 'POST', headers, body });
+  const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
+
+  const text = rpc('tools/call', { name: 'search', arguments: { q: 'x' } });
+  let { res, calls } = await post(text);
+  check('body: one the profile asks for travels whole', sentBody(calls[0]) === text, calls[0]?.payload.body);
+  check('body: WordPress reads it unchanged', res.json?.body === text, res.json?.body);
+
+  ({ calls } = await sendSeen('/premium/a', { method: 'POST', headers: JSON_TYPE, body: text }));
+  check(
+    'body: not sent on a path the profile does not name',
+    calls.length === 1 && calls[0].payload.body === undefined,
+    calls[0]?.payload.body
+  );
+
+  const binary = Buffer.from(Array.from({ length: 512 }, (_, i) => i % 256));
+  ({ res, calls } = await post(binary, { 'content-type': 'application/octet-stream' }));
+  check(
+    'body: bytes that are no text arrive as they were sent, at DNA and at WordPress',
+    calls[0]?.payload.body?.base64 === binary.toString('base64') && res.json?.bodySha256 === sha256(binary),
+    { dna: calls[0]?.payload.body, wordpress: res.json }
+  );
+
+  const fields = 'log=admin&note=a%20b';
+  ({ res, calls } = await post(fields, { 'content-type': 'application/x-www-form-urlencoded' }));
+  check(
+    'body: a form travels, and WordPress still has its fields',
+    sentBody(calls[0]) === fields && res.json?.post.log === 'admin',
+    { dna: calls[0]?.payload.body, post: res.json?.post }
+  );
+
+  ({ calls } = await post(''));
+  check('body: an empty one is sent as empty', calls[0]?.payload.body?.base64 === '', calls[0]?.payload.body);
+
+  const large = Buffer.alloc(1_048_577, 'x');
+  ({ res, calls } = await post(large, { 'content-type': 'text/plain' }));
+  check(
+    'body: one past 1 MB is named too large, and WordPress reads all of it',
+    calls[0]?.payload.body?.omitted === 'too-large' && res.json?.bodySha256 === sha256(large),
+    { dna: calls[0]?.payload.body, bytes: res.json?.bodyBytes }
+  );
+
+  const upload = (content) =>
+    `--b\r\nContent-Disposition: form-data; name="f"; filename="a.txt"\r\n\r\n${content}\r\n--b--\r\n`;
+  const form = { 'content-type': 'multipart/form-data; boundary=b' };
+  ({ res, calls } = await post(upload('hello'), form));
+  check(
+    'body: an upload PHP parsed is named unreadable, never empty, and WordPress has its file',
+    calls[0]?.payload.body?.omitted === 'unreadable' && res.json?.files[0] === 'f',
+    { dna: calls[0]?.payload.body, files: res.json?.files }
+  );
+  ({ res, calls } = await post(upload(large), form));
+  check(
+    'body: an upload past 1 MB is too large, and WordPress has its file',
+    calls[0]?.payload.body?.omitted === 'too-large' && res.json?.files[0] === 'f',
+    { dna: calls[0]?.payload.body, files: res.json?.files }
+  );
+}
+
+const CREDENTIALS = {
+  headers: { 'x-api-key': 'key-value', 'x-partner': 'p', cookie: 'tier=tier-value; session=session-value' },
+};
+/** Whether a call's payload holds a value anywhere in it. */
+const carries = (call, value) => JSON.stringify(call?.payload ?? '').includes(value);
+/** The api key and the tier cookie travelled, and the session went by name. */
+const sentWhatWasAsked = ({ payload }) =>
+  payload.headers['x-api-key'] === 'key-value' &&
+  JSON.stringify(payload.cookies) === '{"tier":"tier-value"}' &&
+  JSON.stringify(payload.held) === '{"headers":[],"cookies":["session"]}';
+const keptAtSite = (call) =>
+  !['key-value', 'tier-value', 'session-value'].some((value) => carries(call, value)) &&
+  JSON.stringify(call?.payload.held) === '{"headers":["x-api-key"],"cookies":["tier","session"]}';
+const reachedWordPress = (res) =>
+  res.json?.headers['x-api-key'] === 'key-value' &&
+  res.json?.headers.cookie === CREDENTIALS.headers.cookie &&
+  res.json?.cookies.tier === 'tier-value' &&
+  res.json?.cookies.session === 'session-value';
+
+/** Cookie and credential values, which stay at the site until the profile or an again asks for one. */
+async function heldValues() {
+  let { res, calls } = await sendSeen('/premium/a', CREDENTIALS);
+  check(
+    'held: a cookie value and an x-api-key value never reach DNA by default, only their names',
+    calls.length === 1 && keptAtSite(calls[0]) && calls[0].payload.headers['x-partner'] === 'p',
+    calls
+  );
+  check('held: WordPress gets every header and cookie unchanged', reachedWordPress(res), res.json);
+
+  ({ res, calls } = await sendSeen('/premium/a?scenario=againvalues', {
+    headers: {
+      ...CREDENTIALS.headers,
+      authorization: 'Bearer site-token',
+      cookie: `sid=private; ${CREDENTIALS.headers.cookie}`,
+    },
+  }));
+  check(
+    'held: an again gets the values it names on the second call alone, never an excluded or never-sent one',
+    calls.length === 2 &&
+      keptAtSite(calls[0]) &&
+      sentWhatWasAsked(calls[1]) &&
+      calls.every((call) => !carries(call, 'private') && !carries(call, 'site-token')),
+    calls
+  );
+  ({ calls } = await sendSeen('/premium/a', CREDENTIALS));
+  check('held: the next request sends none of them', calls.length === 1 && keptAtSite(calls[0]), calls);
+
+  await sendSeen('/premium/a?scenario=valuesprofile');
+  for (let i = 0; i < 2; i++) {
+    ({ res, calls } = await sendSeen('/premium/a', CREDENTIALS));
+    check(
+      'held: a profile gets the values it names on every call while it is held',
+      calls.length === 1 && calls[0].payload.profileId === 'p-values' && sentWhatWasAsked(calls[0]),
+      calls
+    );
+  }
+
+  check('held: WordPress still gets them all', reachedWordPress(res), res.json);
+}
+
+/**
+ * Run with DNA_LOCAL_RULES=false, DNA_SAMPLE_RATE=1, DNA_SEND_BODY=false and one name in each of DNA_SEND_HEADERS
+ * and DNA_SEND_COOKIES: what the site set wins over the profile.
+ */
+async function profileSite() {
+  await sendSeen('/page?scenario=profile');
+  let { res, calls } = await sendSeen('/blocked');
+  check(
+    'site: ignores block rules under DNA_LOCAL_RULES=false, so the request takes the call',
+    res.headers['x-d3-edge'] === 'pass' && calls.length === 1 && calls[0].payload.profileId === 'p1',
+    { edge: res.headers['x-d3-edge'], calls }
+  );
+  ({ res, calls } = await sendSeen('/page'));
+  check(
+    'site: its own DNA_SAMPLE_RATE wins over every sample rule that would lower it',
+    res.headers['x-d3-edge'] === 'pass' && calls.length === 1 && calls[0].sampleRate === undefined,
+    { edge: res.headers['x-d3-edge'], calls }
+  );
+  ({ calls } = await sendSeen('/page', CREDENTIALS));
+  check(
+    'site: DNA_SEND_HEADERS and DNA_SEND_COOKIES send their values though nobody asked',
+    calls.length === 1 && sentWhatWasAsked(calls[0]),
+    calls
+  );
+  const keptBack = ({ payload }) => JSON.stringify(payload.body) === '{"omitted":"site"}';
+  check('site: under DNA_SEND_BODY=false a call nobody asked a body of says so', keptBack(calls[0]), calls);
+
+  const secret = JSON.stringify({ secret: 'keep-home' });
+  for (const path of ['/premium/body', '/premium/a?scenario=againbody']) {
+    ({ res, calls } = await sendSeen(path, { method: 'POST', headers: JSON_TYPE, body: secret }));
+    check(
+      `site: nor does ${path} get the body it asks for, on any call`,
+      calls.length === (path.includes('again') ? 2 : 1) && calls.every(keptBack) && res.json?.body === secret,
+      { calls, body: res.json?.body }
+    );
+  }
+}
+
 const PHASES = {
   live,
   dead,
@@ -1289,6 +1661,8 @@ const PHASES = {
   plugin: () => fromPlugin('plugin'),
   unloaded,
   prefix,
+  profile,
+  'profile-site': profileSite,
 };
 await PHASES[phase]();
 console.log(`${phase}: ${passed} passed, ${failed} failed`);

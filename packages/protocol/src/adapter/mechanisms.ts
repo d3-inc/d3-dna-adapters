@@ -15,6 +15,24 @@ export const ADAPTER_MECHANISMS = [
   'set-cookies',
   // Forwards `__Host-d3pay` and `__Host-d3person` up to 4096 characters, where an older build stops at 64.
   'long-credentials',
+  // Holds a profile per host, sends its id, applies its sample rules and budgets, and sends a body when asked.
+  'profile',
+  // Answers 403 itself for a request a profile block rule matches.
+  'local-rules',
+  // Reads a decision's plan, skips a step it cannot read, reports each outcome when asked, and answers 502 for a required step it cannot run.
+  'plan',
+  // Runs the plan's request steps: header, cookie and query edits before the origin.
+  'edit-request',
+  // Runs the plan's response header steps, with their `when` conditions.
+  'edit-headers',
+  // Sends a request to DNA's `/v1/relay` in place of the origin, by a profile rule, a plan step or a forward-auth answer, and streams the answer.
+  'relay',
+  // Adds a tag from the closed list at a head or body anchor, as the page streams.
+  'edit-html',
+  // Sends the origin's answer, up to 4 MiB, to DNA's `/v1/relay` for a response relay step, and serves what comes back.
+  'relay-response',
+  // Runs a profile's standing response steps on every matching answer from the origin.
+  'standing',
 ] as const;
 
 export type AdapterMechanism = (typeof ADAPTER_MECHANISMS)[number];

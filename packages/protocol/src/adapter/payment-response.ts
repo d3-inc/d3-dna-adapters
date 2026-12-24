@@ -43,6 +43,15 @@ export function headerSafeSetCookies(cookies: unknown): string[] {
     .slice(0, MAX_SET_COOKIES);
 }
 
+/** A forward-auth answer's payment headers: the instruction's own, and each `setCookies` value on its numbered name. */
+export function forwardAuthPaymentHeaders(payment: PaymentInstruction | undefined): Record<string, string> {
+  const cookies = headerSafeSetCookies(payment?.setCookies).map((cookie, i) => [
+    FORWARD_AUTH_SET_COOKIE_HEADERS[i],
+    cookie,
+  ]);
+  return { ...headerSafePaymentHeaders(payment?.headers), ...Object.fromEntries(cookies) };
+}
+
 /** The instruction's headers, then each extra cookie as a `Set-Cookie` of its own. */
 function answerHeaders(payment: PaymentInstruction, base: Record<string, string>, edgeMode: string): Headers {
   const headers = new Headers({

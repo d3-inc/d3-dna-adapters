@@ -1,6 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { MAX_PACKAGE_BYTES, bundleProblem, sizeProblem } from './snippet-bundle.ts';
+import {
+  MAX_PACKAGE_BYTES,
+  bundleProblem,
+  sizeProblem,
+  withoutModulePathComments,
+} from './snippet-bundle.ts';
 
 const OK = { code: 'var x = 1;\ncreateSnippet(CONFIG);\n', inputs: ['cloudflare-snippet/src/snippet.ts'] };
 
@@ -47,5 +52,18 @@ describe('sizeProblem', () => {
     // which is the one declaration bundleProblem exists to refuse.
     const paste = readFileSync(new URL('../cloudflare-snippet/snippet.js', import.meta.url), 'utf8');
     expect(sizeProblem(paste)).toBeUndefined();
+  });
+});
+
+describe('withoutModulePathComments', () => {
+  it("drops esbuild's module path comments", () => {
+    const code =
+      '// packages/protocol/src/ans.ts\nvar $ = 1;\n\n// cloudflare-snippet/src/snippet.ts\nvar a = $;\n';
+    expect(withoutModulePathComments(code)).toBe('var $ = 1;\n\nvar a = $;\n');
+  });
+
+  it('keeps a comment that is not a module path', () => {
+    const code = '// keep this note\nvar x = 1; // packages/protocol/src/ans.ts\n';
+    expect(withoutModulePathComments(code)).toBe(code);
   });
 });

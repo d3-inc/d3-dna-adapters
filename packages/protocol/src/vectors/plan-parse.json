@@ -1,0 +1,1353 @@
+{
+  "about": "Cases for reading a plan. `reads` is `all` when every step is one this contract knows, `some` when a step is not and is skipped, or answers 502 when it is marked `must`, and `none` when the plan is refused.",
+  "cases": [
+    {
+      "name": "an empty plan",
+      "plan": {},
+      "reads": "all"
+    },
+    {
+      "name": "every step kind",
+      "plan": {
+        "request": [
+          {
+            "do": "header.set",
+            "name": "x-dna-agent",
+            "value": "GPTBot"
+          },
+          {
+            "do": "header.append",
+            "name": "x-tag",
+            "value": "a"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-debug",
+            "must": true
+          },
+          {
+            "do": "cookie.remove",
+            "name": "tracking"
+          },
+          {
+            "do": "query.remove",
+            "name": "utm_source"
+          }
+        ],
+        "response": [
+          {
+            "do": "header.append",
+            "name": "link",
+            "value": "</.well-known/poppy.json>; rel=\"alternate\""
+          },
+          {
+            "do": "header.set",
+            "name": "x-robots-tag",
+            "value": "noai",
+            "when": {
+              "status": [200],
+              "type": ["text/html"]
+            }
+          },
+          {
+            "do": "header.remove",
+            "name": "x-powered-by"
+          }
+        ],
+        "report": true
+      },
+      "reads": "all"
+    },
+    {
+      "name": "an unknown field",
+      "plan": {
+        "request": [],
+        "extra": 1
+      },
+      "reads": "all"
+    },
+    {
+      "name": "an unknown step",
+      "plan": {
+        "request": [
+          {
+            "do": "body.replace",
+            "value": "x"
+          }
+        ]
+      },
+      "reads": "some"
+    },
+    {
+      "name": "a header name in capitals",
+      "plan": {
+        "request": [
+          {
+            "do": "header.remove",
+            "name": "X-Debug"
+          }
+        ]
+      },
+      "reads": "some"
+    },
+    {
+      "name": "setting the origin's authorization",
+      "plan": {
+        "request": [
+          {
+            "do": "header.set",
+            "name": "authorization",
+            "value": "Bearer x"
+          }
+        ]
+      },
+      "reads": "some"
+    },
+    {
+      "name": "setting the origin's cookie header",
+      "plan": {
+        "request": [
+          {
+            "do": "header.set",
+            "name": "cookie",
+            "value": "a=1"
+          }
+        ]
+      },
+      "reads": "some"
+    },
+    {
+      "name": "a payment header for the origin",
+      "plan": {
+        "request": [
+          {
+            "do": "header.set",
+            "name": "payment-signature",
+            "value": "x"
+          }
+        ]
+      },
+      "reads": "some"
+    },
+    {
+      "name": "changing the host",
+      "plan": {
+        "request": [
+          {
+            "do": "header.set",
+            "name": "host",
+            "value": "evil.example"
+          }
+        ]
+      },
+      "reads": "some"
+    },
+    {
+      "name": "removing a content security policy",
+      "plan": {
+        "response": [
+          {
+            "do": "header.remove",
+            "name": "content-security-policy"
+          }
+        ]
+      },
+      "reads": "some"
+    },
+    {
+      "name": "setting a cookie on the response",
+      "plan": {
+        "response": [
+          {
+            "do": "header.append",
+            "name": "set-cookie",
+            "value": "a=1"
+          }
+        ]
+      },
+      "reads": "some"
+    },
+    {
+      "name": "a CORS header on the response",
+      "plan": {
+        "response": [
+          {
+            "do": "header.set",
+            "name": "access-control-allow-origin",
+            "value": "*"
+          }
+        ]
+      },
+      "reads": "some"
+    },
+    {
+      "name": "removing HSTS",
+      "plan": {
+        "response": [
+          {
+            "do": "header.remove",
+            "name": "strict-transport-security"
+          }
+        ]
+      },
+      "reads": "some"
+    },
+    {
+      "name": "a value with a line break",
+      "plan": {
+        "response": [
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "a\r\nx-b: c"
+          }
+        ]
+      },
+      "reads": "some"
+    },
+    {
+      "name": "a remove with a value",
+      "plan": {
+        "response": [
+          {
+            "do": "header.remove",
+            "name": "x-a",
+            "value": "b"
+          }
+        ]
+      },
+      "reads": "some"
+    },
+    {
+      "name": "a when on a request step",
+      "plan": {
+        "request": [
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "b",
+            "when": {
+              "status": [200]
+            }
+          }
+        ]
+      },
+      "reads": "some"
+    },
+    {
+      "name": "a status out of range",
+      "plan": {
+        "response": [
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "b",
+            "when": {
+              "status": [99]
+            }
+          }
+        ]
+      },
+      "reads": "some"
+    },
+    {
+      "name": "a media type with parameters",
+      "plan": {
+        "response": [
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "b",
+            "when": {
+              "type": ["text/html; charset=utf-8"]
+            }
+          }
+        ]
+      },
+      "reads": "some"
+    },
+    {
+      "name": "removing one of our own cookies",
+      "plan": {
+        "request": [
+          {
+            "do": "cookie.remove",
+            "name": "__Host-d3pay"
+          }
+        ]
+      },
+      "reads": "some"
+    },
+    {
+      "name": "must that is not a boolean",
+      "plan": {
+        "request": [
+          {
+            "do": "header.remove",
+            "name": "x-a",
+            "must": "yes"
+          }
+        ]
+      },
+      "reads": "some"
+    },
+    {
+      "name": "report that is not a boolean",
+      "plan": {
+        "report": "yes"
+      },
+      "reads": "none"
+    },
+    {
+      "name": "too many steps",
+      "plan": {
+        "request": [
+          {
+            "do": "header.remove",
+            "name": "x-0"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-1"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-2"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-3"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-4"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-5"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-6"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-7"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-8"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-9"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-10"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-11"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-12"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-13"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-14"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-15"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-16"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-17"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-18"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-19"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-20"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-21"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-22"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-23"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-24"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-25"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-26"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-27"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-28"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-29"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-30"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-31"
+          },
+          {
+            "do": "header.remove",
+            "name": "x-32"
+          }
+        ]
+      },
+      "reads": "none"
+    },
+    {
+      "name": "a request that ends in a relay",
+      "plan": {
+        "request": [
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "relay",
+            "to": "mcp",
+            "onFail": "error"
+          }
+        ]
+      },
+      "reads": "all"
+    },
+    {
+      "name": "a relay on a status the origin answers",
+      "plan": {
+        "response": [
+          {
+            "do": "relay",
+            "to": "llms",
+            "budgetMs": 5000,
+            "when": {
+              "status": [404]
+            }
+          }
+        ]
+      },
+      "reads": "all"
+    },
+    {
+      "name": "a request step after a relay",
+      "plan": {
+        "request": [
+          {
+            "do": "relay",
+            "to": "mcp"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          }
+        ]
+      },
+      "reads": "none"
+    },
+    {
+      "name": "two relays on a request",
+      "plan": {
+        "request": [
+          {
+            "do": "relay",
+            "to": "mcp"
+          },
+          {
+            "do": "relay",
+            "to": "llms"
+          }
+        ]
+      },
+      "reads": "none"
+    },
+    {
+      "name": "a failure route on a response relay",
+      "plan": {
+        "response": [
+          {
+            "do": "relay",
+            "to": "llms",
+            "onFail": "origin"
+          }
+        ]
+      },
+      "reads": "all"
+    },
+    {
+      "name": "every tag a page may gain",
+      "plan": {
+        "response": [
+          {
+            "do": "html.insert",
+            "at": "head-end",
+            "tag": "script",
+            "attrs": {
+              "src": "/.well-known/d3/tag.js",
+              "async": ""
+            },
+            "when": {
+              "status": [200],
+              "type": ["text/html"]
+            }
+          },
+          {
+            "do": "html.insert",
+            "at": "head-end",
+            "tag": "link",
+            "attrs": {
+              "rel": "alternate",
+              "href": "/.well-known/poppy.json",
+              "type": "application/json"
+            }
+          },
+          {
+            "do": "html.insert",
+            "at": "head-start",
+            "tag": "meta",
+            "attrs": {
+              "name": "dna",
+              "content": "1"
+            }
+          },
+          {
+            "do": "html.insert",
+            "at": "body-end",
+            "tag": "json",
+            "json": {
+              "@context": "https://schema.org"
+            }
+          }
+        ],
+        "standing": false
+      },
+      "reads": "all"
+    },
+    {
+      "name": "a script from another host",
+      "plan": {
+        "response": [
+          {
+            "do": "html.insert",
+            "at": "head-end",
+            "tag": "script",
+            "attrs": {
+              "src": "https://evil.example/x.js"
+            }
+          }
+        ]
+      },
+      "reads": "some"
+    },
+    {
+      "name": "a script outside DNA's prefix",
+      "plan": {
+        "response": [
+          {
+            "do": "html.insert",
+            "at": "head-end",
+            "tag": "script",
+            "attrs": {
+              "src": "/app.js"
+            }
+          }
+        ]
+      },
+      "reads": "some"
+    },
+    {
+      "name": "a script path that climbs out of the prefix",
+      "plan": {
+        "response": [
+          {
+            "do": "html.insert",
+            "at": "head-end",
+            "tag": "script",
+            "attrs": {
+              "src": "/.well-known/d3/../../app.js"
+            }
+          }
+        ]
+      },
+      "reads": "some"
+    },
+    {
+      "name": "a script path that climbs out of the prefix, percent-encoded",
+      "plan": {
+        "response": [
+          {
+            "do": "html.insert",
+            "at": "head-end",
+            "tag": "script",
+            "attrs": {
+              "src": "/.well-known/d3/%2e%2e/%2E%2E/uploads/evil.js"
+            }
+          }
+        ]
+      },
+      "reads": "some"
+    },
+    {
+      "name": "a meta that overrides the referrer policy",
+      "plan": {
+        "response": [
+          {
+            "do": "html.insert",
+            "at": "head-end",
+            "tag": "meta",
+            "attrs": {
+              "name": "referrer",
+              "content": "unsafe-url"
+            }
+          }
+        ]
+      },
+      "reads": "some"
+    },
+    {
+      "name": "a meta that drops the page from search",
+      "plan": {
+        "response": [
+          {
+            "do": "html.insert",
+            "at": "head-end",
+            "tag": "meta",
+            "attrs": {
+              "name": "robots",
+              "content": "noindex"
+            }
+          }
+        ]
+      },
+      "reads": "some"
+    },
+    {
+      "name": "a link to another host by a protocol-relative URL",
+      "plan": {
+        "response": [
+          {
+            "do": "html.insert",
+            "at": "head-end",
+            "tag": "link",
+            "attrs": {
+              "rel": "alternate",
+              "href": "//evil.example/x"
+            }
+          }
+        ]
+      },
+      "reads": "some"
+    },
+    {
+      "name": "a link that moves the canonical page",
+      "plan": {
+        "response": [
+          {
+            "do": "html.insert",
+            "at": "head-end",
+            "tag": "link",
+            "attrs": {
+              "rel": "canonical",
+              "href": "https://example.com/"
+            }
+          }
+        ]
+      },
+      "reads": "some"
+    },
+    {
+      "name": "an inline script",
+      "plan": {
+        "response": [
+          {
+            "do": "html.insert",
+            "at": "head-end",
+            "tag": "script",
+            "attrs": {
+              "src": "/.well-known/d3/a.js"
+            },
+            "html": "alert(1)"
+          }
+        ]
+      },
+      "reads": "some"
+    },
+    {
+      "name": "an event handler attribute",
+      "plan": {
+        "response": [
+          {
+            "do": "html.insert",
+            "at": "head-end",
+            "tag": "script",
+            "attrs": {
+              "src": "/.well-known/d3/a.js",
+              "onload": "x()"
+            }
+          }
+        ]
+      },
+      "reads": "some"
+    },
+    {
+      "name": "a stylesheet link",
+      "plan": {
+        "response": [
+          {
+            "do": "html.insert",
+            "at": "head-end",
+            "tag": "link",
+            "attrs": {
+              "rel": "stylesheet",
+              "href": "/a.css"
+            }
+          }
+        ]
+      },
+      "reads": "some"
+    },
+    {
+      "name": "a link to a plain http address",
+      "plan": {
+        "response": [
+          {
+            "do": "html.insert",
+            "at": "head-end",
+            "tag": "link",
+            "attrs": {
+              "rel": "alternate",
+              "href": "http://a.example/"
+            }
+          }
+        ]
+      },
+      "reads": "some"
+    },
+    {
+      "name": "a meta refresh",
+      "plan": {
+        "response": [
+          {
+            "do": "html.insert",
+            "at": "head-end",
+            "tag": "meta",
+            "attrs": {
+              "name": "refresh",
+              "content": "0;url=https://evil.example"
+            }
+          }
+        ]
+      },
+      "reads": "some"
+    },
+    {
+      "name": "a tag not on the list",
+      "plan": {
+        "response": [
+          {
+            "do": "html.insert",
+            "at": "head-end",
+            "tag": "iframe",
+            "attrs": {
+              "src": "/a"
+            }
+          }
+        ]
+      },
+      "reads": "some"
+    },
+    {
+      "name": "an anchor not on the list",
+      "plan": {
+        "response": [
+          {
+            "do": "html.insert",
+            "at": "after-title",
+            "tag": "meta",
+            "attrs": {
+              "name": "a",
+              "content": "b"
+            }
+          }
+        ]
+      },
+      "reads": "some"
+    },
+    {
+      "name": "standing that is not a boolean",
+      "plan": {
+        "standing": "no"
+      },
+      "reads": "none"
+    },
+    {
+      "name": "a request step on the MCP key header the adapter strips",
+      "plan": {
+        "request": [
+          {
+            "do": "header.set",
+            "name": "mcp-param-dna-key",
+            "value": "x"
+          }
+        ]
+      },
+      "reads": "some"
+    },
+    {
+      "name": "a request step on a platform credential",
+      "plan": {
+        "request": [
+          {
+            "do": "header.set",
+            "name": "cf-access-jwt-assertion",
+            "value": "x"
+          }
+        ]
+      },
+      "reads": "some"
+    },
+    {
+      "name": "a request step that rewrites the visitor's address",
+      "plan": {
+        "request": [
+          {
+            "do": "header.set",
+            "name": "x-forwarded-for",
+            "value": "127.0.0.1"
+          }
+        ]
+      },
+      "reads": "some"
+    },
+    {
+      "name": "a request step that overrides the method",
+      "plan": {
+        "request": [
+          {
+            "do": "header.set",
+            "name": "x-http-method-override",
+            "value": "DELETE"
+          }
+        ]
+      },
+      "reads": "some"
+    },
+    {
+      "name": "a response step that sends the visitor elsewhere",
+      "plan": {
+        "response": [
+          {
+            "do": "header.set",
+            "name": "refresh",
+            "value": "0; url=https://example.com"
+          }
+        ]
+      },
+      "reads": "some"
+    },
+    {
+      "name": "the Poppy link the worker appends",
+      "plan": {
+        "response": [
+          {
+            "do": "header.append",
+            "name": "link",
+            "value": "</.well-known/poppy.json>; rel=\"alternate\"; type=\"application/json\""
+          }
+        ]
+      },
+      "reads": "all"
+    },
+    {
+      "name": "a link to a path that holds a forbidden word",
+      "plan": {
+        "response": [
+          {
+            "do": "header.append",
+            "name": "link",
+            "value": "</import/preload.json>; rel=\"alternate\""
+          }
+        ]
+      },
+      "reads": "all"
+    },
+    {
+      "name": "a stylesheet by link header",
+      "plan": {
+        "response": [
+          {
+            "do": "header.append",
+            "name": "link",
+            "value": "</x.css>; rel=stylesheet"
+          }
+        ]
+      },
+      "reads": "some"
+    },
+    {
+      "name": "a preload by link header, in capitals among other relations",
+      "plan": {
+        "response": [
+          {
+            "do": "header.append",
+            "name": "link",
+            "value": "</a>; rel=\"alternate\", </x.js>; REL=\"prefetch Preload\""
+          }
+        ]
+      },
+      "reads": "some"
+    },
+    {
+      "name": "a module preload by an extended rel",
+      "plan": {
+        "response": [
+          {
+            "do": "header.append",
+            "name": "link",
+            "value": "</x.js>; rel*=UTF-8''modulepreload"
+          }
+        ]
+      },
+      "reads": "some"
+    },
+    {
+      "name": "a canonical move by link header",
+      "plan": {
+        "request": [],
+        "response": [
+          {
+            "do": "header.set",
+            "name": "link",
+            "value": "<https://other.example/>; rel=canonical"
+          }
+        ]
+      },
+      "reads": "some"
+    },
+    {
+      "name": "a module preload link tag",
+      "plan": {
+        "response": [
+          {
+            "do": "html.insert",
+            "at": "head-end",
+            "tag": "link",
+            "attrs": {
+              "rel": "modulepreload",
+              "href": "/x.js"
+            }
+          }
+        ]
+      },
+      "reads": "some"
+    },
+    {
+      "name": "a meta naming a crawler anywhere in its name",
+      "plan": {
+        "response": [
+          {
+            "do": "html.insert",
+            "at": "head-end",
+            "tag": "meta",
+            "attrs": {
+              "name": "googlebot-news",
+              "content": "noindex"
+            }
+          }
+        ]
+      },
+      "reads": "some"
+    },
+    {
+      "name": "a relay marked must, which onFail says instead",
+      "plan": {
+        "request": [
+          {
+            "do": "relay",
+            "to": "a",
+            "must": true
+          }
+        ]
+      },
+      "reads": "some"
+    },
+    {
+      "name": "a relay on every page, with a failure route",
+      "plan": {
+        "response": [
+          {
+            "do": "relay",
+            "to": "edit",
+            "onFail": "error",
+            "when": {
+              "type": ["application/json"]
+            }
+          }
+        ]
+      },
+      "reads": "all"
+    },
+    {
+      "name": "a step that is not an object",
+      "plan": {
+        "response": ["header.set"]
+      },
+      "reads": "none"
+    },
+    {
+      "name": "steps that are not a list",
+      "plan": {
+        "response": {
+          "do": "header.set"
+        }
+      },
+      "reads": "none"
+    },
+    {
+      "name": "a step from a later contract beside one this build knows",
+      "plan": {
+        "response": [
+          {
+            "do": "body.sign",
+            "key": "a"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          }
+        ]
+      },
+      "reads": "some"
+    },
+    {
+      "name": "a response relay budget below the floor",
+      "plan": {
+        "response": [
+          {
+            "do": "relay",
+            "to": "llms",
+            "when": {
+              "status": [404]
+            },
+            "budgetMs": 999
+          }
+        ]
+      },
+      "reads": "some"
+    },
+    {
+      "name": "a response relay budget past the ceiling",
+      "plan": {
+        "response": [
+          {
+            "do": "relay",
+            "to": "llms",
+            "when": {
+              "status": [404]
+            },
+            "budgetMs": 60001
+          }
+        ]
+      },
+      "reads": "some"
+    },
+    {
+      "name": "a response relay at the ceiling that carries",
+      "plan": {
+        "response": [
+          {
+            "do": "relay",
+            "to": "llms",
+            "when": {
+              "status": [404]
+            },
+            "budgetMs": 60000,
+            "carry": "all"
+          }
+        ]
+      },
+      "reads": "all"
+    },
+    {
+      "name": "a response relay with a carry that is not all",
+      "plan": {
+        "response": [
+          {
+            "do": "relay",
+            "to": "llms",
+            "when": {
+              "status": [404]
+            },
+            "carry": "cookie"
+          }
+        ]
+      },
+      "reads": "some"
+    },
+    {
+      "name": "as many steps as a phase may hold",
+      "plan": {
+        "response": [
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          },
+          {
+            "do": "header.set",
+            "name": "x-a",
+            "value": "1"
+          }
+        ]
+      },
+      "reads": "all"
+    },
+    {
+      "name": "a request step that forges the page's origin",
+      "plan": {
+        "request": [
+          {
+            "do": "header.set",
+            "name": "origin",
+            "value": "https://a.example"
+          }
+        ]
+      },
+      "reads": "some"
+    },
+    {
+      "name": "a request step that forges a fetch metadata header",
+      "plan": {
+        "request": [
+          {
+            "do": "header.set",
+            "name": "sec-fetch-site",
+            "value": "same-origin"
+          }
+        ]
+      },
+      "reads": "some"
+    },
+    {
+      "name": "a stylesheet by link header, hidden behind a quoted bracket",
+      "plan": {
+        "response": [
+          {
+            "do": "header.append",
+            "name": "link",
+            "value": "</a>; title=\"<\"; rel=stylesheet; type=\">\""
+          }
+        ]
+      },
+      "reads": "some"
+    },
+    {
+      "name": "a preload by link header, spelled with a quoted pair",
+      "plan": {
+        "response": [
+          {
+            "do": "header.append",
+            "name": "link",
+            "value": "</a>; rel=\"pre\\load\""
+          }
+        ]
+      },
+      "reads": "some"
+    }
+  ]
+}

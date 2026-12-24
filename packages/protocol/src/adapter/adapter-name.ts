@@ -17,6 +17,7 @@ export const ADAPTER_TYPE_ENDPOINTS = {
   snippet: ['decision'],
   openresty: ['decision'],
   wordpress: ['decision'],
+  'caddy-module': ['decision'],
   caddy: ['forward-auth'],
   nginx: ['forward-auth'],
 } as const satisfies Record<string, readonly AdapterEndpoint[]>;

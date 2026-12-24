@@ -1,5 +1,6 @@
 // Answers the way /v1/forward-auth would for revision 2, one scenario per
 // request (picked by X-Test-Scenario), and records what each subrequest carried.
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createServer as createSecureServer } from 'node:https';
@@ -132,6 +133,44 @@ const SCENARIOS = {
   infra431: () => [431, { 'content-type': 'text/plain' }, 'headers too large'],
   // DNA's own failure, answered the way /v1/forward-auth does today.
   worker_fail_open: () => [200, { 'x-d3-edge': 'fail-open', 'x-d3-reason': 'internal-error' }, ''],
+  // A relay by decision, as forwardAuthRelayAnswer builds it: a 200 pass a build
+  // that cannot relay serves, a fallback to the origin when the relay fails, or the
+  // 502 of a relay that must not fall back.
+  relay: () => [200, { 'x-d3-edge': 'pass', 'x-d3-relay-to': 'markdown' }, ''],
+  relay_or_origin: () => [
+    200,
+    { 'x-d3-edge': 'pass', 'x-d3-relay-to': 'markdown', 'x-d3-relay-fallback': 'origin' },
+    '',
+  ],
+  relay_or_502: () => [
+    502,
+    { ...json, 'x-d3-edge': 'fail-closed', 'x-d3-relay-to': 'markdown' },
+    '{"error":"relay_unavailable"}',
+  ],
+  relay_paid: () => [
+    200,
+    {
+      'x-d3-edge': 'pass',
+      'x-d3-relay-to': 'markdown',
+      'x-d3-relay-fallback': 'origin',
+      'payment-receipt': 'eyJzdGF0dXMiOiJzdWNjZXNzIn0=',
+      'x-d3-set-cookie-1': '__Host-d3pay=ROTATED; Path=/; Secure; HttpOnly; SameSite=Lax',
+      'x-d3-set-cookie-2': '__Host-d3visitor=VISITOR; Path=/; Secure',
+    },
+    '',
+  ],
+  relay_or_502_paid: () => [
+    502,
+    {
+      ...json,
+      'x-d3-edge': 'fail-closed',
+      'x-d3-relay-to': 'markdown',
+      'payment-receipt': 'eyJzdGF0dXMiOiJzdWNjZXNzIn0=',
+      'x-d3-set-cookie-1': '__Host-d3pay=ROTATED; Path=/; Secure; HttpOnly; SameSite=Lax',
+      'x-d3-set-cookie-2': '__Host-d3visitor=VISITOR; Path=/; Secure',
+    },
+    '{"error":"relay_unavailable"}',
+  ],
   paid_x402_v1: () => [
     200,
     {
@@ -142,6 +181,19 @@ const SCENARIOS = {
     '',
   ],
 };
+
+// DNA's /v1/relay: echoes what reached it in two chunks, marked as the visitor's
+// x-test-relay header asks: served, unmarked, any other value, or a dropped connection.
+function replyRelay(req, res, seenRelay) {
+  const kind = req.headers['x-test-relay'] ?? 'served';
+  if (kind === 'drop') return req.socket.destroy();
+
+  const marker = kind === 'unmarked' ? {} : { 'x-d3-relay': kind };
+  res.writeHead(201, { 'content-type': 'application/json', 'x-relay-own': 'kept', ...marker });
+  const echo = JSON.stringify({ relay: true, ...seenRelay });
+  res.write(echo.slice(0, 10));
+  setTimeout(() => res.end(echo.slice(10)), 50);
+}
 
 const server = process.env.TEST_KEY
   ? createSecureServer({
@@ -161,12 +213,23 @@ server
     }
 
     let bodyBytes = 0;
+    const hash = createHash('sha256');
     req.on('data', (c) => {
       bodyBytes += c.length;
+      hash.update(c);
     });
     req.on('end', () => {
-      seen.push({ method: req.method, url: req.url, headers: req.headers, bodyBytes });
+      const entry = {
+        method: req.method,
+        url: req.url,
+        headers: req.headers,
+        bodyBytes,
+        sha256: hash.digest('hex'),
+      };
+      seen.push(entry);
       if (req.url === '/v1/site-mcp') return replySiteMcp(req, res);
+
+      if (req.url === '/v1/relay') return replyRelay(req, res, entry);
 
       const scenario = req.headers['x-test-scenario'] ?? 'pass';
       const reply = () => {

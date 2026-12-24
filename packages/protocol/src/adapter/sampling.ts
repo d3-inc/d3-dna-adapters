@@ -1,3 +1,5 @@
+import type { LocalOutcome } from './local-rules';
+
 /** The decision call's statement of the rate the request was drawn at; the worker counts the request `1 / rate` times. */
 export const SAMPLE_RATE_HEADER = 'x-d3-sample-rate';
 
@@ -10,6 +12,10 @@ export function drawSampleRate(request: Request, rate: number, paying: boolean):
   if (rate >= 1 || paying || isSigned(request) || isDnaEndpoint(new URL(request.url).pathname)) return 1;
 
   return Math.random() < rate ? rate : null;
+}
+
+export function sampleRateFor(outcome: LocalOutcome, siteRate: number): number {
+  return outcome.kind === 'sample' ? outcome.rate : siteRate;
 }
 
 function isSigned(request: Request): boolean {

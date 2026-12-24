@@ -10,12 +10,14 @@ import {
   readCookie,
 } from '../pay-session';
 import { PURPOSE_HEADERS } from '../purpose';
-import type { HandshakeAttestation, NetworkFacts, RequestPayload } from '../types';
+import type { HandshakeAttestation, NamedValues, NetworkFacts, RequestPayload } from '../types';
 import { PAYMENT_HEADER_CAPS, X402_PAYMENT_HEADERS } from '../x402/payment-header';
 import { debugHeadersOf } from './debug-headers';
-import { forwardAll, NO_EXCLUSIONS, withheldOf, type ForwardExclusions } from './forward-all';
+import { forwardAll, heldField, NO_EXCLUSIONS, withheldOf, type ForwardExclusions } from './forward-all';
 import { CARRIES_MCP_SINCE, FORWARDS_ALL_SINCE } from './forwarding.constants';
+import { NO_VALUES } from './held-values';
 import { liftedPaymentToForward, mcpCarriageOf, type McpCarriage } from './mcp';
+import { requestBodyField } from './send-body';
 
 // The staple pair plus the Method-B DPoP proof. `Authorization` is never forwarded:
 // `ath` binds a token the worker must not see.
@@ -103,7 +105,7 @@ export interface ExtractOptions {
   ip?: string;
   /** Client cert as the TLS terminator saw it — only a terminator may set it (ADR 0021 decision 3). */
   handshake?: HandshakeAttestation;
-  /** Every header but the credentials as `debugHeaders`, for the request record alone; off in production. */
+  /** Every header but the credentials and what stays at the site as `debugHeaders`, for the request record alone; off in production. */
   debugHeaders?: boolean;
   /** Connection facts the platform exposes (Cloudflare `request.cf`, Vercel geolocation); logged, never verified. */
   network?: NetworkFacts;
@@ -111,6 +113,12 @@ export interface ExtractOptions {
   adapterSet?: number;
   /** Names the site keeps back, from revision 2 on. */
   exclude?: ForwardExclusions;
+  /** Values that go though they would otherwise stay at the site, from revision 2 on. */
+  sendValues?: NamedValues;
+  /** DNA asked for this request's body, by the held profile or by an `again`. */
+  sendBody?: boolean;
+  /** False when the site keeps bodies back (`DNA_SEND_BODY=false`). */
+  bodyAllowed?: boolean;
 }
 
 export interface EdgeRequest {
@@ -132,19 +140,18 @@ export async function extractEdgeRequest(request: Request, opts: ExtractOptions 
   const forwardsAll = revision >= FORWARDS_ALL_SINCE;
 
   const forwarded = forwardsAll
-    ? forwardAll(request.headers, exclude, HEADER_LENGTH_CAPS)
+    ? forwardAll(request.headers, exclude, HEADER_LENGTH_CAPS, opts.sendValues)
     : {
         ...allowlisted(request.headers),
         cookies: {},
         droppedCookies: [],
+        held: NO_VALUES,
         droppedUnlisted: { headers: false, cookies: false },
       };
-  const { headers, droppedHeaders, cookies, droppedCookies, droppedUnlisted } = forwarded;
+  const { headers, droppedHeaders, cookies, droppedCookies, held, droppedUnlisted } = forwarded;
 
-  // Our two cookies by name, each as a header of its own; the `Cookie` header itself is the site's and stays there.
-  const cookie = request.headers.get('cookie');
-  forwardCookie(headers, cookie, PAY_SESSION_COOKIE, PAY_SESSION_HEADER, PAY_SESSION_MAX_LENGTH);
-  forwardCookie(headers, cookie, PERSON_PASS_COOKIE, PERSON_PASS_HEADER, PERSON_PASS_MAX_LENGTH);
+  // The `Cookie` header itself is the site's and stays there.
+  Object.assign(headers, ownCredentialHeaders(request.headers.get('cookie')));
 
   // Overwrite content-digest with the real body's digest so a tampered body
   // fails verification downstream. Do it whenever there's a body OR a claimed
@@ -183,8 +190,10 @@ export async function extractEdgeRequest(request: Request, opts: ExtractOptions 
     headers,
     ...(forwardsAll ? { cookies } : {}),
     ...(droppedCookies.length > 0 ? { droppedCookies } : {}),
+    ...heldField(held),
     ...(forwardsAll ? withheldOf(exclude, droppedUnlisted) : {}),
     ...(mcp?.facts ? { mcp: mcp.facts } : {}),
+    ...requestBodyField(body, { asked: opts.sendBody ?? false, allowed: opts.bodyAllowed ?? true }),
     ...(opts.debugHeaders
       ? { debugHeaders: debugHeadersOf(entriesOf(request.headers), exclude.headers) }
       : {}),
@@ -227,8 +236,15 @@ export async function sha256ContentDigest(body: ArrayBuffer): Promise<string> {
   return `sha-256=:${btoa(binary)}:`;
 }
 
-/** Lifts one of our cookies into the header it travels under, when it is there and under its cap. */
-export function forwardCookie(
+/** Our two cookies by name, each as the header it travels under, when it is there and under its cap. */
+export function ownCredentialHeaders(cookieHeader: string | null): Record<string, string> {
+  const headers: Record<string, string> = {};
+  forwardCookie(headers, cookieHeader, PAY_SESSION_COOKIE, PAY_SESSION_HEADER, PAY_SESSION_MAX_LENGTH);
+  forwardCookie(headers, cookieHeader, PERSON_PASS_COOKIE, PERSON_PASS_HEADER, PERSON_PASS_MAX_LENGTH);
+  return headers;
+}
+
+function forwardCookie(
   headers: Record<string, string>,
   cookie: string | null,
   name: string,

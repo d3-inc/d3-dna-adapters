@@ -20,4 +20,11 @@ const CONFIG = {
   // access rule that checks one is skipped instead of matching on nothing.
   excludeHeaders: '',
   excludeCookies: '',
+  // DNA gets the names of your cookies, and of headers like x-api-key, not their
+  // values. List one here if a rule of yours checks what it holds.
+  sendHeaders: '',
+  sendCookies: '',
+  // false turns relay off: DNA may then not answer a request from one of its
+  // own services in place of your origin.
+  relay: true,
 };

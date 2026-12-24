@@ -49,9 +49,25 @@ always bypass sampling. Each decision call states its rate in
 `x-d3-sample-rate`, so DNA scales the dashboard counts back up
 ([protocol](../../PROTOCOL.md#sampling)).
 
+## Rules DNA sends ahead
+
+From 0.15.0 the middleware keeps the [profile](../../PROTOCOL.md#the-profile)
+DNA sends for each host. Its block rules answer `403` with no call, tagged
+`x-d3-edge: local-block`, and its sample rules set the rate per path or
+header. `DNA_LOCAL_RULES=false` (`localRules: false`) ignores the block rules.
+A `DNA_SAMPLE_RATE` you set wins over every sample rule that would lower it, and a timeout you set
+wins over the profile's budgets.
+
+## Request bodies DNA asks for
+
+From 0.15.0 DNA can ask for a request's body, up to 1 MiB, only where a rule
+of yours needs it. The middleware sends it with the decision call
+([protocol](../../PROTOCOL.md#the-request-body)). `DNA_SEND_BODY=false`
+(`sendBody: false`) keeps every body back.
+
 ## What reaches DNA, and the origin
 
-From 0.9.0 every request header and cookie reaches DNA so rules can read them,
+Request headers and cookie names reach DNA so rules can read them,
 except `Authorization`, `Proxy-Authorization` and anything listed in
 `DNA_EXCLUDE_HEADERS` or `DNA_EXCLUDE_COOKIES` (`excludeHeaders`,
 `excludeCookies`). DNA reads them
@@ -59,6 +75,15 @@ for rules and doesn't store them. Our two cookies travel under their own
 headers: `__Host-d3pay` (a DNA session) and `__Host-d3person` (a browser-check
 pass). Keep each list to 128 names: past that the middleware logs a warning,
 and a rule on a header or cookie a request lacks is skipped.
+
+**Cookies and credentials stay with your site.** From 0.15.0 DNA gets only the
+names of your site's cookies, and of headers that read like a credential, such as
+`X-Api-Key` ([the full rule](../../PROTOCOL.md#what-stays-at-the-site)). When a rule
+of yours checks one's value, DNA asks for that one by name. The first such
+request takes a second call. To send a value
+on every call instead, list its name in `DNA_SEND_HEADERS` or `DNA_SEND_COOKIES`
+(`sendHeaders`, `sendCookies`). On an MCP route under `withD3Mcp` that list is the
+only way: DNA can't ask there.
 
 The site sees neither cookie, nor a payment header, nor a `d3pay_handoff`,
 `d3pay_check` or `d3pay_browser` query parameter: the middleware strips them

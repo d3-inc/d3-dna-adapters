@@ -58,12 +58,18 @@ export default defineConfig(
     // by hand, and the next build loses the fix.
     files: ['cloudflare-snippet/snippet.js'],
     languageOptions: { globals: { ...globals.serviceworker, CONFIG: 'readonly' } },
-    rules: generatedFileRules,
+    rules: {
+      ...generatedFileRules,
+      // esbuild's minifySyntax writes `if (a) b()` as `a && b()` and drops braces, to fit 32 KB.
+      '@typescript-eslint/no-unused-expressions': 'off',
+      curly: 'off',
+    },
   },
   {
     // The generated Worker, linted for the same reason and without the paste's CONFIG.
     files: ['cloudflare-worker-bundle/worker.js'],
-    languageOptions: { globals: globals.serviceworker },
+    // HTMLRewriter is the Workers runtime's own, beyond the service worker globals; `html.insert` streams through it.
+    languageOptions: { globals: { ...globals.serviceworker, HTMLRewriter: 'readonly' } },
     rules: {
       ...generatedFileRules,
       // The adapter asks whether a build defined its version; here esbuild has answered `true`.

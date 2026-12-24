@@ -1,5 +1,6 @@
 import type { AdapterSettings } from './adapter-settings';
 import { readMcpRelayBody } from './mcp-response';
+import { mediaTypeOf } from './media-type';
 
 export const SITE_MCP_PATH = '/.well-known/d3/mcp';
 
@@ -72,7 +73,7 @@ async function siteMcpResponse(response: Response): Promise<Response> {
   if (status === 202 || status === 204) return discardRelayResponse(response, status);
 
   // A redirect, login page or adapter auth error must never become a response on the site's origin.
-  const type = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+  const type = mediaTypeOf(response.headers.get('content-type'));
   if (!response.body || type !== 'application/json' || ![200, 400, 404, 413, 415, 429].includes(status)) {
     return discardRelayResponse(response, status === 404 ? 404 : 503);
   }

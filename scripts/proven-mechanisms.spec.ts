@@ -26,6 +26,9 @@ const FILES: Record<string, string> = {
   'openresty/test/parity.cases.ts': "  { name: 'ours ride outside the cap', input: 1 },",
   'packages/vercel-middleware/src/mcp-route.spec.ts': "it('puts the receipt in the result', () => {});",
   'package.json': '{ "scripts": { "test": "vitest" } }',
+  'caddy-module/handler_test.go':
+    'func TestPassesToTheOrigin(t *testing.T) {\n\t// TestInAComment\n\trun(TestByCall)\n}\n',
+  'caddy-module/skipping_test.go': 'func TestPassesToTheOrigin(t *testing.T) {\n\tt.Skip("later")\n}\n',
 };
 const source = (file: string) => FILES[file] ?? null;
 
@@ -34,6 +37,15 @@ const ANSWER = `${SNIPPET}: answers in place of the origin`;
 const COOKIE = `${SNIPPET}: appends a Set-Cookie`;
 
 describe('citationProblem', () => {
+  it('accepts a Go test by its function name, and nothing else in a Go file', () => {
+    expect(citationProblem('caddy-module/handler_test.go: TestPassesToTheOrigin', source)).toBeNull();
+    expect(citationProblem('caddy-module/handler_test.go: TestInAComment', source)).toMatch(/no test titled/);
+    expect(citationProblem('caddy-module/handler_test.go: TestByCall', source)).toMatch(/no test titled/);
+    expect(citationProblem('caddy-module/skipping_test.go: TestPassesToTheOrigin', source)).toMatch(
+      /skips a test/
+    );
+  });
+
   it('accepts a title that opens a test, a check or a parity case, on its line or the one before', () => {
     for (const citation of [
       SESSION,

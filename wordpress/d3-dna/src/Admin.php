@@ -79,6 +79,7 @@ final class Admin
             'disabled' => 'DNA is off: DNA_ENABLED is false, or this server cannot see DNA_API_KEY.',
             'fail-open' => 'DNA could not be reached, or PHP has no curl, so the page was served. The PHP error log says which.',
             'fail-closed' => 'DNA could not be reached and DNA_FAIL_MODE is closed, so visitors get a 403. The PHP error log says why.',
+            'unsampled' => 'DNA is live, but this request was not among the share sent to it (DNA_SAMPLE_RATE, or a sample rule from DNA). Check again, or set DNA_SAMPLE_RATE to 1 while you test.',
             '(none)' => "Something answered your home page before PHP ran DNA: your host's cache, a caching plugin's file, or a redirect from your web server. Check that $home is your site's final address, then turn that cache off for a test.",
             'error' => "WordPress could not reach its own home page from this server. From another machine, run curl -sI $home and look for x-d3-edge.",
         ];

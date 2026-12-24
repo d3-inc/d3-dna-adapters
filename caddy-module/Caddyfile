@@ -1,0 +1,7 @@
+example.com {
+	dna {
+		api_key {env.DNA_API_KEY}
+	}
+
+	reverse_proxy localhost:3000
+}

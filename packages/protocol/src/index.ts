@@ -50,13 +50,7 @@ export {
   isNamespaceParam,
 } from './namespace';
 
-export {
-  LOG_ROOT,
-  clipErrorMessage,
-  configureEdgeLogging,
-  edgeLogger,
-  silenceEdgeLogging,
-} from './logging/logger';
+export { clipErrorMessage, configureEdgeLogging, edgeLogger, silenceEdgeLogging } from './logging/logger';
 export type { Logger, LogLevel } from './logging/logger';
 
 export {
@@ -75,7 +69,6 @@ export {
 } from './x402/payment-header';
 
 export {
-  ADAPTER_NAME_MAX_LENGTH,
   ADAPTER_TYPE_ENDPOINTS,
   DNA_ADAPTER_HEADER,
   adapterNameOf,
@@ -87,15 +80,81 @@ export {
   sourceBuildVersion,
 } from './adapter/adapter-name';
 export type { AdapterEndpoint, AdapterName, AdapterType } from './adapter/adapter-name';
-export { ADAPTER_MECHANISMS, isAdapterMechanism } from './adapter/mechanisms';
+export { isAdapterMechanism } from './adapter/mechanisms';
 export type { AdapterMechanism } from './adapter/mechanisms';
-export { DEFAULT_DNA_ENDPOINT, isSwitchedOff, readAdapterSettings } from './adapter/adapter-settings';
-export { drawSampleRate, SAMPLE_RATE_HEADER } from './adapter/sampling';
+export { DEFAULT_DNA_ENDPOINT, readAdapterSettings } from './adapter/adapter-settings';
+export { isSwitchedOff } from './adapter/settings.utils';
+export { drawSampleRate, SAMPLE_RATE_HEADER, sampleRateFor } from './adapter/sampling';
+export {
+  isEverydayHeader,
+  isReadableCookie,
+  isReadableHeader,
+  parseProfile,
+  PROFILE_LIMITS,
+  sampleRateOf,
+} from './adapter/profile';
+export {
+  canonicalLocalPath,
+  isExemptPath,
+  localOutcome,
+  matchesRequest,
+  requestFacts,
+} from './adapter/local-rules';
+export type { LocalOutcome, LocalRuleSwitches, RequestFacts } from './adapter/local-rules';
+export {
+  PROFILE_REFRESH_MS,
+  PROFILE_STORE_MAX_HOSTS,
+  ProfileStore,
+  RELAY_PAUSE_MS,
+} from './adapter/profile-store';
+export { takeLocalTurn } from './adapter/local-turn';
+export type { LocalTurn, LocalTurnInput } from './adapter/local-turn';
+export { BUDGET_BOUNDS, decisionBudgets } from './adapter/budgets';
+export { againBudgetMs, decideAllowingOneAgain, decideWithOneAgain } from './adapter/again';
+export type { AgainInput, AgainTerms } from './adapter/again';
+export { presentsProfileCredential } from './adapter/credentials';
+export { applyResponseSteps, requiredStepFailed, standingStepsFor } from './adapter/response-steps';
+export type { HtmlInsert, HtmlInserter, ResponseStepPowers } from './adapter/response-steps';
+export {
+  canFallBackToOrigin,
+  FORWARD_AUTH_RELAY_FALLBACK_HEADER,
+  FORWARD_AUTH_RELAY_HEADER,
+  forwardAuthRelayAnswer,
+  RELAY_HEADER,
+  RELAY_PATH,
+  relayEndpoint,
+  relayToDna,
+  relayUnavailableResponse,
+  servedByRelay,
+} from './adapter/relay';
+export type { HostRelay, RelayEndpoint, RelayEndpointOptions, RelayOptions } from './adapter/relay';
+export { parseRelayTarget, RELAY_BUDGET_MS } from './adapter/relay-target';
+export { runRequestRelay } from './adapter/request-relay';
+export type { RequestRelayTurn } from './adapter/request-relay';
+export {
+  applyRequestSteps,
+  conditionHolds,
+  hasUnreadRequiredStep,
+  isRequiredStep,
+  parsePlan,
+  plannedRequestRelay,
+  requestResults,
+  stepUnavailableResponse,
+  uniformResponseResults,
+  unrunResults,
+} from './adapter/plan';
+export { ORIGIN_STATUS_HEADER, responseRelayFor } from './adapter/response-relay';
+export type { ResponseRelay, ResponseRelayHost } from './adapter/response-relay';
+export { profileAsksForBody, SEND_BODY_MAX_BYTES } from './adapter/send-body';
+export { isHeldHeader, NO_VALUES } from './adapter/held-values';
+export { valuesToSend } from './adapter/send-values';
+export type { DecisionBudgets, SiteBudgets } from './adapter/budgets';
 export {
   FORWARDED_MAX_TOTAL_LENGTH,
   FORWARDED_VALUE_MAX_LENGTH,
   NO_EXCLUSIONS,
   forwardAll,
+  heldField,
   exclusionOverflowWarning,
   parseExclusionList,
   withheldOf,
@@ -122,13 +181,7 @@ export {
   unreadCallNamesCredential,
 } from './adapter/mcp';
 export type { McpCarriage, UnreadableReason } from './adapter/mcp';
-export {
-  McpKeyArgumentMemory,
-  MCP_KEY_ARGUMENT_MEMORY_MS,
-  readMcpRelayBody,
-  unreadableCallResponse,
-  withMcpResult,
-} from './adapter/mcp-response';
+export { McpKeyArgumentMemory, unreadableCallResponse, withMcpResult } from './adapter/mcp-response';
 export type { AdapterSettingName, AdapterSettings, SettingLookup } from './adapter/adapter-settings';
 export {
   DEFAULT_PAYMENT_TIMEOUT_MS,
@@ -138,10 +191,16 @@ export {
   sendReport,
 } from './adapter/http-policy-client';
 export type { HttpPolicyClientOptions } from './adapter/http-policy-client';
-export { blockResponse, paymentUnavailableResponse, withEdgeHeader } from './adapter/edge-response';
+export {
+  blockResponse,
+  localBlockResponse,
+  paymentUnavailableResponse,
+  withEdgeHeader,
+} from './adapter/edge-response';
 export {
   buildPaymentResponse,
   FORWARD_AUTH_SET_COOKIE_HEADERS,
+  forwardAuthPaymentHeaders,
   headerSafePaymentHeaders,
   headerSafeSetCookies,
   MAX_SET_COOKIES,
@@ -149,14 +208,11 @@ export {
   withPaymentHeaders,
 } from './adapter/payment-response';
 export {
-  ACCEPT_MAX_LENGTH,
   ADAPTER_SET,
   ANS_HEADERS,
   FORWARDED_HEADERS,
   FORWARDED_HEADER_SET,
   HEADER_LENGTH_CAPS,
-  HINT_HEADERS,
-  NAVIGATION_HEADERS,
   extractEdgeRequest,
   extractPayload,
   sha256ContentDigest,

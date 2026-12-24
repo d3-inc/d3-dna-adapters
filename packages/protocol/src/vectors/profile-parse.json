@@ -1,0 +1,1348 @@
+{
+  "about": "Profiles every adapter must accept or refuse whole. Run by packages/protocol and by each recipe's tests. `needs` lists mechanisms a valid case uses: a build without one refuses the profile. `ignoredWithout` lists fields a build without that mechanism never reads: it accepts the profile whatever the field holds.",
+  "cases": [
+    {
+      "name": "the smallest profile",
+      "profile": {
+        "id": "a",
+        "rules": []
+      },
+      "valid": true
+    },
+    {
+      "name": "every test kind",
+      "valid": true,
+      "profile": {
+        "id": "a",
+        "ttlSeconds": 3600,
+        "budgets": {
+          "decisionMs": 3000,
+          "payingMs": 20000
+        },
+        "rules": [
+          {
+            "id": "r1",
+            "then": "block",
+            "match": {
+              "path": {
+                "op": "suffix",
+                "value": ".php"
+              },
+              "method": ["GET"],
+              "header": {
+                "x-a": {
+                  "op": "present"
+                }
+              },
+              "query": {
+                "q": {
+                  "op": "in",
+                  "values": ["1", "2"]
+                }
+              },
+              "cookie": {
+                "c": {
+                  "op": "prefix",
+                  "value": "x"
+                }
+              }
+            }
+          },
+          {
+            "id": "r2",
+            "then": "sample",
+            "rate": 0.5,
+            "match": {}
+          }
+        ]
+      }
+    },
+    {
+      "name": "a top-level field from a later contract, which is ignored",
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "extra": 1
+      },
+      "valid": true
+    },
+    {
+      "name": "an id with a space",
+      "profile": {
+        "id": "a b",
+        "rules": []
+      },
+      "valid": false
+    },
+    {
+      "name": "a life past one hour",
+      "profile": {
+        "id": "a",
+        "ttlSeconds": 3601,
+        "rules": []
+      },
+      "valid": false
+    },
+    {
+      "name": "a life of zero",
+      "profile": {
+        "id": "a",
+        "ttlSeconds": 0,
+        "rules": []
+      },
+      "valid": false
+    },
+    {
+      "name": "two rules sharing one site rule's id",
+      "profile": {
+        "id": "a",
+        "rules": [
+          {
+            "id": "r",
+            "then": "sample",
+            "rate": 1,
+            "match": {}
+          },
+          {
+            "id": "r",
+            "then": "sample",
+            "rate": 1,
+            "match": {}
+          }
+        ]
+      },
+      "valid": true
+    },
+    {
+      "name": "a block that matches everything",
+      "profile": {
+        "id": "a",
+        "rules": [
+          {
+            "id": "r",
+            "then": "block",
+            "match": {}
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "an action this build does not know",
+      "profile": {
+        "id": "a",
+        "rules": [
+          {
+            "id": "r",
+            "then": "allow",
+            "match": {
+              "path": {
+                "op": "exact",
+                "value": "/"
+              }
+            }
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "a rate of 0",
+      "profile": {
+        "id": "a",
+        "rules": [
+          {
+            "id": "r",
+            "then": "sample",
+            "rate": 0,
+            "match": {}
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "a rate below 1 in 1000",
+      "profile": {
+        "id": "a",
+        "rules": [
+          {
+            "id": "r",
+            "then": "sample",
+            "rate": 0.0001,
+            "match": {}
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "a rate above 1",
+      "profile": {
+        "id": "a",
+        "rules": [
+          {
+            "id": "r",
+            "then": "sample",
+            "rate": 2,
+            "match": {}
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "an exact path that is not a path",
+      "profile": {
+        "id": "a",
+        "rules": [
+          {
+            "id": "r",
+            "then": "block",
+            "match": {
+              "path": {
+                "op": "exact",
+                "value": ".env"
+              }
+            }
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "an unknown test",
+      "profile": {
+        "id": "a",
+        "rules": [
+          {
+            "id": "r",
+            "then": "block",
+            "match": {
+              "path": {
+                "op": "matches",
+                "value": "/.*"
+              }
+            }
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "a header name in capitals",
+      "profile": {
+        "id": "a",
+        "rules": [
+          {
+            "id": "r",
+            "then": "block",
+            "match": {
+              "header": {
+                "User-Agent": {
+                  "op": "present"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "a method in lowercase",
+      "profile": {
+        "id": "a",
+        "rules": [
+          {
+            "id": "r",
+            "then": "block",
+            "match": {
+              "method": ["get"]
+            }
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "a value with a control character",
+      "profile": {
+        "id": "a",
+        "rules": [
+          {
+            "id": "r",
+            "then": "block",
+            "match": {
+              "header": {
+                "x-a": {
+                  "op": "exact",
+                  "value": "a\nb"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "an empty value",
+      "profile": {
+        "id": "a",
+        "rules": [
+          {
+            "id": "r",
+            "then": "block",
+            "match": {
+              "header": {
+                "x-a": {
+                  "op": "exact",
+                  "value": ""
+                }
+              }
+            }
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "a budget that is not whole",
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "budgets": {
+          "decisionMs": 1.5
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "a rate of exactly one in three",
+      "profile": {
+        "id": "a",
+        "rules": [
+          {
+            "id": "r",
+            "then": "sample",
+            "rate": 0.3333333333333333,
+            "match": {}
+          }
+        ]
+      },
+      "valid": true
+    },
+    {
+      "name": "a rate that is not one in a whole number",
+      "profile": {
+        "id": "a",
+        "rules": [
+          {
+            "id": "r",
+            "then": "sample",
+            "rate": 0.6,
+            "match": {}
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "a block on no path",
+      "profile": {
+        "id": "a",
+        "rules": [
+          {
+            "id": "r",
+            "then": "block",
+            "match": {
+              "header": {
+                "user-agent": {
+                  "op": "present"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "a block on every path by prefix",
+      "profile": {
+        "id": "a",
+        "rules": [
+          {
+            "id": "r",
+            "then": "block",
+            "match": {
+              "path": {
+                "op": "prefix",
+                "value": "/"
+              }
+            }
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "a block on every path by contains",
+      "profile": {
+        "id": "a",
+        "rules": [
+          {
+            "id": "r",
+            "then": "block",
+            "match": {
+              "path": {
+                "op": "contains",
+                "value": "/"
+              }
+            }
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "a header the worker is never sent",
+      "profile": {
+        "id": "a",
+        "rules": [
+          {
+            "id": "r",
+            "then": "block",
+            "match": {
+              "path": {
+                "op": "exact",
+                "value": "/a"
+              },
+              "header": {
+                "cookie": {
+                  "op": "present"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "a header the adapter writes itself",
+      "profile": {
+        "id": "a",
+        "rules": [
+          {
+            "id": "r",
+            "then": "block",
+            "match": {
+              "path": {
+                "op": "exact",
+                "value": "/a"
+              },
+              "header": {
+                "content-digest": {
+                  "op": "present"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "a cookie of ours",
+      "profile": {
+        "id": "a",
+        "rules": [
+          {
+            "id": "r",
+            "then": "block",
+            "match": {
+              "path": {
+                "op": "exact",
+                "value": "/a"
+              },
+              "cookie": {
+                "__Host-d3pay": {
+                  "op": "present"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "a query name the worker reads decoded",
+      "profile": {
+        "id": "a",
+        "rules": [
+          {
+            "id": "r",
+            "then": "block",
+            "match": {
+              "path": {
+                "op": "exact",
+                "value": "/a"
+              },
+              "query": {
+                "a%20b": {
+                  "op": "present"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "credentials on a header and a cookie",
+      "valid": true,
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "credentials": [
+          {
+            "header": {
+              "x-site-pay": {
+                "op": "present"
+              }
+            }
+          },
+          {
+            "cookie": {
+              "site-pass": {
+                "op": "prefix",
+                "value": "v1."
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a credential on a header every client sends",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "credentials": [
+          {
+            "header": {
+              "user-agent": {
+                "op": "present"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a credential on a sec- header",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "credentials": [
+          {
+            "header": {
+              "sec-fetch-mode": {
+                "op": "present"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a credential that tests for absence",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "credentials": [
+          {
+            "header": {
+              "x-paid": {
+                "op": "absent"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a credential with two names",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "credentials": [
+          {
+            "header": {
+              "x-a": {
+                "op": "present"
+              },
+              "x-b": {
+                "op": "present"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a credential with a path",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "credentials": [
+          {
+            "header": {
+              "x-a": {
+                "op": "present"
+              }
+            },
+            "path": {
+              "op": "exact",
+              "value": "/a"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a credential on a header and a cookie at once",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "credentials": [
+          {
+            "header": {
+              "x-a": {
+                "op": "present"
+              }
+            },
+            "cookie": {
+              "c": {
+                "op": "present"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "an empty credential list",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "credentials": []
+      }
+    },
+    {
+      "name": "a credential on a header a platform adds to every request",
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "credentials": [
+          {
+            "header": {
+              "x-real-ip": {
+                "op": "present"
+              }
+            }
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "a credential on one of our own credential headers, which is built in",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "credentials": [
+          {
+            "header": {
+              "payment-signature": {
+                "op": "present"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a relay rule",
+      "valid": true,
+      "profile": {
+        "id": "a",
+        "rules": [
+          {
+            "id": "md",
+            "then": "relay",
+            "to": "markdown",
+            "budgetMs": 5000,
+            "onFail": "origin",
+            "match": {
+              "path": {
+                "op": "prefix",
+                "value": "/docs"
+              },
+              "header": {
+                "accept": {
+                  "op": "contains",
+                  "value": "text/markdown"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "needs": ["relay"]
+    },
+    {
+      "name": "a relay rule on every request",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [
+          {
+            "id": "all",
+            "then": "relay",
+            "to": "markdown",
+            "match": {}
+          }
+        ]
+      }
+    },
+    {
+      "name": "a relay rule on no path",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [
+          {
+            "id": "md",
+            "then": "relay",
+            "to": "markdown",
+            "match": {
+              "header": {
+                "accept": {
+                  "op": "contains",
+                  "value": "text/markdown"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a relay rule on one absent header alone",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [
+          {
+            "id": "proxy",
+            "then": "relay",
+            "to": "edit",
+            "onFail": "origin",
+            "match": {
+              "header": {
+                "x-dna-fetch": {
+                  "op": "absent"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a relay rule on every path by prefix",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [
+          {
+            "id": "proxy",
+            "then": "relay",
+            "to": "edit",
+            "match": {
+              "path": {
+                "op": "prefix",
+                "value": "/"
+              },
+              "method": ["GET"]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a relay rule on a method alone",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [
+          {
+            "id": "proxy",
+            "then": "relay",
+            "to": "edit",
+            "match": {
+              "method": ["GET"]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a proxying relay rule names a path beside its absent header",
+      "valid": true,
+      "profile": {
+        "id": "a",
+        "rules": [
+          {
+            "id": "proxy",
+            "then": "relay",
+            "to": "edit",
+            "onFail": "origin",
+            "match": {
+              "path": {
+                "op": "prefix",
+                "value": "/blog"
+              },
+              "header": {
+                "x-dna-fetch": {
+                  "op": "absent"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "needs": ["relay"]
+    },
+    {
+      "name": "a relay to an address rather than a name",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [
+          {
+            "id": "r",
+            "then": "relay",
+            "to": "https://evil.example",
+            "match": {
+              "path": {
+                "op": "prefix",
+                "value": "/docs"
+              },
+              "header": {
+                "accept": {
+                  "op": "contains",
+                  "value": "text/markdown"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a relay budget past the ceiling",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [
+          {
+            "id": "r",
+            "then": "relay",
+            "to": "mcp",
+            "budgetMs": 60001,
+            "match": {
+              "path": {
+                "op": "prefix",
+                "value": "/docs"
+              },
+              "header": {
+                "accept": {
+                  "op": "contains",
+                  "value": "text/markdown"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a relay failure route that is not known",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [
+          {
+            "id": "r",
+            "then": "relay",
+            "to": "mcp",
+            "onFail": "retry",
+            "match": {
+              "path": {
+                "op": "prefix",
+                "value": "/docs"
+              },
+              "header": {
+                "accept": {
+                  "op": "contains",
+                  "value": "text/markdown"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "standing steps",
+      "valid": true,
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "standing": [
+          {
+            "match": {
+              "method": ["GET"]
+            },
+            "response": [
+              {
+                "do": "html.insert",
+                "at": "head-end",
+                "tag": "script",
+                "attrs": {
+                  "src": "/.well-known/d3/tag.js",
+                  "async": ""
+                },
+                "when": {
+                  "status": [200],
+                  "type": ["text/html"]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "ignoredWithout": ["standing"]
+    },
+    {
+      "name": "a standing relay of the origin's answer",
+      "valid": true,
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "standing": [
+          {
+            "match": {},
+            "response": [
+              {
+                "do": "relay",
+                "to": "llms"
+              }
+            ]
+          }
+        ]
+      },
+      "ignoredWithout": ["standing"]
+    },
+    {
+      "name": "standing with no steps",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "standing": [
+          {
+            "match": {},
+            "response": []
+          }
+        ]
+      },
+      "ignoredWithout": ["standing"]
+    },
+    {
+      "name": "a relay that carries every header",
+      "valid": true,
+      "profile": {
+        "id": "a",
+        "rules": [
+          {
+            "id": "md",
+            "then": "relay",
+            "to": "markdown",
+            "carry": "all",
+            "match": {
+              "path": {
+                "op": "prefix",
+                "value": "/docs"
+              },
+              "header": {
+                "accept": {
+                  "op": "contains",
+                  "value": "text/markdown"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "needs": ["relay"]
+    },
+    {
+      "name": "a carry that is not all",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [
+          {
+            "id": "md",
+            "then": "relay",
+            "to": "markdown",
+            "carry": "cookies",
+            "match": {
+              "path": {
+                "op": "prefix",
+                "value": "/docs"
+              },
+              "header": {
+                "accept": {
+                  "op": "contains",
+                  "value": "text/markdown"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a body wanted on one path",
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "sendBody": [
+          {
+            "path": {
+              "op": "prefix",
+              "value": "/api"
+            },
+            "method": ["POST"]
+          }
+        ]
+      },
+      "valid": true
+    },
+    {
+      "name": "a body wanted on no path",
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "sendBody": [
+          {
+            "method": ["POST"]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "a body wanted on every path",
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "sendBody": [
+          {
+            "path": {
+              "op": "prefix",
+              "value": "/"
+            }
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "an empty list of wanted bodies",
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "sendBody": []
+      },
+      "valid": false
+    },
+    {
+      "name": "a wanted body with a test this build does not know",
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "sendBody": [
+          {
+            "path": {
+              "op": "prefix",
+              "value": "/api"
+            },
+            "country": ["US"]
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "a standing step from a later contract, which is skipped",
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "standing": [
+          {
+            "match": {},
+            "response": [
+              {
+                "do": "body.sign"
+              }
+            ]
+          }
+        ]
+      },
+      "valid": true
+    },
+    {
+      "name": "a required standing step from a later contract, which would fail every page",
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "standing": [
+          {
+            "match": {},
+            "response": [
+              {
+                "do": "body.sign",
+                "must": true
+              }
+            ]
+          }
+        ]
+      },
+      "valid": false,
+      "ignoredWithout": ["standing"]
+    },
+    {
+      "name": "values asked for by name, of both kinds",
+      "valid": true,
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "sendValues": {
+          "headers": ["x-api-key"],
+          "cookies": ["tier", "Tier"]
+        }
+      }
+    },
+    {
+      "name": "values of one kind alone",
+      "valid": true,
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "sendValues": {
+          "cookies": ["tier"]
+        }
+      }
+    },
+    {
+      "name": "32 values of a kind",
+      "valid": true,
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "sendValues": {
+          "cookies": [
+            "c0",
+            "c1",
+            "c2",
+            "c3",
+            "c4",
+            "c5",
+            "c6",
+            "c7",
+            "c8",
+            "c9",
+            "c10",
+            "c11",
+            "c12",
+            "c13",
+            "c14",
+            "c15",
+            "c16",
+            "c17",
+            "c18",
+            "c19",
+            "c20",
+            "c21",
+            "c22",
+            "c23",
+            "c24",
+            "c25",
+            "c26",
+            "c27",
+            "c28",
+            "c29",
+            "c30",
+            "c31"
+          ]
+        }
+      }
+    },
+    {
+      "name": "33 values of a kind",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "sendValues": {
+          "cookies": [
+            "c0",
+            "c1",
+            "c2",
+            "c3",
+            "c4",
+            "c5",
+            "c6",
+            "c7",
+            "c8",
+            "c9",
+            "c10",
+            "c11",
+            "c12",
+            "c13",
+            "c14",
+            "c15",
+            "c16",
+            "c17",
+            "c18",
+            "c19",
+            "c20",
+            "c21",
+            "c22",
+            "c23",
+            "c24",
+            "c25",
+            "c26",
+            "c27",
+            "c28",
+            "c29",
+            "c30",
+            "c31",
+            "c32"
+          ]
+        }
+      }
+    },
+    {
+      "name": "values that name nothing",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "sendValues": {}
+      }
+    },
+    {
+      "name": "an empty list of values",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "sendValues": {
+          "headers": []
+        }
+      }
+    },
+    {
+      "name": "values as a list",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "sendValues": ["x-api-key"]
+      }
+    },
+    {
+      "name": "values of a kind this contract does not know",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "sendValues": {
+          "query": ["q"]
+        }
+      }
+    },
+    {
+      "name": "a value asked for under a header never forwarded",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "sendValues": {
+          "headers": ["authorization"]
+        }
+      }
+    },
+    {
+      "name": "a value asked for under a header name in capitals",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "sendValues": {
+          "headers": ["X-Api-Key"]
+        }
+      }
+    },
+    {
+      "name": "a value asked for under a cookie of ours",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "sendValues": {
+          "cookies": ["__Host-d3pay"]
+        }
+      }
+    },
+    {
+      "name": "a value asked for under a number",
+      "valid": false,
+      "profile": {
+        "id": "a",
+        "rules": [],
+        "sendValues": {
+          "cookies": [1]
+        }
+      }
+    }
+  ]
+}

@@ -94,18 +94,23 @@ Deactivating the plugin removes its must-use loader but not your
 Each is a constant in `wp-config.php`, above the include line, or a variable in
 PHP's environment. A constant wins. Nothing is stored in the database.
 
-| Name                        | Default                               | What it does                                                                                          |
-| --------------------------- | ------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `DNA_API_KEY`               | unset                                 | Your org's key. **Unset means pure passthrough**: nothing is asked.                                   |
-| `DNA_ENABLED`               | unset                                 | `false` turns DNA off without removing the key.                                                       |
-| `DNA_FAIL_MODE`             | `open`                                | `open`: serve the page when DNA can't answer. `closed`: answer `403` instead.                         |
-| `DNA_TIMEOUT_MS`            | `5000`                                | The limit on the whole call to DNA, connecting included.                                              |
-| `DNA_PAYMENT_TIMEOUT_MS`    | `15000`                               | The limit for a request that pays: settlement happens inside it.                                      |
-| `DNA_EXCLUDE_HEADERS`       | unset                                 | Comma-separated header names that never leave your server. Up to 128: past that, a log warning.       |
-| `DNA_EXCLUDE_COOKIES`       | unset                                 | Comma-separated cookie names that never leave your server. Up to 128, likewise.                       |
-| `DNA_DEBUG_LOG_RAW_PAYLOAD` | unset                                 | `true` stores every request header on DNA's record, except excluded ones and credentials. Debug only. |
-| `DNA_HOSTS`                 | unset                                 | Comma-separated hosts your rules are for. A request naming another is decided as the first.           |
-| `DNA_ENDPOINT`              | `https://edge-api.d3.com/v1/decision` | Leave unset unless we give you another.                                                               |
+| Name                        | Default                               | What it does                                                                                                       |
+| --------------------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `DNA_API_KEY`               | unset                                 | Your org's key. **Unset means pure passthrough**: nothing is asked.                                                |
+| `DNA_ENABLED`               | unset                                 | `false` turns DNA off without removing the key.                                                                    |
+| `DNA_FAIL_MODE`             | `open`                                | `open`: serve the page when DNA can't answer. `closed`: answer `403` instead.                                      |
+| `DNA_TIMEOUT_MS`            | `5000`                                | The limit on the whole call to DNA, connecting included.                                                           |
+| `DNA_PAYMENT_TIMEOUT_MS`    | `15000`                               | The limit for a request that pays: settlement happens inside it.                                                   |
+| `DNA_EXCLUDE_HEADERS`       | unset                                 | Comma-separated header names that never leave your server. Up to 128: past that, a log warning.                    |
+| `DNA_EXCLUDE_COOKIES`       | unset                                 | Comma-separated cookie names that never leave your server. Up to 128, likewise.                                    |
+| `DNA_SEND_HEADERS`          | unset                                 | Comma-separated header names whose value DNA always gets. See [What leaves your server](#what-leaves-your-server). |
+| `DNA_SEND_COOKIES`          | unset                                 | Comma-separated cookie names whose value DNA always gets, likewise. Case matters.                                  |
+| `DNA_DEBUG_LOG_RAW_PAYLOAD` | unset                                 | `true` stores every request header on DNA's record, except excluded ones and credentials. Debug only.              |
+| `DNA_HOSTS`                 | unset                                 | Comma-separated hosts your rules are for. A request naming another is decided as the first.                        |
+| `DNA_SAMPLE_RATE`           | `1`                                   | The share of requests sent to DNA, as 1/n. See [Sampling](#sampling).                                              |
+| `DNA_LOCAL_RULES`           | unset                                 | `false` ignores the block rules DNA sends ahead, so every request asks DNA.                                        |
+| `DNA_SEND_BODY`             | unset                                 | `false` keeps every request body on your server, whatever DNA asks.                                                |
+| `DNA_ENDPOINT`              | `https://edge-api.d3.com/v1/decision` | Leave unset unless we give you another.                                                                            |
 
 `DNA_HOSTS` matters because the `Host` header is the visitor's to write: on a
 server that answers any name, a request naming a host with no rules would skip
@@ -117,26 +122,94 @@ every domain the site serves (a multisite network's, a multilingual plugin's).
 PHP opens a new connection to DNA for each request, and every page waits on
 it. On PHP 8.5 the connection is kept between requests.
 
+## Sampling
+
+`DNA_SAMPLE_RATE` sends only a share of requests for a decision, as 1/n
+(`0.25` sends 1 in 4; `0.3` is read as 1 in 3). The rest go to WordPress with
+DNA's credentials stripped, tagged `x-d3-edge: unsampled`, and nothing is
+reported for them. A request that pays, a signed one, `/.well-known/d3/*` and
+`/.well-known/poppy.json` are always sent. Each call states its rate in
+`x-d3-sample-rate`, so DNA scales its counts back up
+([protocol](../PROTOCOL.md#sampling)).
+
+## Rules DNA sends ahead
+
+From 1.3.0 the plugin keeps the [profile](../PROTOCOL.md#the-profile) DNA
+sends for each host, for as long as DNA says, in the same place as its other
+flags (see [Outcome reports](#outcome-reports)):
+
+| Part of the profile | What the plugin does                                                                                     |
+| ------------------- | -------------------------------------------------------------------------------------------------------- |
+| Block rules         | Answer `403` before WordPress loads, with no call to DNA, tagged `x-d3-edge: local-block`.               |
+| Sample rules        | Set the share sent to DNA per path, header, query parameter or cookie.                                   |
+| Credentials         | Treat a request carrying your own payment header or cookie as paying: always sent, never served on fail. |
+| Request bodies      | Send the whole body with the call on the paths DNA names. See below.                                     |
+| Held values         | Send the value of the cookies and headers DNA names, on every call. See below.                           |
+| Standing steps      | Ignored: this build runs none.                                                                           |
+| Relay rules         | Not in this build: a profile with one is refused, so every request takes the call.                       |
+
+A path no rule can read, such as `/premium/%61`, is sent at the highest rate a
+sample rule could give it, and no block rule applies to it. Once a minute per
+host, one request a block rule matches asks DNA instead, so a corrected profile
+arrives; if that call fails, the block rule answers. `DNA_LOCAL_RULES=false`
+ignores the block rules. A `DNA_SAMPLE_RATE` you set wins over every sample rule
+that would lower it, and a `DNA_TIMEOUT_MS` or `DNA_PAYMENT_TIMEOUT_MS` you set
+wins over the profile's budgets and over the budget of DNA's one extra call.
+
+A part of the profile this version doesn't know is ignored. A rule, credential,
+body path, held value or budget it can't read refuses the whole profile, so
+every request takes the call.
+
 ## What leaves your server
 
-Every request header and cookie, except the names you exclude and these:
-`Authorization`, `Proxy-Authorization`, the Cloudflare Access and Vercel OIDC
-headers, and `Mcp-Param-Dna-Key`, which goes as a payment header instead. Our
-own cookies travel on headers of their own. WordPress's login, post-password
-and WooCommerce session cookies are kept back too. DNA is told their names, so
-a rule that checks one is skipped. A value past 2 KB, or past 16 KB in
-all, is dropped and named; a few headers have their own limit, such as 256
-bytes for `Accept`. A body is never sent: its SHA-256 digest is, and for an
-MCP call, the method and the tool it names. A file upload's body is read by
-PHP before DNA sees it, so a digest the client claims for one is dropped, not
-sent.
+| On the request                                                                        | What DNA gets                                                                             |
+| ------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| Most headers                                                                          | Name and value.                                                                           |
+| Your cookies                                                                          | The name only.                                                                            |
+| Headers named like a credential, such as `X-Api-Key` or `X-WP-Nonce`                  | The name only.                                                                            |
+| Names in `DNA_EXCLUDE_HEADERS` or `DNA_EXCLUDE_COOKIES`                               | Never the value. DNA is told you keep the name back, so a rule that checks it is skipped. |
+| WordPress's login, post-password and WooCommerce session cookies                      | The same as an excluded name.                                                             |
+| `Authorization`, `Proxy-Authorization`, the Cloudflare Access and Vercel OIDC headers | Nothing.                                                                                  |
+| `Mcp-Param-Dna-Key`                                                                   | The value, as a payment header.                                                           |
+| DNA's own cookies                                                                     | The value.                                                                                |
+
+A header is named like a credential when its name contains `auth`, `token`,
+`secret`, `key`, `session`, `cookie`, `passw`, `csrf`, `xsrf`, `jwt`,
+`credential`, `oidc` or `nonce`. Names that start with `Sec-`, and
+`Payment-Authorization`, `X-ANS-Status-Token`, `Idempotency-Key` and
+`Signature-Key`, are sent as usual.
+
+**A value DNA has only the name of goes when it is asked for**: by you, in
+`DNA_SEND_HEADERS` or `DNA_SEND_COOKIES`; by DNA's profile, on every call; or by
+DNA for one request, in a second call. DNA asks when one of your rules reads the
+value. A name you exclude is never sent, whoever asks.
+
+A value past 2 KB, or past 16 KB in all, is dropped and named; a few headers
+have their own limit, such as 256 bytes for `Accept`.
+
+**DNA can ask for a request's whole body**, when one of your rules needs it: on
+the paths its profile names, or for one request, in a second call. The body
+goes as the visitor sent it, so whatever they typed into a form on such a path,
+a password included, reaches DNA, and so does a payment inside an MCP call,
+whatever headers you exclude. `define('DNA_SEND_BODY', false);` keeps every body
+on your server; each call then tells DNA that you do.
+
+| Body DNA asks for | What it gets                                                                            |
+| ----------------- | --------------------------------------------------------------------------------------- |
+| Up to 1 MB        | All of it. WordPress still gets it too.                                                 |
+| Past 1 MB         | Only that it was too large.                                                             |
+| A file upload     | Only that it was unreadable: PHP parses a `multipart/form-data` POST and keeps no copy. |
+
+Every other request sends no body, only its SHA-256 digest and, for an MCP
+call, the method and the tool it names. An upload has no digest either: one the
+client claims is dropped, not sent.
 
 ## Response shape
 
-Every response carries `x-d3-edge`: `pass`, `block`, `fail-open`,
-`fail-closed`, `disabled`, or for a priced route `payment-required`,
-`payment-redirect` or `payment-stub`. A blocked request gets a `403`, and
-WordPress never runs:
+Every response carries `x-d3-edge`: `pass`, `block`, `local-block`,
+`unsampled`, `fail-open`, `fail-closed`, `disabled`, or for a priced route
+`payment-required`, `payment-redirect` or `payment-stub`. A blocked request
+gets a `403`, and WordPress never runs:
 
 ```json
 { "blocked": true, "ruleId": "…", "tier": "…", "identity": "…" }
@@ -185,12 +258,15 @@ Failures are logged to PHP's error log once per kind every few seconds, not
 once per request. When DNA times out five times in ten seconds, requests that
 don't pay skip it for ten seconds and are served as `DNA_FAIL_MODE` says, so a
 slow DNA doesn't hold every PHP worker; a paying request still asks. The plugin
-keeps its log throttle, this count, and the MCP key argument a decision turned
-on in APCu where PHP has it, otherwise as small files in PHP's temp directory.
+keeps its log throttle, this count, the MCP key argument a decision turned on
+and DNA's profiles in APCu where PHP has it, otherwise as small files in a
+directory of its own inside PHP's temp directory, readable by PHP's user alone:
+at most 256 profiles of up to 16 KB. A file another user owns is never read.
 
 ## Testing
 
 `wordpress/test/run.sh` runs the plugin in real WordPress (Docker), under
 PHP-FPM with nginx and under Apache on PHP 8.3 and 7.4, against a mock DNA. It
 first checks the port against the protocol package's own answers
-(`openresty/test/parity.json`) on PHP 7.4 and 8.3.
+(`openresty/test/parity.json`, and the profile cases in
+`packages/protocol/src/vectors`) on PHP 7.4, 8.3 and 8.5.

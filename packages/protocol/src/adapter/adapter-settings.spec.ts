@@ -4,11 +4,11 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_DNA_ENDPOINT,
   dnaEndpoint,
-  isSwitchedOff,
   readAdapterSettings,
   type SettingLookup,
 } from './adapter-settings';
 import { DEFAULT_PAYMENT_TIMEOUT_MS, DEFAULT_POLICY_TIMEOUT_MS } from './http-policy-client';
+import { isSwitchedOff } from './settings.utils';
 
 const KEY = 'd3_k_new';
 const OLD_KEY = 'd3_k_old';
@@ -104,7 +104,34 @@ describe('readAdapterSettings', () => {
       debugLogRawPayload: true,
       exclude: { headers: [], cookies: [] },
       sampleRate: 1,
+      localRules: true,
+      relay: true,
+      relayCarry: false,
+      sendBody: true,
+      sendValues: { headers: [], cookies: [] },
+      chosenBySite: { timeoutMs: true, paymentTimeoutMs: true, sampleRate: false },
     });
+  });
+
+  it('keeps request bodies back only for false, in any case', () => {
+    expect(readAdapterSettings(from({ DNA_API_KEY: KEY })).sendBody).toBe(true);
+    for (const value of ['false', 'False', ' FALSE ']) {
+      expect(readAdapterSettings(from({ DNA_API_KEY: KEY, DNA_SEND_BODY: value })).sendBody).toBe(false);
+    }
+  });
+
+  it('should read the values the site always sends, header names in any case', () => {
+    const settings = readAdapterSettings(
+      from({ DNA_API_KEY: KEY, DNA_SEND_HEADERS: 'X-Api-Key, x-token', DNA_SEND_COOKIES: 'Tier' })
+    );
+    expect(settings.sendValues).toEqual({ headers: ['x-api-key', 'x-token'], cookies: ['Tier'] });
+  });
+
+  it('should open the carry lock only on exactly true', () => {
+    expect(readAdapterSettings(from({ DNA_API_KEY: KEY, DNA_RELAY_CARRY: 'true' })).relayCarry).toBe(true);
+    for (const value of ['TRUE', '1', 'yes', '']) {
+      expect(readAdapterSettings(from({ DNA_API_KEY: KEY, DNA_RELAY_CARRY: value })).relayCarry).toBe(false);
+    }
   });
 
   it('should keep the empty legacy URL as an off switch', () => {
@@ -143,6 +170,12 @@ describe('readAdapterSettings', () => {
       debugLogRawPayload: false,
       exclude: { headers: [], cookies: [] },
       sampleRate: 1,
+      localRules: true,
+      relay: true,
+      relayCarry: false,
+      sendBody: true,
+      sendValues: { headers: [], cookies: [] },
+      chosenBySite: { timeoutMs: true, paymentTimeoutMs: true, sampleRate: false },
     });
   });
 
@@ -201,6 +234,7 @@ describe('isSwitchedOff', () => {
   it('should read DNA_ENABLED=false, in any case and with spaces, as off', () => {
     expect(isSwitchedOff('false')).toBe(true);
     expect(isSwitchedOff(' FALSE ')).toBe(true);
+    expect(isSwitchedOff(false)).toBe(true);
   });
 
   it('should read any other value, or none, as not switched off', () => {
@@ -270,5 +304,35 @@ describe('readAdapterSettings: sample rate', () => {
     for (const raw of [undefined, '', '0', '-0.5', '1.5', 'abc', 'Infinity']) {
       expect(readAdapterSettings(from({ DNA_SAMPLE_RATE: raw })).sampleRate, String(raw)).toBe(1);
     }
+  });
+});
+
+describe('readAdapterSettings: what a profile may change', () => {
+  it('should apply local rules unless DNA_LOCAL_RULES is false', () => {
+    expect(readAdapterSettings(from({})).localRules).toBe(true);
+    expect(readAdapterSettings(from({ DNA_LOCAL_RULES: 'true' })).localRules).toBe(true);
+    expect(readAdapterSettings(from({ DNA_LOCAL_RULES: ' False ' })).localRules).toBe(false);
+  });
+
+  it("should record nothing as the site's choice when nothing is set", () => {
+    expect(readAdapterSettings(from({})).chosenBySite).toEqual({
+      timeoutMs: false,
+      paymentTimeoutMs: false,
+      sampleRate: false,
+    });
+  });
+
+  it('should record each value the site set, under any of its names, even one it cannot read', () => {
+    const s = readAdapterSettings(
+      from({ POLICY_TIMEOUT_MS: '3000', DNA_PAYMENT_TIMEOUT_MS: '20000', DNA_SAMPLE_RATE: 'abc' })
+    );
+    expect(s.chosenBySite).toEqual({ timeoutMs: true, paymentTimeoutMs: true, sampleRate: true });
+  });
+});
+
+describe('the relay switch', () => {
+  it('is on unless the site sets DNA_RELAY=false', () => {
+    expect(readAdapterSettings(() => undefined).relay).toBe(true);
+    expect(readAdapterSettings((name) => (name === 'DNA_RELAY' ? 'false' : undefined)).relay).toBe(false);
   });
 });

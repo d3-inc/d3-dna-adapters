@@ -1,6 +1,8 @@
 import { edgeLogger } from '../logging/logger';
+import type { NamedValues } from '../types';
 import { exclusionOverflowWarning, parseExclusionList, type ForwardExclusions } from './forward-all';
 import { DEFAULT_PAYMENT_TIMEOUT_MS, DEFAULT_POLICY_TIMEOUT_MS } from './http-policy-client';
+import { countableSampleRate, isSwitchedOff } from './settings.utils';
 
 export const DEFAULT_DNA_ENDPOINT = 'https://edge-api.d3.com/v1/decision';
 
@@ -22,6 +24,12 @@ const ADAPTER_SETTING_NAMES = {
   excludeHeaders: ['DNA_EXCLUDE_HEADERS'],
   excludeCookies: ['DNA_EXCLUDE_COOKIES'],
   sampleRate: ['DNA_SAMPLE_RATE'],
+  localRules: ['DNA_LOCAL_RULES'],
+  relay: ['DNA_RELAY'],
+  relayCarry: ['DNA_RELAY_CARRY'],
+  sendBody: ['DNA_SEND_BODY'],
+  sendHeaders: ['DNA_SEND_HEADERS'],
+  sendCookies: ['DNA_SEND_COOKIES'],
 } as const;
 
 type SettingNames = typeof ADAPTER_SETTING_NAMES;
@@ -42,6 +50,18 @@ export interface AdapterSettings {
   exclude: ForwardExclusions;
   /** The share of requests sent for a decision, as 1/n; `1` sends every one. */
   sampleRate: number;
+  /** False under `DNA_LOCAL_RULES=false`: a profile's block rules are ignored and every request takes the call. */
+  localRules: boolean;
+  /** False under `DNA_RELAY=false`: no request is sent to DNA in place of the origin, by a rule or a plan. */
+  relay: boolean;
+  /** True only under `DNA_RELAY_CARRY=true`: a relay may then carry the site's `Authorization` and cookies. */
+  relayCarry: boolean;
+  /** False under `DNA_SEND_BODY=false`: no call carries a request body, whatever DNA asks. */
+  sendBody: boolean;
+  /** Values the site sends on every call, without waiting for DNA to ask. */
+  sendValues: NamedValues;
+  /** Which values the site set itself. DNA's profile never moves one the site chose. */
+  chosenBySite: { timeoutMs: boolean; paymentTimeoutMs: boolean; sampleRate: boolean };
 }
 
 interface FoundSetting {
@@ -89,6 +109,19 @@ export function readAdapterSettings(...sources: SettingLookup[]): AdapterSetting
     debugLogRawPayload: read(debugNames) === 'true',
     exclude,
     sampleRate: sampleRate(read(names.sampleRate)),
+    localRules: !isSwitchedOff(read(names.localRules)),
+    relay: !isSwitchedOff(read(names.relay)),
+    relayCarry: read(names.relayCarry) === 'true',
+    sendBody: !isSwitchedOff(read(names.sendBody)),
+    sendValues: {
+      headers: parseExclusionList(read(names.sendHeaders), { lowercase: true }),
+      cookies: parseExclusionList(read(names.sendCookies), { lowercase: false }),
+    },
+    chosenBySite: {
+      timeoutMs: read(names.timeoutMs) !== undefined,
+      paymentTimeoutMs: read(names.paymentTimeoutMs) !== undefined,
+      sampleRate: read(names.sampleRate) !== undefined,
+    },
   };
 }
 
@@ -106,10 +139,6 @@ export function dnaEndpoint(input: {
 
   if (input.endpoint !== undefined) return input.endpoint || undefined;
   return input.hasDnaApiKey ? DEFAULT_DNA_ENDPOINT : undefined;
-}
-
-export function isSwitchedOff(enabled: string | undefined): boolean {
-  return enabled?.trim().toLowerCase() === 'false';
 }
 
 // For the endpoint, where an empty value is the off switch and so counts.
@@ -147,9 +176,8 @@ function positiveNumber(raw: string | undefined, fallback: number): number {
   return Number.isFinite(n) && n > 0 ? n : fallback;
 }
 
-// An unusable rate sends everything: a typo must not silently drop traffic. 1/n, at most 1/1000, because the
-// endpoint counts each call a whole number of times and reads a rate below 0.001 as 1.
+// An unusable rate sends everything: a typo must not silently drop traffic.
 function sampleRate(raw: string | undefined): number {
   const n = Number(raw);
-  return Number.isFinite(n) && n > 0 && n <= 1 ? 1 / Math.min(Math.round(1 / n), 1000) : 1;
+  return Number.isFinite(n) && n > 0 && n <= 1 ? countableSampleRate(n) : 1;
 }

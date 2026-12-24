@@ -37,6 +37,9 @@ variables where they exist:
 | `alwaysSampleSigned` | —                        | `false`                               | Call on every request carrying signature headers, whatever `sampleRate` says.                                    |
 | `excludeHeaders`     | `DNA_EXCLUDE_HEADERS`    | `''`                                  | Comma-separated header names DNA is never sent — see What DNA is sent.                                           |
 | `excludeCookies`     | `DNA_EXCLUDE_COOKIES`    | `''`                                  | Comma-separated cookie names DNA is never sent.                                                                  |
+| `sendHeaders`        | `DNA_SEND_HEADERS`       | `''`                                  | Comma-separated headers whose value DNA gets though they read like a credential.                                 |
+| `sendCookies`        | `DNA_SEND_COOKIES`       | `''`                                  | Comma-separated cookies whose value DNA gets.                                                                    |
+| `relay`              | `DNA_RELAY`              | `true`                                | `false` turns relay off — see A decision's plan.                                                                 |
 
 A `CONFIG` from an earlier copy of this file still works pasted into this
 one: `adapterKey` is read as `apiKey`, and `policyWorkerUrl` as `endpoint`.
@@ -66,6 +69,17 @@ that checks it is skipped rather than matching on nothing. Our own
 `__Host-d3pay` and `__Host-d3person` ride headers of their own and are
 not repeated in the cookie map.
 
+**DNA gets the names of your site's cookies, not their values.** The same goes
+for headers that read like a credential, such as `X-Api-Key`
+([the full rule](../PROTOCOL.md#what-stays-at-the-site)). A rule can check that
+one exists. For a rule that checks its value, list the name; until you do, an
+"is" check never matches and an "is not" check always does:
+
+```js
+sendHeaders: 'X-Partner-Key',
+sendCookies: 'tier',
+```
+
 Keep your own names back with `excludeHeaders` and `excludeCookies`:
 
 ```js
@@ -76,7 +90,7 @@ excludeCookies: 'session_id, csrf_token',
 **Cookie names are matched exactly; header names are not.** Headers are
 lowercased before the comparison, cookies are compared as your site sets
 them — so `excludeCookies: 'Session_ID'` does **not** keep back a cookie
-named `session_id`, and that cookie would be sent. Copy the name from
+named `session_id`, and DNA would be told its name. Copy the name from
 your own `Set-Cookie`.
 
 An excluded name is **declared, not hidden** — DNA is told you kept it
@@ -114,10 +128,40 @@ but `public` becomes `private`, so no shared cache can hand one
 visitor's id or receipt to the next. A page with no DNA header on it is
 untouched.
 
+## A decision's plan
+
+From `snippet:2.4.0`, a `pass` may carry a [plan](../PROTOCOL.md#the-plan)
+of steps for that one request:
+
+| Step                                                       | The snippet                                                                                                  |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| request `header.*`, `cookie.remove`, `query.remove`        | runs it on what your origin gets, after our credentials are stripped                                         |
+| request `relay`, the last step                             | sends the request to DNA's relay instead of your origin, and serves the answer                               |
+| response `header.*`, with its `when`                       | runs it on your origin's answer                                                                              |
+| response `relay`, `html.insert`, any step it does not know | cannot run it: skipped, or `502 step_unavailable` for a step marked `must` or a relay with `onFail: "error"` |
+
+A step on a protected header is never run. A plan with no shape the
+protocol knows is refused whole and answered as a decision call that
+failed.
+
+A relay is the second subrequest, in place of the origin fetch. It gets
+the visitor's request with the plan's request steps, and our credentials
+as a decision call does; never your `Authorization` or `Cookie`. Only an
+answer marked `X-D3-Relay: served` is shown, with the receipt and cookies
+a pass would add. After any other answer a `GET` or `HEAD` goes to your
+origin, unless the step says `onFail: "error"`; another method, whose body
+was sent, answers `502 relay_unavailable`. On Pro that fallback is a third
+subrequest, which Cloudflare refuses, so it answers `502` as well.
+
+`relay: false` in `CONFIG` turns relay off: the request goes to your
+origin, or answers `502 relay_unavailable` under `onFail: "error"`. The
+snippet holds no profile and sends no outcome report, so a plan's `report`
+is ignored.
+
 ## Response shape
 
 Every sampled response carries an `x-d3-edge` header: `disabled`,
-`pass`, `block`, `fail-open`, `fail-closed`, `payment-required`,
+`pass`, `block`, `fail-open`, `fail-closed`, `relay`, `payment-required`,
 `payment-redirect`, or `payment-stub`. An unsampled request (`sampleRate` below `1`)
 returns untouched, with no header at all. A blocked request gets a `403`
 with a JSON body:
@@ -172,9 +216,10 @@ routes.
 - Below `1`, each decision call carries `x-d3-sample-rate` — the rate, or
   `1` for a paying or (with `alwaysSampleSigned`) signed request — so the
   dashboard can scale counts back up ([protocol](../PROTOCOL.md#sampling)).
-- The snippet makes one call per sampled request — the decision call. There is
-  no after-response outcome report (Snippets have no `waitUntil`);
-  requests are classified and logged at decision time.
+- The snippet makes one call to DNA per sampled request — the decision
+  call — and a second only for a plan that relays. There is no
+  after-response outcome report (Snippets have no `waitUntil`); requests
+  are classified and logged at decision time.
 - Signed request bodies over 1 MB — an agent uploading a large file,
   which is rare — classify as unverified rather than proven (Snippets
   get 2 MB of memory). If large signed uploads matter to your site, use
@@ -199,9 +244,14 @@ CI runs the check before anything else, so a committed file that no
 longer matches its source fails the build. The generator also refuses a
 bundle that reaches `node_modules` (a Snippet installs nothing), one
 that declares its own `CONFIG` (it would shadow the pasted block), and
-one over Cloudflare's 32 KB limit — which is why the output is readable
-rather than minified: a file a customer pastes into their own CDN has to
-be one they can review.
+one over Cloudflare's 32 KB limit. Names and syntax in the output are
+minified to fit that limit, but whitespace is not: it is indented with
+tabs, one statement per line, so a reviewer can still read the paste
+beside `src/` and `packages/protocol` at its version.
+To check a copy, find its version in `DNA_ADAPTER`, check out the commit
+that set it, run `pnpm generate:snippet` and diff its `snippet.js` against
+your copy. The build is the same byte for byte, so anything that differs
+but your `CONFIG` is a change nobody reviewed.
 
 `snippet.js` is listed among the recipe's files, so **anything that
 changes the pasted bytes raises `DNA_ADAPTER`** — a change in

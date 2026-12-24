@@ -331,7 +331,7 @@ describe('extractPayload by revision', () => {
     expect(payload.excluded).toBeUndefined();
   });
 
-  it('forwards every header and cookie at revision 2, minus the exclusions, which it echoes', async () => {
+  it('forwards headers and names cookies at revision 2, minus the exclusions, which it echoes', async () => {
     const payload = await extractPayload(request(), {
       adapterSet: 2,
       exclude: { headers: ['x-api-key'], cookies: ['sid'] },
@@ -342,7 +342,8 @@ describe('extractPayload by revision', () => {
     expect(payload.headers.cookie).toBeUndefined();
     // Our session cookie still rides its own header.
     expect(payload.headers['d3pay-session']).toBe('a'.repeat(43));
-    expect(payload.cookies).toEqual({ plan: 'pro' });
+    expect(payload.cookies).toEqual({});
+    expect(payload.held).toEqual({ headers: [], cookies: ['plan'] });
     expect(payload.excluded).toEqual({ headers: ['x-api-key'], cookies: ['sid'] });
   });
 

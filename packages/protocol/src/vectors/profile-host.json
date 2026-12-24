@@ -1,0 +1,27 @@
+{
+  "about": "The host a profile is held under, from the Host a request names. Run by packages/protocol and by each recipe's tests. expect is the key, or null when no profile is held for that spelling. DNA answers a profile under the host it reads the rules by, so every spelling it reads as that host must share one key: otherwise a visitor naming many spellings fills the store and evicts the site's profile.",
+  "cases": [
+    { "name": "a host as DNA reads it", "host": "example.com", "expect": "example.com" },
+    { "name": "any case", "host": "Example.COM", "expect": "example.com" },
+    { "name": "a port", "host": "example.com:8443", "expect": "example.com" },
+    { "name": "trailing dots", "host": "example.com...", "expect": "example.com" },
+    { "name": "a trailing dot before a port", "host": "example.com.:443", "expect": "example.com" },
+    { "name": "an IPv4 address with a port", "host": "203.0.113.7:80", "expect": "203.0.113.7" },
+    { "name": "an IPv6 literal", "host": "[::1]", "expect": "[::1]" },
+    { "name": "an IPv6 literal with a port", "host": "[2001:DB8::1]:8080", "expect": "[2001:db8::1]" },
+    { "name": "punycode", "host": "xn--bcher-kva.de", "expect": "xn--bcher-kva.de" },
+    { "name": "an underscore and a hyphen", "host": "my_site-1.example", "expect": "my_site-1.example" },
+    { "name": "a non-ASCII letter", "host": "b\u00fccher.de", "expect": null },
+    { "name": "a sign that lowercases to ASCII", "host": "\u212aexample.com", "expect": null },
+    { "name": "a trailing no-break space", "host": "example.com\u00a0", "expect": null },
+    { "name": "a trailing space", "host": "example.com ", "expect": null },
+    { "name": "a space inside", "host": "exa mple.com", "expect": null },
+    { "name": "a slash", "host": "example.com/x", "expect": null },
+    { "name": "an empty label", "host": "a..b.com", "expect": null },
+    { "name": "a leading dot", "host": ".example.com", "expect": null },
+    { "name": "only dots", "host": "...", "expect": null },
+    { "name": "only a port", "host": ":443", "expect": null },
+    { "name": "an IPv6 literal left open", "host": "[::1", "expect": null },
+    { "name": "nothing", "host": "", "expect": null }
+  ]
+}
