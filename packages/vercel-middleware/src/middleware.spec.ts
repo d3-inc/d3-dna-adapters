@@ -611,21 +611,69 @@ describe('sampling', () => {
   it('sends a request the draw hits, stating its rate', async () => {
     vi.spyOn(Math, 'random').mockReturnValue(0.1);
     const h = harness({ action: 'pass' });
-    await createD3Middleware(SAMPLED, h.deps)(siteRequest());
-    expect(h.policyCalls[0].headers['x-d3-sample-rate']).toBe('0.25');
+    const middleware = createD3Middleware(SAMPLED, h.deps);
+    await middleware(siteRequest());
+    await middleware(siteRequest());
+    expect(h.policyCalls.map((call) => call.headers['x-d3-sample-rate'])).toEqual(['1', '0.25']);
+  });
+
+  it('calls once a minute whatever the draw says, so a newly priced page is not served free for long', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.9);
+    const clock = vi.spyOn(Date, 'now');
+    const h = harness({ action: 'pass' });
+    const middleware = createD3Middleware(SAMPLED, h.deps);
+    const modes: (string | null)[] = [];
+    for (const at of [3_000_000, 3_059_999, 3_060_000, 3_060_001]) {
+      clock.mockReturnValue(at);
+      modes.push((await middleware(siteRequest())).headers.get('x-d3-edge'));
+    }
+
+    expect(modes).toEqual(['pass', 'unsampled', 'pass', 'unsampled']);
+    expect(h.policyCalls.map((call) => call.headers['x-d3-sample-rate'])).toEqual(['1', '1']);
+  });
+
+  it('lets a request through when the once-a-minute call it took fails, even where the site fails closed', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.1);
+    const h = harness({ action: 'pass' });
+    const middleware = createD3Middleware(
+      { ...SAMPLED, failMode: 'closed' },
+      { ...h.deps, fetchImpl: (async () => new Response('boom', { status: 503 })) as typeof fetch }
+    );
+    const turn = await middleware(siteRequest());
+    const drawn = await middleware(siteRequest());
+
+    expect(turn.headers.get('x-d3-edge')).toBe('fail-open');
+    expect(drawn.headers.get('x-d3-edge')).toBe('fail-closed');
+  });
+
+  it('never lets a paying request through when the once-a-minute call it took fails', async () => {
+    const h = harness({ action: 'pass' });
+    const paying = new Request('https://ai.d3.com/page', {
+      headers: { 'payment-signature': 'eyJ4NDAyVmVyc2lvbiI6Mn0=' },
+    });
+    const res = await createD3Middleware(SAMPLED, {
+      ...h.deps,
+      fetchImpl: (async () => new Response('boom', { status: 503 })) as typeof fetch,
+    })(paying);
+
+    expect(res.status).toBe(502);
+    expect(res.headers.get('x-d3-edge')).toBe('fail-closed');
   });
 
   it('continues a request the draw misses without a decision or a report, credentials stripped', async () => {
     vi.spyOn(Math, 'random').mockReturnValue(0.9);
     const h = harness({ action: 'block' });
     const request = new Request('https://ai.d3.com/page', { headers: { 'x-payment': 'b'.repeat(8192) } });
-    const res = await createD3Middleware(SAMPLED, h.deps)(request);
+    const middleware = createD3Middleware(SAMPLED, h.deps);
+    await middleware(siteRequest());
+    await h.flushReports();
+    const called = { decisions: h.policyCalls.length, reports: h.reportCalls.length };
+    const res = await middleware(request);
     await h.flushReports();
 
     expect(res.headers.get('x-d3-edge')).toBe('unsampled');
-    expect(h.policyCalls).toHaveLength(0);
-    expect(h.reportCalls).toHaveLength(0);
-    expect(h.nextCalls[0]?.request?.headers?.get('x-payment')).toBeNull();
+    expect({ decisions: h.policyCalls.length, reports: h.reportCalls.length }).toEqual(called);
+    expect(h.nextCalls.at(-1)?.request?.headers?.get('x-payment')).toBeNull();
   });
 
   it('always sends a signed or paying request, at rate 1', async () => {

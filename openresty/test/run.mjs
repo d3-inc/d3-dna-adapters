@@ -553,6 +553,18 @@ async function site() {
     s.decisions.map((d) => d.sampleRate)
   );
 
+  const fresh = await sendAll(onHost('site-fresh.example'), ['/blog', '/blog', '/blog', '/blog']);
+  check(
+    'site: the first request on a host it holds nothing for takes the call at rate 1, whatever the draw says',
+    fresh[0].decisions.length === 1 && fresh[0].decisions[0].sampleRate === '1',
+    fresh.map((c) => c.decisions.map((d) => d.sampleRate))
+  );
+  check(
+    'site: and the rest of that minute is drawn as before',
+    fresh.slice(1).some((c) => c.decisions.length === 0 && c.res.headers['x-d3-edge'] === 'unsampled'),
+    fresh.map((c) => c.res.headers['x-d3-edge'])
+  );
+
   const priced = await sendAll(at, ['/premium/a', '/premium/b', '/premium/c']);
   check(
     "site: keeps a priced path out of the site's own draw",
@@ -653,7 +665,7 @@ async function live() {
   check('pass: the key as a bearer', s.decisions[0]?.auth === 'Bearer test-key');
   check(
     "pass: names this install, never the visitor's dna-adapter",
-    s.decisions[0]?.adapter === 'openresty:1.4.0',
+    s.decisions[0]?.adapter === 'openresty:1.4.1',
     s.decisions[0]?.adapter
   );
   check(

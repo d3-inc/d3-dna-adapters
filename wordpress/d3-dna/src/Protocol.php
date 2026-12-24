@@ -2191,10 +2191,16 @@ final class Protocol
      */
     public static function drawSampleRate($rate, $paying, array $byName, $path, $draw)
     {
-        if ($rate >= 1 || $paying || isset($byName['signature']) || isset($byName['signature-input'])) return 1.0;
-        if (self::isDnaEndpoint($path) || self::isDnaEndpoint(self::canonicalLocalPath($path))) return 1.0;
+        if ($paying || !self::mayBeSkipped($rate, $byName, $path)) return 1.0;
 
         return $draw < $rate ? (float) $rate : null;
+    }
+
+    public static function mayBeSkipped($rate, array $byName, $path)
+    {
+        if ($rate >= 1 || isset($byName['signature']) || isset($byName['signature-input'])) return false;
+
+        return !self::isDnaEndpoint($path) && !self::isDnaEndpoint(self::canonicalLocalPath($path));
     }
 
     /** Read raw and dot-resolved: `/x/../.well-known/poppy.json` reaches DNA's endpoint, as URL parsing resolves it. */

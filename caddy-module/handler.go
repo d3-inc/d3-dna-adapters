@@ -26,17 +26,19 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 	held := h.profiles.current(host, now)
 	facts := factsOf(r, target, h.exclude)
 	local := outcomeOf(held, facts, h.switches)
-	refresh := local.kind == outcomeBlock && h.profiles.claimRefresh(host, now)
+	rate := sampleRateFor(local, h.sampleRate)
+	samplingPath := samplingPathOf(target, facts)
+	mayTakeNoCall := local.kind == outcomeBlock || mayBeSkipped(r, samplingPath, rate)
+	refresh := mayTakeNoCall && h.profiles.claimRefresh(host, now)
 	if local.kind == outcomeBlock && !refresh {
 		return answerLocalBlock(w, local)
 	}
 
 	paying := presentsPayment(r.Header, target.rawQuery) || presentsProfileCredential(held, facts)
-	rate := sampleRateFor(local, h.sampleRate)
 	if refresh {
 		rate = 1
 	}
-	drawn := drawSampleRate(r, samplingPathOf(target, facts), rate, paying, h.random)
+	drawn := drawSampleRate(r, samplingPath, rate, paying, h.random)
 	if drawn == 0 {
 		return forwardToOrigin(w, r, next, modeUnsampled, nil)
 	}
@@ -50,10 +52,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 	answer, err := call.decideAllowingOneAgain(held)
 	if err != nil {
 		h.logFailedCall(err, call.paying)
-		if refresh {
+		if refresh && local.kind == outcomeBlock {
 			return answerLocalBlock(w, local)
 		}
-		return h.answerFailedCall(w, r, next, call.paying)
+		// The once-a-minute call is no failure of a request sampling would have let through uncalled.
+		return h.answerFailedCall(w, r, next, call.paying, h.failClosed && !refresh)
 	}
 
 	switch {
@@ -95,12 +98,12 @@ func answerLocalBlock(w http.ResponseWriter, local localOutcome) error {
 	return nil
 }
 
-func (h *Handler) answerFailedCall(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler, paying bool) error {
+func (h *Handler) answerFailedCall(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler, paying, failClosed bool) error {
 	switch {
 	case paying:
 		writePaymentUnavailable(w)
 		return nil
-	case h.failClosed:
+	case failClosed:
 		writeBlock(w, blockBody{}, modeFailClosed)
 		return nil
 	}

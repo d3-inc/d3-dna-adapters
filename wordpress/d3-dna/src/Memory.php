@@ -15,11 +15,24 @@ final class Memory
         $file = self::file($key);
         if ($file === null) return true;
 
-        $at = self::isOwnFile($file) ? @filemtime($file) : false;
-        if ($at !== false && $at > time() - $seconds) return false;
+        // Creating it is the claim, so of two requests that find no file only one gets it.
+        $created = @fopen($file, 'x');
+        if ($created !== false) return fclose($created);
 
-        @touch($file);
-        return true;
+        $handle = self::isOwnFile($file) ? @fopen($file, 'c') : false;
+        if ($handle === false) return true;
+
+        // Whoever holds the lock is claiming it now. A filesystem without locks goes on unlocked.
+        $claimed = flock($handle, LOCK_EX | LOCK_NB, $busy) || !$busy;
+        if ($claimed) {
+            clearstatcache(true, $file);
+            $at = @filemtime($file);
+            $claimed = $at === false || $at <= time() - $seconds;
+            if ($claimed) @touch($file);
+        }
+        fclose($handle);
+
+        return $claimed;
     }
 
     public static function hold($key, $seconds)

@@ -144,6 +144,7 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
       profiles,
       host,
       profile,
+      request,
       facts,
       settings: cfg,
       relays: relayAt !== null,
@@ -265,8 +266,9 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
       // already have landed, so the answer is the same 502 the worker gives (ADR 0044).
       if (paying) return reportBuilt('fail-closed', paymentUnavailableResponse());
 
-      // Enforcement failure must never take the site down (§8), unless opted into fail-closed.
-      if (cfg.failMode === 'closed') {
+      // Enforcement failure must never take the site down (§8), unless opted into fail-closed. The once-a-minute
+      // call is no failure of a request sampling would have let through uncalled.
+      if (cfg.failMode === 'closed' && !refresh) {
         return reportBuilt('fail-closed', blockResponse({ action: 'block', failOpen: false }, 'fail-closed'));
       }
 

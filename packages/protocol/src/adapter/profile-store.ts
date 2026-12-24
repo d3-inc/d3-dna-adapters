@@ -4,7 +4,7 @@ import { parseProfile, type ProfileReading } from './profile';
 /** One key may serve many hosts; past this many, the host held longest is dropped and takes the call again. */
 export const PROFILE_STORE_MAX_HOSTS = 256;
 
-/** How often a host's block and relay rules give way to one call, so a rule that matches too much can still be corrected. */
+/** The longest a host goes without a call while requests arrive that a held rule or sampling would answer without one. */
 export const PROFILE_REFRESH_MS = 60_000;
 
 /** How long a host's relay rules give way after a relay fails, so a service that is down costs one request, not every page. */
@@ -26,15 +26,16 @@ export function profileHostOf(host: string): string | null {
 interface HeldProfile {
   profile: Profile;
   expiresAt: number;
-  lastCallAt: number;
 }
 
 /**
  * The profiles one running adapter holds, per host. Lost with the process: a new one holds nothing, so its first
- * request on each host takes the call.
+ * request on each host takes the call, sampled or not.
  */
 export class ProfileStore {
   private readonly held = new Map<string, HeldProfile>();
+
+  private readonly lastCallAt = new Map<string, number>();
 
   private readonly relaysPausedUntil = new Map<string, number>();
 
@@ -59,6 +60,8 @@ export class ProfileStore {
 
     if (now >= entry.expiresAt) {
       this.held.delete(key);
+      // Its rate-1 rules went with it, so the next request asks again rather than being drawn at the site's own rate.
+      this.lastCallAt.delete(key);
       return null;
     }
 
@@ -70,7 +73,8 @@ export class ProfileStore {
     if (key === null) return;
 
     this.held.delete(key);
-    this.held.set(key, { profile, expiresAt: now + profile.ttlSeconds * 1000, lastCallAt: now });
+    this.held.set(key, { profile, expiresAt: now + profile.ttlSeconds * 1000 });
+    this.rememberCall(key, now);
     this.trim();
   }
 
@@ -97,21 +101,27 @@ export class ProfileStore {
     return 'taken';
   }
 
-  /** True once a minute per host: that request takes the call instead of the local block, and claims the turn. */
+  /** True where the host has had no call for a minute: that request takes one, and claims the turn. */
   claimRefresh(host: string, now: number): boolean {
     const key = profileHostOf(host);
-    const entry = key === null ? undefined : this.held.get(key);
-    if (entry === undefined || now - entry.lastCallAt < PROFILE_REFRESH_MS) return false;
+    if (key === null) return false;
 
-    entry.lastCallAt = now;
-    return true;
+    const last = this.lastCallAt.get(key);
+    if (last !== undefined && now - last < PROFILE_REFRESH_MS) return false;
+
+    return this.rememberCall(key, now);
+  }
+
+  /** The request that claimed the host's turn ended without a call, so the next one may claim it. */
+  giveBackTurn(host: string): void {
+    const key = profileHostOf(host);
+    if (key !== null) this.lastCallAt.delete(key);
   }
 
   /** A call is being made, so the host's next refresh turn is a minute from now. */
   noteCall(host: string, now: number): void {
     const key = profileHostOf(host);
-    const entry = key === null ? undefined : this.held.get(key);
-    if (entry !== undefined) entry.lastCallAt = now;
+    if (key !== null) this.rememberCall(key, now);
   }
 
   /** A relay failed: the host's relay rules are skipped, as under `DNA_RELAY=false`, until the pause ends. */
@@ -135,6 +145,23 @@ export class ProfileStore {
 
     this.relaysPausedUntil.delete(key);
     return false;
+  }
+
+  /**
+   * False where remembering this call would forget another host's from the last minute. Past that many busy hosts every
+   * request would otherwise find its host forgotten, claim a turn, and switch sampling off.
+   */
+  private rememberCall(key: string, now: number): boolean {
+    const oldest = this.lastCallAt.entries().next().value;
+    if (oldest !== undefined && !this.lastCallAt.has(key) && this.lastCallAt.size >= this.maxHosts) {
+      if (now - oldest[1] < PROFILE_REFRESH_MS) return false;
+
+      this.lastCallAt.delete(oldest[0]);
+    }
+
+    this.lastCallAt.delete(key);
+    this.lastCallAt.set(key, now);
+    return true;
   }
 
   private trim(): void {

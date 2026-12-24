@@ -143,6 +143,86 @@ func TestDrawsAtTheProfileRate(t *testing.T) {
 	}
 }
 
+func TestCallsOnceAMinuteWhateverTheDrawSays(t *testing.T) {
+	endpoint := newFakeEndpoint(t, answered(sampleProfile))
+	site := newTestSite(t, Handler{}, endpoint)
+	site.draw = 0.9
+	site.get("https://shop.example/blog")
+
+	site.clock.advance(59 * time.Second)
+	expectEdge(t, site.get("https://shop.example/blog"), http.StatusOK, modeUnsampled)
+	site.clock.advance(time.Second)
+	expectEdge(t, site.get("https://shop.example/blog"), http.StatusOK, modePass)
+	expectEdge(t, site.get("https://shop.example/blog"), http.StatusOK, modeUnsampled)
+
+	calls := endpoint.recorded()
+	if len(calls) != 2 {
+		t.Fatalf("calls %d", len(calls))
+	}
+}
+
+func TestCallsAsSoonAsTheProfileRunsOut(t *testing.T) {
+	endpoint := newFakeEndpoint(t, answered(sampleProfile), answered(passAnswer))
+	site := newTestSite(t, Handler{SampleRate: ptr(0.01)}, endpoint)
+	site.draw = 0.9
+	site.get("https://shop.example/premium/a")
+	site.clock.advance(299 * time.Second)
+	expectEdge(t, site.get("https://shop.example/premium/a"), http.StatusOK, modePass)
+
+	site.clock.advance(time.Second)
+
+	expectEdge(t, site.get("https://shop.example/premium/a"), http.StatusOK, modePass)
+	expectEdge(t, site.get("https://shop.example/premium/a"), http.StatusOK, modeUnsampled)
+}
+
+func TestLetsASampledRequestThroughWhenItsMinuteCallFails(t *testing.T) {
+	endpoint := newFakeEndpoint(t, endpointAnswer{status: http.StatusServiceUnavailable})
+	site := newTestSite(t, Handler{SampleRate: ptr(0.5), FailMode: "closed"}, endpoint)
+	site.draw = 0.1
+
+	expectEdge(t, site.get("https://shop.example/"), http.StatusOK, modeFailOpen)
+	expectEdge(t, site.get("https://shop.example/"), http.StatusForbidden, modeFailClosed)
+}
+
+func TestAnswersAPaying502WhenItsMinuteCallFails(t *testing.T) {
+	endpoint := newFakeEndpoint(t, endpointAnswer{status: http.StatusServiceUnavailable})
+	site := newTestSite(t, Handler{SampleRate: ptr(0.5)}, endpoint)
+	r := httptest.NewRequest(http.MethodGet, "https://shop.example/", nil)
+	r.Header.Set("X-Payment", "p")
+
+	expectEdge(t, site.serve(r), http.StatusBadGateway, modeFailClosed)
+}
+
+func TestGivesOneTurnAMinutePastTheHostLimit(t *testing.T) {
+	store := newProfileStore(2)
+	start := time.Unix(1000, 0)
+	for _, round := range []struct {
+		at   time.Duration
+		want [3]bool
+	}{
+		{0, [3]bool{true, true, false}},
+		{time.Second, [3]bool{false, false, false}},
+		{time.Minute, [3]bool{true, true, false}},
+	} {
+		var got [3]bool
+		for i, host := range []string{"a.example", "b.example", "c.example"} {
+			got[i] = store.claimRefresh(host, start.Add(round.at))
+		}
+		if got != round.want {
+			t.Fatalf("after %v: turns %v, want %v", round.at, got, round.want)
+		}
+	}
+}
+
+func TestFailsClosedOnARequestSamplingNeverSkips(t *testing.T) {
+	endpoint := newFakeEndpoint(t, endpointAnswer{status: http.StatusServiceUnavailable})
+	site := newTestSite(t, Handler{SampleRate: ptr(0.5), FailMode: "closed"}, endpoint)
+	r := httptest.NewRequest(http.MethodGet, "https://shop.example/", nil)
+	r.Header.Set("Signature", "sig1=:a:")
+
+	expectEdge(t, site.serve(r), http.StatusForbidden, modeFailClosed)
+}
+
 func TestDrawsAnUnreadablePathAtTheHighestRuleRate(t *testing.T) {
 	endpoint := newFakeEndpoint(t, answered(sampleProfile), answered(passAnswer))
 	site := newTestSite(t, Handler{SampleRate: ptr(0.5)}, endpoint)

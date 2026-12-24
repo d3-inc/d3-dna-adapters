@@ -1992,17 +1992,24 @@ end
 -- The site's lua_shared_dict, so every worker holds the same profile. Without it each worker keeps
 -- its own, as an SDK keeps one per isolate.
 M.PROFILE_DICT = "dna_profiles"
--- How often a host's block rules give way to one call, so a rule that matches everything can still be corrected.
+-- The longest a host goes without a call while requests arrive that a block rule or sampling would answer without one.
 M.PROFILE_REFRESH_S = 60
 local PROFILE_MAX_HOSTS_PER_WORKER = 256
 
-local function worker_dict(size)
+local function worker_dict(size, adds_per_ttl)
   local cache = lrucache.new(size)
+  local window_ends, adds = 0, 0
   return {
     get = function(_, key) return cache:get(key) end,
     set = function(_, key, value, ttl) cache:set(key, value, ttl) return true end,
     add = function(_, key, value, ttl)
       if cache:get(key) ~= nil then return false end
+
+      -- Past this many, a key added would push out one still counting, and every host would claim a turn again.
+      if ngx.now() >= window_ends then window_ends, adds = ngx.now() + ttl, 0 end
+      if adds >= adds_per_ttl then return false end
+
+      adds = adds + 1
       cache:set(key, value, ttl)
       return true
     end,
@@ -2010,7 +2017,7 @@ local function worker_dict(size)
   }
 end
 
-local per_worker_profiles = worker_dict(2 * PROFILE_MAX_HOSTS_PER_WORKER)
+local per_worker_profiles = worker_dict(3 * PROFILE_MAX_HOSTS_PER_WORKER, PROFILE_MAX_HOSTS_PER_WORKER)
 local parsed_profiles = lrucache.new(PROFILE_MAX_HOSTS_PER_WORKER)
 
 local function profile_dict()
@@ -2053,6 +2060,12 @@ function M.held_profile(host)
   return profile
 end
 
+-- Two clocks, since a shared dict tells nobody when a profile runs out: the first request without one finds the
+-- other clock unset and asks again, rather than being drawn at the site's own rate.
+local function refresh_key(host, held)
+  return (held and "r:" or "n:") .. host
+end
+
 -- takeFromDecision: "none", "taken", "dropped" or "refused". One this build cannot read is refused,
 -- and the old one goes too, because DNA sent a new one only since the old one is out of date.
 function M.take_profile(host, raw)
@@ -2070,19 +2083,27 @@ function M.take_profile(host, raw)
     dict:delete("p:" .. host)
     return "refused"
   end
-  dict:set("r:" .. host, true, M.PROFILE_REFRESH_S)
+  M.note_call(host, true)
+  -- A profile that lives under a minute must not run out while this clock still counts.
+  M.give_back_turn(host, false)
   parsed_profiles:set(host, { stored = stored, profile = profile })
   return "taken"
 end
 
--- claimRefresh: true once a minute per host, across workers. That request takes the call instead of the local block.
-function M.claim_refresh(host)
-  return profile_dict():add("r:" .. host, true, M.PROFILE_REFRESH_S) == true
+-- claimRefresh: true where the host has had no call for a minute, across workers. That request takes one, and
+-- claims the turn.
+function M.claim_refresh(host, held)
+  return profile_dict():add(refresh_key(host, held), true, M.PROFILE_REFRESH_S) == true
+end
+
+-- giveBackTurn: the request that claimed the turn ended without a call, so the next one may claim it.
+function M.give_back_turn(host, held)
+  profile_dict():delete(refresh_key(host, held))
 end
 
 -- noteCall: a call is being made, so the host's next refresh turn is a minute from now.
-function M.note_call(host)
-  profile_dict():set("r:" .. host, true, M.PROFILE_REFRESH_S)
+function M.note_call(host, held)
+  profile_dict():set(refresh_key(host, held), true, M.PROFILE_REFRESH_S)
 end
 
 -- ── The phases ───────────────────────────────────────────────────────────────
@@ -2233,7 +2254,7 @@ end
 
 -- Our build of this install, by its own version. A copy you change sends a type of its own (PROTOCOL.md, Naming your adapter).
 -- Only the full install sends it: web_bot_auth_verify.lua runs revision 1, a different build.
-local DNA_ADAPTER = "openresty:1.4.0"
+local DNA_ADAPTER = "openresty:1.4.1"
 
 local function post_decision(settings, payload, budget_ms, sample_rate)
   local httpc = http.new()
@@ -2440,7 +2461,11 @@ function M.access(revision, has_relay)
   local facts = M.request_facts(method, request_uri, entries, settings.exclude)
   local outcome = profile and M.local_outcome(profile, facts, M.local_rule_switches(settings)) or M.NO_LOCAL_OUTCOME
   -- Not reported: the endpoint already applies the same rule, and a refresh turn is how it corrects one.
-  local refresh = outcome.kind == "block" and M.claim_refresh(profile_host)
+  local rate = M.sample_rate_for(outcome, settings.sample_rate)
+  local always_sent = M.always_sent(by_name, { M.path_of(request_uri), ngx.var.uri })
+  local refresh = holds_profiles and (outcome.kind == "block" or (rate < 1 and not always_sent))
+    and M.claim_refresh(profile_host, profile ~= nil)
+  if refresh then rate = 1 end
   if outcome.kind == "block" and not refresh then return respond(M.local_block_answer(outcome.ruleId)) end
 
   local body = M.read_body(method, by_name["content-type"])
@@ -2506,10 +2531,12 @@ function M.access(revision, has_relay)
   local paying = M.presents_payment(by_name, ngx.var.args, payload.headers)
     or M.presents_profile_credential(profile, facts)
 
-  if mcp and mcp.unreadable_credential then return send(M.unreadable_call_answer(mcp.unreadable_reason)) end
+  if mcp and mcp.unreadable_credential then
+    if refresh then M.give_back_turn(profile_host, profile ~= nil) end
+    return send(M.unreadable_call_answer(mcp.unreadable_reason))
+  end
 
-  local rate = refresh and 1 or M.sample_rate_for(outcome, settings.sample_rate)
-  local drawn = M.draw_sample_rate(rate, paying, M.always_sent(by_name, { M.path_of(request_uri), ngx.var.uri }))
+  local drawn = M.draw_sample_rate(rate, paying, always_sent)
   -- No decision and no report: an unsampled request costs what the install costs uninstalled.
   if drawn == nil then
     to_origin()
@@ -2529,7 +2556,7 @@ function M.access(revision, has_relay)
   end
 
   add_body(profile, false)
-  if profile then M.note_call(profile_host) end
+  if holds_profiles then M.note_call(profile_host, profile ~= nil) end
   local decision, res, err = ask(paying and budgets.payment_timeout_ms or budgets.timeout_ms)
   -- One more call, under the profile the first answer carried, whose credentials make the request
   -- paying from here on. A second `again` is a failed call.
@@ -2552,7 +2579,9 @@ function M.access(revision, has_relay)
       "dna: decision call failed (", reason, "), and again until this stops")
     -- Nothing to report to an endpoint that could not be reached at all.
     if res == nil and err ~= "timeout" and err ~= "deadline" then state.no_report = true end
-    local failed = M.failed_call_answer(refresh and outcome.ruleId, paying, settings.fail_mode)
+    -- The once-a-minute call is no failure of a request sampling would have let through uncalled.
+    local failed = M.failed_call_answer(refresh and outcome.kind == "block" and outcome.ruleId, paying,
+      refresh and "open" or settings.fail_mode)
     if failed then
       if failed.mode == "local-block" then state.no_report = true end
       return send(failed)
