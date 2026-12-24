@@ -7,7 +7,7 @@ final class WooCommerce
 {
     // The first with an agent checkout; its order lock came one version before.
     const OLDEST = '11.4';
-    const FILES = ['Protocol', 'Memory', 'InputStream', 'Runtime', 'Stamp', 'PayLink', 'SellerRoutes', 'AgentHint'];
+    const FILES = ['Protocol', 'Memory', 'InputStream', 'Settings', 'Runtime', 'Stamp', 'PayLink', 'SellerRoutes', 'AgentHint'];
 
     public static function register($pluginFile)
     {
@@ -38,7 +38,7 @@ final class WooCommerce
         return $settings['pay_link_path'] !== null && $settings['endpoint'] !== null;
     }
 
-    /** boot.php loads the first four on the web, and none under wp-cli. */
+    /** boot.php loads the first five on the web, and none under wp-cli. */
     private static function load()
     {
         foreach (self::FILES as $name) {

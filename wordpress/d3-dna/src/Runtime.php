@@ -1031,9 +1031,11 @@ final class Runtime
         }
 
         $value = getenv($name);
-        if (is_string($value)) return $value;
+        if (!is_string($value)) $value = isset($_SERVER[$name]) && is_string($_SERVER[$name]) ? $_SERVER[$name] : null;
+        // An empty endpoint is a setting of its own: it turns DNA off.
+        if ($value === null || ($value === '' && $name !== 'DNA_ENDPOINT')) return Settings::get($name) ?? $value;
 
-        return isset($_SERVER[$name]) && is_string($_SERVER[$name]) ? $_SERVER[$name] : null;
+        return $value;
     }
 
     /** One line per key per interval, not one per request: a DNA outage would otherwise write a line for every page served. */

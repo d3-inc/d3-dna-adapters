@@ -1273,6 +1273,20 @@ async function payLink() {
   check('pay link: off, its headers too', res.headers['x-agent-checkout'] !== undefined, res.headers);
 }
 
+/** The key each install decides with, and where DNA ran from. */
+async function savedKey(phase, entry, key) {
+  const id = tag();
+  const res = await send(SITES.fpm.port, `/page?t=${id}`);
+  const s = await seen(id);
+  check(`${phase}: the page is served`, res.status === 200 && res.json?.origin, res.status);
+  check(`${phase}: DNA runs from ${entry}`, res.json?.entry === entry, res.json?.entry);
+  check(
+    `${phase}: ${key ? `decided with ${key}` : 'no key is sent'}`,
+    s.decisions.length === 1 && (key ? s.decisions[0].auth === `Bearer ${key}` : !s.decisions[0].auth),
+    { edge: res.headers['x-d3-edge'], auth: s.decisions.map((d) => d.auth) }
+  );
+}
+
 async function unloaded() {
   let res = await send(SITES.fpm.port, `/page?t=${tag()}`, {
     headers: { cookie: 'a=1', 'x-d3-tier': 'proven' },
@@ -1334,6 +1348,11 @@ const PHASES = {
   closed,
   disabled,
   'pay-link': payLink,
+  'saved-line': () => savedKey('saved-line', 'mu-plugin', 'saved-key'),
+  'saved-old-loader': () => savedKey('saved-old-loader', 'plugin', 'saved-key'),
+  'saved-no-line': () => savedKey('saved-no-line', 'mu-plugin', 'saved-key'),
+  'saved-constant': () => savedKey('saved-constant', 'wp-config', 'constant-key'),
+  'saved-unreadable': () => savedKey('saved-unreadable', 'mu-plugin', null),
   'mu-plugin': () => fromPlugin('mu-plugin'),
   plugin: () => fromPlugin('plugin'),
   unloaded,

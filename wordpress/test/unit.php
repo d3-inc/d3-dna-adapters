@@ -5,6 +5,7 @@
 require __DIR__ . '/../d3-dna/src/Protocol.php';
 require __DIR__ . '/../d3-dna/src/Memory.php';
 require __DIR__ . '/../d3-dna/src/InputStream.php';
+require __DIR__ . '/../d3-dna/src/Settings.php';
 require __DIR__ . '/../d3-dna/src/Runtime.php';
 require __DIR__ . '/../d3-dna/src/Stamp.php';
 require __DIR__ . '/../d3-dna/src/PayLink.php';

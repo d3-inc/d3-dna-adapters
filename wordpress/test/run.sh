@@ -38,6 +38,7 @@ up() {
 for image in "$PHP74_IMAGE" "$PHP83_IMAGE" "$PHP85_IMAGE"; do
   echo "--- unit, ${image%%@*}"
   docker run --rm -v "$PWD/../..":/repo:ro -w /repo "$image" php -d error_reporting=-1 wordpress/test/unit.php || exit 1
+  docker run --rm -v "$PWD/../..":/repo:ro -w /repo "$image" php wordpress/test/settings.php || exit 1
 done
 
 down
@@ -80,6 +81,26 @@ phase disabled; off=$?
 restart_fpm DNA_PAY_LINK_PATH=/checkout/order-pay
 phase pay-link; pay=$?
 
+# A key saved in the database, which nothing can read before WordPress loads: with the
+# wp-config.php line, without it, under a key constant, and once it can't be decrypted.
+wp eval 'require_once WP_PLUGIN_DIR . "/d3-dna/src/Protocol.php"; require_once WP_PLUGIN_DIR . "/d3-dna/src/Settings.php";
+  if (!D3\Dna\Settings::save(["DNA_API_KEY" => "saved-key"])) exit(1);' || fail 'saving a key'
+restart_fpm DNA_TEST_KEY=
+phase saved-line; saved=$?
+compose exec -T fpm sed -i 's/include WP/include_once WP/' /var/www/html/wp-content/mu-plugins/0-d3-dna-loader.php || fail 'writing the loader of 1.2.0'
+restart_fpm DNA_TEST_KEY=
+phase saved-old-loader || saved=1
+wp plugin deactivate d3-dna && wp plugin activate d3-dna || fail 'writing the loader again'
+restart_fpm DNA_TEST_KEY= DNA_TEST_BOOT=no
+phase saved-no-line || saved=1
+restart_fpm DNA_TEST_KEY= DNA_TEST_KEY_CONSTANT=constant-key
+phase saved-constant || saved=1
+wp option update d3_dna_settings 'sealed with other salts' || fail 'spoiling the saved key'
+restart_fpm DNA_TEST_KEY=
+phase saved-unreadable || saved=1
+wp eval 'define("WP_UNINSTALL_PLUGIN", "d3-dna/d3-dna.php"); require WP_PLUGIN_DIR . "/d3-dna/uninstall.php";
+  if (get_option("d3_dna_settings") !== false) exit(1);' || { echo '  FAIL uninstalling leaves the saved key'; saved=1; }
+
 # No wp-config.php line: the must-use loader runs it, then the plugin alone once the loader is gone.
 restart_fpm DNA_TEST_BOOT=no
 phase mu-plugin; mu=$?
@@ -96,6 +117,6 @@ restart_fpm DNA_TEST_REST_PREFIX=wp-api
 compose run --rm -T -e DNA_TEST_REST_PREFIX=wp-api cli wp rewrite flush >>"$setup_log" 2>&1 || fail 'wp rewrite flush'
 phase prefix; prefix=$?
 
-failed=$(( live || dead || closed || off || pay || mu || plugin || unloaded || prefix ))
+failed=$(( live || dead || closed || off || pay || saved || mu || plugin || unloaded || prefix ))
 [ "$failed" -eq 0 ] || { echo "--- fpm log"; compose logs --tail 40 fpm; }
 exit "$failed"

@@ -15,7 +15,7 @@
 if (!defined('ABSPATH')) exit;
 
 // Runs here only when neither wp-config.php nor the must-use loader ran it first.
-include_once __DIR__ . '/boot.php';
+include __DIR__ . '/boot.php';
 
 if (is_file(__DIR__ . '/src/Admin.php')) {
     require_once __DIR__ . '/src/Admin.php';

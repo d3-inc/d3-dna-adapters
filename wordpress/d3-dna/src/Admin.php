@@ -1,7 +1,7 @@
 <?php
 // The plugin's WordPress half: the must-use loader it installs on activation,
-// and a read-only status screen under Tools. Settings are never stored here:
-// they live in wp-config.php or the server's environment.
+// and a read-only status screen under Tools. Settings come from wp-config.php,
+// the server's environment, or Settings.php.
 
 namespace D3\Dna;
 
@@ -26,13 +26,14 @@ final class Admin
     /**
      * The loader runs DNA before the site's other plugins load. Guarded, so a
      * plugin deleted by hand never takes the site down; by WP_PLUGIN_DIR, so a
-     * copy of the site elsewhere runs its own plugin.
+     * copy of the site elsewhere runs its own plugin. Not include_once: where the
+     * wp-config.php line stepped aside, that would skip the file.
      */
     public static function loaderSource()
     {
         $boot = var_export('/' . basename(dirname(__DIR__)) . '/boot.php', true);
         return "<?php\n" . self::LOADER_MARK . "\n"
-            . "if (is_file(WP_PLUGIN_DIR . $boot)) include_once WP_PLUGIN_DIR . $boot;\n";
+            . "if (is_file(WP_PLUGIN_DIR . $boot)) include WP_PLUGIN_DIR . $boot;\n";
     }
 
     /** A must-use plugin runs on every site of a network, so only a network activation installs one. */
@@ -160,7 +161,7 @@ final class Admin
         echo '</form>';
 
         echo '<h2>Setup</h2><p>Add these lines to <code>wp-config.php</code>, above the line that requires <code>wp-settings.php</code>. ';
-        echo 'They set your key and your domains, and run DNA before any page cache. Settings live there or in the server environment, never in the database.</p>';
+        echo 'They set your key and your domains, and run DNA before any page cache. What is set there, or in the server environment, wins over a saved setting.</p>';
         echo '<pre>' . esc_html($config) . '</pre>';
         echo "<p>To turn DNA off, add <code>define('DNA_ENABLED', false);</code>. Deactivating the plugin leaves these lines running.</p>";
         echo '</div>';
