@@ -193,6 +193,10 @@ same('draft of a checkout', price(order(['status' => 'checkout-draft'])), null);
 $paid = order();
 $paid->payment_complete('card-1');
 same('paid order', price($paid), null);
+$reopened = fresh($paid);
+$reopened->set_status('pending');
+$reopened->save();
+same('an order that was paid before and opened again', price($reopened), null);
 same('zero total', price(order(['total' => 0])), null);
 same('order of a signed-in customer', price(order(['customer_id' => 1])), null);
 same('a float total rounds to its own cents', price(order(['total' => '1.15'])), 115);
@@ -407,6 +411,16 @@ try {
 }
 remove_filter('pre_wp_mail', $kill, 1);
 same('cut short while it told the shop to refund, it tells it on the next try', [PayLink::complete($untoldClaims, $untoldSession), mails_with($untoldClaims['order'])], ['canceled', 1]);
+
+$half = order();
+$halfSession = session_for($half);
+$halfClaims = claims_for($half, $halfSession);
+$half->update_meta_data(PayLink::ORDER_META, $halfClaims['order']);
+$half->save_meta_data();
+same('refused at the deadline, when only a part of the payment was saved', PayLink::complete(['fulfil_by' => time() - 1] + $halfClaims, $halfSession), 'canceled');
+fresh($half)->payment_complete('card-55');
+same('a person who pays later does not turn that refusal round', PayLink::complete($halfClaims, $halfSession), 'canceled');
+same('and nobody is told it was paid twice', notes_with($half, 'was paid twice') + notes_with($half, 'It was paid twice'), 0);
 
 $deleted = order();
 $deletedSession = session_for($deleted);

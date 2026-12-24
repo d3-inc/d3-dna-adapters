@@ -161,7 +161,7 @@ final class Admin
         echo '</form>';
 
         echo '<h2>Setup</h2><p>Add these lines to <code>wp-config.php</code>, above the line that requires <code>wp-settings.php</code>. ';
-        echo 'They set your key and your domains, and run DNA before any page cache. What is set there, or in the server environment, wins over a saved setting.</p>';
+        echo 'They set your key and your domains, and run DNA before any page cache.</p>';
         echo '<pre>' . esc_html($config) . '</pre>';
         echo "<p>To turn DNA off, add <code>define('DNA_ENABLED', false);</code>. Deactivating the plugin leaves these lines running.</p>";
         echo '</div>';

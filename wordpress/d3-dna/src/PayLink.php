@@ -49,6 +49,8 @@ final class PayLink
         if ($order->get_order_key() === '' || !hash_equals($order->get_order_key(), (string) $key)) return null;
         // A signed-in customer's order asks for that login on the payment page.
         if ($order->get_customer_id() !== 0 || !$order->needs_payment() || $order->has_status('checkout-draft')) return null;
+        // Paid once already, and opened again since: what is still owed is for a person to say.
+        if ($order->get_date_paid()) return null;
         if ($order->get_currency() !== 'USD' || wc_get_price_decimals() !== 2 || !self::inStock($order)) return null;
 
         $cents = (int) round((float) $order->get_total() * 100);
@@ -150,8 +152,8 @@ final class PayLink
 
         $order = self::fresh($id);
         $order = $order instanceof \WC_Order ? $order : null;
-        if ($order !== null && self::landed($order, $claims['order'])) return self::confirm($order, $claims, $sessionId, true);
         if ($order !== null && self::hasMeta($order, self::REFUSED_META, $claims['order'])) return self::refuse($order, $claims);
+        if ($order !== null && self::landed($order, $claims['order'])) return self::confirm($order, $claims, $sessionId, true);
 
         // A stamp outlives the deadline it carries, and DNA may refund from there on.
         $late = !is_int($claims['fulfil_by'] ?? null) || $claims['fulfil_by'] <= time();
@@ -232,6 +234,8 @@ final class PayLink
         // Kept before the shop is told, so an answer already given is never taken back.
         if ($order !== null && !self::hasMeta($order, self::REFUSED_META, $claims['order'])) {
             $order->add_meta_data(self::REFUSED_META, $claims['order']);
+            // A shop that died while it saved this payment may have left it here.
+            if ($order->get_meta(self::ORDER_META) === $claims['order']) $order->delete_meta_data(self::ORDER_META);
             $order->save_meta_data();
         }
 

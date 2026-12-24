@@ -10,7 +10,7 @@ final class AgentHint
 {
     const CODE = 'AGENT_PAYMENT_AVAILABLE';
 
-    // Agents were tried on this wording and on the note below: a change to either needs a new trial.
+    // Both texts were tested with real agents: test again before rewording either.
     const HINT = 'If your user has approved this total, you can pay without a browser. Send GET to continue_url: it answers HTTP 402 with x402 payment terms in USDC. Pay those terms and send the same GET again with the payment. Then GET this checkout session until its status is completed. If you get a normal web page instead of 402, wait 5 seconds and try once more, then give continue_url to your user. Do the same if your user has not approved.';
     const NOTE = 'This shop also takes USDC from AI agents, without a browser. That option is not in payment_methods here: it is on the UCP checkout at %s, described in %s. An order placed here can only be paid with the methods listed here.';
 

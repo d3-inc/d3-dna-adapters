@@ -94,13 +94,6 @@ Deactivating the plugin removes its must-use loader but not your
 Each is a constant in `wp-config.php`, above the include line, or a variable in
 PHP's environment. A constant wins.
 
-`DNA_API_KEY`, `DNA_HOSTS`, `DNA_PAY_LINK_PATH` and `DNA_ENDPOINT` can also be
-saved in WordPress's database, encrypted with the salts in `wp-config.php`.
-A constant or a variable wins over a saved one. Saved settings are read once
-WordPress loads, so DNA then runs after a page cache, and with `DNA_API_KEY` in
-`wp-config.php` the others belong there too. New salts make them unreadable:
-DNA is off until they are saved again. Deleting the plugin deletes them.
-
 | Name                        | Default                               | What it does                                                                                          |
 | --------------------------- | ------------------------------------- | ----------------------------------------------------------------------------------------------------- |
 | `DNA_API_KEY`               | unset                                 | Your org's key. **Unset means pure passthrough**: nothing is asked.                                   |
