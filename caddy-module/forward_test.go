@@ -16,7 +16,7 @@ func TestForwardsEveryHeaderButTheNeverForwarded(t *testing.T) {
 	header.Add("X-Repeated", "a")
 	header.Add("X-Repeated", "b")
 
-	sent := forwardAll(header, exclusions{})
+	sent := forwardAll(header, exclusions{}, namesLists{})
 
 	if len(sent.headers) != 1 || sent.headers["x-repeated"] != "a, b" {
 		t.Fatalf("forwarded %v", sent.headers)
@@ -28,7 +28,7 @@ func TestDropsAValuePastItsOwnCap(t *testing.T) {
 	header.Set("Accept", strings.Repeat("a", 257))
 	header.Set("Payment-Signature", strings.Repeat("p", 4096))
 
-	sent := forwardAll(header, exclusions{})
+	sent := forwardAll(header, exclusions{}, namesLists{})
 
 	if _, kept := sent.headers["accept"]; kept || len(sent.headers["payment-signature"]) != 4096 {
 		t.Fatalf("forwarded %v", sent.headers)
@@ -46,7 +46,7 @@ func TestDropsTheLongestFirstPastTheTotal(t *testing.T) {
 	header.Set("x-h3-longest", strings.Repeat("v", 2048))
 	header.Set("x-too-long", strings.Repeat("v", 2049))
 
-	sent := forwardAll(header, exclusions{})
+	sent := forwardAll(header, exclusions{}, namesLists{})
 
 	if strings.Join(sent.droppedHeaders, ",") != "x-too-long,x-h3-longest" {
 		t.Fatalf("dropped %v", sent.droppedHeaders)
@@ -57,8 +57,9 @@ func TestDropsTheLongestFirstPastTheTotal(t *testing.T) {
 }
 
 func TestKeepsOurCookiesOutsideTheSharedCaps(t *testing.T) {
-	var jar []string
+	var jar, asked []string
 	for i := 0; i < 300; i++ {
+		asked = append(asked, fmt.Sprintf("c%d", i))
 		jar = append(jar, fmt.Sprintf("c%d=%s", i, strings.Repeat("v", 100)))
 	}
 	for i := 0; i < 12; i++ {
@@ -67,7 +68,7 @@ func TestKeepsOurCookiesOutsideTheSharedCaps(t *testing.T) {
 	jar = append(jar, "__Host-d3visitor=v", "__Host-d3pay=s")
 	header := http.Header{"Cookie": {strings.Join(jar, "; ")}}
 
-	sent := forwardAll(header, exclusions{})
+	sent := forwardAll(header, exclusions{}, namesLists{Cookies: asked})
 
 	if sent.cookies[visitorHostCookie] != "v" {
 		t.Fatal("the visitor id was crowded out")
@@ -114,7 +115,7 @@ func TestEchoesExclusionsUnderTheirCap(t *testing.T) {
 }
 
 func TestReadsAnExclusionListOnce(t *testing.T) {
-	names := parseExclusionList([]string{"A, b,,a", " c "}, true)
+	names := parseNameList([]string{"A, b,,a", " c "}, true)
 	if strings.Join(names, ",") != "a,b,c" {
 		t.Fatalf("names %v", names)
 	}

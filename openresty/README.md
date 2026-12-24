@@ -100,6 +100,8 @@ Each needs its `env` line, which `dna.main.conf` already has:
 | `DNA_PAYMENT_TIMEOUT_MS`    | `15000`                               | The budget for a request that pays: settlement happens inside it.                                            |
 | `DNA_EXCLUDE_HEADERS`       | unset                                 | Comma-separated header names that never leave your server. Up to 128: past that, a warning in the error log. |
 | `DNA_EXCLUDE_COOKIES`       | unset                                 | Comma-separated cookie names that never leave your server. Up to 128, likewise.                              |
+| `DNA_SEND_HEADERS`          | unset                                 | Comma-separated headers whose value is always sent: see [What leaves your server](#what-leaves-your-server). |
+| `DNA_SEND_COOKIES`          | unset                                 | Comma-separated cookies whose value is always sent, likewise.                                                |
 | `DNA_DEBUG_LOG_RAW_PAYLOAD` | unset                                 | `true` keeps every request header (but the excluded and the credentials below) on DNA's record. Debug only.  |
 | `DNA_SAMPLE_RATE`           | `1`                                   | Share of requests sent for a decision, as 1/n: see [Sampling](#sampling).                                    |
 | `DNA_LOCAL_RULES`           | unset                                 | `false` ignores the block rules DNA sends ahead, so every request takes the call.                            |
@@ -107,8 +109,8 @@ Each needs its `env` line, which `dna.main.conf` already has:
 | `DNA_ENDPOINT`              | `https://edge-api.d3.com/v1/decision` | Leave unset unless we give you another.                                                                      |
 
 If you upgrade by replacing only the Lua files, replace `dna.main.conf` too, or
-add `env DNA_SEND_BODY;` to your own: without that line nginx hides the setting,
-and `false` does nothing.
+add `env DNA_SEND_BODY;`, `env DNA_SEND_HEADERS;` and `env DNA_SEND_COOKIES;` to
+your own: without its line nginx hides a setting, and it does nothing.
 
 ## Sampling
 
@@ -141,12 +143,25 @@ error log says so once an hour. The install from before the include files
 
 ## What leaves your server
 
-Every request header and cookie, except the names you exclude and these:
+Every request header, except the names you exclude and these:
 `Authorization`, `Proxy-Authorization`, the Cloudflare Access and Vercel OIDC
 headers, and `Mcp-Param-Dna-Key`, which goes as a payment header instead. Our
-own two cookies travel on headers of their own. A value past 2 KB, or past
-16 KB in all, is dropped and named; a few headers have their own limit, such as
-256 bytes for `Accept`. Of a body, its SHA-256 digest is always sent, and for
+own two cookies travel on headers of their own.
+
+**Your cookies and login headers go by name only.** DNA is told that a `session`
+cookie or an `X-Api-Key` header is there, not what it holds. This covers every
+cookie but DNA's own, and every header whose name
+[reads like a credential](../PROTOCOL.md#what-stays-at-the-site), such as one
+with `auth`, `token` or `key` in it. A value is sent only when:
+
+- DNA asks for it by name, because a rule of yours reads it; or
+- you name it in `DNA_SEND_HEADERS` or `DNA_SEND_COOKIES`.
+
+A name you exclude is never sent, whoever asks. Your upstream gets every header
+and cookie of yours unchanged.
+
+A value past 2 KB, or past 16 KB in all, is dropped and named; a few headers
+have their own limit, such as 256 bytes for `Accept`. Of a body, its SHA-256 digest is always sent, and for
 an MCP call, the method and the tool it names.
 
 **A request's body is sent when DNA asks for it**, because a rule of yours needs

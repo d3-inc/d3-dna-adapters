@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
+	"sort"
 	"testing"
 )
 
@@ -174,5 +176,50 @@ func TestLocalRuleVectors(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestHeldValueVectors(t *testing.T) {
+	var file struct {
+		Cases []struct {
+			Name    string            `json:"name"`
+			Headers map[string]string `json:"headers"`
+			Cookie  string            `json:"cookie"`
+			Exclude namesLists        `json:"exclude"`
+			Send    namesLists        `json:"send"`
+			Expect  struct {
+				Headers         map[string]string `json:"headers"`
+				Cookies         map[string]string `json:"cookies"`
+				Held            namesLists        `json:"held"`
+				DroppedUnlisted namesFlags        `json:"droppedUnlisted"`
+			} `json:"expect"`
+		} `json:"cases"`
+	}
+	readVectors(t, "held-values.json", &file)
+	if len(file.Cases) == 0 {
+		t.Fatal("no cases")
+	}
+	for _, vector := range file.Cases {
+		t.Run(vector.Name, func(t *testing.T) {
+			header := http.Header{}
+			for name, value := range vector.Headers {
+				header.Set(name, value)
+			}
+			if vector.Cookie != "" {
+				header.Set("Cookie", vector.Cookie)
+			}
+
+			sent := forwardAll(header, exclusions{headers: vector.Exclude.Headers, cookies: vector.Exclude.Cookies}, vector.Send)
+
+			want := vector.Expect
+			sort.Strings(sent.held.Headers)
+			sort.Strings(want.Held.Headers)
+			if !reflect.DeepEqual(sent.headers, want.Headers) || !reflect.DeepEqual(sent.cookies, want.Cookies) {
+				t.Fatalf("sent %v %v, want %v %v", sent.headers, sent.cookies, want.Headers, want.Cookies)
+			}
+			if !reflect.DeepEqual(sent.held, want.Held) || sent.unlisted != want.DroppedUnlisted {
+				t.Fatalf("held %v %v, want %v %v", sent.held, sent.unlisted, want.Held, want.DroppedUnlisted)
+			}
+		})
 	}
 }

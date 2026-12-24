@@ -143,7 +143,7 @@ type decisionCall struct {
 func (c *decisionCall) decideAllowingOneAgain(held *profile) (decision, error) {
 	store := c.handler.profiles
 	store.noteCall(c.host, c.handler.now())
-	answer, err := c.send(held, c.budgets.forRequest(c.paying), profileAsksForBody(held, c.facts))
+	answer, err := c.send(held, c.budgets.forRequest(c.paying), profileAsksForBody(held, c.facts), namesLists{})
 	if err != nil {
 		return decision{}, err
 	}
@@ -154,7 +154,8 @@ func (c *decisionCall) decideAllowingOneAgain(held *profile) (decision, error) {
 		c.paying = c.paying || presentsProfileCredential(held, c.facts)
 		c.budgets = budgetsUnder(c.handler.budgets, held)
 		budget := againBudget(answer, c.paying, c.budgets, c.handler.budgets.chosenFor(c.paying))
-		answer, err = c.send(held, budget, againAsksForBody(answer) || profileAsksForBody(held, c.facts))
+		answer, err = c.send(held, budget, againAsksFor(answer, "body") || profileAsksForBody(held, c.facts),
+			againAsksForValues(answer))
 		if err != nil {
 			return decision{}, err
 		}
@@ -166,9 +167,10 @@ func (c *decisionCall) decideAllowingOneAgain(held *profile) (decision, error) {
 	return answer, nil
 }
 
-func (c decisionCall) send(held *profile, budget time.Duration, bodyAsked bool) (decision, error) {
+func (c decisionCall) send(held *profile, budget time.Duration, bodyAsked bool, valuesAsked namesLists) (decision, error) {
 	payload := buildPayload(payloadInput{
 		request: c.request, target: c.target, host: c.host, body: c.body, exclude: c.handler.exclude,
+		send:     valuesToSend(c.handler.sendValues, held, valuesAsked),
 		bodySent: bodyField(c.body, bodyAsked, c.handler.sendBody), profile: held, requestID: c.requestID, now: c.handler.now(),
 	})
 	return c.handler.client.decide(c.request.Context(), payload, budget, c.sampleRate)

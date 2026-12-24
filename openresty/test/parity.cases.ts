@@ -8,6 +8,7 @@ import {
   withMcpResult,
 } from '../../packages/protocol/src/adapter/mcp-response.ts';
 import { privateCacheControl } from '../../packages/protocol/src/adapter/payment-response.ts';
+import { againAsksForValues } from '../../packages/protocol/src/adapter/send-values.ts';
 import {
   ADAPTER_SET,
   againBudgetMs,
@@ -38,6 +39,7 @@ import {
   type ClientDecision,
   type DecisionBudgets,
   type ForwardExclusions,
+  type NamedValues,
   type PaymentInstruction,
   type SiteBudgets,
 } from '../../packages/protocol/src/index.ts';
@@ -49,9 +51,11 @@ const long = (n: number, c = 'x') => c.repeat(n);
 const names = (n: number) => Array.from({ length: n }, (_, i) => `x-${i}`);
 const handoff = `${long(22, 'A')}.${long(43, 'b')}`;
 
-const forwardAllCases: { name: string; headers: Pairs; exclude: ForwardExclusions }[] = [
+const asking = (...cookies: string[]): NamedValues => ({ headers: [], cookies });
+
+const forwardAllCases: { name: string; headers: Pairs; exclude: ForwardExclusions; send?: NamedValues }[] = [
   {
-    name: 'every header but the never-sent, every cookie but ours',
+    name: 'every header but the never-sent, every cookie but ours held',
     headers: [
       ['User-Agent', 'agent/1'],
       ['Accept', 'text/html'],
@@ -83,6 +87,7 @@ const forwardAllCases: { name: string; headers: Pairs; exclude: ForwardExclusion
       ['Cookie', `${Array.from({ length: 300 }, (_, i) => `c${i}=v`).join('; ')}; __Secure-d3visitor=V`],
     ],
     exclude: NONE,
+    send: asking(...Array.from({ length: 300 }, (_, i) => `c${i}`)),
   },
   {
     name: 'the id we set outlasts cookies wearing our prefix',
@@ -123,6 +128,7 @@ const forwardAllCases: { name: string; headers: Pairs; exclude: ForwardExclusion
       ['cookie', `huge=${long(2049)}; small=1`],
     ],
     exclude: NONE,
+    send: asking('huge', 'small'),
   },
   {
     name: 'past the total the longest go first',
@@ -139,11 +145,13 @@ const forwardAllCases: { name: string; headers: Pairs; exclude: ForwardExclusion
       ['cookie', `c1=${long(1800)}; c2=${long(100)}`],
     ],
     exclude: NONE,
+    send: asking('c1', 'c2'),
   },
   {
     name: 'a repeated cookie forwards its first value',
     headers: [['cookie', 'dup=first; other=1; dup=second']],
     exclude: NONE,
+    send: asking('dup', 'other'),
   },
   {
     name: 'past 256 cookies the rest are dropped by name',
@@ -151,6 +159,7 @@ const forwardAllCases: { name: string; headers: Pairs; exclude: ForwardExclusion
       ['cookie', Array.from({ length: 260 }, (_, i) => `k${String(i).padStart(3, '0')}=v`).join('; ')],
     ],
     exclude: NONE,
+    send: asking(...Array.from({ length: 260 }, (_, i) => `k${String(i).padStart(3, '0')}`)),
   },
   {
     name: 'past 128 drops the rest go unnamed',
@@ -168,6 +177,36 @@ const forwardAllCases: { name: string; headers: Pairs; exclude: ForwardExclusion
   {
     name: 'a header named __proto__ is forwarded like any other',
     headers: [['__proto__', 'p']],
+    exclude: NONE,
+  },
+  {
+    name: 'only the values asked for go, never one excluded or never sent',
+    headers: [
+      ['x-api-key', 'k'],
+      ['x-csrf', 'c'],
+      ['x-site-token', 't'],
+      ['authorization', 'Bearer b'],
+      ['cookie', 'tier=gold; sid=s; session=x'],
+    ],
+    exclude: { headers: ['x-site-token'], cookies: ['sid'] },
+    send: { headers: ['x-api-key', 'x-site-token', 'authorization'], cookies: ['tier', 'sid'] },
+  },
+  {
+    name: 'a value asked for keeps the caps, one held has none',
+    headers: [
+      ['x-api-key', long(2049)],
+      ['x-auth', long(2049)],
+      ['cookie', `held=${long(2049)}`],
+    ],
+    exclude: NONE,
+    send: { headers: ['x-api-key'], cookies: [] },
+  },
+  {
+    name: 'past 128 held headers the rest go unnamed',
+    headers: Array.from({ length: 130 }, (_, i): [string, string] => [
+      `x-key-${String(i).padStart(3, '0')}`,
+      'v',
+    ]),
     exclude: NONE,
   },
 ];
@@ -680,6 +719,8 @@ const settingsCases: { name: string; env: Record<string, string> }[] = [
       DNA_DEBUG_LOG_RAW_PAYLOAD: 'true',
       DNA_EXCLUDE_HEADERS: ' X-Internal , x-internal,,x-two ',
       DNA_EXCLUDE_COOKIES: 'Sid, sid',
+      DNA_SEND_HEADERS: ' X-Api-Key , x-api-key,,x-two ',
+      DNA_SEND_COOKIES: 'Tier, tier',
     },
   },
   {
@@ -816,6 +857,34 @@ const againSends: { name: string; again: unknown }[] = [
   { name: 'null', again: { send: null } },
 ];
 
+const againValues: { name: string; again: unknown }[] = [
+  { name: 'nothing named', again: {} },
+  { name: 'both kinds', again: { send: ['values'], values: { headers: ['x-api-key'], cookies: ['tier'] } } },
+  { name: 'beside a later name', again: { send: ['later', 'values'], values: { cookies: ['tier'] } } },
+  { name: 'values without asking for them', again: { send: ['body'], values: { cookies: ['tier'] } } },
+  { name: 'text, not a list', again: { send: 'values', values: { cookies: ['tier'] } } },
+  { name: 'a list, not names by kind', again: { send: ['values'], values: ['tier'] } },
+  { name: 'null', again: { send: ['values'], values: null } },
+  { name: 'a kind that is no list', again: { send: ['values'], values: { headers: 'x-a', cookies: ['b'] } } },
+  {
+    name: 'names it may not send, skipped',
+    again: {
+      send: ['values'],
+      values: {
+        headers: ['authorization', 'X-Upper', 7, null, '', 'x-api-key', long(257)],
+        cookies: ['__Host-d3pay', '__Secure-d3visitor', 'a b', 'tier'],
+      },
+    },
+  },
+  {
+    name: 'past 32 readable ones, skipped',
+    again: {
+      send: ['values'],
+      values: { cookies: ['__Host-d3pay', ...Array.from({ length: 40 }, (_, i) => `c${i}`)] },
+    },
+  },
+];
+
 const BODY_PROFILE = {
   id: 'b',
   rules: [],
@@ -875,7 +944,7 @@ export async function buildParity() {
     },
     forwardAll: forwardAllCases.map((c) => ({
       ...c,
-      out: forwardAll(headersOf(c.headers), c.exclude, HEADER_LENGTH_CAPS),
+      out: forwardAll(headersOf(c.headers), c.exclude, HEADER_LENGTH_CAPS, c.send),
     })),
     withheld: withheldCases.map((c) => ({ ...c, out: withheldOf(c.exclude, c.unlisted) })),
     exclusionList: [' A, b ,,a ', '', undefined, 'Sid,sid, Sid '].flatMap((raw) =>
@@ -938,9 +1007,10 @@ export async function buildParity() {
     })),
     debugHeaders: [
       {
-        name: 'the never-sent and excluded go, and each value is bounded',
+        name: 'the never-sent, the held and the excluded go, and each value is bounded',
         headers: [
           ['authorization', 'a'],
+          ['x-api-key', 'secret'],
           ['x-keep', 'k'],
           ['x-excluded', 'e'],
           ['x-long', long(2049)],
@@ -988,6 +1058,10 @@ export async function buildParity() {
     againSends: againSends.map((c) => ({
       ...c,
       out: againAsksForBody({ action: 'pass', again: c.again }),
+    })),
+    againValues: againValues.map((c) => ({
+      ...c,
+      out: againAsksForValues({ action: 'pass', again: c.again } as ClientDecision),
     })),
     bodyWanted: {
       profile: BODY_PROFILE,

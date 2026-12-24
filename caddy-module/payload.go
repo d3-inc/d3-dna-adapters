@@ -60,6 +60,7 @@ type decisionPayload struct {
 	DroppedHeaders  []string          `json:"droppedHeaders,omitempty"`
 	DroppedCookies  []string          `json:"droppedCookies,omitempty"`
 	DroppedUnlisted *namesFlags       `json:"droppedUnlisted,omitempty"`
+	Held            *namesLists       `json:"held,omitempty"`
 	Excluded        *namesLists       `json:"excluded,omitempty"`
 	ProfileID       string            `json:"profileId,omitempty"`
 	Body            map[string]string `json:"body,omitempty"`
@@ -72,6 +73,7 @@ type payloadInput struct {
 	body      requestBody
 	bodySent  map[string]string
 	exclude   exclusions
+	send      namesLists
 	profile   *profile
 	requestID string
 	now       time.Time
@@ -79,7 +81,7 @@ type payloadInput struct {
 
 func buildPayload(in payloadInput) decisionPayload {
 	r := in.request
-	sent := forwardAll(r.Header, in.exclude)
+	sent := forwardAll(r.Header, in.exclude, in.send)
 	jar := cookieHeaderOf(r.Header)
 	forwardOwnCookie(sent.headers, jar, paySessionCookie, paySessionHeader)
 	forwardOwnCookie(sent.headers, jar, personPassCookie, personPassHeader)
@@ -101,6 +103,7 @@ func buildPayload(in payloadInput) decisionPayload {
 		DroppedHeaders:  sent.droppedHeaders,
 		DroppedCookies:  sent.droppedCookies,
 		DroppedUnlisted: unlisted,
+		Held:            heldField(sent.held),
 		Excluded:        excluded,
 		Body:            in.bodySent,
 	}

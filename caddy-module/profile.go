@@ -15,17 +15,17 @@ const (
 	profileMaxMethods        = 16
 	profileMaxInValues       = 32
 	profileMaxValueLength    = 1024
-	profileMaxNameLength     = 256
 	profileMaxCredentials    = 8
 	profileMaxSendBody       = 8
+	profileMaxSendValues     = 32
 	profileMaxBudgetMs       = 600_000
 )
 
 var (
 	profileID        = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
-	headerNameChars  = regexp.MustCompile("^[!#$%&'*+.^_`|~0-9a-z-]+$")
-	cookieNameChars  = regexp.MustCompile("^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")
-	queryNameChars   = regexp.MustCompile(`^[\x21-\x7e]+$`)
+	headerNameChars  = regexp.MustCompile("^[!#$%&'*+.^_`|~0-9a-z-]{1,256}$")
+	cookieNameChars  = regexp.MustCompile("^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,256}$")
+	queryNameChars   = regexp.MustCompile(`^[\x21-\x7e]{1,256}$`)
 	queryNameEscapes = regexp.MustCompile(`[%+&=;#]`)
 	methodName       = regexp.MustCompile(`^[A-Z]{1,16}$`)
 	printableASCII   = regexp.MustCompile(`^[\x20-\x7e]+$`)
@@ -86,6 +86,7 @@ type profile struct {
 	budgets     profileBudgets
 	credentials []requestMatch
 	sendBody    []requestMatch
+	sendValues  namesLists
 }
 
 // parseProfile refuses a profile whole over a known field it cannot read, since one skipped rule could be the rate-1
@@ -129,8 +130,14 @@ func parseProfile(raw any) *profile {
 		return nil
 	}
 
+	sendValues, ok := parseSendValues(record)
+	if !ok {
+		return nil
+	}
+
 	return &profile{
 		id: id, ttlSeconds: ttl, rules: rules, budgets: budgets, credentials: credentials, sendBody: sendBody,
+		sendValues: sendValues,
 	}
 }
 
@@ -307,7 +314,7 @@ func parseNamedTests(raw any, isReadable func(string) bool) (map[string]valueTes
 	}
 	tests := make(map[string]valueTest, len(record))
 	for name, rawTest := range record {
-		if len(name) > profileMaxNameLength || !isReadable(name) {
+		if !isReadable(name) {
 			return nil, false
 		}
 		test, ok := parseValueTest(rawTest)
@@ -425,6 +432,27 @@ func parseCredential(raw any) (requestMatch, bool) {
 		}
 	}
 	return match, true
+}
+
+func parseSendValues(profile map[string]any) (namesLists, bool) {
+	raw, present := profile["sendValues"]
+	if !present {
+		return namesLists{}, true
+	}
+	record, ok := isRecord(raw)
+	if !ok || len(record) == 0 || !hasOnly(record, "headers", "cookies") {
+		return namesLists{}, false
+	}
+	headers, headersOK := parseListField(record, "headers", profileMaxSendValues, nameThat(isReadableHeaderName))
+	cookies, cookiesOK := parseListField(record, "cookies", profileMaxSendValues, nameThat(isReadableCookieName))
+	return namesLists{Headers: headers, Cookies: cookies}, headersOK && cookiesOK
+}
+
+func nameThat(isReadable func(string) bool) func(any) (string, bool) {
+	return func(raw any) (string, bool) {
+		name, ok := raw.(string)
+		return name, ok && isReadable(name)
+	}
 }
 
 func parsePathedMatch(raw any) (requestMatch, bool) {

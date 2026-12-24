@@ -188,6 +188,56 @@ async function sendAll(at, paths, init) {
 const reportsFor = async (host, path) =>
   (await log()).reports.filter((r) => r.report.host === host && r.report.path === path);
 
+const CREDENTIALS = { 'x-api-key': 'k3y-value', cookie: 'session=s3cret-value; theme=dark' };
+const HELD = { headers: ['x-api-key'], cookies: ['session', 'theme'] };
+const sameNames = (held, want) =>
+  JSON.stringify([held?.headers, held?.cookies]) === JSON.stringify([want.headers, want.cookies]);
+const keptHome = (payload) =>
+  payload !== undefined &&
+  sameNames(payload.held, HELD) &&
+  !/k3y-value|s3cret-value/.test(JSON.stringify(payload));
+const sentAsAsked = (payload) =>
+  payload?.headers['x-api-key'] === 'k3y-value' &&
+  JSON.stringify(payload.cookies) === '{"session":"s3cret-value"}' &&
+  sameNames(payload.held, { headers: [], cookies: ['theme'] });
+const originGotAll = (res) =>
+  res.json?.headers['x-api-key'] === CREDENTIALS['x-api-key'] &&
+  res.json?.headers.cookie === CREDENTIALS.cookie;
+
+async function heldValues() {
+  const ask = async (host, scenario) => {
+    const id = tag();
+    const res = await onHost(host)(`/page?t=${id}&scenario=${scenario}`, { headers: CREDENTIALS });
+    const payloads = (await seen(id)).decisions.map((d) => d.payload);
+    check(
+      `held values: the origin gets every one, on ${host} ${scenario}`,
+      originGotAll(res),
+      res.json?.headers
+    );
+    return payloads;
+  };
+
+  const plain = await ask('held.example', 'pass');
+  check('held values: named, never sent by default', plain.length === 1 && keptHome(plain[0]), plain);
+
+  const before = await ask('held-profile.example', 'profilevalues');
+  const under = await ask('held-profile.example', 'pass');
+  check(
+    'held values: sent on every call once the profile names them, and not before',
+    keptHome(before[0]) && under[0]?.profileId === 'p4' && sentAsAsked(under[0]),
+    [before, under]
+  );
+
+  const asked = await ask('held-again.example', 'againvalues');
+  check(
+    'held values: sent on the one more call an again asks for them on',
+    asked.length === 2 && keptHome(asked[0]) && sentAsAsked(asked[1]),
+    asked
+  );
+  const after = await ask('held-again.example', 'pass');
+  check('held values: and on no later one', after.length === 1 && keptHome(after[0]), after);
+}
+
 async function profiles() {
   // ── A profile, held per host ───────────────────────────────────────────────
   const host = 'profiled.example';
@@ -487,7 +537,8 @@ async function profiles() {
   );
 }
 
-// DNA_SAMPLE_RATE=0.001, DNA_LOCAL_RULES=false and DNA_SEND_BODY off: what the site set itself, over the profile.
+// DNA_SAMPLE_RATE=0.001, DNA_LOCAL_RULES=false, DNA_SEND_BODY off, and an x-api-key and a session always sent:
+// what the site set itself, over the profile.
 async function site() {
   const host = 'site-keeps.example';
   const at = onHost(host);
@@ -554,12 +605,19 @@ async function site() {
   }
 
   id = tag();
-  const res = await send(SITES.include, `/.well-known/d3/pay?t=${id}`);
+  const res = await send(SITES.include, `/.well-known/d3/pay?t=${id}`, {
+    headers: { ...CREDENTIALS, cookie: `${CREDENTIALS.cookie}; sid=private` },
+  });
   s = await seen(id);
   check(
     "site: DNA's own paths are never drawn out",
     s.decisions.length === 1 && res.headers['x-d3-edge'] !== 'unsampled',
     { n: s.decisions.length, edge: res.headers['x-d3-edge'] }
+  );
+  check(
+    'site: the values it chose to send go on every call, but one it also excludes',
+    sentAsAsked(s.decisions[0]?.payload),
+    s.decisions[0]?.payload
   );
 }
 
@@ -602,9 +660,9 @@ async function live() {
     p.headers
   );
   check(
-    'pass: the site cookies but sid and ours',
-    p.cookies?.theme === 'dark' && !p.cookies?.sid && !p.cookies?.['__Host-d3pay'],
-    p.cookies
+    'pass: the site cookies by name alone, but sid and ours',
+    JSON.stringify(p.cookies) === '{}' && sameNames(p.held, { headers: [], cookies: ['theme'] }),
+    { cookies: p.cookies, held: p.held }
   );
   check(
     'pass: our cookies on their own headers',
@@ -1427,7 +1485,11 @@ async function live() {
   const lp = s.decisions[0]?.payload ?? {};
   check(
     'legacy: revision 1, the fixed list, no cookies',
-    lp.adapterSet === 1 && lp.headers && !lp.headers['x-custom'] && lp.cookies === undefined,
+    lp.adapterSet === 1 &&
+      lp.headers &&
+      !lp.headers['x-custom'] &&
+      lp.cookies === undefined &&
+      lp.held === undefined,
     lp
   );
   check(
@@ -1451,6 +1513,7 @@ async function live() {
     res.text
   );
 
+  await heldValues();
   await profiles();
 }
 

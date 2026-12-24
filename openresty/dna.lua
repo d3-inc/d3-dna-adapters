@@ -288,6 +288,8 @@ M.SETTING_NAMES = {
   sample_rate        = { "DNA_SAMPLE_RATE" },
   local_rules        = { "DNA_LOCAL_RULES" },
   send_body          = { "DNA_SEND_BODY" },
+  send_headers       = { "DNA_SEND_HEADERS" },
+  send_cookies       = { "DNA_SEND_COOKIES" },
 }
 
 local function first_setting(getenv, names, counts_empty)
@@ -364,6 +366,10 @@ function M.settings(getenv)
     sample_rate = sample_rate_setting(read(names.sample_rate)),
     local_rules = not is_switched_off(read(names.local_rules)),
     send_body = not is_switched_off(read(names.send_body)),
+    send_values = {
+      headers = M.parse_exclusion_list(read(names.send_headers), true),
+      cookies = M.parse_exclusion_list(read(names.send_cookies), false),
+    },
     chosen_by_site = {
       timeout_ms = read(names.timeout_ms) ~= nil,
       payment_timeout_ms = read(names.payment_timeout_ms) ~= nil,
@@ -487,6 +493,26 @@ function M.strip_pay_params(url)
   return string.sub(url, 1, query) .. table.concat(kept, "&")
 end
 
+-- ── Held values (held-values.ts) ─────────────────────────────────────────────
+
+local NO_VALUES = { headers = array(), cookies = array() }
+
+local SECRET_WORDS = {
+  "auth", "token", "secret", "key", "session", "cookie", "passw", "csrf", "xsrf", "jwt", "credential", "oidc", "nonce",
+}
+
+-- Secret-looking names whose value DNA itself verifies, or that hold no secret.
+local ALWAYS_SENT = set_of({ "payment-authorization", "x-ans-status-token", "idempotency-key", "signature-key" })
+
+-- isHeldHeader: a lowercase name that reads like a credential, so its value stays here until asked for by name.
+local function is_held_header(name)
+  if ALWAYS_SENT[name] or string.sub(name, 1, 4) == "sec-" then return false end
+  for _, word in ipairs(SECRET_WORDS) do
+    if string.find(name, word, 1, true) then return true end
+  end
+  return false
+end
+
 -- ── Forwarding (forward-all.ts, extract.ts) ──────────────────────────────────
 
 -- Header pairs as fetch's Headers iterates them: lowercase, sorted, repeats joined.
@@ -551,6 +577,15 @@ local function within_total(pooled, out)
   return kept
 end
 
+-- The endpoint reads no longer name, and no rule can hold one, so it goes unnamed without a flag.
+local function listable(names)
+  local out = array()
+  for _, name in ipairs(names) do
+    if #name <= NAMESPACE_NAME_MAX_LENGTH then out[#out + 1] = name end
+  end
+  return out
+end
+
 local function with_listed_drops(out)
   local function capped(list)
     local first = array()
@@ -558,10 +593,12 @@ local function with_listed_drops(out)
     return first
   end
 
+  local held = { headers = listable(out.held.headers), cookies = listable(out.held.cookies) }
   out.droppedUnlisted = {
-    headers = #out.droppedHeaders > FORWARDED_MAX_NAMES,
-    cookies = #out.droppedCookies > FORWARDED_MAX_NAMES,
+    headers = #out.droppedHeaders > FORWARDED_MAX_NAMES or #held.headers > FORWARDED_MAX_NAMES,
+    cookies = #out.droppedCookies > FORWARDED_MAX_NAMES or #held.cookies > FORWARDED_MAX_NAMES,
   }
+  out.held = { headers = capped(held.headers), cookies = capped(held.cookies) }
   out.droppedHeaders = capped(out.droppedHeaders)
   out.droppedCookies = capped(out.droppedCookies)
   return out
@@ -592,11 +629,17 @@ local function keep_ours(out, name, value, budget)
   out.cookies[name] = value
 end
 
--- forwardAll: every header and cookie but the never-sent, the excluded and our two cookies.
-function M.forward_all(entries, exclude, caps)
+-- forwardAll: every header and cookie but the never-sent, the excluded and our two cookies. A site's cookie, and
+-- a header that reads like a credential, goes by name alone unless `send` names it.
+function M.forward_all(entries, exclude, caps, send)
   local excluded_headers = set_of(exclude.headers)
   local excluded_cookies = set_of(exclude.cookies)
-  local out = { headers = {}, cookies = {}, droppedHeaders = array(), droppedCookies = array() }
+  local sent_headers = set_of((send or NO_VALUES).headers)
+  local sent_cookies = set_of((send or NO_VALUES).cookies)
+  local out = {
+    headers = {}, cookies = {}, droppedHeaders = array(), droppedCookies = array(),
+    held = { headers = array(), cookies = array() },
+  }
   local pooled = {}
 
   for _, entry in ipairs(entries) do
@@ -605,6 +648,8 @@ function M.forward_all(entries, exclude, caps)
       local cap = caps[name]
       if cap ~= nil then
         if #value > cap then out.droppedHeaders[#out.droppedHeaders + 1] = name else out.headers[name] = value end
+      elseif is_held_header(name) and not sent_headers[name] then
+        out.held.headers[#out.held.headers + 1] = name
       else
         pooled[#pooled + 1] = { kind = "header", name = name, value = value }
       end
@@ -622,6 +667,8 @@ function M.forward_all(entries, exclude, caps)
       seen[name] = true
       if is_namespace_cookie(name) then
         keep_ours(out, name, value, budget)
+      elseif not sent_cookies[name] then
+        out.held.cookies[#out.held.cookies + 1] = name
       else
         theirs = theirs + 1
         if theirs > FORWARDED_MAX_COOKIES then
@@ -651,7 +698,7 @@ local function allowlisted(by_name)
     end
   end
 
-  return { headers = headers, cookies = {}, droppedHeaders = dropped, droppedCookies = array(),
+  return { headers = headers, cookies = {}, droppedHeaders = dropped, droppedCookies = array(), held = NO_VALUES,
            droppedUnlisted = { headers = false, cookies = false } }
 end
 
@@ -683,7 +730,8 @@ function M.debug_headers_of(entries, excluded)
   for _, entry in ipairs(entries) do
     if kept == MAX_DEBUG_HEADERS then break end
     local name, value = entry[1], entry[2]
-    if not NEVER_FORWARDED[name] and not kept_back[name] and #value <= MAX_DEBUG_HEADER_LENGTH then
+    if not NEVER_FORWARDED[name] and not kept_back[name] and not is_held_header(name)
+      and #value <= MAX_DEBUG_HEADER_LENGTH then
       out[name] = value
       kept = kept + 1
     end
@@ -958,13 +1006,13 @@ local function content_digest(body)
   return "sha-256=:" .. ngx.encode_base64(digest:final()) .. ":"
 end
 
--- req: method, url (path and query), host, ip, secure, entries, body; opts: revision, exclude, debug.
+-- req: method, url (path and query), host, ip, secure, entries, body; opts: revision, exclude, send_values, debug.
 function M.extract(req, opts)
   local revision = opts.revision
   local exclude = opts.exclude
   local by_name = entry_lookup(req.entries)
   local forwards_all = revision >= FORWARDS_ALL_SINCE
-  local forwarded = forwards_all and M.forward_all(req.entries, exclude, M.HEADER_LENGTH_CAPS)
+  local forwarded = forwards_all and M.forward_all(req.entries, exclude, M.HEADER_LENGTH_CAPS, opts.send_values)
     or allowlisted(by_name)
   local headers, dropped = forwarded.headers, forwarded.droppedHeaders
 
@@ -1013,6 +1061,7 @@ function M.extract(req, opts)
     for k, v in pairs(M.withheld_of(exclude, forwarded.droppedUnlisted)) do payload[k] = v end
   end
   if #forwarded.droppedCookies > 0 then payload.droppedCookies = forwarded.droppedCookies end
+  if #forwarded.held.headers > 0 or #forwarded.held.cookies > 0 then payload.held = forwarded.held end
   if mcp and mcp.facts then payload.mcp = mcp.facts end
   if opts.debug then payload.debugHeaders = M.debug_headers_of(req.entries, exclude.headers) end
 
@@ -1277,6 +1326,7 @@ function M.forget_state(ref) if ref then states:delete(ref) end end
 M.PROFILE_LIMITS = {
   bytes = 16384, rules = 64, default_ttl_s = 300, max_ttl_s = 3600, names_per_kind = 16, methods = 16,
   in_values = 32, value_length = 1024, name_length = 256, credentials = 8, send_body = 8,
+  send_values = 32,
 }
 local LIMITS = M.PROFILE_LIMITS
 
@@ -1300,6 +1350,7 @@ local BLOCK_KEYS   = set_of({ "id", "then", "match" })
 local SAMPLE_KEYS  = set_of({ "id", "then", "rate", "match" })
 local BUDGET_KEYS  = set_of({ "decisionMs", "payingMs" })
 local CREDENTIAL_KEYS = set_of({ "header", "cookie" })
+local SEND_VALUES_KEYS = set_of({ "headers", "cookies" })
 local OP_KEYS      = set_of({ "op" })
 local OP_VALUE_KEYS  = set_of({ "op", "value" })
 local OP_VALUES_KEYS = set_of({ "op", "values" })
@@ -1330,7 +1381,7 @@ local function is_profile_id(value)
 end
 
 local function is_token(name, pattern)
-  return #name > 0 and string.find(name, pattern) == nil
+  return #name > 0 and #name <= LIMITS.name_length and string.find(name, pattern) == nil
 end
 
 -- Each kind's names as the worker can read them. A header name in capitals would never match, so it is refused.
@@ -1391,7 +1442,7 @@ local function parse_named_tests(raw, name_is_readable)
   local tests, count = {}, 0
   for name, entry in pairs(raw) do
     count = count + 1
-    if count > LIMITS.names_per_kind or #name > LIMITS.name_length or not name_is_readable(name) then return nil end
+    if count > LIMITS.names_per_kind or not name_is_readable(name) then return nil end
 
     local test = parse_value_test(entry)
     if test == nil then return nil end
@@ -1503,6 +1554,20 @@ local function parse_list(raw, max, parse_one)
   return true, parsed
 end
 
+local function name_that(is_readable)
+  return function(name) return type(name) == "string" and is_readable(name) and name or nil end
+end
+
+local function parse_send_values(raw)
+  if raw == nil then return true, nil end
+  if not is_record(raw) or not has_only(raw, SEND_VALUES_KEYS) then return false end
+
+  local headers_ok, headers = parse_list(raw.headers, LIMITS.send_values, name_that(NAME_CHECKS.header))
+  local cookies_ok, cookies = parse_list(raw.cookies, LIMITS.send_values, name_that(NAME_CHECKS.cookie))
+  if not headers_ok or not cookies_ok or (headers == nil and cookies == nil) then return false end
+  return true, { headers = headers or {}, cookies = cookies or {} }
+end
+
 local function parse_budgets(raw)
   if raw == nil then return true, nil end
   if not is_record(raw) or not has_only(raw, BUDGET_KEYS) then return false end
@@ -1540,10 +1605,12 @@ function M.parse_profile(raw)
   local budgets_ok, budgets = parse_budgets(raw.budgets)
   local credentials_ok, credentials = parse_list(raw.credentials, LIMITS.credentials, parse_credential)
   local send_body_ok, send_body = parse_list(raw.sendBody, LIMITS.send_body, parse_pathed_match)
-  if not budgets_ok or not credentials_ok or not send_body_ok then return nil end
+  local send_values_ok, send_values = parse_send_values(raw.sendValues)
+  if not budgets_ok or not credentials_ok or not send_body_ok or not send_values_ok then return nil end
 
   return {
     id = raw.id, ttlSeconds = ttl, rules = rules, budgets = budgets, credentials = credentials, sendBody = send_body,
+    sendValues = send_values,
   }
 end
 
@@ -1873,6 +1940,38 @@ end
 function M.again_asks_for_body(decision)
   local send = decision.again.send
   return is_array(send) and contains(send, "body")
+end
+
+local function readable_names(raw, is_readable)
+  local names = array()
+  if not is_array(raw) then return names end
+  for _, name in ipairs(raw) do
+    if #names == LIMITS.send_values then break end
+    if type(name) == "string" and is_readable(name) then names[#names + 1] = name end
+  end
+  return names
+end
+
+-- againAsksForValues: a name it may not ask for, or one past the limit, is left out and the call still goes.
+function M.again_asks_for_values(decision)
+  local send, values = decision.again.send, decision.again.values
+  if not is_array(send) or not contains(send, "values") or not is_record(values) then return NO_VALUES end
+
+  return {
+    headers = readable_names(values.headers, NAME_CHECKS.header),
+    cookies = readable_names(values.cookies, NAME_CHECKS.cookie),
+  }
+end
+
+-- valuesToSend: those the site always sends, those the profile names, and those an `again` asks for.
+function M.values_to_send(site, profile, again)
+  local out = { headers = array(), cookies = array() }
+  for _, source in ipairs({ site, profile and profile.sendValues or NO_VALUES, again or NO_VALUES }) do
+    for kind, names in pairs(out) do
+      for _, name in ipairs(source[kind]) do names[#names + 1] = name end
+    end
+  end
+  return out
 end
 
 -- againBudgetMs: how long the one extra call may take: the budget asked for, within the request kind's bounds,
@@ -2345,7 +2444,7 @@ function M.access(revision, has_relay)
   if outcome.kind == "block" and not refresh then return respond(M.local_block_answer(outcome.ruleId)) end
 
   local body = M.read_body(method, by_name["content-type"])
-  local payload, mcp = M.extract({
+  local request = {
     method = method,
     url = request_uri,
     host = host,
@@ -2355,14 +2454,22 @@ function M.access(revision, has_relay)
     entries = entries,
     body = body.data,
     streamed = body.streamed,
-  }, { revision = revision, exclude = settings.exclude, debug = settings.debug_log_raw_payload })
-  payload.requestId = request_id
-  if has_relay and revision == M.ADAPTER_SET and M.site_mcp_target(settings, ngx.var.scheme, ngx.var.http_host) then
-    payload.supportsSiteMcp = true
+  }
+  local supports_site_mcp = has_relay and revision == M.ADAPTER_SET
+    and M.site_mcp_target(settings, ngx.var.scheme, ngx.var.http_host) ~= nil
+  local function extract_under(held, again_values)
+    local extracted, carriage = M.extract(request, {
+      revision = revision, exclude = settings.exclude, debug = settings.debug_log_raw_payload,
+      send_values = M.values_to_send(settings.send_values, held, again_values),
+    })
+    extracted.requestId = request_id
+    extracted.profileId = held and held.id or nil
+    extracted.supportsSiteMcp = supports_site_mcp or nil
+    return extracted, carriage
   end
+  local payload, mcp = extract_under(profile)
 
-  local function call_under(held, body_asked)
-    payload.profileId = held and held.id or nil
+  local function add_body(held, body_asked)
     payload.body = M.request_body_field(body, body_asked or M.profile_asks_for_body(held, facts), settings.send_body)
   end
 
@@ -2421,7 +2528,7 @@ function M.access(revision, has_relay)
     return nil, res, err
   end
 
-  call_under(profile, false)
+  add_body(profile, false)
   if profile then M.note_call(profile_host) end
   local decision, res, err = ask(paying and budgets.payment_timeout_ms or budgets.timeout_ms)
   -- One more call, under the profile the first answer carried, whose credentials make the request
@@ -2430,7 +2537,8 @@ function M.access(revision, has_relay)
     if holds_profiles then M.take_profile(profile_host, decision.profile) end
     local held = holds_profiles and M.held_profile(profile_host) or nil
     paying = paying or M.presents_profile_credential(held, facts)
-    call_under(held, M.again_asks_for_body(decision))
+    payload = extract_under(held, M.again_asks_for_values(decision))
+    add_body(held, M.again_asks_for_body(decision))
     decision, res, err = ask(M.again_budget_ms(decision, paying, M.decision_budgets(settings, held), settings.chosen_by_site))
     if decision and M.asks_again(decision) then decision, err = nil, "again twice in a row" end
   end

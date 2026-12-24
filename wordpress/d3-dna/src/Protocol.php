@@ -75,6 +75,14 @@ final class Protocol
         'cf-access-jwt-assertion', 'cf-access-client-id', 'cf-access-client-secret',
     ];
 
+    // Asks for nothing beyond what every call carries.
+    const NO_VALUES = ['headers' => [], 'cookies' => []];
+
+    const SECRET_WORD = '/auth|token|secret|key|session|cookie|passw|csrf|xsrf|jwt|credential|oidc|nonce/';
+
+    // Secret-looking names whose value DNA itself verifies, or that hold no secret.
+    const ALWAYS_SENT_HEADERS = ['payment-authorization', 'x-ans-status-token', 'idempotency-key', 'signature-key'];
+
     // Presenting one of these under its cap is a payment, and buys the payment budget.
     const PAYMENT_HEADER_CAPS = [
         'payment-signature' => 4096, 'x-payment' => 4096, 'payment-authorization' => 4096,
@@ -106,6 +114,8 @@ final class Protocol
         'sample_rate' => ['DNA_SAMPLE_RATE'],
         'local_rules' => ['DNA_LOCAL_RULES'],
         'send_body' => ['DNA_SEND_BODY'],
+        'send_headers' => ['DNA_SEND_HEADERS'],
+        'send_cookies' => ['DNA_SEND_COOKIES'],
     ];
 
     public static function mcpKeyArgumentSchema()
@@ -253,6 +263,10 @@ final class Protocol
             'sample_rate' => self::siteSampleRate($read($names['sample_rate'])),
             'local_rules' => !self::isSwitchedOff($read($names['local_rules'])),
             'send_body' => !self::isSwitchedOff($read($names['send_body'])),
+            'send_values' => [
+                'headers' => self::parseExclusionList($read($names['send_headers']), true),
+                'cookies' => self::parseExclusionList($read($names['send_cookies']), false),
+            ],
             'chosen_by_site' => [
                 'timeout_ms' => $read($names['timeout_ms']) !== null,
                 'payment_timeout_ms' => $read($names['payment_timeout_ms']) !== null,
@@ -506,13 +520,33 @@ final class Protocol
 
     private static function withListedDrops(array $out)
     {
+        $held = array_map([self::class, 'listable'], $out['held']);
+        $out['held'] = [
+            'headers' => array_slice($held['headers'], 0, self::FORWARDED_MAX_NAMES),
+            'cookies' => array_slice($held['cookies'], 0, self::FORWARDED_MAX_NAMES),
+        ];
         $out['droppedUnlisted'] = [
-            'headers' => count($out['droppedHeaders']) > self::FORWARDED_MAX_NAMES,
-            'cookies' => count($out['droppedCookies']) > self::FORWARDED_MAX_NAMES,
+            'headers' => count($out['droppedHeaders']) > self::FORWARDED_MAX_NAMES || count($held['headers']) > self::FORWARDED_MAX_NAMES,
+            'cookies' => count($out['droppedCookies']) > self::FORWARDED_MAX_NAMES || count($held['cookies']) > self::FORWARDED_MAX_NAMES,
         ];
         $out['droppedHeaders'] = array_slice($out['droppedHeaders'], 0, self::FORWARDED_MAX_NAMES);
         $out['droppedCookies'] = array_slice($out['droppedCookies'], 0, self::FORWARDED_MAX_NAMES);
         return $out;
+    }
+
+    /** The endpoint reads no longer name, and no rule can hold one, so it goes unnamed without a flag. */
+    private static function listable(array $names)
+    {
+        return array_values(array_filter($names, function ($name) {
+            return strlen($name) <= self::NAMESPACE_NAME_MAX_LENGTH;
+        }));
+    }
+
+    /** isHeldHeader: a lowercase name that reads like a credential, whose value stays at the site until asked for by name. */
+    public static function isHeldHeader($name)
+    {
+        return preg_match(self::SECRET_WORD, $name) === 1 && !self::startsWith($name, 'sec-')
+            && !in_array($name, self::ALWAYS_SENT_HEADERS, true);
     }
 
     /**
@@ -543,14 +577,16 @@ final class Protocol
 
     /**
      * forwardAll: every header and cookie but the never-sent, the excluded and our two
-     * cookies. `headers` and `cookies` come back as name => value arrays.
+     * cookies. A site's cookie, and a header that reads like a credential, goes by name
+     * alone in `held` unless `$send` names it. `headers` and `cookies` come back as
+     * name => value arrays.
      */
-    public static function forwardAll(array $entries, array $exclude, array $caps)
+    public static function forwardAll(array $entries, array $exclude, array $caps, array $send = self::NO_VALUES)
     {
         $excludedHeaders = array_flip($exclude['headers']);
         $excludedCookies = array_flip($exclude['cookies']);
         $never = array_flip(self::NEVER_FORWARDED_HEADERS);
-        $out = ['headers' => [], 'cookies' => [], 'droppedHeaders' => [], 'droppedCookies' => []];
+        $out = ['headers' => [], 'cookies' => [], 'droppedHeaders' => [], 'droppedCookies' => [], 'held' => self::NO_VALUES];
         $pooled = [];
 
         foreach ($entries as $entry) {
@@ -563,6 +599,8 @@ final class Protocol
                 } else {
                     $out['headers'][$name] = $value;
                 }
+            } elseif (self::isHeldHeader($name) && !in_array($name, $send['headers'], true)) {
+                $out['held']['headers'][] = $name;
             } else {
                 $pooled[] = ['kind' => 'header', 'name' => $name, 'value' => $value];
             }
@@ -581,6 +619,8 @@ final class Protocol
             $seen[$name] = true;
             if (self::isNamespaceCookie($name)) {
                 self::keepOurs($out, $name, $value, $budget);
+            } elseif (!in_array($name, $send['cookies'], true)) {
+                $out['held']['cookies'][] = $name;
             } elseif (++$theirs > self::FORWARDED_MAX_COOKIES) {
                 $out['droppedCookies'][] = $name;
             } else {
@@ -620,6 +660,7 @@ final class Protocol
             'cookies' => [],
             'droppedHeaders' => $dropped,
             'droppedCookies' => [],
+            'held' => self::NO_VALUES,
             'droppedUnlisted' => ['headers' => false, 'cookies' => false],
         ];
     }
@@ -653,9 +694,9 @@ final class Protocol
             if (count($out) === self::MAX_DEBUG_HEADERS) break;
 
             list($name, $value) = $entry;
-            if (!isset($never[$name]) && !isset($keptBack[$name]) && strlen($value) <= self::MAX_DEBUG_HEADER_LENGTH) {
-                $out[$name] = $value;
-            }
+            if (isset($never[$name]) || isset($keptBack[$name]) || self::isHeldHeader($name)) continue;
+
+            if (strlen($value) <= self::MAX_DEBUG_HEADER_LENGTH) $out[$name] = $value;
         }
 
         return $out;
@@ -1020,7 +1061,8 @@ final class Protocol
      * The decision payload, and the MCP carriage when revision 3 read one.
      * $req: method, url, host, ip, secure, timestamp, entries, and either `body`
      * (the bytes) or `streamed` (digest and credential search of a body too large
-     * to hold), or `body_unavailable` when PHP consumed it (multipart).
+     * to hold), or `body_unavailable` when PHP consumed it (multipart). $opts['send']
+     * names the values that go though they would otherwise stay at the site.
      */
     public static function extract(array $req, array $opts)
     {
@@ -1029,7 +1071,7 @@ final class Protocol
         $byName = self::lookup($req['entries']);
         $forwardsAll = $revision >= self::FORWARDS_ALL_SINCE;
         $forwarded = $forwardsAll
-            ? self::forwardAll($req['entries'], $exclude, self::HEADER_LENGTH_CAPS)
+            ? self::forwardAll($req['entries'], $exclude, self::HEADER_LENGTH_CAPS, $opts['send'] ?? self::NO_VALUES)
             : self::allowlisted($byName);
         $headers = $forwarded['headers'];
         $dropped = $forwarded['droppedHeaders'];
@@ -1093,6 +1135,7 @@ final class Protocol
             $payload['cookies'] = $forwarded['cookies'];
             $payload += self::withheldOf($exclude, $forwarded['droppedUnlisted']);
         }
+        if ($forwarded['held'] !== self::NO_VALUES) $payload['held'] = $forwarded['held'];
         if ($forwarded['droppedCookies'] !== []) $payload['droppedCookies'] = $forwarded['droppedCookies'];
         if ($mcp !== null && $mcp['facts'] !== null) $payload['mcp'] = $mcp['facts'];
         if (!empty($opts['debug'])) $payload['debugHeaders'] = self::debugHeadersOf($req['entries'], $exclude['headers']);
@@ -1120,7 +1163,12 @@ final class Protocol
         $wire['url'] = self::latin1ToUtf8($wire['url']);
         $wire['host'] = self::latin1ToUtf8($wire['host']);
         if (isset($wire['mcp'])) $wire['mcp'] = (object) $wire['mcp'];
-        foreach (['droppedUnlisted', 'excluded'] as $record) {
+        if (isset($wire['held'])) {
+            $wire['held'] = array_map(function (array $names) {
+                return array_map([self::class, 'latin1ToUtf8'], $names);
+            }, $wire['held']);
+        }
+        foreach (['droppedUnlisted', 'excluded', 'held'] as $record) {
             if (isset($wire[$record])) $wire[$record] = (object) $wire[$record];
         }
 
@@ -1375,6 +1423,7 @@ final class Protocol
     const PROFILE_NAME_MAX_LENGTH = 256;
     const PROFILE_MAX_CREDENTIALS = 8;
     const PROFILE_MAX_SEND_BODY = 8;
+    const PROFILE_MAX_SEND_VALUES = 32;
     const PROFILE_BUDGET_MAX_MS = 600000;
 
     const PROFILE_ID = '/^[A-Za-z0-9_-]{1,64}$/D';
@@ -1456,7 +1505,32 @@ final class Protocol
             $profile['sendBody'] = $sendBody;
         }
 
+        if (self::has($raw, 'sendValues')) {
+            $sendValues = self::parseSendValues($raw->sendValues);
+            if ($sendValues === null) return null;
+            $profile['sendValues'] = $sendValues;
+        }
+
         return $profile;
+    }
+
+    /** One or both kinds, each a list of 1 to 32 names a rule could name. */
+    private static function parseSendValues($raw)
+    {
+        if (!self::isRecord($raw) || !self::hasOnly($raw, ['headers', 'cookies'])) return null;
+
+        $values = self::NO_VALUES;
+        foreach (['headers' => 'header', 'cookies' => 'cookie'] as $list => $kind) {
+            if (!self::has($raw, $list)) continue;
+
+            $names = self::parseList($raw->{$list}, 1, self::PROFILE_MAX_SEND_VALUES, function ($name) use ($kind) {
+                return self::isReadableName($kind, $name) ? $name : null;
+            });
+            if ($names === null) return null;
+            $values[$list] = $names;
+        }
+
+        return $values === self::NO_VALUES ? null : $values;
     }
 
     /** Each entry parsed, or null when the list is not a list, its length is out of bounds, or any entry is refused. */
@@ -1677,7 +1751,7 @@ final class Protocol
         $tests = [];
         foreach ($named as $name => $inner) {
             $name = (string) $name;
-            if (strlen($name) > self::PROFILE_NAME_MAX_LENGTH || !self::isReadableName($kind, $name)) return null;
+            if (!self::isReadableName($kind, $name)) return null;
 
             $test = self::parseValueTest($inner);
             if ($test === null) return null;
@@ -1689,6 +1763,8 @@ final class Protocol
 
     private static function isReadableName($kind, $name)
     {
+        if (!is_string($name) || strlen($name) > self::PROFILE_NAME_MAX_LENGTH) return false;
+
         if ($kind === 'header') {
             return preg_match(self::PROFILE_HEADER_NAME, $name) === 1
                 && !in_array($name, self::NEVER_FORWARDED_HEADERS, true)
@@ -2051,6 +2127,41 @@ final class Protocol
         return ['base64' => base64_encode($body['data'])];
     }
 
+    // ── Held values (send-values.ts) ─────────────────────────────────────────
+
+    /** valuesToSend: those the site always sends, those the profile names, and those an `again` asks for. */
+    public static function valuesToSend(array $site, $profile, array $again = self::NO_VALUES)
+    {
+        $profiled = $profile['sendValues'] ?? self::NO_VALUES;
+        return [
+            'headers' => array_merge($site['headers'], $profiled['headers'], $again['headers']),
+            'cookies' => array_merge($site['cookies'], $profiled['cookies'], $again['cookies']),
+        ];
+    }
+
+    /** againAsksForValues: a name it may not ask for, or one past the limit, is left out and the call still goes. */
+    public static function againAsksForValues($decision)
+    {
+        $again = self::prop($decision, 'again');
+        $values = self::prop($again, 'values');
+        if (!self::againSends($again, 'values') || !self::isRecord($values)) return self::NO_VALUES;
+
+        return [
+            'headers' => self::readableNames('header', self::prop($values, 'headers')),
+            'cookies' => self::readableNames('cookie', self::prop($values, 'cookies')),
+        ];
+    }
+
+    private static function readableNames($kind, $raw)
+    {
+        if (!is_array($raw)) return [];
+
+        $names = array_filter($raw, function ($name) use ($kind) {
+            return self::isReadableName($kind, $name);
+        });
+        return array_slice($names, 0, self::PROFILE_MAX_SEND_VALUES);
+    }
+
     /** The profile a host holds once a decision is taken: the one it carried, none if refused or dropped, else the one held. */
     public static function profileAfterDecision($decision, $held)
     {
@@ -2138,8 +2249,13 @@ final class Protocol
     /** againAsksForBody: a name this build does not know is not sent, and a `send` that is not a list asks for nothing. */
     public static function againAsksForBody($decision)
     {
-        $send = self::prop(self::prop($decision, 'again'), 'send');
-        return is_array($send) && in_array('body', $send, true);
+        return self::againSends(self::prop($decision, 'again'), 'body');
+    }
+
+    private static function againSends($again, $what)
+    {
+        $send = self::prop($again, 'send');
+        return is_array($send) && in_array($what, $send, true);
     }
 
     /** againBudgetMs: the budget the `again` asks for, within the request kind's bounds, unless the site set its own. */

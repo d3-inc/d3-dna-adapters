@@ -22,6 +22,13 @@ const profile = (id, extraBody = []) => ({
   sendBody: [{ ...onPath('/premium/body'), method: ['POST'] }, ...extraBody],
 });
 
+/** Holds nothing but the values it asks for. */
+const valuesProfile = {
+  id: 'p-values',
+  rules: [],
+  sendValues: { headers: ['x-api-key'], cookies: ['tier'] },
+};
+
 const pass = (extra = {}) => [200, { action: 'pass', verdict, ...extra }];
 
 const SCENARIOS = {
@@ -42,6 +49,19 @@ const SCENARIOS = {
 
     askedAgain.add(payload.requestId);
     return pass({ again: { send: ['later', 'body'] } });
+  },
+  valuesprofile: () => pass({ profile: valuesProfile }),
+  // Asks for two held values, beside names no build may send.
+  againvalues: (payload) => {
+    if (askedAgain.has(payload.requestId)) return pass();
+
+    askedAgain.add(payload.requestId);
+    return pass({
+      again: {
+        send: ['values'],
+        values: { headers: ['authorization', 'x-api-key'], cookies: ['sid', 'tier'] },
+      },
+    });
   },
   againtwice: () => pass({ again: {} }),
   // The profile the again carries names a credential the request presents; the second call then fails.

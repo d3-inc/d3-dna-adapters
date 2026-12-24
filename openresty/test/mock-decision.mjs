@@ -43,6 +43,11 @@ const AGAIN_PAYING_PROFILE = {
   rules: [],
   credentials: [{ header: { 'x-site-pay': { op: 'present' } } }],
 };
+const VALUES_PROFILE = {
+  id: 'p4',
+  rules: [],
+  sendValues: { headers: ['x-api-key'], cookies: ['session'] },
+};
 const askedAgain = new Set();
 
 const SCENARIOS = {
@@ -144,6 +149,19 @@ const SCENARIOS = {
 
     askedAgain.add(payload.requestId);
     return [200, { action: 'pass', again: { send: ['later', 'body'] } }];
+  },
+  profilevalues: () => pass({ profile: VALUES_PROFILE }),
+  againvalues: (payload) => {
+    if (askedAgain.has(payload.requestId)) return pass();
+
+    askedAgain.add(payload.requestId);
+    return [
+      200,
+      {
+        action: 'pass',
+        again: { send: ['values'], values: { headers: ['x-api-key'], cookies: ['session'] } },
+      },
+    ];
   },
   againtwice: () => [200, { action: 'pass', again: {} }],
   // The profile the again carries names a credential; the second call then fails.

@@ -32,7 +32,7 @@ visit() {
 
 answer=$(visit -H 'Cookie: site=1; __Host-d3person=p' 'http://127.0.0.1:8080/a?keep=1&d3pay_browser=x')
 check "a pass reaches the origin tagged" "X-D3-Edge: pass" "$answer"
-check "the origin never sees our cookie or parameter" "origin cookie=[site=1] query=[keep=1]" "$answer"
+check "the origin never sees our cookie or parameter" "origin cookie=[site=1] key=[] query=[keep=1]" "$answer"
 
 answer=$(visit http://127.0.0.1:8081/a)
 check "a block answers 403" "HTTP/1.1 403" "$answer"
@@ -56,5 +56,21 @@ for port in 8084 8085; do
   check "a paid visitor of a dead origin gets the cookie ($port)" "Set-Cookie: __Host-d3pay=t" "$answer"
 done
 check "the site's own error page is served" "sorry" "$answer"
+
+credentials() {
+  visit -H 'Cookie: tier=cookie-value' -H 'X-Api-Key: key-value' "$@"
+}
+
+answer=$(credentials http://127.0.0.1:8086/a)
+check "a cookie and an API key never reach DNA by default" "X-D3-Edge: pass" "$answer"
+check "the origin gets both unchanged" "origin cookie=[tier=cookie-value] key=[key-value]" "$answer"
+
+answer=$(credentials http://127.0.0.1:8087/a)
+check "the call that brings a profile holds the values" "X-D3-Edge: pass" "$answer"
+answer=$(credentials http://127.0.0.1:8087/a)
+check "a held profile that names the values gets them" '"ruleId":"values-sent"' "$answer"
+
+answer=$(credentials http://127.0.0.1:8088/a)
+check "an again that names the values gets them" '"ruleId":"values-sent"' "$answer"
 
 [ "$failures" -eq 0 ]

@@ -59,9 +59,10 @@ start
 
 ERROR_LOG="$work/logs/error.log" node run.mjs live; live=$?
 
-# The site's own sample rate, with local rules and bodies switched off, over the profile DNA sends.
+# The site's own sample rate and values it always sends, with local rules and bodies switched off, over the profile DNA sends.
 docker rm -f "$NAME" >/dev/null 2>&1
-start -e DNA_SAMPLE_RATE=0.001 -e DNA_LOCAL_RULES=false -e DNA_SEND_BODY=' False '
+start -e DNA_SAMPLE_RATE=0.001 -e DNA_LOCAL_RULES=false -e DNA_SEND_BODY=' False ' \
+  -e DNA_SEND_HEADERS=X-Api-Key -e DNA_SEND_COOKIES=session,sid
 ERROR_LOG="$work/logs/error.log" node run.mjs site; site=$?
 
 docker rm -f "$NAME" >/dev/null 2>&1

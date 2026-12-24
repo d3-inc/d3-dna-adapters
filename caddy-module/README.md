@@ -8,14 +8,15 @@ or answered with DNA's payment instructions.
 Use [`caddy/`](../caddy) instead to keep stock Caddy: it needs no build, but
 rides the forward-auth dialect and cannot hold a profile.
 
-|                                     | `caddy/` (stock Caddy) | `caddy-module/` |
-| ----------------------------------- | ---------------------- | --------------- |
-| Build                               | none                   | `xcaddy`        |
-| Dialect                             | forward-auth           | decision `POST` |
-| Body digest checked                 | no (`body-unattested`) | yes, to 1 MiB   |
-| Request body sent when DNA asks     | no                     | yes, to 1 MiB   |
-| Profile: local blocks, sample rules | no                     | yes             |
-| Same-site MCP relay                 | yes                    | not yet         |
+|                                        | `caddy/` (stock Caddy) | `caddy-module/` |
+| -------------------------------------- | ---------------------- | --------------- |
+| Build                                  | none                   | `xcaddy`        |
+| Dialect                                | forward-auth           | decision `POST` |
+| Body digest checked                    | no (`body-unattested`) | yes, to 1 MiB   |
+| Request body sent when DNA asks        | no                     | yes, to 1 MiB   |
+| Cookie or key value sent when DNA asks | no                     | yes             |
+| Profile: local blocks, sample rules    | no                     | yes             |
+| Same-site MCP relay                    | yes                    | not yet         |
 
 ## Requirements
 
@@ -51,6 +52,8 @@ Caddy 2.11.9 and Go 1.26, as `go.mod` pins them.
 | `exclude_cookies` | none                                  | Cookie names DNA is never sent                                                         |
 | `local_rules`     | `true`                                | `false` ignores a profile's block rules, so every request takes the call               |
 | `send_body`       | `true`                                | `false` sends DNA no request body, and tells it so on every call                       |
+| `send_headers`    | none                                  | Header names whose value DNA is sent on every call, though it would stay at your site  |
+| `send_cookies`    | none                                  | Cookie names whose value DNA is sent on every call                                     |
 
 With DNA off the module still takes DNA's headers, cookies and URL parameters
 off each request before your site sees it.
@@ -58,6 +61,20 @@ off each request before your site sees it.
 Behind a load balancer or CDN, list it in Caddy's
 [`trusted_proxies`](https://caddyserver.com/docs/caddyfile/options#trusted-proxies)
 server option. DNA is then sent the visitor's address, not the proxy's.
+
+## Cookies and credentials
+
+DNA is sent the names of your site's cookies, not their values. The same goes for
+a header whose name reads like a credential, such as `x-api-key`.
+[The protocol](../PROTOCOL.md#what-stays-at-the-site) lists the words that decide.
+
+A value is sent only when something asks for it by name:
+
+- You do, with `send_headers` or `send_cookies`.
+- DNA does, in the profile your site holds or in its answer to a call.
+
+`exclude_headers` and `exclude_cookies` win over both. `Authorization` is never
+sent. Your site gets every header and cookie of its own unchanged.
 
 ## Request bodies
 

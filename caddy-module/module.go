@@ -44,6 +44,8 @@ type Handler struct {
 	ExcludeCookies []string       `json:"exclude_cookies,omitempty"`
 	LocalRules     *bool          `json:"local_rules,omitempty"`
 	SendBody       *bool          `json:"send_body,omitempty"`
+	SendHeaders    []string       `json:"send_headers,omitempty"`
+	SendCookies    []string       `json:"send_cookies,omitempty"`
 
 	on         bool
 	client     decisionClient
@@ -52,6 +54,7 @@ type Handler struct {
 	sampleRate float64
 	switches   localRuleSwitches
 	sendBody   bool
+	sendValues namesLists
 	bodyWait   time.Duration
 	exclude    exclusions
 	profiles   *profileStore
@@ -101,8 +104,12 @@ func (h *Handler) setup(logger *zap.Logger, replacer *caddy.Replacer) error {
 	}
 	h.sendBody = h.SendBody == nil || *h.SendBody
 	h.exclude = exclusions{
-		headers: parseExclusionList(h.ExcludeHeaders, true),
-		cookies: parseExclusionList(h.ExcludeCookies, false),
+		headers: parseNameList(h.ExcludeHeaders, true),
+		cookies: parseNameList(h.ExcludeCookies, false),
+	}
+	h.sendValues = namesLists{
+		Headers: parseNameList(h.SendHeaders, true),
+		Cookies: parseNameList(h.SendCookies, false),
 	}
 
 	if warning := exclusionOverflowWarning(h.exclude); warning != "" {
@@ -185,6 +192,8 @@ func parseCaddyfile(helper httpcaddyfile.Helper) (caddyhttp.MiddlewareHandler, e
 //		exclude_cookies <names...>
 //		local_rules     <bool>
 //		send_body       <bool>
+//		send_headers    <names...>
+//		send_cookies    <names...>
 //	}
 func (h *Handler) UnmarshalCaddyfile(d *caddyfile.Dispenser) error {
 	d.Next()
@@ -209,6 +218,12 @@ func (h *Handler) unmarshalSubdirective(d *caddyfile.Dispenser) error {
 		return nil
 	case "exclude_cookies":
 		h.ExcludeCookies = append(h.ExcludeCookies, d.RemainingArgs()...)
+		return nil
+	case "send_headers":
+		h.SendHeaders = append(h.SendHeaders, d.RemainingArgs()...)
+		return nil
+	case "send_cookies":
+		h.SendCookies = append(h.SendCookies, d.RemainingArgs()...)
 		return nil
 	case "api_key", "endpoint", "enabled", "fail_mode", "timeout", "payment_timeout", "sample_rate", "local_rules",
 		"send_body":

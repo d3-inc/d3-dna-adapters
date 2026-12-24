@@ -86,7 +86,7 @@ same("constants: MCP_KEY_ARGUMENT_SCHEMA", dna.MCP_KEY_ARGUMENT_SCHEMA, c.MCP_KE
 same("constants: SEND_BODY_MAX_BYTES", dna.SEND_BODY_MAX_BYTES, c.SEND_BODY_MAX_BYTES)
 
 for _, case in ipairs(parity.forwardAll) do
-  same("forwardAll: " .. case.name, dna.forward_all(entries_of(case.headers), case.exclude, dna.HEADER_LENGTH_CAPS), case.out)
+  same("forwardAll: " .. case.name, dna.forward_all(entries_of(case.headers), case.exclude, dna.HEADER_LENGTH_CAPS, case.send), case.out)
 end
 
 for _, case in ipairs(parity.withheld) do
@@ -200,7 +200,7 @@ for _, case in ipairs(parity.settings) do
   same("readAdapterSettings: " .. case.name, {
     endpoint = s.endpoint, apiKey = s.api_key, failMode = s.fail_mode, timeoutMs = s.timeout_ms,
     paymentTimeoutMs = s.payment_timeout_ms, debugLogRawPayload = s.debug_log_raw_payload, exclude = s.exclude,
-    sampleRate = s.sample_rate, localRules = s.local_rules, sendBody = s.send_body,
+    sampleRate = s.sample_rate, localRules = s.local_rules, sendBody = s.send_body, sendValues = s.send_values,
     chosenBySite = {
       timeoutMs = s.chosen_by_site.timeout_ms, paymentTimeoutMs = s.chosen_by_site.payment_timeout_ms,
       sampleRate = s.chosen_by_site.sample_rate,
@@ -243,6 +243,19 @@ for _, case in ipairs(vectors("profile-parse.json").cases) do
   local valid = valid_in_this_build(case)
   same((valid and "parseProfile accepts " or "parseProfile refuses ") .. case.name,
     dna.parse_profile(case.profile) ~= nil, valid)
+end
+
+for _, case in ipairs(vectors("held-values.json").cases) do
+  local headers = {}
+  for name, value in pairs(case.headers) do headers[#headers + 1] = { name, value } end
+  if case.cookie then headers[#headers + 1] = { "cookie", case.cookie } end
+  local out = dna.forward_all(entries_of(headers), case.exclude or NO_EXCLUSIONS, dna.HEADER_LENGTH_CAPS, case.send)
+  table.sort(out.held.headers)
+  table.sort(case.expect.held.headers)
+  same("held values: " .. case.name,
+    { headers = out.headers, cookies = out.cookies, held = out.held, droppedUnlisted = out.droppedUnlisted },
+    { headers = case.expect.headers, cookies = case.expect.cookies, held = case.expect.held,
+      droppedUnlisted = case.expect.droppedUnlisted or { headers = false, cookies = false } })
 end
 
 for _, group in ipairs(vectors("local-rules.json").groups) do
@@ -288,6 +301,10 @@ end
 
 for _, case in ipairs(parity.againSends) do
   same("againAsksForBody: " .. case.name, dna.again_asks_for_body({ action = "pass", again = case.again }), case.out)
+end
+
+for _, case in ipairs(parity.againValues) do
+  same("againAsksForValues: " .. case.name, dna.again_asks_for_values({ action = "pass", again = case.again }), case.out)
 end
 
 local body_profile = dna.parse_profile(parity.bodyWanted.profile)
@@ -381,7 +398,11 @@ local p3, m3 = dna.extract(req, { revision = 3, exclude = { headers = { "x-custo
 check("revision 3 keeps an excluded header back", p3.headers["x-custom"] == nil)
 check("revision 3 echoes the exclusion", p3.excluded and p3.excluded.headers[1] == "x-custom")
 check("revision 3 never forwards authorization", p3.headers.authorization == nil)
-check("revision 3 forwards the site's cookies, not ours", p3.cookies.sid == "1" and p3.cookies["__Host-d3pay"] == nil)
+check("revision 3 names the site's cookie and keeps its value, an empty kind a list",
+  p3.cookies.sid == nil and dna.json_encode(p3.held) == '{"cookies":["sid"],"headers":[]}', dna.json_encode(p3.held))
+check("revision 1 holds nothing, since it never sent it", p1.held == nil)
+local p_sent = dna.extract(req, { revision = 3, exclude = NO_EXCLUSIONS, send_values = { headers = {}, cookies = { "sid" } } })
+check("revision 3 sends a value asked for, and then holds nothing", p_sent.cookies.sid == "1" and p_sent.held == nil)
 check("revision 3 lifts the call's key", p3.headers["payment-authorization"] == "Payment k")
 check("revision 3 strips it from the origin's body", m3.origin_body and not m3.origin_body:find("dna.d3.com/key", 1, true))
 check("revision 3 names the call", p3.mcp and p3.mcp.method == "tools/call" and p3.mcp.tool == "a")
@@ -620,6 +641,20 @@ same("failed call: the refresh turn's request gets its local block, paying or no
 same("failed call: a paying request gets the 502", dna.failed_call_answer(false, true, "open").status, 502)
 same("failed call: fail-closed answers 403", dna.failed_call_answer(false, false, "closed").mode, "fail-closed")
 same("failed call: otherwise it falls open", dna.failed_call_answer(false, false, "open"), nil)
+
+local naming = dna.parse_profile(cjson.decode('{"id":"v","rules":[],"sendValues":{"cookies":["p"]}}'))
+local site_values = { headers = { "x-a" }, cookies = {} }
+same("values to send: the site's, the profile's and an again's",
+  dna.values_to_send(site_values, naming, { headers = {}, cookies = { "g" } }),
+  { headers = { "x-a" }, cookies = { "p", "g" } })
+same("values to send: the site's alone with no profile", dna.values_to_send(site_values, nil),
+  { headers = { "x-a" }, cookies = dna.array() })
+for _, kind in ipairs({ "headers", "cookies" }) do
+  local function reads(length)
+    return dna.parse_profile({ id = "n", rules = dna.array(), sendValues = { [kind] = dna.array({ string.rep("n", length) }) } }) ~= nil
+  end
+  check("sendValues: a name of 256 is read, one of 257 refuses the profile, in " .. kind, reads(256) and not reads(257))
+end
 
 local function profile_with_standing(standing)
   return { id = "st", rules = dna.array(), standing = standing }

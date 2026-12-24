@@ -195,14 +195,14 @@ func asksAgain(d decision) bool {
 	return d.action == "pass" && d.payment == nil && json.Unmarshal(d.again, &again) == nil && again != nil
 }
 
-// againAsksForBody ignores a name in `send` this build does not know, and a `send` that is not a list.
-func againAsksForBody(d decision) bool {
+// againAsksFor ignores a name in `send` this build does not know, and a `send` that is not a list.
+func againAsksFor(d decision, wanted string) bool {
 	var send []any
 	if json.Unmarshal(objectOf(d.again)["send"], &send) != nil {
 		return false
 	}
 	for _, name := range send {
-		if name == "body" {
+		if name == wanted {
 			return true
 		}
 	}

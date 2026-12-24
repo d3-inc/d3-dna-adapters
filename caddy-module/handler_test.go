@@ -193,7 +193,7 @@ func TestPassesToTheOriginAndTagsIt(t *testing.T) {
 			t.Fatalf("payload %s = %v, want %v", field, call.payload[field], want)
 		}
 	}
-	if payloadMap(t, call, "headers")["user-agent"] != "agent/1" || payloadMap(t, call, "cookies")["site"] != "1" {
+	if payloadMap(t, call, "headers")["user-agent"] != "agent/1" || payloadMap(t, call, "held")["cookies"] == nil {
 		t.Fatalf("payload forwarded %v", call.payload)
 	}
 	if _, sent := payloadMap(t, call, "headers")["cookie"]; sent {

@@ -126,8 +126,8 @@ async function core(label, { port, reports }) {
   );
   check(
     `${label}: pass: the site cookies but sid and ours`,
-    p.cookies?.theme === 'dark' && !p.cookies?.sid && !p.cookies?.['__Host-d3pay'],
-    p.cookies
+    JSON.stringify(p.held?.cookies) === '["theme"]' && JSON.stringify(p.cookies) === '{}',
+    { held: p.held, cookies: p.cookies }
   );
   // One cookie a request: nginx and Apache refuse a header line past 8k, and both at the cap make one.
   const forwardedAt = async (length) => {
@@ -998,7 +998,7 @@ async function core(label, { port, reports }) {
   check(
     `${label}: a WordPress login cookie stays on the server, named as kept back`,
     s.decisions[0]?.payload.cookies?.[`wordpress_logged_in_${hash}`] === undefined &&
-      s.decisions[0]?.payload.cookies?.theme === 'dark' &&
+      JSON.stringify(s.decisions[0]?.payload.held?.cookies) === '["theme"]' &&
       s.decisions[0]?.payload.excluded?.cookies.includes(`wordpress_logged_in_${hash}`) &&
       res.json?.cookies[`wordpress_logged_in_${hash}`] !== undefined,
     s.decisions[0]?.payload
@@ -1396,6 +1396,8 @@ async function profile() {
   );
 
   await bodies();
+  await heldValues();
+  await sendSeen('/page?scenario=profile');
 
   ageMemory(120);
   ({ res, calls } = await sendSeen('/blocked'));
@@ -1550,7 +1552,70 @@ async function bodies() {
   );
 }
 
-/** Run with DNA_LOCAL_RULES=false, DNA_SAMPLE_RATE=1 and DNA_SEND_BODY=false: what the site set wins over the profile. */
+const CREDENTIALS = {
+  headers: { 'x-api-key': 'key-value', 'x-partner': 'p', cookie: 'tier=tier-value; session=session-value' },
+};
+/** Whether a call's payload holds a value anywhere in it. */
+const carries = (call, value) => JSON.stringify(call?.payload ?? '').includes(value);
+/** The api key and the tier cookie travelled, and the session went by name. */
+const sentWhatWasAsked = ({ payload }) =>
+  payload.headers['x-api-key'] === 'key-value' &&
+  JSON.stringify(payload.cookies) === '{"tier":"tier-value"}' &&
+  JSON.stringify(payload.held) === '{"headers":[],"cookies":["session"]}';
+const keptAtSite = (call) =>
+  !['key-value', 'tier-value', 'session-value'].some((value) => carries(call, value)) &&
+  JSON.stringify(call?.payload.held) === '{"headers":["x-api-key"],"cookies":["tier","session"]}';
+const reachedWordPress = (res) =>
+  res.json?.headers['x-api-key'] === 'key-value' &&
+  res.json?.headers.cookie === CREDENTIALS.headers.cookie &&
+  res.json?.cookies.tier === 'tier-value' &&
+  res.json?.cookies.session === 'session-value';
+
+/** Cookie and credential values, which stay at the site until the profile or an again asks for one. */
+async function heldValues() {
+  let { res, calls } = await sendSeen('/premium/a', CREDENTIALS);
+  check(
+    'held: a cookie value and an x-api-key value never reach DNA by default, only their names',
+    calls.length === 1 && keptAtSite(calls[0]) && calls[0].payload.headers['x-partner'] === 'p',
+    calls
+  );
+  check('held: WordPress gets every header and cookie unchanged', reachedWordPress(res), res.json);
+
+  ({ res, calls } = await sendSeen('/premium/a?scenario=againvalues', {
+    headers: {
+      ...CREDENTIALS.headers,
+      authorization: 'Bearer site-token',
+      cookie: `sid=private; ${CREDENTIALS.headers.cookie}`,
+    },
+  }));
+  check(
+    'held: an again gets the values it names on the second call alone, never an excluded or never-sent one',
+    calls.length === 2 &&
+      keptAtSite(calls[0]) &&
+      sentWhatWasAsked(calls[1]) &&
+      calls.every((call) => !carries(call, 'private') && !carries(call, 'site-token')),
+    calls
+  );
+  ({ calls } = await sendSeen('/premium/a', CREDENTIALS));
+  check('held: the next request sends none of them', calls.length === 1 && keptAtSite(calls[0]), calls);
+
+  await sendSeen('/premium/a?scenario=valuesprofile');
+  for (let i = 0; i < 2; i++) {
+    ({ res, calls } = await sendSeen('/premium/a', CREDENTIALS));
+    check(
+      'held: a profile gets the values it names on every call while it is held',
+      calls.length === 1 && calls[0].payload.profileId === 'p-values' && sentWhatWasAsked(calls[0]),
+      calls
+    );
+  }
+
+  check('held: WordPress still gets them all', reachedWordPress(res), res.json);
+}
+
+/**
+ * Run with DNA_LOCAL_RULES=false, DNA_SAMPLE_RATE=1, DNA_SEND_BODY=false and one name in each of DNA_SEND_HEADERS
+ * and DNA_SEND_COOKIES: what the site set wins over the profile.
+ */
 async function profileSite() {
   await sendSeen('/page?scenario=profile');
   let { res, calls } = await sendSeen('/blocked');
@@ -1564,6 +1629,12 @@ async function profileSite() {
     'site: its own DNA_SAMPLE_RATE wins over every sample rule that would lower it',
     res.headers['x-d3-edge'] === 'pass' && calls.length === 1 && calls[0].sampleRate === undefined,
     { edge: res.headers['x-d3-edge'], calls }
+  );
+  ({ calls } = await sendSeen('/page', CREDENTIALS));
+  check(
+    'site: DNA_SEND_HEADERS and DNA_SEND_COOKIES send their values though nobody asked',
+    calls.length === 1 && sentWhatWasAsked(calls[0]),
+    calls
   );
   const keptBack = ({ payload }) => JSON.stringify(payload.body) === '{"omitted":"site"}';
   check('site: under DNA_SEND_BODY=false a call nobody asked a body of says so', keptBack(calls[0]), calls);

@@ -89,10 +89,11 @@ cp -R ../d3-dna "$work/d3-dna" && rm "$work/d3-dna/src/Runtime.php"
 restart_fpm PLUGIN_DIR="$work/d3-dna"
 phase unloaded; unloaded=$?
 
-# DNA's profile: local blocks, sample rules, credentials, request bodies and one more call; then what the site set wins.
+# DNA's profile: local blocks, sample rules, credentials, request bodies, held values and one more call; then what the site set wins.
 restart_fpm DNA_ENDPOINT=http://profilemock:9011/v1/decision
 phase profile; profiled=$?
-restart_fpm DNA_ENDPOINT=http://profilemock:9011/v1/decision DNA_LOCAL_RULES=false DNA_SAMPLE_RATE=1 DNA_SEND_BODY=false
+restart_fpm DNA_ENDPOINT=http://profilemock:9011/v1/decision DNA_LOCAL_RULES=false DNA_SAMPLE_RATE=1 DNA_SEND_BODY=false \
+  DNA_SEND_HEADERS=X-Api-Key DNA_SEND_COOKIES=tier
 phase profile-site; site_kept=$?
 
 # A REST prefix a plugin renamed, which nothing before WordPress's plugins can know. Last: it rewrites the site's routes.

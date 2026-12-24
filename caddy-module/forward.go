@@ -47,8 +47,8 @@ type exclusions struct {
 	cookies []string
 }
 
-// parseExclusionList never caps the list: a name cut here would be sent.
-func parseExclusionList(entries []string, lowercase bool) []string {
+// parseNameList never caps the list: an excluded name cut here would be sent.
+func parseNameList(entries []string, lowercase bool) []string {
 	var names []string
 	for _, entry := range entries {
 		for _, name := range strings.Split(entry, ",") {
@@ -79,6 +79,7 @@ type forwarded struct {
 	cookies        map[string]string
 	droppedHeaders []string
 	droppedCookies []string
+	held           namesLists
 	unlisted       namesFlags
 }
 
@@ -90,7 +91,8 @@ type candidate struct {
 
 func (c candidate) size() int { return len(c.name) + len(c.value) }
 
-func forwardAll(header http.Header, exclude exclusions) forwarded {
+// forwardAll sends a site's cookie, or a header that reads like a credential, by name alone unless `send` names it.
+func forwardAll(header http.Header, exclude exclusions, send namesLists) forwarded {
 	out := forwarded{headers: map[string]string{}, cookies: map[string]string{}}
 	var pooled []candidate
 
@@ -108,6 +110,10 @@ func forwardAll(header http.Header, exclude exclusions) forwarded {
 			}
 			continue
 		}
+		if isHeldHeader(name) && !contains(send.Headers, name) {
+			out.held.Headers = append(out.held.Headers, name)
+			continue
+		}
 		pooled = append(pooled, candidate{isHeader: true, name: name, value: value})
 	}
 
@@ -121,6 +127,10 @@ func forwardAll(header http.Header, exclude exclusions) forwarded {
 		seen[pair.name] = true
 		if isNamespaceCookie(pair.name) {
 			out.keepNamespaceCookie(pair, &ours)
+			continue
+		}
+		if !contains(send.Cookies, pair.name) {
+			out.held.Cookies = append(out.held.Cookies, pair.name)
 			continue
 		}
 		theirs++
@@ -138,7 +148,7 @@ func forwardAll(header http.Header, exclude exclusions) forwarded {
 			out.cookies[kept.name] = kept.value
 		}
 	}
-	out.capDropLists()
+	out.capNameLists()
 	return out
 }
 
@@ -217,7 +227,9 @@ func (out *forwarded) nameDrop(c candidate) {
 	}
 }
 
-func (out *forwarded) capDropLists() {
+func (out *forwarded) capNameLists() {
+	out.held.Headers, out.unlisted.Headers = listableHeld(out.held.Headers)
+	out.held.Cookies, out.unlisted.Cookies = listableHeld(out.held.Cookies)
 	if len(out.droppedHeaders) > forwardedMaxNames {
 		out.droppedHeaders = out.droppedHeaders[:forwardedMaxNames]
 		out.unlisted.Headers = true

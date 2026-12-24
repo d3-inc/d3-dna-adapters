@@ -41,6 +41,15 @@ foreach (vectors('profile-parse.json')->cases as $case) {
     check(($valid ? 'accepts ' : 'refuses ') . $case->name, (P::parseProfile($case->profile) !== null) === $valid);
 }
 
+foreach (vectors('held-values.json')->cases as $case) {
+    $raw = (array) $case->headers + (isset($case->cookie) ? ['cookie' => $case->cookie] : []);
+    $out = P::forwardAll(P::headerEntries($raw), to_array($case->exclude ?? P::NO_VALUES), P::HEADER_LENGTH_CAPS, to_array($case->send ?? P::NO_VALUES));
+    foreach (['headers', 'cookies'] as $kind) same("held values: $case->name: $kind", $out[$kind], (array) $case->expect->{$kind});
+    sort($case->expect->held->headers, SORT_STRING);
+    same("held values: $case->name: held", $out['held'], $case->expect->held);
+    same("held values: $case->name: unlisted", $out['droppedUnlisted'], $case->droppedUnlisted ?? $case->expect->droppedUnlisted ?? ['headers' => false, 'cookies' => false]);
+}
+
 foreach (vectors('local-rules.json')->groups as $group) {
     $profile = P::parseProfile($group->profile);
     check("local rules: $group->name: reads the group profile", $profile !== null);
@@ -69,8 +78,9 @@ check('refuses a profile past its size limit, however it is made up', P::parsePr
 foreach ([null, 'a', [], 1] as $raw) check('refuses ' . json_encode($raw), P::parseProfile($raw) === null);
 check('gives a profile without a life the default one', P::parseProfile(P::jsonDecode('{"id":"a","rules":[]}'))['ttlSeconds'] === 300);
 check('reads a life JSON writes as 300.0 as whole', P::parseProfile(P::jsonDecode('{"id":"a","ttlSeconds":300.0,"rules":[]}'))['ttlSeconds'] === 300);
-foreach (['"ttlSeconds":null', '"budgets":null', '"sendBody":null', '"credentials":null'] as $field) {
-    check("refuses a profile whose $field: null is present, not absent", P::parseProfile(P::jsonDecode('{"id":"a","rules":[],' . $field . '}')) === null);
+foreach (['"ttlSeconds":null', '"budgets":null', '"sendBody":null', '"credentials":null', '"sendValues":null',
+    '"sendValues":{"headers":null,"cookies":["a"]}', '"sendValues":{"cookies":{"0":"a"}}', '"sendValues":{"cookies":["' . str_repeat('a', 257) . '"]}'] as $field) {
+    check("refuses a profile whose $field is not what it reads: a null is present, not absent", P::parseProfile(P::jsonDecode('{"id":"a","rules":[],' . $field . '}')) === null);
 }
 $wanted = array_fill(0, P::PROFILE_MAX_SEND_BODY + 1, (object) ['path' => (object) ['op' => 'exact', 'value' => '/a']]);
 check('refuses more wanted bodies than the limit', P::parseProfile((object) ['id' => 'a', 'rules' => [], 'sendBody' => $wanted]) === null);
@@ -173,6 +183,44 @@ foreach ([[null, true], ['true', true], ['', true], ['no', true], ['false', fals
     check('DNA_SEND_BODY ' . json_encode($case[0]) . ' reads as ' . json_encode($case[1]), P::settings(function ($name) use ($case) {
         return $name === 'DNA_SEND_BODY' ? $case[0] : null;
     })['send_body'] === $case[1]);
+}
+
+// ── Held values ──────────────────────────────────────────────────────────────
+
+$heldOf = function ($cookie, array $send = P::NO_VALUES) {
+    return P::forwardAll(P::headerEntries(['cookie' => $cookie]), P::NO_VALUES, P::HEADER_LENGTH_CAPS, $send);
+};
+$onWire = function (array $forwarded) {
+    return P::encodePayload(['url' => '/', 'host' => 'h', 'headers' => [], 'cookies' => $forwarded['cookies'], 'held' => $forwarded['held']]);
+};
+check('held: a cookie named like a number goes as a name, in a list', strpos($onWire($heldOf('7=x; a.b=y')), '"held":{"headers":[],"cookies":["7","a.b"]}') !== false, $onWire($heldOf('7=x; a.b=y')));
+check('held: and with its value when asked for', strpos($onWire($heldOf('7=x', ['headers' => [], 'cookies' => ['7']])), '"cookies":{"7":"x"}') !== false);
+check('held: the list stays a list past a name too long to send', strpos($onWire($heldOf(str_repeat('c', 257) . '=1; a=1')), '"cookies":["a"]') !== false);
+check('held: a name past ASCII goes as the code points fetch reads', strpos($onWire($heldOf("caf\xe9=1")), "\"caf\u{e9}\"") !== false);
+$overlong = $heldOf('tier=' . str_repeat('v', P::FORWARDED_VALUE_MAX_LENGTH + 1), ['headers' => [], 'cookies' => ['tier']]);
+check('held: a value asked for past its cap is dropped, not held', $overlong['droppedCookies'] === ['tier'] && $overlong['held'] === P::NO_VALUES);
+
+$heldSettings = P::settings(function ($name) {
+    return ['DNA_SEND_HEADERS' => ' X-Api-Key, x-api-key', 'DNA_SEND_COOKIES' => 'Tier, tier'][$name] ?? null;
+});
+same('DNA_SEND_HEADERS reads lowercase, DNA_SEND_COOKIES as written', $heldSettings['send_values'], ['headers' => ['x-api-key'], 'cookies' => ['Tier', 'tier']]);
+
+$named = P::parseProfile(P::jsonDecode('{"id":"p","rules":[],"sendValues":{"headers":["x-api-key"]}}'));
+$valuesOf = function ($again) {
+    return P::againAsksForValues(P::jsonDecode('{"action":"pass","again":' . $again . '}'));
+};
+same('held: a call sends what the site, the profile and an again name', P::valuesToSend($heldSettings['send_values'], $named, ['headers' => [], 'cookies' => ['plan']]),
+    ['headers' => ['x-api-key', 'x-api-key'], 'cookies' => ['Tier', 'tier', 'plan']]);
+same('held: without a profile, the site\'s alone', P::valuesToSend(['headers' => ['x-a'], 'cookies' => []], null), ['headers' => ['x-a'], 'cookies' => []]);
+same('again: skips a name it may not ask for, and keeps the rest', $valuesOf('{"send":["later","values"],"values":{"headers":["authorization","X-Api-Key",1,"x-api-key"],"cookies":["__Host-d3pay","tier"]}}'),
+    ['headers' => ['x-api-key'], 'cookies' => ['tier']]);
+$many = array_map(function ($i) {
+    return "c$i";
+}, range(0, 32));
+check('again: stops at 32 names of a kind', $valuesOf(json_encode(['send' => ['values'], 'values' => ['cookies' => array_merge([1], $many)]]))['cookies'] === array_slice($many, 0, 32));
+foreach (['{"values":{"cookies":["tier"]}}', '{"send":["body"],"values":{"cookies":["tier"]}}', '{"send":["values"]}', '{"send":"values","values":{"cookies":["tier"]}}',
+    '{"send":["values"],"values":["tier"]}', '{"send":["values"],"values":{"cookies":"tier"}}', '{"send":["values"],"values":null}'] as $json) {
+    check("again: $json asks for no value", $valuesOf($json) === P::NO_VALUES);
 }
 
 $payload = P::withProfile(['requestId' => 'r'], $priced, ['base64' => 'AP/+']);

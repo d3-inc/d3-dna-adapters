@@ -66,7 +66,7 @@
   },
   "forwardAll": [
     {
-      "name": "every header but the never-sent, every cookie but ours",
+      "name": "every header but the never-sent, every cookie but ours held",
       "headers": [
         [
           "User-Agent",
@@ -127,12 +127,16 @@
           "user-agent": "agent/1",
           "x-custom": "yes"
         },
-        "cookies": {
-          "a": "1",
-          "b": "2"
-        },
+        "cookies": {},
         "droppedHeaders": [],
         "droppedCookies": [],
+        "held": {
+          "headers": [],
+          "cookies": [
+            "a",
+            "b"
+          ]
+        },
         "droppedUnlisted": {
           "headers": false,
           "cookies": false
@@ -167,11 +171,15 @@
         "headers": {
           "x-other": "go"
         },
-        "cookies": {
-          "theme": "dark"
-        },
+        "cookies": {},
         "droppedHeaders": [],
         "droppedCookies": [],
+        "held": {
+          "headers": [],
+          "cookies": [
+            "theme"
+          ]
+        },
         "droppedUnlisted": {
           "headers": false,
           "cookies": false
@@ -189,6 +197,311 @@
       "exclude": {
         "headers": [],
         "cookies": []
+      },
+      "send": {
+        "headers": [],
+        "cookies": [
+          "c0",
+          "c1",
+          "c2",
+          "c3",
+          "c4",
+          "c5",
+          "c6",
+          "c7",
+          "c8",
+          "c9",
+          "c10",
+          "c11",
+          "c12",
+          "c13",
+          "c14",
+          "c15",
+          "c16",
+          "c17",
+          "c18",
+          "c19",
+          "c20",
+          "c21",
+          "c22",
+          "c23",
+          "c24",
+          "c25",
+          "c26",
+          "c27",
+          "c28",
+          "c29",
+          "c30",
+          "c31",
+          "c32",
+          "c33",
+          "c34",
+          "c35",
+          "c36",
+          "c37",
+          "c38",
+          "c39",
+          "c40",
+          "c41",
+          "c42",
+          "c43",
+          "c44",
+          "c45",
+          "c46",
+          "c47",
+          "c48",
+          "c49",
+          "c50",
+          "c51",
+          "c52",
+          "c53",
+          "c54",
+          "c55",
+          "c56",
+          "c57",
+          "c58",
+          "c59",
+          "c60",
+          "c61",
+          "c62",
+          "c63",
+          "c64",
+          "c65",
+          "c66",
+          "c67",
+          "c68",
+          "c69",
+          "c70",
+          "c71",
+          "c72",
+          "c73",
+          "c74",
+          "c75",
+          "c76",
+          "c77",
+          "c78",
+          "c79",
+          "c80",
+          "c81",
+          "c82",
+          "c83",
+          "c84",
+          "c85",
+          "c86",
+          "c87",
+          "c88",
+          "c89",
+          "c90",
+          "c91",
+          "c92",
+          "c93",
+          "c94",
+          "c95",
+          "c96",
+          "c97",
+          "c98",
+          "c99",
+          "c100",
+          "c101",
+          "c102",
+          "c103",
+          "c104",
+          "c105",
+          "c106",
+          "c107",
+          "c108",
+          "c109",
+          "c110",
+          "c111",
+          "c112",
+          "c113",
+          "c114",
+          "c115",
+          "c116",
+          "c117",
+          "c118",
+          "c119",
+          "c120",
+          "c121",
+          "c122",
+          "c123",
+          "c124",
+          "c125",
+          "c126",
+          "c127",
+          "c128",
+          "c129",
+          "c130",
+          "c131",
+          "c132",
+          "c133",
+          "c134",
+          "c135",
+          "c136",
+          "c137",
+          "c138",
+          "c139",
+          "c140",
+          "c141",
+          "c142",
+          "c143",
+          "c144",
+          "c145",
+          "c146",
+          "c147",
+          "c148",
+          "c149",
+          "c150",
+          "c151",
+          "c152",
+          "c153",
+          "c154",
+          "c155",
+          "c156",
+          "c157",
+          "c158",
+          "c159",
+          "c160",
+          "c161",
+          "c162",
+          "c163",
+          "c164",
+          "c165",
+          "c166",
+          "c167",
+          "c168",
+          "c169",
+          "c170",
+          "c171",
+          "c172",
+          "c173",
+          "c174",
+          "c175",
+          "c176",
+          "c177",
+          "c178",
+          "c179",
+          "c180",
+          "c181",
+          "c182",
+          "c183",
+          "c184",
+          "c185",
+          "c186",
+          "c187",
+          "c188",
+          "c189",
+          "c190",
+          "c191",
+          "c192",
+          "c193",
+          "c194",
+          "c195",
+          "c196",
+          "c197",
+          "c198",
+          "c199",
+          "c200",
+          "c201",
+          "c202",
+          "c203",
+          "c204",
+          "c205",
+          "c206",
+          "c207",
+          "c208",
+          "c209",
+          "c210",
+          "c211",
+          "c212",
+          "c213",
+          "c214",
+          "c215",
+          "c216",
+          "c217",
+          "c218",
+          "c219",
+          "c220",
+          "c221",
+          "c222",
+          "c223",
+          "c224",
+          "c225",
+          "c226",
+          "c227",
+          "c228",
+          "c229",
+          "c230",
+          "c231",
+          "c232",
+          "c233",
+          "c234",
+          "c235",
+          "c236",
+          "c237",
+          "c238",
+          "c239",
+          "c240",
+          "c241",
+          "c242",
+          "c243",
+          "c244",
+          "c245",
+          "c246",
+          "c247",
+          "c248",
+          "c249",
+          "c250",
+          "c251",
+          "c252",
+          "c253",
+          "c254",
+          "c255",
+          "c256",
+          "c257",
+          "c258",
+          "c259",
+          "c260",
+          "c261",
+          "c262",
+          "c263",
+          "c264",
+          "c265",
+          "c266",
+          "c267",
+          "c268",
+          "c269",
+          "c270",
+          "c271",
+          "c272",
+          "c273",
+          "c274",
+          "c275",
+          "c276",
+          "c277",
+          "c278",
+          "c279",
+          "c280",
+          "c281",
+          "c282",
+          "c283",
+          "c284",
+          "c285",
+          "c286",
+          "c287",
+          "c288",
+          "c289",
+          "c290",
+          "c291",
+          "c292",
+          "c293",
+          "c294",
+          "c295",
+          "c296",
+          "c297",
+          "c298",
+          "c299"
+        ]
       },
       "out": {
         "headers": {},
@@ -498,6 +811,10 @@
           "c298",
           "c299"
         ],
+        "held": {
+          "headers": [],
+          "cookies": []
+        },
         "droppedUnlisted": {
           "headers": false,
           "cookies": false
@@ -531,6 +848,10 @@
         },
         "droppedHeaders": [],
         "droppedCookies": [],
+        "held": {
+          "headers": [],
+          "cookies": []
+        },
         "droppedUnlisted": {
           "headers": false,
           "cookies": false
@@ -564,6 +885,10 @@
         },
         "droppedHeaders": [],
         "droppedCookies": [],
+        "held": {
+          "headers": [],
+          "cookies": []
+        },
         "droppedUnlisted": {
           "headers": false,
           "cookies": false
@@ -611,6 +936,10 @@
           "dpop"
         ],
         "droppedCookies": [],
+        "held": {
+          "headers": [],
+          "cookies": []
+        },
         "droppedUnlisted": {
           "headers": false,
           "cookies": false
@@ -643,6 +972,13 @@
         "headers": [],
         "cookies": []
       },
+      "send": {
+        "headers": [],
+        "cookies": [
+          "huge",
+          "small"
+        ]
+      },
       "out": {
         "headers": {
           "x-fits": {
@@ -659,6 +995,10 @@
         "droppedCookies": [
           "huge"
         ],
+        "held": {
+          "headers": [],
+          "cookies": []
+        },
         "droppedUnlisted": {
           "headers": false,
           "cookies": false
@@ -740,6 +1080,13 @@
         "headers": [],
         "cookies": []
       },
+      "send": {
+        "headers": [],
+        "cookies": [
+          "c1",
+          "c2"
+        ]
+      },
       "out": {
         "headers": {
           "x-c": {
@@ -783,6 +1130,10 @@
           "x-b"
         ],
         "droppedCookies": [],
+        "held": {
+          "headers": [],
+          "cookies": []
+        },
         "droppedUnlisted": {
           "headers": false,
           "cookies": false
@@ -801,6 +1152,13 @@
         "headers": [],
         "cookies": []
       },
+      "send": {
+        "headers": [],
+        "cookies": [
+          "dup",
+          "other"
+        ]
+      },
       "out": {
         "headers": {},
         "cookies": {
@@ -809,6 +1167,10 @@
         },
         "droppedHeaders": [],
         "droppedCookies": [],
+        "held": {
+          "headers": [],
+          "cookies": []
+        },
         "droppedUnlisted": {
           "headers": false,
           "cookies": false
@@ -826,6 +1188,271 @@
       "exclude": {
         "headers": [],
         "cookies": []
+      },
+      "send": {
+        "headers": [],
+        "cookies": [
+          "k000",
+          "k001",
+          "k002",
+          "k003",
+          "k004",
+          "k005",
+          "k006",
+          "k007",
+          "k008",
+          "k009",
+          "k010",
+          "k011",
+          "k012",
+          "k013",
+          "k014",
+          "k015",
+          "k016",
+          "k017",
+          "k018",
+          "k019",
+          "k020",
+          "k021",
+          "k022",
+          "k023",
+          "k024",
+          "k025",
+          "k026",
+          "k027",
+          "k028",
+          "k029",
+          "k030",
+          "k031",
+          "k032",
+          "k033",
+          "k034",
+          "k035",
+          "k036",
+          "k037",
+          "k038",
+          "k039",
+          "k040",
+          "k041",
+          "k042",
+          "k043",
+          "k044",
+          "k045",
+          "k046",
+          "k047",
+          "k048",
+          "k049",
+          "k050",
+          "k051",
+          "k052",
+          "k053",
+          "k054",
+          "k055",
+          "k056",
+          "k057",
+          "k058",
+          "k059",
+          "k060",
+          "k061",
+          "k062",
+          "k063",
+          "k064",
+          "k065",
+          "k066",
+          "k067",
+          "k068",
+          "k069",
+          "k070",
+          "k071",
+          "k072",
+          "k073",
+          "k074",
+          "k075",
+          "k076",
+          "k077",
+          "k078",
+          "k079",
+          "k080",
+          "k081",
+          "k082",
+          "k083",
+          "k084",
+          "k085",
+          "k086",
+          "k087",
+          "k088",
+          "k089",
+          "k090",
+          "k091",
+          "k092",
+          "k093",
+          "k094",
+          "k095",
+          "k096",
+          "k097",
+          "k098",
+          "k099",
+          "k100",
+          "k101",
+          "k102",
+          "k103",
+          "k104",
+          "k105",
+          "k106",
+          "k107",
+          "k108",
+          "k109",
+          "k110",
+          "k111",
+          "k112",
+          "k113",
+          "k114",
+          "k115",
+          "k116",
+          "k117",
+          "k118",
+          "k119",
+          "k120",
+          "k121",
+          "k122",
+          "k123",
+          "k124",
+          "k125",
+          "k126",
+          "k127",
+          "k128",
+          "k129",
+          "k130",
+          "k131",
+          "k132",
+          "k133",
+          "k134",
+          "k135",
+          "k136",
+          "k137",
+          "k138",
+          "k139",
+          "k140",
+          "k141",
+          "k142",
+          "k143",
+          "k144",
+          "k145",
+          "k146",
+          "k147",
+          "k148",
+          "k149",
+          "k150",
+          "k151",
+          "k152",
+          "k153",
+          "k154",
+          "k155",
+          "k156",
+          "k157",
+          "k158",
+          "k159",
+          "k160",
+          "k161",
+          "k162",
+          "k163",
+          "k164",
+          "k165",
+          "k166",
+          "k167",
+          "k168",
+          "k169",
+          "k170",
+          "k171",
+          "k172",
+          "k173",
+          "k174",
+          "k175",
+          "k176",
+          "k177",
+          "k178",
+          "k179",
+          "k180",
+          "k181",
+          "k182",
+          "k183",
+          "k184",
+          "k185",
+          "k186",
+          "k187",
+          "k188",
+          "k189",
+          "k190",
+          "k191",
+          "k192",
+          "k193",
+          "k194",
+          "k195",
+          "k196",
+          "k197",
+          "k198",
+          "k199",
+          "k200",
+          "k201",
+          "k202",
+          "k203",
+          "k204",
+          "k205",
+          "k206",
+          "k207",
+          "k208",
+          "k209",
+          "k210",
+          "k211",
+          "k212",
+          "k213",
+          "k214",
+          "k215",
+          "k216",
+          "k217",
+          "k218",
+          "k219",
+          "k220",
+          "k221",
+          "k222",
+          "k223",
+          "k224",
+          "k225",
+          "k226",
+          "k227",
+          "k228",
+          "k229",
+          "k230",
+          "k231",
+          "k232",
+          "k233",
+          "k234",
+          "k235",
+          "k236",
+          "k237",
+          "k238",
+          "k239",
+          "k240",
+          "k241",
+          "k242",
+          "k243",
+          "k244",
+          "k245",
+          "k246",
+          "k247",
+          "k248",
+          "k249",
+          "k250",
+          "k251",
+          "k252",
+          "k253",
+          "k254",
+          "k255",
+          "k256",
+          "k257",
+          "k258",
+          "k259"
+        ]
       },
       "out": {
         "headers": {},
@@ -1094,6 +1721,10 @@
           "k258",
           "k259"
         ],
+        "held": {
+          "headers": [],
+          "cookies": []
+        },
         "droppedUnlisted": {
           "headers": false,
           "cookies": false
@@ -2152,6 +2783,10 @@
           "x-h127"
         ],
         "droppedCookies": [],
+        "held": {
+          "headers": [],
+          "cookies": []
+        },
         "droppedUnlisted": {
           "headers": true,
           "cookies": false
@@ -2172,11 +2807,15 @@
       },
       "out": {
         "headers": {},
-        "cookies": {
-          "keep": "1"
-        },
+        "cookies": {},
         "droppedHeaders": [],
         "droppedCookies": [],
+        "held": {
+          "headers": [],
+          "cookies": [
+            "keep"
+          ]
+        },
         "droppedUnlisted": {
           "headers": false,
           "cookies": false
@@ -2202,8 +2841,803 @@
         "cookies": {},
         "droppedHeaders": [],
         "droppedCookies": [],
+        "held": {
+          "headers": [],
+          "cookies": []
+        },
         "droppedUnlisted": {
           "headers": false,
+          "cookies": false
+        }
+      }
+    },
+    {
+      "name": "only the values asked for go, never one excluded or never sent",
+      "headers": [
+        [
+          "x-api-key",
+          "k"
+        ],
+        [
+          "x-csrf",
+          "c"
+        ],
+        [
+          "x-site-token",
+          "t"
+        ],
+        [
+          "authorization",
+          "Bearer b"
+        ],
+        [
+          "cookie",
+          "tier=gold; sid=s; session=x"
+        ]
+      ],
+      "exclude": {
+        "headers": [
+          "x-site-token"
+        ],
+        "cookies": [
+          "sid"
+        ]
+      },
+      "send": {
+        "headers": [
+          "x-api-key",
+          "x-site-token",
+          "authorization"
+        ],
+        "cookies": [
+          "tier",
+          "sid"
+        ]
+      },
+      "out": {
+        "headers": {
+          "x-api-key": "k"
+        },
+        "cookies": {
+          "tier": "gold"
+        },
+        "droppedHeaders": [],
+        "droppedCookies": [],
+        "held": {
+          "headers": [
+            "x-csrf"
+          ],
+          "cookies": [
+            "session"
+          ]
+        },
+        "droppedUnlisted": {
+          "headers": false,
+          "cookies": false
+        }
+      }
+    },
+    {
+      "name": "a value asked for keeps the caps, one held has none",
+      "headers": [
+        [
+          "x-api-key",
+          {
+            "$repeat": "x",
+            "n": 2049
+          }
+        ],
+        [
+          "x-auth",
+          {
+            "$repeat": "x",
+            "n": 2049
+          }
+        ],
+        [
+          "cookie",
+          "held=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        ]
+      ],
+      "exclude": {
+        "headers": [],
+        "cookies": []
+      },
+      "send": {
+        "headers": [
+          "x-api-key"
+        ],
+        "cookies": []
+      },
+      "out": {
+        "headers": {},
+        "cookies": {},
+        "droppedHeaders": [
+          "x-api-key"
+        ],
+        "droppedCookies": [],
+        "held": {
+          "headers": [
+            "x-auth"
+          ],
+          "cookies": [
+            "held"
+          ]
+        },
+        "droppedUnlisted": {
+          "headers": false,
+          "cookies": false
+        }
+      }
+    },
+    {
+      "name": "past 128 held headers the rest go unnamed",
+      "headers": [
+        [
+          "x-key-000",
+          "v"
+        ],
+        [
+          "x-key-001",
+          "v"
+        ],
+        [
+          "x-key-002",
+          "v"
+        ],
+        [
+          "x-key-003",
+          "v"
+        ],
+        [
+          "x-key-004",
+          "v"
+        ],
+        [
+          "x-key-005",
+          "v"
+        ],
+        [
+          "x-key-006",
+          "v"
+        ],
+        [
+          "x-key-007",
+          "v"
+        ],
+        [
+          "x-key-008",
+          "v"
+        ],
+        [
+          "x-key-009",
+          "v"
+        ],
+        [
+          "x-key-010",
+          "v"
+        ],
+        [
+          "x-key-011",
+          "v"
+        ],
+        [
+          "x-key-012",
+          "v"
+        ],
+        [
+          "x-key-013",
+          "v"
+        ],
+        [
+          "x-key-014",
+          "v"
+        ],
+        [
+          "x-key-015",
+          "v"
+        ],
+        [
+          "x-key-016",
+          "v"
+        ],
+        [
+          "x-key-017",
+          "v"
+        ],
+        [
+          "x-key-018",
+          "v"
+        ],
+        [
+          "x-key-019",
+          "v"
+        ],
+        [
+          "x-key-020",
+          "v"
+        ],
+        [
+          "x-key-021",
+          "v"
+        ],
+        [
+          "x-key-022",
+          "v"
+        ],
+        [
+          "x-key-023",
+          "v"
+        ],
+        [
+          "x-key-024",
+          "v"
+        ],
+        [
+          "x-key-025",
+          "v"
+        ],
+        [
+          "x-key-026",
+          "v"
+        ],
+        [
+          "x-key-027",
+          "v"
+        ],
+        [
+          "x-key-028",
+          "v"
+        ],
+        [
+          "x-key-029",
+          "v"
+        ],
+        [
+          "x-key-030",
+          "v"
+        ],
+        [
+          "x-key-031",
+          "v"
+        ],
+        [
+          "x-key-032",
+          "v"
+        ],
+        [
+          "x-key-033",
+          "v"
+        ],
+        [
+          "x-key-034",
+          "v"
+        ],
+        [
+          "x-key-035",
+          "v"
+        ],
+        [
+          "x-key-036",
+          "v"
+        ],
+        [
+          "x-key-037",
+          "v"
+        ],
+        [
+          "x-key-038",
+          "v"
+        ],
+        [
+          "x-key-039",
+          "v"
+        ],
+        [
+          "x-key-040",
+          "v"
+        ],
+        [
+          "x-key-041",
+          "v"
+        ],
+        [
+          "x-key-042",
+          "v"
+        ],
+        [
+          "x-key-043",
+          "v"
+        ],
+        [
+          "x-key-044",
+          "v"
+        ],
+        [
+          "x-key-045",
+          "v"
+        ],
+        [
+          "x-key-046",
+          "v"
+        ],
+        [
+          "x-key-047",
+          "v"
+        ],
+        [
+          "x-key-048",
+          "v"
+        ],
+        [
+          "x-key-049",
+          "v"
+        ],
+        [
+          "x-key-050",
+          "v"
+        ],
+        [
+          "x-key-051",
+          "v"
+        ],
+        [
+          "x-key-052",
+          "v"
+        ],
+        [
+          "x-key-053",
+          "v"
+        ],
+        [
+          "x-key-054",
+          "v"
+        ],
+        [
+          "x-key-055",
+          "v"
+        ],
+        [
+          "x-key-056",
+          "v"
+        ],
+        [
+          "x-key-057",
+          "v"
+        ],
+        [
+          "x-key-058",
+          "v"
+        ],
+        [
+          "x-key-059",
+          "v"
+        ],
+        [
+          "x-key-060",
+          "v"
+        ],
+        [
+          "x-key-061",
+          "v"
+        ],
+        [
+          "x-key-062",
+          "v"
+        ],
+        [
+          "x-key-063",
+          "v"
+        ],
+        [
+          "x-key-064",
+          "v"
+        ],
+        [
+          "x-key-065",
+          "v"
+        ],
+        [
+          "x-key-066",
+          "v"
+        ],
+        [
+          "x-key-067",
+          "v"
+        ],
+        [
+          "x-key-068",
+          "v"
+        ],
+        [
+          "x-key-069",
+          "v"
+        ],
+        [
+          "x-key-070",
+          "v"
+        ],
+        [
+          "x-key-071",
+          "v"
+        ],
+        [
+          "x-key-072",
+          "v"
+        ],
+        [
+          "x-key-073",
+          "v"
+        ],
+        [
+          "x-key-074",
+          "v"
+        ],
+        [
+          "x-key-075",
+          "v"
+        ],
+        [
+          "x-key-076",
+          "v"
+        ],
+        [
+          "x-key-077",
+          "v"
+        ],
+        [
+          "x-key-078",
+          "v"
+        ],
+        [
+          "x-key-079",
+          "v"
+        ],
+        [
+          "x-key-080",
+          "v"
+        ],
+        [
+          "x-key-081",
+          "v"
+        ],
+        [
+          "x-key-082",
+          "v"
+        ],
+        [
+          "x-key-083",
+          "v"
+        ],
+        [
+          "x-key-084",
+          "v"
+        ],
+        [
+          "x-key-085",
+          "v"
+        ],
+        [
+          "x-key-086",
+          "v"
+        ],
+        [
+          "x-key-087",
+          "v"
+        ],
+        [
+          "x-key-088",
+          "v"
+        ],
+        [
+          "x-key-089",
+          "v"
+        ],
+        [
+          "x-key-090",
+          "v"
+        ],
+        [
+          "x-key-091",
+          "v"
+        ],
+        [
+          "x-key-092",
+          "v"
+        ],
+        [
+          "x-key-093",
+          "v"
+        ],
+        [
+          "x-key-094",
+          "v"
+        ],
+        [
+          "x-key-095",
+          "v"
+        ],
+        [
+          "x-key-096",
+          "v"
+        ],
+        [
+          "x-key-097",
+          "v"
+        ],
+        [
+          "x-key-098",
+          "v"
+        ],
+        [
+          "x-key-099",
+          "v"
+        ],
+        [
+          "x-key-100",
+          "v"
+        ],
+        [
+          "x-key-101",
+          "v"
+        ],
+        [
+          "x-key-102",
+          "v"
+        ],
+        [
+          "x-key-103",
+          "v"
+        ],
+        [
+          "x-key-104",
+          "v"
+        ],
+        [
+          "x-key-105",
+          "v"
+        ],
+        [
+          "x-key-106",
+          "v"
+        ],
+        [
+          "x-key-107",
+          "v"
+        ],
+        [
+          "x-key-108",
+          "v"
+        ],
+        [
+          "x-key-109",
+          "v"
+        ],
+        [
+          "x-key-110",
+          "v"
+        ],
+        [
+          "x-key-111",
+          "v"
+        ],
+        [
+          "x-key-112",
+          "v"
+        ],
+        [
+          "x-key-113",
+          "v"
+        ],
+        [
+          "x-key-114",
+          "v"
+        ],
+        [
+          "x-key-115",
+          "v"
+        ],
+        [
+          "x-key-116",
+          "v"
+        ],
+        [
+          "x-key-117",
+          "v"
+        ],
+        [
+          "x-key-118",
+          "v"
+        ],
+        [
+          "x-key-119",
+          "v"
+        ],
+        [
+          "x-key-120",
+          "v"
+        ],
+        [
+          "x-key-121",
+          "v"
+        ],
+        [
+          "x-key-122",
+          "v"
+        ],
+        [
+          "x-key-123",
+          "v"
+        ],
+        [
+          "x-key-124",
+          "v"
+        ],
+        [
+          "x-key-125",
+          "v"
+        ],
+        [
+          "x-key-126",
+          "v"
+        ],
+        [
+          "x-key-127",
+          "v"
+        ],
+        [
+          "x-key-128",
+          "v"
+        ],
+        [
+          "x-key-129",
+          "v"
+        ]
+      ],
+      "exclude": {
+        "headers": [],
+        "cookies": []
+      },
+      "out": {
+        "headers": {},
+        "cookies": {},
+        "droppedHeaders": [],
+        "droppedCookies": [],
+        "held": {
+          "headers": [
+            "x-key-000",
+            "x-key-001",
+            "x-key-002",
+            "x-key-003",
+            "x-key-004",
+            "x-key-005",
+            "x-key-006",
+            "x-key-007",
+            "x-key-008",
+            "x-key-009",
+            "x-key-010",
+            "x-key-011",
+            "x-key-012",
+            "x-key-013",
+            "x-key-014",
+            "x-key-015",
+            "x-key-016",
+            "x-key-017",
+            "x-key-018",
+            "x-key-019",
+            "x-key-020",
+            "x-key-021",
+            "x-key-022",
+            "x-key-023",
+            "x-key-024",
+            "x-key-025",
+            "x-key-026",
+            "x-key-027",
+            "x-key-028",
+            "x-key-029",
+            "x-key-030",
+            "x-key-031",
+            "x-key-032",
+            "x-key-033",
+            "x-key-034",
+            "x-key-035",
+            "x-key-036",
+            "x-key-037",
+            "x-key-038",
+            "x-key-039",
+            "x-key-040",
+            "x-key-041",
+            "x-key-042",
+            "x-key-043",
+            "x-key-044",
+            "x-key-045",
+            "x-key-046",
+            "x-key-047",
+            "x-key-048",
+            "x-key-049",
+            "x-key-050",
+            "x-key-051",
+            "x-key-052",
+            "x-key-053",
+            "x-key-054",
+            "x-key-055",
+            "x-key-056",
+            "x-key-057",
+            "x-key-058",
+            "x-key-059",
+            "x-key-060",
+            "x-key-061",
+            "x-key-062",
+            "x-key-063",
+            "x-key-064",
+            "x-key-065",
+            "x-key-066",
+            "x-key-067",
+            "x-key-068",
+            "x-key-069",
+            "x-key-070",
+            "x-key-071",
+            "x-key-072",
+            "x-key-073",
+            "x-key-074",
+            "x-key-075",
+            "x-key-076",
+            "x-key-077",
+            "x-key-078",
+            "x-key-079",
+            "x-key-080",
+            "x-key-081",
+            "x-key-082",
+            "x-key-083",
+            "x-key-084",
+            "x-key-085",
+            "x-key-086",
+            "x-key-087",
+            "x-key-088",
+            "x-key-089",
+            "x-key-090",
+            "x-key-091",
+            "x-key-092",
+            "x-key-093",
+            "x-key-094",
+            "x-key-095",
+            "x-key-096",
+            "x-key-097",
+            "x-key-098",
+            "x-key-099",
+            "x-key-100",
+            "x-key-101",
+            "x-key-102",
+            "x-key-103",
+            "x-key-104",
+            "x-key-105",
+            "x-key-106",
+            "x-key-107",
+            "x-key-108",
+            "x-key-109",
+            "x-key-110",
+            "x-key-111",
+            "x-key-112",
+            "x-key-113",
+            "x-key-114",
+            "x-key-115",
+            "x-key-116",
+            "x-key-117",
+            "x-key-118",
+            "x-key-119",
+            "x-key-120",
+            "x-key-121",
+            "x-key-122",
+            "x-key-123",
+            "x-key-124",
+            "x-key-125",
+            "x-key-126",
+            "x-key-127"
+          ],
+          "cookies": []
+        },
+        "droppedUnlisted": {
+          "headers": true,
           "cookies": false
         }
       }
@@ -4183,11 +5617,15 @@
   ],
   "debugHeaders": [
     {
-      "name": "the never-sent and excluded go, and each value is bounded",
+      "name": "the never-sent, the held and the excluded go, and each value is bounded",
       "headers": [
         [
           "authorization",
           "a"
+        ],
+        [
+          "x-api-key",
+          "secret"
         ],
         [
           "x-keep",
@@ -5359,6 +6797,10 @@
         "relay": true,
         "relayCarry": false,
         "sendBody": true,
+        "sendValues": {
+          "headers": [],
+          "cookies": []
+        },
         "chosenBySite": {
           "timeoutMs": false,
           "paymentTimeoutMs": false,
@@ -5387,6 +6829,10 @@
         "relay": true,
         "relayCarry": false,
         "sendBody": true,
+        "sendValues": {
+          "headers": [],
+          "cookies": []
+        },
         "chosenBySite": {
           "timeoutMs": false,
           "paymentTimeoutMs": false,
@@ -5414,6 +6860,10 @@
         "relay": true,
         "relayCarry": false,
         "sendBody": true,
+        "sendValues": {
+          "headers": [],
+          "cookies": []
+        },
         "chosenBySite": {
           "timeoutMs": false,
           "paymentTimeoutMs": false,
@@ -5442,6 +6892,10 @@
         "relay": true,
         "relayCarry": false,
         "sendBody": true,
+        "sendValues": {
+          "headers": [],
+          "cookies": []
+        },
         "chosenBySite": {
           "timeoutMs": false,
           "paymentTimeoutMs": false,
@@ -5470,6 +6924,10 @@
         "relay": true,
         "relayCarry": false,
         "sendBody": true,
+        "sendValues": {
+          "headers": [],
+          "cookies": []
+        },
         "chosenBySite": {
           "timeoutMs": false,
           "paymentTimeoutMs": false,
@@ -5487,7 +6945,9 @@
         "DNA_PAYMENT_TIMEOUT_MS": "9000",
         "DNA_DEBUG_LOG_RAW_PAYLOAD": "true",
         "DNA_EXCLUDE_HEADERS": " X-Internal , x-internal,,x-two ",
-        "DNA_EXCLUDE_COOKIES": "Sid, sid"
+        "DNA_EXCLUDE_COOKIES": "Sid, sid",
+        "DNA_SEND_HEADERS": " X-Api-Key , x-api-key,,x-two ",
+        "DNA_SEND_COOKIES": "Tier, tier"
       },
       "out": {
         "endpoint": "http://127.0.0.1:9000/v1/decision",
@@ -5511,6 +6971,16 @@
         "relay": true,
         "relayCarry": false,
         "sendBody": true,
+        "sendValues": {
+          "headers": [
+            "x-api-key",
+            "x-two"
+          ],
+          "cookies": [
+            "Tier",
+            "tier"
+          ]
+        },
         "chosenBySite": {
           "timeoutMs": true,
           "paymentTimeoutMs": true,
@@ -5541,6 +7011,10 @@
         "relay": true,
         "relayCarry": false,
         "sendBody": true,
+        "sendValues": {
+          "headers": [],
+          "cookies": []
+        },
         "chosenBySite": {
           "timeoutMs": true,
           "paymentTimeoutMs": true,
@@ -5573,6 +7047,10 @@
         "relay": true,
         "relayCarry": false,
         "sendBody": true,
+        "sendValues": {
+          "headers": [],
+          "cookies": []
+        },
         "chosenBySite": {
           "timeoutMs": true,
           "paymentTimeoutMs": false,
@@ -5602,6 +7080,10 @@
         "relay": true,
         "relayCarry": false,
         "sendBody": true,
+        "sendValues": {
+          "headers": [],
+          "cookies": []
+        },
         "chosenBySite": {
           "timeoutMs": false,
           "paymentTimeoutMs": false,
@@ -5633,6 +7115,10 @@
         "relay": true,
         "relayCarry": false,
         "sendBody": true,
+        "sendValues": {
+          "headers": [],
+          "cookies": []
+        },
         "chosenBySite": {
           "timeoutMs": false,
           "paymentTimeoutMs": false,
@@ -5662,6 +7148,10 @@
         "relay": true,
         "relayCarry": false,
         "sendBody": true,
+        "sendValues": {
+          "headers": [],
+          "cookies": []
+        },
         "chosenBySite": {
           "timeoutMs": false,
           "paymentTimeoutMs": false,
@@ -5691,6 +7181,10 @@
         "relay": true,
         "relayCarry": false,
         "sendBody": true,
+        "sendValues": {
+          "headers": [],
+          "cookies": []
+        },
         "chosenBySite": {
           "timeoutMs": false,
           "paymentTimeoutMs": false,
@@ -5720,6 +7214,10 @@
         "relay": true,
         "relayCarry": false,
         "sendBody": true,
+        "sendValues": {
+          "headers": [],
+          "cookies": []
+        },
         "chosenBySite": {
           "timeoutMs": false,
           "paymentTimeoutMs": false,
@@ -5749,6 +7247,10 @@
         "relay": true,
         "relayCarry": false,
         "sendBody": true,
+        "sendValues": {
+          "headers": [],
+          "cookies": []
+        },
         "chosenBySite": {
           "timeoutMs": false,
           "paymentTimeoutMs": false,
@@ -5778,6 +7280,10 @@
         "relay": true,
         "relayCarry": false,
         "sendBody": true,
+        "sendValues": {
+          "headers": [],
+          "cookies": []
+        },
         "chosenBySite": {
           "timeoutMs": false,
           "paymentTimeoutMs": false,
@@ -5807,6 +7313,10 @@
         "relay": true,
         "relayCarry": false,
         "sendBody": true,
+        "sendValues": {
+          "headers": [],
+          "cookies": []
+        },
         "chosenBySite": {
           "timeoutMs": false,
           "paymentTimeoutMs": false,
@@ -5836,6 +7346,10 @@
         "relay": true,
         "relayCarry": false,
         "sendBody": false,
+        "sendValues": {
+          "headers": [],
+          "cookies": []
+        },
         "chosenBySite": {
           "timeoutMs": false,
           "paymentTimeoutMs": false,
@@ -5865,6 +7379,10 @@
         "relay": true,
         "relayCarry": false,
         "sendBody": true,
+        "sendValues": {
+          "headers": [],
+          "cookies": []
+        },
         "chosenBySite": {
           "timeoutMs": false,
           "paymentTimeoutMs": false,
@@ -6251,6 +7769,266 @@
         "send": null
       },
       "out": false
+    }
+  ],
+  "againValues": [
+    {
+      "name": "nothing named",
+      "again": {},
+      "out": {
+        "headers": [],
+        "cookies": []
+      }
+    },
+    {
+      "name": "both kinds",
+      "again": {
+        "send": [
+          "values"
+        ],
+        "values": {
+          "headers": [
+            "x-api-key"
+          ],
+          "cookies": [
+            "tier"
+          ]
+        }
+      },
+      "out": {
+        "headers": [
+          "x-api-key"
+        ],
+        "cookies": [
+          "tier"
+        ]
+      }
+    },
+    {
+      "name": "beside a later name",
+      "again": {
+        "send": [
+          "later",
+          "values"
+        ],
+        "values": {
+          "cookies": [
+            "tier"
+          ]
+        }
+      },
+      "out": {
+        "headers": [],
+        "cookies": [
+          "tier"
+        ]
+      }
+    },
+    {
+      "name": "values without asking for them",
+      "again": {
+        "send": [
+          "body"
+        ],
+        "values": {
+          "cookies": [
+            "tier"
+          ]
+        }
+      },
+      "out": {
+        "headers": [],
+        "cookies": []
+      }
+    },
+    {
+      "name": "text, not a list",
+      "again": {
+        "send": "values",
+        "values": {
+          "cookies": [
+            "tier"
+          ]
+        }
+      },
+      "out": {
+        "headers": [],
+        "cookies": []
+      }
+    },
+    {
+      "name": "a list, not names by kind",
+      "again": {
+        "send": [
+          "values"
+        ],
+        "values": [
+          "tier"
+        ]
+      },
+      "out": {
+        "headers": [],
+        "cookies": []
+      }
+    },
+    {
+      "name": "null",
+      "again": {
+        "send": [
+          "values"
+        ],
+        "values": null
+      },
+      "out": {
+        "headers": [],
+        "cookies": []
+      }
+    },
+    {
+      "name": "a kind that is no list",
+      "again": {
+        "send": [
+          "values"
+        ],
+        "values": {
+          "headers": "x-a",
+          "cookies": [
+            "b"
+          ]
+        }
+      },
+      "out": {
+        "headers": [],
+        "cookies": [
+          "b"
+        ]
+      }
+    },
+    {
+      "name": "names it may not send, skipped",
+      "again": {
+        "send": [
+          "values"
+        ],
+        "values": {
+          "headers": [
+            "authorization",
+            "X-Upper",
+            7,
+            null,
+            "",
+            "x-api-key",
+            {
+              "$repeat": "x",
+              "n": 257
+            }
+          ],
+          "cookies": [
+            "__Host-d3pay",
+            "__Secure-d3visitor",
+            "a b",
+            "tier"
+          ]
+        }
+      },
+      "out": {
+        "headers": [
+          "x-api-key"
+        ],
+        "cookies": [
+          "tier"
+        ]
+      }
+    },
+    {
+      "name": "past 32 readable ones, skipped",
+      "again": {
+        "send": [
+          "values"
+        ],
+        "values": {
+          "cookies": [
+            "__Host-d3pay",
+            "c0",
+            "c1",
+            "c2",
+            "c3",
+            "c4",
+            "c5",
+            "c6",
+            "c7",
+            "c8",
+            "c9",
+            "c10",
+            "c11",
+            "c12",
+            "c13",
+            "c14",
+            "c15",
+            "c16",
+            "c17",
+            "c18",
+            "c19",
+            "c20",
+            "c21",
+            "c22",
+            "c23",
+            "c24",
+            "c25",
+            "c26",
+            "c27",
+            "c28",
+            "c29",
+            "c30",
+            "c31",
+            "c32",
+            "c33",
+            "c34",
+            "c35",
+            "c36",
+            "c37",
+            "c38",
+            "c39"
+          ]
+        }
+      },
+      "out": {
+        "headers": [],
+        "cookies": [
+          "c0",
+          "c1",
+          "c2",
+          "c3",
+          "c4",
+          "c5",
+          "c6",
+          "c7",
+          "c8",
+          "c9",
+          "c10",
+          "c11",
+          "c12",
+          "c13",
+          "c14",
+          "c15",
+          "c16",
+          "c17",
+          "c18",
+          "c19",
+          "c20",
+          "c21",
+          "c22",
+          "c23",
+          "c24",
+          "c25",
+          "c26",
+          "c27",
+          "c28",
+          "c29",
+          "c30",
+          "c31"
+        ]
+      }
     }
   ],
   "bodyWanted": {

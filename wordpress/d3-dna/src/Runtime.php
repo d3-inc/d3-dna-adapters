@@ -110,7 +110,7 @@ final class Runtime
         $body = self::readBody($method, $byName['content-type'] ?? null);
         $requestId = self::requestId();
 
-        list($payload, $mcp) = Protocol::extract([
+        $request = [
             'method' => $method,
             'url' => $target,
             'host' => $host,
@@ -121,12 +121,19 @@ final class Runtime
             'body' => $body['data'] ?? null,
             'streamed' => $body['streamed'] ?? null,
             'body_unavailable' => !empty($body['unavailable']),
-        ], ['revision' => Protocol::ADAPTER_SET, 'exclude' => $exclude, 'debug' => $settings['debug_log_raw_payload']]);
-        $payload['requestId'] = $requestId;
-        $payloadUnder = function ($held, $asked) use ($payload, $body, $settings) {
-            return Protocol::withProfile($payload, $held, Protocol::requestBodyField($body, $asked, $settings['send_body']));
+        ];
+        $extractUnder = function ($held, $sendBody, array $againValues) use ($request, $exclude, $requestId, $body, $settings) {
+            list($payload, $mcp) = Protocol::extract($request, [
+                'revision' => Protocol::ADAPTER_SET,
+                'exclude' => $exclude,
+                'send' => Protocol::valuesToSend($settings['send_values'], $held, $againValues),
+                'debug' => $settings['debug_log_raw_payload'],
+            ]);
+            $payload['requestId'] = $requestId;
+            $bodyField = Protocol::requestBodyField($body, $sendBody, $settings['send_body']);
+            return [Protocol::withProfile($payload, $held, $bodyField), $mcp];
         };
-        $payload = $payloadUnder($profile, Protocol::profileAsksForBody($profile, $facts));
+        list($payload, $mcp) = $extractUnder($profile, Protocol::profileAsksForBody($profile, $facts), Protocol::NO_VALUES);
 
         self::$state = [
             'request_id' => $requestId,
@@ -188,7 +195,8 @@ final class Runtime
             $againBudgets = Protocol::decisionBudgets($settings, $againProfile);
             $againMs = Protocol::againBudgetMs($decision, $paying, $againBudgets, $settings['chosen_by_site']);
             $sendBody = Protocol::againAsksForBody($decision) || Protocol::profileAsksForBody($againProfile, $facts);
-            $res = $ask($payloadUnder($againProfile, $sendBody), $againMs);
+            list($repeated) = $extractUnder($againProfile, $sendBody, Protocol::againAsksForValues($decision));
+            $res = $ask($repeated, $againMs);
             $decision = self::validDecision($res);
             if ($decision !== null && Protocol::asksAgain($decision)) {
                 $res['error'] = 'DNA asked for another call twice in a row';
