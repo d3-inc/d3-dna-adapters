@@ -6,9 +6,11 @@ require __DIR__ . '/../d3-dna/src/Protocol.php';
 require __DIR__ . '/../d3-dna/src/Memory.php';
 require __DIR__ . '/../d3-dna/src/InputStream.php';
 require __DIR__ . '/../d3-dna/src/Runtime.php';
+require __DIR__ . '/../d3-dna/src/Stamp.php';
 
 use D3\Dna\Protocol as P;
 use D3\Dna\Runtime;
+use D3\Dna\Stamp;
 
 $failed = 0;
 $passed = 0;
@@ -626,6 +628,39 @@ check('an exact header line is found, its name in any case', Runtime::hasHeaderL
 check('a value with spaces around it is found, so it is never appended twice', Runtime::hasHeaderLine(['Set-Cookie: a=1'], 'set-cookie', ' a=1 '));
 check('a CORS list WordPress replaced no longer holds ours', !Runtime::hasHeaderLine($cors, 'access-control-expose-headers', 'payment-receipt'));
 check('the origin\'s own header read back by name', Runtime::responseHeader(['Content-Type: application/json', 'content-type: x'], 'content-type') === 'application/json, x');
+
+// ── The signed notes DNA sends a shop ────────────────────────────────────────
+
+$v = json_decode(file_get_contents(__DIR__ . '/stamp-vectors.json'), true);
+$want = ['typ' => 'dna-stamp+jwt', 'iss' => $v['iss'], 'hosts' => [$v['host']], 'now' => $v['now']];
+$stamp = function ($token, array $other = []) use ($v, $want) {
+    return Stamp::verify($token, $v['keys'], $other + $want);
+};
+check('a good stamp gives its claims', ($stamp($v['good'])['order'] ?? null) === $v['order']);
+foreach (['bad_signature', 'changed_claims', 'alg_none', 'wrong_typ', 'unknown_kid', 'stolen_kid', 'wrong_aud', 'wrong_host', 'funds_not_taken', 'no_order', 'no_expiry', 'from_the_future'] as $case) {
+    check("refused: $case", $stamp($v[$case]) === null);
+}
+check('refused: another issuer', $stamp($v['good'], ['iss' => 'https://other.example']) === null);
+check('a clock 60 seconds fast still reads it', $stamp($v['good'], ['now' => $v['exp'] + 59]) !== null);
+check('a clock 60 seconds slow still reads it', $stamp($v['good'], ['now' => $v['now'] - 60]) !== null);
+check('refused: expired', $stamp($v['good'], ['now' => $v['exp'] + 61]) === null);
+check('any of the shop\'s hosts will do', $stamp($v['good'], ['hosts' => ['www.shop.example', $v['host']]]) !== null);
+check('refused: a shop with no known host', $stamp($v['good'], ['hosts' => []]) === null);
+foreach (['', 'x', '..', 'a.b', 'a.b.c.d', "\0.\0.\0", str_repeat('a', 9000), 'W10.W10.' . str_repeat('A', 86)] as $junk) {
+    check('refused: not a token (' . substr(json_encode($junk), 0, 20) . ')', $stamp($junk) === null);
+}
+check('refused: a key of the wrong size', Stamp::verify($v['good'], ['test-1' => 'AAAA'], $want) === null);
+check('a status token is read as one', ($stamp($v['good_status'], ['typ' => 'dna-status+jwt'])['order'] ?? null) === $v['order']);
+check('a status token is no stamp', $stamp($v['good_status']) === null);
+check('a stamp is no status token', $stamp($v['good'], ['typ' => 'dna-status+jwt']) === null);
+
+check('the published keys are read by id', Stamp::keysIn(json_encode($v['published'])) === $v['keys']);
+check('a key of another kind is left out', Stamp::keysIn('{"keys":[{"kid":"a","kty":"EC","crv":"P-256","x":"AA"},{"kid":7},"x"]}') === []);
+check('no key list is no keys', Stamp::keysIn('<html>') === [] && Stamp::keysIn('') === []);
+
+check('the issuer is the endpoint\'s origin', Stamp::issuerOf('https://edge-api.d3.com/v1/decision') === 'https://edge-api.d3.com');
+check('its port stays', Stamp::issuerOf('http://mock:9010/v1/decision') === 'http://mock:9010');
+check('no endpoint, no issuer', Stamp::issuerOf(null) === null && Stamp::issuerOf('nonsense') === null);
 
 // The plugin header names the version this build sends.
 $plugin = file_get_contents(__DIR__ . '/../d3-dna/d3-dna.php');
