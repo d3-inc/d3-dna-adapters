@@ -2538,6 +2538,7 @@ function M.access(revision, has_relay)
     local held = holds_profiles and M.held_profile(profile_host) or nil
     paying = paying or M.presents_profile_credential(held, facts)
     payload = extract_under(held, M.again_asks_for_values(decision))
+    payload.again = true
     add_body(held, M.again_asks_for_body(decision))
     decision, res, err = ask(M.again_budget_ms(decision, paying, M.decision_budgets(settings, held), settings.chosen_by_site))
     if decision and M.asks_again(decision) then decision, err = nil, "again twice in a row" end

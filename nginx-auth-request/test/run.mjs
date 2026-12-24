@@ -96,7 +96,7 @@ if (process.argv[2] === 'live') {
       sub.headers['x-forwarded-host'] === '127.0.0.1' &&
       pinnedOf(sub).address !== '66.249.66.1' &&
       /^[\d.:a-f]+$/i.test(pinnedOf(sub).address) &&
-      sub.headers['dna-adapter'] === 'nginx:1.2.0' &&
+      sub.headers['dna-adapter'] === 'nginx:1.3.0' &&
       sub.headers['x-d3-adapter-key'] === 'test-key',
     JSON.stringify(sub.headers)
   );

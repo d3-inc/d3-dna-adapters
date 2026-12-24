@@ -202,7 +202,7 @@ describe('withD3Mcp', () => {
     }
   });
 
-  it('forwards headers and names cookies, but what the config keeps back, which it echoes', async () => {
+  it('forwards every header and cookie but what the config keeps back, and echoes it', async () => {
     const h = harness({ action: 'pass' });
     await withD3Mcp(
       h.handler,

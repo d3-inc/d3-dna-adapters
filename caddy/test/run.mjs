@@ -370,7 +370,7 @@ if (process.argv[2] === 'live') {
       scenario: 'pass',
       headers: {
         cookie:
-          '__Host-d3pay=SESS42; site=s3cret; __Host-d3person=PASS7; theme=da=rk; __Secure-d3visitor=V1; =nameless; last=z9',
+          '__Host-d3pay=SESS42; site=s3cret; __Host-d3person=PASS7; theme=da=rk; __Secure-d3visitor=V1; bare1; bare2; =nameless; last=z9; bare3',
         'x-api-key': 'k3y',
         'payment-signature': 'sig',
         'x-payment': 'xp',
@@ -394,7 +394,7 @@ if (process.argv[2] === 'live') {
   let sub = await lastSubrequest();
   ok(
     "to DNA: our two cookies out of the jar, the site's by name alone, and the visitor id whole",
-    sub.headers.cookie.split(/;\s*/).join('|') === 'site|theme|__Secure-d3visitor=V1||last',
+    sub.headers.cookie.split(/;\s*/).join('|') === 'site=|theme=|__Secure-d3visitor=V1|=|last=|',
     `cookie=${sub.headers.cookie}`
   );
   ok(
@@ -415,13 +415,14 @@ if (process.argv[2] === 'live') {
     sub.headers['d3pay-session'] === 'SESS42' && sub.headers['d3pay-person'] === 'PASS7'
   );
   ok(
-    "to DNA: every other header, revision 2 over the visitor's 99",
+    "to DNA: the cookie jar and every header, revision 2 over the visitor's 99",
     sub.headers['x-partner-id'] === 'acme' && sub.headers['x-d3-adapter-set'] === '2',
     `partner=${sub.headers['x-partner-id']} set=${sub.headers['x-d3-adapter-set']}`
   );
   ok(
     "to DNA: no value of the site's credentials",
-    !/k3y|s3cret|rk|nameless|z9/.test(JSON.stringify([sub.headers.cookie, sub.headers['x-api-key'] ?? '']))
+    !/k3y|s3cret|rk|bare|nameless|z9/.test(JSON.stringify([sub.headers.cookie, sub.headers['x-api-key']])) &&
+      sub.headers['x-api-key'] === ''
   );
   ok(
     "to DNA: names this file's build, never the visitor's dna-adapter",
@@ -484,7 +485,7 @@ if (process.argv[2] === 'live') {
   ok('to DNA: never Authorization', !('authorization' in sub.headers));
   ok(
     "to DNA: the site's exclusions, never the visitor's",
-    sub.headers['x-d3-excluded-headers'].startsWith('x-internal-token,x-api-key,') &&
+    sub.headers['x-d3-excluded-headers'] === 'x-internal-token' &&
       sub.headers['x-d3-excluded-cookies'] === 'sid',
     `headers=${sub.headers['x-d3-excluded-headers']} cookies=${sub.headers['x-d3-excluded-cookies']}`
   );
@@ -507,7 +508,7 @@ if (process.argv[2] === 'live') {
   let o = r.json?.headers ?? {};
   ok(
     "to origin: only the site's own cookies",
-    o.cookie === 'site=s3cret; theme=da=rk; =nameless; last=z9',
+    o.cookie === 'site=s3cret; theme=da=rk; bare1; bare2; =nameless; last=z9; bare3',
     `cookie=${o.cookie}`
   );
   ok(

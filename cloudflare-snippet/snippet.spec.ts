@@ -675,7 +675,7 @@ describe('revision 2 forwarding', () => {
     return siteRequest({ headers: { 'user-agent': 'Mozilla/5.0', cookie, ...headers } });
   }
 
-  it('should send headers, and name cookies whose value stays at the site', async () => {
+  it('should send the site every header and cookie it did not keep back', async () => {
     const log = stubOutbound({ action: 'pass' });
     await run(jarRequest('sid=abc; theme=dark', { 'x-tenant': 'acme' }));
 

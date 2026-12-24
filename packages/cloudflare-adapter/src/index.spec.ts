@@ -1326,7 +1326,7 @@ describe('forwarding and MCP carriage (ADR 0081)', () => {
       body: JSON.stringify({ jsonrpc: '2.0', id: 42, method, params }),
     }) as IncomingRequest;
 
-  it('declares revision 3, forwards headers, names cookies, and keeps back what the site lists', async () => {
+  it('declares revision 3, forwards every header and cookie, and keeps back what the site lists', async () => {
     const log = stubOutbound({ action: 'pass' });
     await run(
       siteRequest({
@@ -1368,6 +1368,7 @@ describe('forwarding and MCP carriage (ADR 0081)', () => {
     expect(second.headers['x-api-key']).toBe('k3y');
     expect(second.cookies).toEqual({ tier: 'gold' });
     expect(second.held).toEqual({ headers: [], cookies: ['session'] });
+    expect([first.again, second.again, next.again]).toEqual([undefined, true, undefined]);
     expect(log.originCalls[0].headers.get('cookie')).toBe('tier=gold; session=s3cret');
     expect(log.originCalls[0].headers.get('x-api-key')).toBe('k3y');
   });

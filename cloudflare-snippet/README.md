@@ -72,8 +72,8 @@ not repeated in the cookie map.
 **DNA gets the names of your site's cookies, not their values.** The same goes
 for headers that read like a credential, such as `X-Api-Key`
 ([the full rule](../PROTOCOL.md#what-stays-at-the-site)). A rule can check that
-one exists. For a rule that checks its value, list the name; until you do, DNA
-skips that rule:
+one exists. For a rule that checks its value, list the name; until you do, an
+"is" check never matches and an "is not" check always does:
 
 ```js
 sendHeaders: 'X-Partner-Key',

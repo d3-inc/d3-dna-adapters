@@ -96,6 +96,8 @@ export interface RequestPayload {
   supportsSiteMcp?: true;
   /** The id of the profile this build holds for the host; absent when it holds none. */
   profileId?: string;
+  /** This call answers an `again`. The endpoint never asks twice: a second `again` would be a failed call. */
+  again?: true;
   /** The request body, when the profile's `sendBody` or an `again` asked for it; or why it was kept back. */
   body?: RequestBody;
   /** Whether the visitor reached the site over HTTPS. Chrome sends client hints and `Sec-Fetch-*` only to a secure origin, so their absence means nothing without this. */

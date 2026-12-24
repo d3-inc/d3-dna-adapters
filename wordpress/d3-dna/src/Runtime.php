@@ -196,6 +196,7 @@ final class Runtime
             $againMs = Protocol::againBudgetMs($decision, $paying, $againBudgets, $settings['chosen_by_site']);
             $sendBody = Protocol::againAsksForBody($decision) || Protocol::profileAsksForBody($againProfile, $facts);
             list($repeated) = $extractUnder($againProfile, $sendBody, Protocol::againAsksForValues($decision));
+            $repeated['again'] = true;
             $res = $ask($repeated, $againMs);
             $decision = self::validDecision($res);
             if ($decision !== null && Protocol::asksAgain($decision)) {

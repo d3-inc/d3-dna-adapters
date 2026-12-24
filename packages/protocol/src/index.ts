@@ -154,6 +154,7 @@ export {
   FORWARDED_VALUE_MAX_LENGTH,
   NO_EXCLUSIONS,
   forwardAll,
+  heldField,
   exclusionOverflowWarning,
   parseExclusionList,
   withheldOf,

@@ -1435,6 +1435,8 @@ async function profile() {
     calls.length === 2 &&
       calls[0].payload.requestId === calls[1].payload.requestId &&
       calls[0].payload.body === undefined &&
+      calls[0].payload.again === undefined &&
+      calls[1].payload.again === true &&
       calls[1].payload.profileId === 'p-again' &&
       sentBody(calls[1]) === text,
     calls.map((c) => c.payload)

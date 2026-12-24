@@ -77,6 +77,9 @@ func TestSendsTheValuesAnAgainNamesOnThatCallAlone(t *testing.T) {
 	expectHeldAndSent(t, calls[0], allHeld, nil, nil)
 	expectHeldAndSent(t, calls[1], unaskedFor, "k3y", "gold")
 	expectHeldAndSent(t, calls[2], allHeld, nil, nil)
+	if calls[0].payload["again"] != nil || calls[1].payload["again"] != true || calls[2].payload["again"] != nil {
+		t.Fatalf("only the second call answers an again: %v", calls)
+	}
 	expectOriginGotCredentials(t, site)
 }
 

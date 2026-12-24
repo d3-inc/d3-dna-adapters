@@ -284,8 +284,10 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
         { profiles, host, facts, settings: cfg, paying },
         async (again) => {
           paying = again.paying;
+          const repeated = await extractUnder(again.profile, again.sendBody, again.sendValues);
+          repeated.again = true;
           return clientWithin(Math.min(again.budgetMs, msLeftBeforeDeadline(startedAt))).getDecision(
-            await extractUnder(again.profile, again.sendBody, again.sendValues)
+            repeated
           );
         }
       );

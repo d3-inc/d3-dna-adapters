@@ -89,6 +89,7 @@ build can do, and that site's visitors pay for it.
 | `adapterSet`                       | positive integer                | no       | What you do with the answer — see **Declaring what you can do**. Absent means nothing.                                                |
 | `supportsSiteMcp`                  | `true`                          | no       | This install can serve the [same-site MCP relay](#same-site-mcp-relay) on this origin.                                                |
 | `profileId`                        | string                          | no       | The id of the [profile](#the-profile) you hold for this host. Absent when you hold none.                                              |
+| `again`                            | `true`                          | no       | This call answers an [`again`](#again).                                                                                               |
 | `body`                             | object                          | no       | The request's [body](#the-request-body), or why it was kept back. Absent unless DNA asked or the site keeps bodies back.              |
 | `cookies`                          | object                          | no       | From revision 2: cookie values by name — see **Forwarding everything**.                                                               |
 | `held`                             | `{ headers, cookies }` string[] | no       | Names on this request whose value [stays at the site](#what-stays-at-the-site). Absent when there are none.                           |
@@ -173,8 +174,9 @@ Nothing asks past the site's exclusions or the names never sent. An adapter
 that holds no profile and makes no second call can only be asked by the site.
 
 The endpoint reads a held name as present, with a value it does not know. A
-rule on whether the name exists still decides; a rule on its value waits for
-the value, or is skipped.
+rule on whether the name exists still decides, and a rule on its value waits
+for the value. Where it cannot get one, the value equals nothing: a block or
+charge on "is not" applies, and one on "is" does not.
 
 The same values stay out of `debugHeaders`, and out of a [relay](#relay)
 unless it carries the site's credentials.
@@ -824,7 +826,8 @@ carry a `profile` too.
 
 1. Take the profile the answer carries, as from any decision.
 2. Build the call again under that profile and with what `send` names,
-   with the same `requestId`. A
+   with the same `requestId` and `"again": true`, so the endpoint knows not to
+   ask twice. A
    [credential](#credentials) the new profile names makes the request
    paying from here on.
 3. Send it once, within `budgetMs`, held between the bounds of the
@@ -1292,8 +1295,10 @@ rewrites bodies, which no forward-auth hook can. From `2` the endpoint:
 - drops on arrival the names the proxy lists, comma-separated, in
   `x-d3-excluded-headers` and `x-d3-excluded-cookies`, and reads them as
   withheld, as an [exclusion](#forwarding-everything) reads;
-- reads a pair with no `=` in `Cookie` as a cookie whose value
-  [stays at the site](#what-stays-at-the-site);
+- reads a site cookie, or a header whose name reads like a credential, that
+  arrives with an empty value as one whose value
+  [stays at the site](#what-stays-at-the-site). A proxy that cannot match
+  names by a word blanks a fixed list, and drops a cookie pair with no `=`;
 - reads `d3pay-session` and `d3pay-person`, which the proxy sets from the
   `__Host-d3pay` and `__Host-d3person` cookies;
 - answers a gate, below.

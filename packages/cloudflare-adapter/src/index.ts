@@ -336,6 +336,7 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
           paying = again.paying;
           const { payload: repeated } = await extractUnder(again.profile, again.sendBody, again.sendValues);
           repeated.requestId = requestId;
+          repeated.again = true;
           return clientWithin(again.budgetMs).getDecision(repeated);
         }
       );

@@ -47,6 +47,7 @@ func targetOf(r *http.Request) requestTarget {
 
 type decisionPayload struct {
 	RequestID       string            `json:"requestId"`
+	Again           bool              `json:"again,omitempty"`
 	IP              string            `json:"ip,omitempty"`
 	Method          string            `json:"method"`
 	URL             string            `json:"url"`
@@ -74,6 +75,7 @@ type payloadInput struct {
 	bodySent  map[string]string
 	exclude   exclusions
 	send      namesLists
+	again     bool
 	profile   *profile
 	requestID string
 	now       time.Time
@@ -90,6 +92,7 @@ func buildPayload(in payloadInput) decisionPayload {
 
 	payload := decisionPayload{
 		RequestID:       in.requestID,
+		Again:           in.again,
 		IP:              connectionIP(r),
 		Method:          r.Method,
 		URL:             in.target.requestURI,

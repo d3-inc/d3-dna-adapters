@@ -489,6 +489,8 @@ async function profiles() {
       first.requestId === second.requestId &&
       first.profileId === undefined &&
       first.body === undefined &&
+      first.again === undefined &&
+      second.again === true &&
       second.profileId === 'p2' &&
       second.body?.base64 === btoa('{"q":"x"}'),
     s.decisions.map((d) => [d.payload.profileId, d.payload.body])
@@ -660,7 +662,7 @@ async function live() {
     p.headers
   );
   check(
-    'pass: the site cookies by name alone, but sid and ours',
+    'pass: the site cookies but sid and ours',
     JSON.stringify(p.cookies) === '{}' && sameNames(p.held, { headers: [], cookies: ['theme'] }),
     { cookies: p.cookies, held: p.held }
   );

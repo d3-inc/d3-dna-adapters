@@ -106,7 +106,7 @@ describe('createD3Middleware', () => {
     });
   });
 
-  it('forwards headers and names cookies, but what the config keeps back, which it echoes', async () => {
+  it('forwards every header and cookie but what the config keeps back, and echoes it', async () => {
     const h = harness({ action: 'pass' });
     await createD3Middleware(
       { ...BASE_CONFIG, excludeHeaders: ['X-Api-Key'], excludeCookies: 'sid' },
@@ -147,13 +147,15 @@ describe('createD3Middleware', () => {
     await visit();
 
     const [first, second, next] = h.policyCalls.map(
-      (sent) => sent.body as { headers: Record<string, string>; cookies: unknown; held: unknown }
+      (sent) =>
+        sent.body as { headers: Record<string, string>; cookies: unknown; held: unknown; again?: true }
     );
     expect(JSON.stringify(first)).not.toMatch(/k3y|gold|s3cret/);
     expect(second.headers['x-api-key']).toBe('k3y');
     expect(second.cookies).toEqual({ tier: 'gold' });
     expect(next.cookies).toEqual({ tier: 'gold' });
     expect(next.held).toEqual({ headers: ['x-api-key'], cookies: ['session'] });
+    expect([first.again, second.again, next.again]).toEqual([undefined, true, undefined]);
   });
 
   it('forwards every header but the credentials as debugHeaders only when configured', async () => {
