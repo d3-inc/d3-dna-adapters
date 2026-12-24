@@ -82,7 +82,29 @@ describe('ProfileStore', () => {
     expect(store.claimRefresh('a.example', PROFILE_REFRESH_MS - 1)).toBe(false);
     expect(store.claimRefresh('a.example', PROFILE_REFRESH_MS)).toBe(true);
     expect(store.claimRefresh('a.example', PROFILE_REFRESH_MS)).toBe(false);
-    expect(store.claimRefresh('b.example', PROFILE_REFRESH_MS)).toBe(false);
+  });
+
+  it('gives the first request on a host it holds nothing for the call, then one a minute', () => {
+    const store = new ProfileStore();
+
+    expect(store.claimRefresh('a.example', 0)).toBe(true);
+    expect(store.claimRefresh('A.example:443', PROFILE_REFRESH_MS - 1)).toBe(false);
+    expect(store.claimRefresh('b.example', 1)).toBe(true);
+    expect(store.claimRefresh('a.example', PROFILE_REFRESH_MS)).toBe(true);
+  });
+
+  it('gives the first request after a profile runs out the call, however recent the last one', () => {
+    const store = new ProfileStore();
+    store.remember('a.example', profile('p', 60), 0);
+    store.noteCall('a.example', 59_000);
+
+    expect(store.current('a.example', 60_000)).toBeNull();
+    expect(store.claimRefresh('a.example', 60_000)).toBe(true);
+    expect(store.claimRefresh('a.example', 60_001)).toBe(false);
+  });
+
+  it('gives no turn to a host it cannot key, which it could not remember giving one', () => {
+    expect(new ProfileStore().claimRefresh('b\u00fccher.example', 0)).toBe(false);
   });
 
   it('starts the minute again at every call', () => {

@@ -693,7 +693,7 @@ for _, dict_name in ipairs({ "dna_profiles", "dna_not_declared" }) do
   check(label .. "nothing held at first", dna.held_profile(host) == nil)
   check(label .. "a decision without a profile changes nothing", dna.take_profile(host, nil) == "none")
   check(label .. "takes a readable profile", dna.take_profile(host, stored) == "taken" and dna.held_profile(host).id == "s1")
-  check(label .. "no refresh turn within a minute of a call", not dna.claim_refresh(host))
+  check(label .. "no refresh turn within a minute of a call", not dna.claim_refresh(host, true))
   check(label .. "refuses an unreadable one and drops the one it held",
     dna.take_profile(host, { id = "s2", rules = dna.array(), sendBody = dna.array() }) == "refused" and dna.held_profile(host) == nil)
   dna.take_profile(host, stored)
@@ -702,14 +702,17 @@ for _, dict_name in ipairs({ "dna_profiles", "dna_not_declared" }) do
   dna.PROFILE_REFRESH_S = 0.05
   dna.take_profile(host, stored)
   ngx.sleep(0.06)
-  check(label .. "one request claims the refresh turn once it is due", dna.claim_refresh(host) and not dna.claim_refresh(host))
+  check(label .. "one request claims the refresh turn once it is due", dna.claim_refresh(host, true) and not dna.claim_refresh(host, true))
   ngx.sleep(0.06)
-  dna.note_call(host)
-  check(label .. "a call puts the next turn off", not dna.claim_refresh(host))
+  dna.note_call(host, true)
+  check(label .. "a call puts the next turn off", not dna.claim_refresh(host, true))
   dna.PROFILE_REFRESH_S = 60
 
   ngx.sleep(1.05)
   check(label .. "drops the profile once its life has passed", dna.held_profile(host) == nil)
+  dna.note_call(host, true)
+  check(label .. "the first request after a profile runs out claims a turn, however recent the last call",
+    dna.claim_refresh(host, false) and not dna.claim_refresh(host, false))
 end
 dna.PROFILE_DICT = "dna_profiles"
 
@@ -717,7 +720,7 @@ dna.PROFILE_REFRESH_S = 0.05
 dna.take_profile("refresh.example", stored)
 ngx.sleep(0.06)
 check("refresh: one blocked request a minute takes the call, so a corrected profile can arrive",
-  dna.claim_refresh("refresh.example") and not dna.claim_refresh("refresh.example"))
+  dna.claim_refresh("refresh.example", true) and not dna.claim_refresh("refresh.example", true))
 dna.PROFILE_REFRESH_S = 60
 
 local site_budgets = dna.settings(function(name)

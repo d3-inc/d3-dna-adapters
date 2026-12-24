@@ -1753,6 +1753,72 @@ describe('profile', () => {
     }
   });
 
+  it('gives one request a minute the call at a rate below 1, so a price set since is not skipped for long', async () => {
+    const site = { id: 'low', rules: [{ id: 'site-rate', then: 'sample', rate: 0.001, match: {} }] };
+    const priced = {
+      id: 'priced',
+      rules: [{ id: 'all', then: 'sample', rate: 1, match: { path: { op: 'prefix', value: '/' } } }],
+    };
+    stubOutbound({ action: 'pass', profile: site });
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(4_000_000);
+    const draw = vi.spyOn(Math, 'random').mockReturnValue(0.9);
+    try {
+      await run(at('sampled-turn.example', '/'));
+      const log = stubOutbound({ action: 'pass', profile: priced });
+      const modes: (string | null)[] = [];
+      for (const now of [4_059_999, 4_060_000, 4_060_001, 4_060_002]) {
+        clock.mockReturnValue(now);
+        modes.push((await run(at('sampled-turn.example', '/premium'))).headers.get('x-d3-edge'));
+      }
+
+      expect(modes).toEqual(['unsampled', 'pass', 'pass', 'pass']);
+      expect(log.policyCalls).toHaveLength(3);
+    } finally {
+      clock.mockRestore();
+      draw.mockRestore();
+    }
+  });
+
+  it("calls on the first request after a profile runs out, not at the site's own rate", async () => {
+    const priced = {
+      id: 'priced',
+      ttlSeconds: 300,
+      rules: [{ id: 'all', then: 'sample', rate: 1, match: { path: { op: 'prefix', value: '/' } } }],
+    };
+    const log = stubOutbound({ action: 'pass', profile: priced });
+    const clock = vi.spyOn(Date, 'now');
+    const draw = vi.spyOn(Math, 'random').mockReturnValue(0.9);
+    try {
+      const modes: (string | null)[] = [];
+      for (const now of [5_000_000, 5_299_999, 5_300_000, 5_300_001]) {
+        clock.mockReturnValue(now);
+        const res = await run(at('ran-out.example', '/premium'), { DNA_SAMPLE_RATE: '0.01' });
+        modes.push(res.headers.get('x-d3-edge'));
+      }
+
+      expect(modes).toEqual(['pass', 'pass', 'pass', 'pass']);
+      expect(log.policyCalls).toHaveLength(4);
+    } finally {
+      clock.mockRestore();
+      draw.mockRestore();
+    }
+  });
+
+  it('lets a request through when the once-a-minute call it took fails, even where the site fails closed', async () => {
+    stubOutbound({ status: 503 });
+    const failsClosed = { DNA_SAMPLE_RATE: '0.5', DNA_FAIL_MODE: 'closed' };
+    const draw = vi.spyOn(Math, 'random').mockReturnValue(0.1);
+    try {
+      const turn = await run(at('turn-down.example', '/'), failsClosed);
+      const drawn = await run(at('turn-down.example', '/'), failsClosed);
+
+      expect(turn.headers.get('x-d3-edge')).toBe('fail-open');
+      expect(drawn.headers.get('x-d3-edge')).toBe('fail-closed');
+    } finally {
+      draw.mockRestore();
+    }
+  });
+
   it('gives one blocked request a minute the call, so a corrected profile can arrive', async () => {
     stubOutbound({ action: 'pass', profile: blocksEnv });
     const clock = vi.spyOn(Date, 'now');

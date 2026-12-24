@@ -9,7 +9,7 @@ namespace D3\Dna;
 final class Runtime
 {
     // Our build of this plugin. A copy you change sends a type of its own (PROTOCOL.md, Naming your adapter).
-    const DNA_ADAPTER = 'wordpress:1.3.0';
+    const DNA_ADAPTER = 'wordpress:1.3.1';
 
     const DECISION_MAX_BYTES = 4194304;
     const BODY_CHUNK = 65536;
@@ -104,7 +104,11 @@ final class Runtime
             'site_sample_rate' => $settings['chosen_by_site']['sample_rate'] ? $settings['sample_rate'] : null,
         ]);
         // Not reported: the endpoint never hears of a local block.
-        $refresh = $local['kind'] === 'block' && self::claimProfileRefresh($host);
+        $rate = Protocol::sampleRateFor($local, $settings['sample_rate']);
+        $refresh = $local['kind'] === 'block'
+            ? self::claimProfileRefresh($host)
+            : $rate < 1 && self::claimSampledCall($host, $profile !== null);
+        if ($refresh) $rate = 1.0;
         if ($local['kind'] === 'block' && !$refresh) self::send(Protocol::localBlockAnswer($local['ruleId']));
 
         $body = self::readBody($method, $byName['content-type'] ?? null);
@@ -163,7 +167,6 @@ final class Runtime
 
         $paying = Protocol::presentsPayment($byName, self::queryOf($target), $payload['headers'])
             || Protocol::presentsProfileCredential($profile, $facts);
-        $rate = $refresh ? 1.0 : Protocol::sampleRateFor($local, $settings['sample_rate']);
         $drawn = Protocol::drawSampleRate($rate, $paying, $byName, Protocol::pathOf($target), mt_rand(0, 999999) / 1000000);
         if ($drawn === null) {
             // No decision and no report: an unsampled request costs what the plugin costs switched off.
@@ -184,7 +187,7 @@ final class Runtime
             return $res;
         };
 
-        if ($profile !== null) self::noteProfileCall($host);
+        self::noteProfileCall($host, $profile !== null);
         $res = $ask($payload, $paying ? $budgets['payment_timeout_ms'] : $budgets['timeout_ms']);
         $decision = self::validDecision($res);
         if ($decision !== null && Protocol::asksAgain($decision)) {
@@ -209,8 +212,10 @@ final class Runtime
         if ($decision === null) {
             self::logDecisionFailure($res);
             // An endpoint that did not answer at all is not asked again for the report, nor told of a local block.
-            if ($res['status'] === null || $refresh) self::$state['no_report'] = true;
-            $answer = Protocol::failedCallAnswer($refresh ? $local['ruleId'] : null, $paying, $settings['fail_mode']);
+            $blockedRule = $refresh && $local['kind'] === 'block' ? $local['ruleId'] : null;
+            if ($res['status'] === null || $blockedRule !== null) self::$state['no_report'] = true;
+            // The once-a-minute call is no failure of a request sampling would have let through uncalled.
+            $answer = Protocol::failedCallAnswer($blockedRule, $paying, $refresh ? 'open' : $settings['fail_mode']);
             if ($answer !== null) self::send($answer);
 
             self::toOrigin($mcp);
@@ -965,7 +970,7 @@ final class Runtime
 
     // Hosts share this many slots, so a visitor naming hosts cannot fill the disk: one that collides is dropped and takes the call again.
     const PROFILE_SLOTS = 256;
-    // How often a host's block rules give way to one call, so a rule that matches everything can still be corrected.
+    // The longest a host goes without a call while requests arrive that a block rule or sampling would answer without one.
     const PROFILE_REFRESH_S = 60;
 
     private static function profileSlot($key)
@@ -1003,7 +1008,7 @@ final class Runtime
 
         $held = Protocol::jsonEncode((object) ['host' => $key, 'profile' => $decision->profile]);
         Memory::remember('profile ' . self::profileSlot($key), $held, $profile['ttlSeconds']);
-        self::noteProfileCall($key);
+        self::noteProfileCall($key, true);
         return 'taken';
     }
 
@@ -1011,14 +1016,36 @@ final class Runtime
     private static function claimProfileRefresh($host)
     {
         $key = Protocol::profileHostOf($host);
-        return $key !== null && Memory::claim('profile call ' . self::profileSlot($key), self::PROFILE_REFRESH_S);
+        return $key !== null && Memory::claim(self::callKey($key, true), self::PROFILE_REFRESH_S);
+    }
+
+    /**
+     * As claimProfileRefresh, for a request sampling could skip. Read back, because where PHP can keep nothing every
+     * claim succeeds, and every request would take the call.
+     */
+    private static function claimSampledCall($host, $held)
+    {
+        $key = Protocol::profileHostOf($host);
+        if ($key === null) return false;
+
+        $call = self::callKey($key, $held);
+        return Memory::claim($call, self::PROFILE_REFRESH_S) && Memory::holds($call, self::PROFILE_REFRESH_S);
+    }
+
+    /**
+     * Two clocks, since nothing here notices a profile running out: the first request without one finds the other
+     * clock unset and asks again, rather than being drawn at the site's own rate.
+     */
+    private static function callKey($key, $held)
+    {
+        return ($held ? 'profile call ' : 'call without a profile ') . self::profileSlot($key);
     }
 
     /** A call is being made, so the host's next refresh turn is a minute from now. */
-    private static function noteProfileCall($host)
+    private static function noteProfileCall($host, $held)
     {
         $key = Protocol::profileHostOf($host);
-        if ($key !== null) Memory::hold('profile call ' . self::profileSlot($key), self::PROFILE_REFRESH_S);
+        if ($key !== null) Memory::hold(self::callKey($key, $held), self::PROFILE_REFRESH_S);
     }
 
     // ── The report ───────────────────────────────────────────────────────────

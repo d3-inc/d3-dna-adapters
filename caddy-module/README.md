@@ -47,7 +47,7 @@ Caddy 2.11.9 and Go 1.26, as `go.mod` pins them.
 | `fail_mode`       | `open`                                | `closed` answers `403` when DNA cannot be reached                                      |
 | `timeout`         | `5s`                                  | Budget for an ordinary request. Set, a profile or an `again` never moves it            |
 | `payment_timeout` | `15s`                                 | Budget for a request presenting a payment. Set, a profile or an `again` never moves it |
-| `sample_rate`     | `1`                                   | Share of requests sent, held to 1/n                                                    |
+| `sample_rate`     | `1`                                   | Share of requests sent, held to 1/n; one a minute per host is sent whatever the draw   |
 | `exclude_headers` | none                                  | Header names DNA is never sent, comma or space separated                               |
 | `exclude_cookies` | none                                  | Cookie names DNA is never sent                                                         |
 | `local_rules`     | `true`                                | `false` ignores a profile's block rules, so every request takes the call               |
@@ -105,7 +105,7 @@ DNA cannot check the digest of a body it is told is `too-large` or
 
 ## Revision
 
-The module sends `adapterSet: 2` and names itself `caddy-module:0.1.0` in
+The module sends `adapterSet: 2` and names itself `caddy-module:0.1.1` in
 `dna-adapter`. Revision 3, which lifts an MCP call's payment from its body and
 answers in JSON-RPC, is not in this build, so an **MCP server** rule answers as
 an **API** rule does.

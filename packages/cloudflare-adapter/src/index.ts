@@ -304,8 +304,9 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
         return reportBuilt('fail-closed', paymentUnavailableResponse());
       }
 
-      // Enforcement failure must never take the site down (§8), unless opted into fail-closed.
-      if (settings.failMode === 'closed') {
+      // Enforcement failure must never take the site down (§8), unless opted into fail-closed. The once-a-minute
+      // call is no failure of a request sampling would have let through uncalled.
+      if (settings.failMode === 'closed' && !refresh) {
         return reportBuilt('fail-closed', blockResponse({ action: 'block', failOpen: false }, 'fail-closed'));
       }
 

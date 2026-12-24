@@ -117,7 +117,9 @@ origin, credentials stripped, tagged `x-d3-edge: unsampled`. Signed requests,
 payments (including an MCP call's `_meta`), `/.well-known/d3/*` and
 `/.well-known/poppy.json` always bypass sampling. Each decision call states
 its rate in `x-d3-sample-rate`, so DNA scales the dashboard counts back up
-([protocol](../../PROTOCOL.md#sampling)).
+([protocol](../../PROTOCOL.md#sampling)). Once a minute per host one request takes
+the call whatever the draw says, and so does the first after a start, so a
+page DNA priced since is not skipped for long.
 
 ## Rules DNA sends ahead
 

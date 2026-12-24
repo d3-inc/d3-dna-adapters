@@ -10,8 +10,8 @@ import (
 
 const (
 	profileStoreMaxHosts = 256
-	// profileRefreshInterval is how often a host's block rules give way to one call, so a rule that blocks too much
-	// is replaced within a minute.
+	// profileRefreshInterval is the longest a host goes without a call while requests arrive that a block rule or
+	// sampling would answer without one.
 	profileRefreshInterval = time.Minute
 )
 
@@ -37,22 +37,22 @@ func profileHostOf(host string) (string, bool) {
 }
 
 type heldProfile struct {
-	profile    *profile
-	expiresAt  time.Time
-	lastCallAt time.Time
-	order      uint64
+	profile   *profile
+	expiresAt time.Time
+	order     uint64
 }
 
 // profileStore holds one profile per host in memory. A restart holds nothing, so each host's first request calls.
 type profileStore struct {
-	mu       sync.Mutex
-	held     map[string]*heldProfile
-	maxHosts int
-	next     uint64
+	mu         sync.Mutex
+	held       map[string]*heldProfile
+	lastCallAt map[string]time.Time
+	maxHosts   int
+	next       uint64
 }
 
 func newProfileStore(maxHosts int) *profileStore {
-	return &profileStore{held: map[string]*heldProfile{}, maxHosts: maxHosts}
+	return &profileStore{held: map[string]*heldProfile{}, lastCallAt: map[string]time.Time{}, maxHosts: maxHosts}
 }
 
 func (s *profileStore) current(host string, now time.Time) *profile {
@@ -68,6 +68,8 @@ func (s *profileStore) current(host string, now time.Time) *profile {
 	}
 	if !now.Before(entry.expiresAt) {
 		delete(s.held, key)
+		// Its rate-1 rules went with it, so the next request asks again rather than being drawn at the site's own rate.
+		delete(s.lastCallAt, key)
 		return nil
 	}
 	return entry.profile
@@ -82,11 +84,11 @@ func (s *profileStore) remember(host string, p *profile, now time.Time) {
 	defer s.mu.Unlock()
 	s.next++
 	s.held[key] = &heldProfile{
-		profile:    p,
-		expiresAt:  now.Add(time.Duration(p.ttlSeconds) * time.Second),
-		lastCallAt: now,
-		order:      s.next,
+		profile:   p,
+		expiresAt: now.Add(time.Duration(p.ttlSeconds) * time.Second),
+		order:     s.next,
 	}
+	s.lastCallAt[key] = now
 	s.dropOldestPastLimit()
 }
 
@@ -129,6 +131,7 @@ func (s *profileStore) takeFromDecision(host string, raw json.RawMessage, now ti
 	return profileKept
 }
 
+// claimRefresh is true where the host has had no call for a minute: that request takes one, and claims the turn.
 func (s *profileStore) claimRefresh(host string, now time.Time) bool {
 	key, keyed := profileHostOf(host)
 	if !keyed {
@@ -136,11 +139,11 @@ func (s *profileStore) claimRefresh(host string, now time.Time) bool {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	entry, ok := s.held[key]
-	if !ok || now.Sub(entry.lastCallAt) < profileRefreshInterval {
+	if last, called := s.lastCallAt[key]; called && now.Sub(last) < profileRefreshInterval {
 		return false
 	}
-	entry.lastCallAt = now
+	s.lastCallAt[key] = now
+	s.dropOldestPastLimit()
 	return true
 }
 
@@ -151,9 +154,8 @@ func (s *profileStore) noteCall(host string, now time.Time) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if entry, ok := s.held[key]; ok {
-		entry.lastCallAt = now
-	}
+	s.lastCallAt[key] = now
+	s.dropOldestPastLimit()
 }
 
 func (s *profileStore) dropOldestPastLimit() {
@@ -165,5 +167,14 @@ func (s *profileStore) dropOldestPastLimit() {
 			}
 		}
 		delete(s.held, oldestHost)
+	}
+	for len(s.lastCallAt) > s.maxHosts {
+		oldestHost, oldest := "", time.Time{}
+		for host, at := range s.lastCallAt {
+			if oldestHost == "" || at.Before(oldest) {
+				oldestHost, oldest = host, at
+			}
+		}
+		delete(s.lastCallAt, oldestHost)
 	}
 }

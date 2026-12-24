@@ -113,7 +113,7 @@ async function core(label, { port, reports }) {
   check(`${label}: pass: the key as a bearer`, s.decisions[0]?.auth === 'Bearer test-key');
   check(
     `${label}: pass: names this plugin, never the visitor's dna-adapter`,
-    s.decisions[0]?.adapter === 'wordpress:1.3.0',
+    s.decisions[0]?.adapter === 'wordpress:1.3.1',
     s.decisions[0]?.adapter
   );
   check(
@@ -1328,7 +1328,7 @@ async function profile() {
   );
   check(
     'profile: names the build that holds one',
-    calls[0]?.adapter === 'wordpress:1.3.0',
+    calls[0]?.adapter === 'wordpress:1.3.1',
     calls[0]?.adapter
   );
 
@@ -1422,6 +1422,21 @@ async function profile() {
       res.json?.ruleId === 'blocked-rule' &&
       calls.length === 1,
     { status: res.status, edge: res.headers['x-d3-edge'], body: res.text, calls: calls.length }
+  );
+
+  ageMemory(120);
+  const turn = await sendSeen('/page');
+  const rest = [];
+  for (let i = 0; i < 4; i++) rest.push(await sendSeen('/page'));
+  check(
+    'profile: gives one request a minute the call at rate 1, whatever the draw says',
+    turn.res.headers['x-d3-edge'] === 'pass' && turn.calls.length === 1,
+    { edge: turn.res.headers['x-d3-edge'], calls: turn.calls.length }
+  );
+  check(
+    'profile: and draws the rest of that minute as before',
+    rest.some(({ res: r, calls: c }) => r.headers['x-d3-edge'] === 'unsampled' && c.length === 0),
+    rest.map(({ res: r }) => r.headers['x-d3-edge'])
   );
 
   const text = JSON.stringify({ params: { name: 'search' } });

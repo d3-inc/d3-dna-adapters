@@ -526,20 +526,22 @@ func TestSamplesAtTheSiteRate(t *testing.T) {
 		endpoint := newFakeEndpoint(t, answered(passAnswer))
 		site := newTestSite(t, Handler{SampleRate: ptr(0.25)}, endpoint)
 		site.draw = 0.9
+		site.get("https://shop.example/")
 
 		expectEdge(t, site.serve(credentialRequestWithoutPayment()), http.StatusOK, modeUnsampled)
-		if len(endpoint.recorded()) != 0 {
+		if len(endpoint.recorded()) != 1 {
 			t.Fatal("an unsampled request was sent")
 		}
-		expectNoCredentials(t, site.onlyOriginRequest())
+		expectNoCredentials(t, site.reached[1])
 	})
 	t.Run("drawn in", func(t *testing.T) {
 		endpoint := newFakeEndpoint(t, answered(passAnswer))
 		site := newTestSite(t, Handler{SampleRate: ptr(0.25)}, endpoint)
 		site.draw = 0.1
+		site.get("https://shop.example/")
 
 		site.get("https://shop.example/")
-		if got := endpoint.onlyCall().header.Get(sampleRateHeader); got != "0.25" {
+		if got := endpoint.recorded()[1].header.Get(sampleRateHeader); got != "0.25" {
 			t.Fatalf("rate %q", got)
 		}
 	})

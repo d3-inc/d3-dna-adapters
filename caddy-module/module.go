@@ -18,7 +18,7 @@ import (
 
 const (
 	// One literal, which scripts/recipe-names.ts reads; a copy that changes what it does sends a type of its own.
-	adapterName            = "caddy-module:0.1.0"
+	adapterName            = "caddy-module:0.1.1"
 	defaultEndpoint        = "https://edge-api.d3.com/v1/decision"
 	defaultDecisionTimeout = 5 * time.Second
 	defaultPayingTimeout   = 15 * time.Second

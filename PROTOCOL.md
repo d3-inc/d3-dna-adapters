@@ -568,10 +568,11 @@ with no call. D3 scales counts back up only if it knows that share:
 
 Which requests skip the draw:
 
-| Request                                  | Sent            | Why                                                          |
-| ---------------------------------------- | --------------- | ------------------------------------------------------------ |
-| Presenting a payment                     | Always — a must | Unsampled, someone paid for a page served to everybody free. |
-| Carrying `Signature` / `Signature-Input` | Recommended     | The traffic D3 Edge exists for, at tiny volume.              |
+| Request                                  | Sent                 | Why                                                          |
+| ---------------------------------------- | -------------------- | ------------------------------------------------------------ |
+| Presenting a payment                     | Always — a must      | Unsampled, someone paid for a page served to everybody free. |
+| Carrying `Signature` / `Signature-Input` | Recommended          | The traffic D3 Edge exists for, at tiny volume.              |
+| The host's [call a minute](#the-profile) | If you hold profiles | Skipped requests never learn that a page is priced now.      |
 
 Adapters serving DNA's site endpoints always handle `/.well-known/d3/*`
 and `/.well-known/poppy.json` outside the draw. Use the original request
@@ -655,12 +656,18 @@ one that covers every path makes the profile invalid: a `prefix` of `/`,
 or a `suffix` or `contains` of `/`. A block or relay on every path would
 take the site down and stop the calls that could correct it.
 
-**Give the call one request a minute.** While you hold a profile for a
-host, a request a block or relay rule matches still takes the call, drawn
-at 1, when the host has had no call for 60 seconds. One request claims the
-turn. A profile that blocks or relays too much is then replaced within a
-minute. When that call fails, answer as the rule would have: the `403`,
-or the relay.
+**Give the call one request a minute.** When a host has had no call for 60
+seconds, a request that would take none still takes it, drawn at 1. That is
+a request a block or relay rule matches, or one whose rate is below 1. One
+request claims the turn, before the draw. A profile that blocks, relays or
+skips too much is then replaced within a minute.
+
+- **Holding no profile, call at once.** The first request on a host, and the
+  first after its profile ran out, claims a turn. The site's own low rate
+  would otherwise skip a priced path until a request happened to be drawn.
+- **When that call fails, answer as you would have without it:** the `403`,
+  the relay, or the origin, even where the site fails closed. A request
+  presenting a payment is still answered `502`.
 
 A `match` holds up to five tests, and every one present must hold:
 

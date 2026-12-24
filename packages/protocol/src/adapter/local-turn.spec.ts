@@ -58,6 +58,39 @@ describe('takeLocalTurn', () => {
     expect(turnAt(held(), '/docs/a', 1, false).outcome).toEqual({ kind: 'none' });
   });
 
+  describe('a request sampling could skip', () => {
+    const turn = (store: ProfileStore, now: number, rate: number, bySite: boolean) =>
+      takeLocalTurn({
+        profiles: store,
+        host: 'a.example',
+        profile: bySite
+          ? null
+          : { ...profile, rules: [{ id: 'site-rate', then: 'sample', rate, match: {} }] },
+        facts: requestFacts(new Request('https://a.example/'), NO_EXCLUSIONS),
+        settings: bySite
+          ? { ...SETTINGS, sampleRate: rate, chosenBySite: { ...SETTINGS.chosenBySite, sampleRate: true } }
+          : SETTINGS,
+        relays: true,
+        now,
+      }).refresh;
+
+    it.each([
+      ['the profile sets', false],
+      ['the site sets', true],
+    ])('takes the once-a-minute call at a rate %s', (_, bySite) => {
+      const store = held();
+
+      expect(turn(store, PROFILE_REFRESH_MS - 1, 0.1, bySite)).toBe(false);
+      expect(turn(store, PROFILE_REFRESH_MS, 0.1, bySite)).toBe(true);
+      expect(turn(store, PROFILE_REFRESH_MS, 0.1, bySite)).toBe(false);
+    });
+
+    it('needs no turn at rate 1, where it takes the call anyway', () => {
+      expect(turn(held(), PROFILE_REFRESH_MS, 1, false)).toBe(false);
+      expect(turn(held(), PROFILE_REFRESH_MS, 1, true)).toBe(false);
+    });
+  });
+
   it('decides nothing without a profile', () => {
     const facts = requestFacts(new Request('https://a.example/.env'), NO_EXCLUSIONS);
     const store = new ProfileStore();
