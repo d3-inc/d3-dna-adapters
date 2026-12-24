@@ -39,21 +39,21 @@ Caddy 2.11.9 and Go 1.26, as `go.mod` pins them.
 
 ## Options
 
-| Option            | Default                               | Meaning                                                                                |
-| ----------------- | ------------------------------------- | -------------------------------------------------------------------------------------- |
-| `api_key`         | none                                  | The org's key. Set alone, it switches DNA on at the default endpoint                   |
-| `endpoint`        | `https://edge-api.d3.com/v1/decision` | Decision URL. `""` switches DNA off                                                    |
-| `enabled`         | `true`                                | `false` switches DNA off and keeps the key                                             |
-| `fail_mode`       | `open`                                | `closed` answers `403` when DNA cannot be reached                                      |
-| `timeout`         | `5s`                                  | Budget for an ordinary request. Set, a profile or an `again` never moves it            |
-| `payment_timeout` | `15s`                                 | Budget for a request presenting a payment. Set, a profile or an `again` never moves it |
-| `sample_rate`     | `1`                                   | Share of requests sent, held to 1/n; one a minute per host is sent whatever the draw   |
-| `exclude_headers` | none                                  | Header names DNA is never sent, comma or space separated                               |
-| `exclude_cookies` | none                                  | Cookie names DNA is never sent                                                         |
-| `local_rules`     | `true`                                | `false` ignores a profile's block rules, so every request takes the call               |
-| `send_body`       | `true`                                | `false` sends DNA no request body, and tells it so on every call                       |
-| `send_headers`    | none                                  | Header names whose value DNA is sent on every call, though it would stay at your site  |
-| `send_cookies`    | none                                  | Cookie names whose value DNA is sent on every call                                     |
+| Option            | Default                               | Meaning                                                                                                             |
+| ----------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `api_key`         | none                                  | The org's key. Set alone, it switches DNA on at the default endpoint                                                |
+| `endpoint`        | `https://edge-api.d3.com/v1/decision` | Decision URL. `""` switches DNA off                                                                                 |
+| `enabled`         | `true`                                | `false` switches DNA off and keeps the key                                                                          |
+| `fail_mode`       | `open`                                | `closed` answers `403` when DNA cannot be reached, but see `sample_rate`                                            |
+| `timeout`         | `5s`                                  | Budget for an ordinary request. Set, a profile or an `again` never moves it                                         |
+| `payment_timeout` | `15s`                                 | Budget for a request presenting a payment. Set, a profile or an `again` never moves it                              |
+| `sample_rate`     | `1`                                   | Share of requests sent, held to 1/n; one a minute per host is sent whatever the draw, and served if that call fails |
+| `exclude_headers` | none                                  | Header names DNA is never sent, comma or space separated                                                            |
+| `exclude_cookies` | none                                  | Cookie names DNA is never sent                                                                                      |
+| `local_rules`     | `true`                                | `false` ignores a profile's block rules, so every request takes the call                                            |
+| `send_body`       | `true`                                | `false` sends DNA no request body, and tells it so on every call                                                    |
+| `send_headers`    | none                                  | Header names whose value DNA is sent on every call, though it would stay at your site                               |
+| `send_cookies`    | none                                  | Cookie names whose value DNA is sent on every call                                                                  |
 
 With DNA off the module still takes DNA's headers, cookies and URL parameters
 off each request before your site sees it.
@@ -92,16 +92,18 @@ DNA cannot check the digest of a body it is told is `too-large` or
 
 ## What each answer looks like
 
-| DNA answers                         | The visitor gets                                     | `x-d3-edge`                              |
-| ----------------------------------- | ---------------------------------------------------- | ---------------------------------------- |
-| Let in                              | Your page                                            | `pass`                                   |
-| Block                               | `403` with a JSON body                               | `block`                                  |
-| A profile block rule, held locally  | `403` with a JSON body, with no call                 | `local-block`                            |
-| A price or a human check            | DNA's `402`, redirect or stub, in place of your page | `payment-required`, `-redirect`, `-stub` |
-| Paid                                | Your page, with the receipt and DNA's cookies added  | `pass`                                   |
-| Nothing: DNA could not be reached   | Your page, or `403` with `fail_mode closed`          | `fail-open`, `fail-closed`               |
-| Nothing: a paying request, DNA down | `502 {"error":"payment_unavailable"}`                | `fail-closed`                            |
-| Nothing: drawn out of the sample    | Your page                                            | `unsampled`                              |
+| DNA answers                                            | The visitor gets                                     | `x-d3-edge`                              |
+| ------------------------------------------------------ | ---------------------------------------------------- | ---------------------------------------- |
+| Let in                                                 | Your page                                            | `pass`                                   |
+| Block                                                  | `403` with a JSON body                               | `block`                                  |
+| A profile block rule, held locally                     | `403` with a JSON body, with no call                 | `local-block`                            |
+| A price or a human check                               | DNA's `402`, redirect or stub, in place of your page | `payment-required`, `-redirect`, `-stub` |
+| Paid                                                   | Your page, with the receipt and DNA's cookies added  | `pass`                                   |
+| Nothing: DNA could not be reached                      | Your page, or `403` with `fail_mode closed`          | `fail-open`, `fail-closed`               |
+| Nothing: the call a minute a sampled site makes failed | Your page, even with `fail_mode closed`              | `fail-open`                              |
+| Nothing: the same call, on a path a block rule holds   | The rule's `403`                                     | `local-block`                            |
+| Nothing: a paying request, DNA down                    | `502 {"error":"payment_unavailable"}`                | `fail-closed`                            |
+| Nothing: drawn out of the sample                       | Your page                                            | `unsampled`                              |
 
 ## Revision
 

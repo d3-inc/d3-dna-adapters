@@ -599,6 +599,17 @@ check('strip: a request with nothing of ours is left exactly as PHP read it', [$
 // Flags shared across requests, here through the temp directory: the CLI has no APCu.
 $key = 'unit ' . uniqid();
 check('memory: a claim holds the key for its seconds', D3\Dna\Memory::claim($key, 60) && !D3\Dna\Memory::claim($key, 60));
+$claims = "$key contended";
+D3\Dna\Memory::claim($claims, 60);
+$claimFile = (new ReflectionMethod(D3\Dna\Memory::class, 'file'));
+if (PHP_VERSION_ID < 80100) $claimFile->setAccessible(true);
+$claimPath = $claimFile->invoke(null, $claims);
+touch($claimPath, time() - 120);
+$other = fopen($claimPath, 'c');
+flock($other, LOCK_EX);
+check('memory: a key another request is claiming is not claimed twice', !D3\Dna\Memory::claim($claims, 60));
+fclose($other);
+check('memory: and is claimed once that request lets go without it', D3\Dna\Memory::claim($claims, 60) && !D3\Dna\Memory::claim($claims, 60));
 D3\Dna\Memory::hold("$key held", 60);
 check('memory: a held flag is there, and gone once dropped', D3\Dna\Memory::holds("$key held", 60) && (D3\Dna\Memory::drop("$key held") || true) && !D3\Dna\Memory::holds("$key held", 60));
 check('memory: a flag older than asked is not held', !D3\Dna\Memory::holds($key, -1));

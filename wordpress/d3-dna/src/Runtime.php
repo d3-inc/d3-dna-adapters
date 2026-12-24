@@ -974,8 +974,12 @@ final class Runtime
     // The longest a host goes without a call while requests arrive that a block rule or sampling would answer without one.
     const PROFILE_REFRESH_S = 60;
 
+    /** A host in DNA_HOSTS has a slot of its own: that list is the site's, so it is short and no visitor adds to it. */
     private static function profileSlot($key)
     {
+        $listed = array_search($key, array_map([Protocol::class, 'profileHostOf'], self::siteHosts()), true);
+        if ($listed !== false) return "listed $listed";
+
         return hexdec(substr(hash('sha256', $key), 0, 6)) % self::PROFILE_SLOTS;
     }
 

@@ -1785,19 +1785,22 @@ describe('profile', () => {
       ttlSeconds: 300,
       rules: [{ id: 'all', then: 'sample', rate: 1, match: { path: { op: 'prefix', value: '/' } } }],
     };
-    const log = stubOutbound({ action: 'pass', profile: priced });
-    const clock = vi.spyOn(Date, 'now');
+    stubOutbound({ action: 'pass', profile: priced });
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(5_000_000);
     const draw = vi.spyOn(Math, 'random').mockReturnValue(0.9);
     try {
+      const sampling = { DNA_SAMPLE_RATE: '0.01' };
+      await run(at('ran-out.example', '/premium'), sampling);
+      const log = stubOutbound({ action: 'pass' });
       const modes: (string | null)[] = [];
-      for (const now of [5_000_000, 5_299_999, 5_300_000, 5_300_001]) {
+      for (const now of [5_299_999, 5_300_000, 5_300_001]) {
         clock.mockReturnValue(now);
-        const res = await run(at('ran-out.example', '/premium'), { DNA_SAMPLE_RATE: '0.01' });
+        const res = await run(at('ran-out.example', '/premium'), sampling);
         modes.push(res.headers.get('x-d3-edge'));
       }
 
-      expect(modes).toEqual(['pass', 'pass', 'pass', 'pass']);
-      expect(log.policyCalls).toHaveLength(4);
+      expect(modes).toEqual(['pass', 'pass', 'unsampled']);
+      expect(log.policyCalls).toHaveLength(2);
     } finally {
       clock.mockRestore();
       draw.mockRestore();

@@ -162,7 +162,7 @@ func TestCallsOnceAMinuteWhateverTheDrawSays(t *testing.T) {
 }
 
 func TestCallsAsSoonAsTheProfileRunsOut(t *testing.T) {
-	endpoint := newFakeEndpoint(t, answered(sampleProfile))
+	endpoint := newFakeEndpoint(t, answered(sampleProfile), answered(passAnswer))
 	site := newTestSite(t, Handler{SampleRate: ptr(0.01)}, endpoint)
 	site.draw = 0.9
 	site.get("https://shop.example/premium/a")
@@ -172,7 +172,7 @@ func TestCallsAsSoonAsTheProfileRunsOut(t *testing.T) {
 	site.clock.advance(time.Second)
 
 	expectEdge(t, site.get("https://shop.example/premium/a"), http.StatusOK, modePass)
-	expectEdge(t, site.get("https://shop.example/premium/a"), http.StatusOK, modePass)
+	expectEdge(t, site.get("https://shop.example/premium/a"), http.StatusOK, modeUnsampled)
 }
 
 func TestLetsASampledRequestThroughWhenItsMinuteCallFails(t *testing.T) {

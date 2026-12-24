@@ -49,7 +49,8 @@ always bypass sampling. Each decision call states its rate in
 `x-d3-sample-rate`, so DNA scales the dashboard counts back up
 ([protocol](../../PROTOCOL.md#sampling)). Once a minute per host one request takes
 the call whatever the draw says, and so does the first after a start, so a
-page DNA priced since is not skipped for long.
+page DNA priced since is not skipped for long. If that call fails, the page is
+served even where the site fails closed; a paying request still gets a `502`.
 
 ## Rules DNA sends ahead
 

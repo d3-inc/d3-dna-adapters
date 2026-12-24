@@ -374,6 +374,14 @@ Memory::drop($kept);
 
 $planted = 'planted-' . uniqid() . '.example';
 Runtime::takeProfile($planted, $decision('{"action":"pass","profile":{"id":"real","ttlSeconds":60,"rules":[]}}'));
+$slotOf = $privateMethod(Runtime::class, 'profileSlot');
+$first = 'first.example';
+for ($n = 0; $slotOf->invoke(null, "twin$n.example") !== $slotOf->invoke(null, $first); $n++);
+putenv("DNA_HOSTS=$first,twin$n.example");
+check('store: two hosts the site lists never share a slot, so one\'s calls never stand for the other\'s',
+    $slotOf->invoke(null, "twin$n.example") !== $slotOf->invoke(null, $first));
+putenv('DNA_HOSTS');
+
 $profileFile = $fileOf('profile ' . $privateMethod(Runtime::class, 'profileSlot')->invoke(null, $planted));
 $record = file_get_contents($profileFile);
 check('store: the profile held, read back', Runtime::heldProfile($planted)['id'] === 'real');
