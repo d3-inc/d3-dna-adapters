@@ -19,16 +19,23 @@ final class PayLink
     const ORDER_META = '_d3_dna_order';
     const SESSION_META = '_d3_dna_session';
     const PAYER_META = '_d3_dna_payer';
+    const NOTED_META = '_d3_dna_noted';
     const REFUSED_META = '_d3_dna_refused';
+    const TOLD_META = '_d3_dna_refusal_told';
     const SECOND_META = '_d3_dna_second_payment';
 
     /** The order and key a payment link names, or null for anything else. */
     public static function target($item, $payPath)
     {
-        if (!is_string($item) || !is_string($payPath)) return null;
+        return is_string($payPath) ? self::read($item, preg_quote($payPath, '~')) : null;
+    }
 
-        list($path, $query) = explode('?', $item, 2) + [1 => ''];
-        if (preg_match('~^' . preg_quote($payPath, '~') . '/([1-9][0-9]{0,17})/?$~D', $path, $found) !== 1) return null;
+    private static function read($link, $pathPattern)
+    {
+        if (!is_string($link)) return null;
+
+        list($path, $query) = explode('?', $link, 2) + [1 => ''];
+        if (preg_match('~^' . $pathPattern . '/([1-9][0-9]{0,17})/?$~D', $path, $found) !== 1) return null;
 
         parse_str($query, $params);
         $key = $params['key'] ?? null;
@@ -72,6 +79,15 @@ final class PayLink
         }
 
         return true;
+    }
+
+    /**
+     * The name DNA takes one payment for: the same through every link to this
+     * order, and unlike another shop's order with the same number.
+     */
+    public static function purchase(\WC_Order $order)
+    {
+        return 'wco_' . substr(hash('sha256', 'd3-dna-order ' . $order->get_id() . ' ' . $order->get_order_key()), 0, 40);
     }
 
     /** A session id that carries its own order, price and expiry, signed: pricing an order writes nothing to the shop. */
@@ -124,60 +140,116 @@ final class PayLink
      */
     public static function complete(array $claims, $sessionId)
     {
+        if (($claims['quote_ref'] ?? null) !== $sessionId) return 'busy';
+
+        // The path as it was priced: the setting may have changed since.
+        $target = self::read(($claims['path'] ?? '') . '?' . ($claims['query'] ?? ''), '.*');
         $session = self::parseSessionId($sessionId);
-        $target = self::target(($claims['path'] ?? '') . '?' . ($claims['query'] ?? ''), Runtime::settings()['pay_link_path']);
-        if ($session === null || $target === null || ($claims['quote_ref'] ?? null) !== $sessionId) return 'canceled';
-        if ($target['order'] !== $session['order'] || self::centsOf($claims['amount_usd'] ?? null) !== $session['cents']) return 'canceled';
-        if (!OrderController::lock_order($session['order'], 0)) return 'busy';
+        $id = $session['order'] ?? $target['order'] ?? null;
+        if ($id === null || !OrderController::lock_order($id, 0)) return 'busy';
 
-        $order = self::fresh($session['order']);
-        if (!$order instanceof \WC_Order) return 'canceled';
-        if (self::isPaidBy($order, $claims['order'])) return 'completed';
-        if (self::hasMeta($order, self::REFUSED_META, $claims['order'])) return 'canceled';
+        $order = self::fresh($id);
+        $order = $order instanceof \WC_Order ? $order : null;
+        if ($order !== null && self::landed($order, $claims['order'])) return self::confirm($order, $claims, $sessionId, true);
+        if ($order !== null && self::hasMeta($order, self::REFUSED_META, $claims['order'])) return self::refuse($order, $claims);
 
-        $expired = $session['expires'] + self::SESSION_KEPT_S < time();
-        if ($expired || self::price($order, $target['key']) !== $session['cents']) {
-            self::refuse($order, $claims);
-            return 'canceled';
-        }
+        // A stamp outlives the deadline it carries, and DNA may refund from there on.
+        $late = !is_int($claims['fulfil_by'] ?? null) || $claims['fulfil_by'] <= time();
+        // Signed with secret keys the shop has changed since, so its price is unknown.
+        if ($session === null && !$late) return 'busy';
+        if ($late || $order === null || !self::sellsAt($order, $target, $session, $claims)) return self::refuse($order, $claims);
 
+        self::record($order, $claims, $sessionId);
+        $order->payment_complete($claims['order']);
+
+        // payment_complete() answers true even when it left the order as it was.
+        $order = self::fresh($id);
+        return $order instanceof \WC_Order && self::landed($order, $claims['order']) ? self::confirm($order, $claims, $sessionId, false) : 'busy';
+    }
+
+    private static function sellsAt(\WC_Order $order, $target, array $session, array $claims)
+    {
+        return $target !== null
+            && $target['order'] === $session['order']
+            && self::centsOf($claims['amount_usd'] ?? null) === $session['cents']
+            && $session['expires'] + self::SESSION_KEPT_S >= time()
+            && self::price($order, $target['key']) === $session['cents'];
+    }
+
+    private static function record(\WC_Order $order, array $claims, $sessionId)
+    {
         $order->set_payment_method(self::METHOD);
         $order->set_payment_method_title(self::METHOD_TITLE);
         $order->update_meta_data(self::ORDER_META, $claims['order']);
         $order->update_meta_data(self::SESSION_META, $sessionId);
         $order->update_meta_data(self::PAYER_META, self::payerOf($claims));
-        $order->payment_complete($claims['order']);
+    }
 
-        // payment_complete() answers true even when it left the order as it was.
-        $order = self::fresh($session['order']);
-        if (!$order instanceof \WC_Order || !self::isPaidBy($order, $claims['order'])) return 'busy';
+    /**
+     * Whether this DNA order's payment reached the order, all of it or a part.
+     * One storage saves the meta first and the paid date last, the other the
+     * reverse, so a shop that died between them has only one of the two.
+     */
+    private static function landed(\WC_Order $order, $dnaOrder)
+    {
+        if ($order->get_meta(self::ORDER_META) !== $dnaOrder && $order->get_transaction_id() !== $dnaOrder) return false;
 
-        $order->add_order_note(sprintf(
-            'An AI agent paid $%s in USDC through DNA (%s). The money is in your D3 wallet. To refund it, send it from there to %s.',
-            self::dollars($claims),
-            Runtime::hostOf($claims['iss']),
-            self::payerOf($claims)
-        ));
+        return $order->get_date_paid() || !$order->has_status(['pending', 'failed', 'on-hold', 'cancelled', 'refunded', 'trash', 'checkout-draft']);
+    }
+
+    /** Finishes what a shop that died left undone, and writes the payment note once. */
+    private static function confirm(\WC_Order $order, array $claims, $sessionId, $again)
+    {
+        if (!$order->get_date_paid() || $order->get_meta(self::ORDER_META) !== $claims['order']) {
+            self::record($order, $claims, $sessionId);
+            if (!$order->get_date_paid()) $order->set_date_paid(time());
+            if ($order->get_transaction_id() === '') $order->set_transaction_id($claims['order']);
+            $order->save();
+
+            $order = self::fresh($order->get_id());
+            if (!$order instanceof \WC_Order || !$order->get_date_paid() || $order->get_meta(self::ORDER_META) !== $claims['order']) return 'busy';
+        }
+
+        if (!self::hasMeta($order, self::NOTED_META, $claims['order'])) {
+            $order->add_order_note(sprintf(
+                'An AI agent paid $%s in USDC through DNA (%s). The money is in your D3 wallet. To refund it, send it from there to %s.',
+                self::dollars($claims),
+                Runtime::hostOf($claims['iss']),
+                self::payerOf($claims)
+            ) . ($again ? ' The shop stopped part-way while it marked this order paid, so check its stock, downloads and emails.' : ''));
+            $order->add_meta_data(self::NOTED_META, $claims['order']);
+            $order->save_meta_data();
+        }
+        self::flagOtherPayment($order->get_id());
+
         return 'completed';
     }
 
-    private static function isPaidBy(\WC_Order $order, $dnaOrder)
+    private static function refuse($order, array $claims)
     {
-        // A card payment that lands later overwrites the transaction id, and never this.
-        return $order->get_date_paid() && $order->get_meta(self::ORDER_META) === $dnaOrder;
-    }
+        if ($order !== null && self::hasMeta($order, self::TOLD_META, $claims['order'])) return 'canceled';
 
-    private static function refuse(\WC_Order $order, array $claims)
-    {
-        $order->add_meta_data(self::REFUSED_META, $claims['order']);
-        $order->save_meta_data();
-        self::tellShop($order, sprintf('Refund an AI agent\'s payment for order %s', $order->get_order_number()), sprintf(
-            'An AI agent paid $%s in USDC through DNA (%s), but this order could no longer take the payment: it was paid, cancelled or changed in the meantime. The money is in your D3 wallet, so send it back from there to %s. DNA order: %s.',
-            self::dollars($claims),
+        // Kept before the shop is told, so an answer already given is never taken back.
+        if ($order !== null && !self::hasMeta($order, self::REFUSED_META, $claims['order'])) {
+            $order->add_meta_data(self::REFUSED_META, $claims['order']);
+            $order->save_meta_data();
+        }
+
+        $cents = self::centsOf($claims['amount_usd'] ?? null);
+        self::tellShop($order, $order === null ? 'Refund an AI agent\'s payment' : sprintf('Refund an AI agent\'s payment for order %s', $order->get_order_number()), sprintf(
+            'An AI agent paid %s in USDC through DNA (%s), but %s could no longer take the payment: it was paid, cancelled, changed or deleted in the meantime, or the payment came too late. The money is in your D3 wallet, so send it back from there to %s. DNA order: %s.',
+            $cents === null ? 'an amount' : '$' . self::dollars($claims),
             Runtime::hostOf($claims['iss']),
+            $order === null ? 'its order' : 'this order',
             self::payerOf($claims),
             $claims['order']
         ));
+        if ($order !== null) {
+            $order->add_meta_data(self::TOLD_META, $claims['order']);
+            $order->save_meta_data();
+        }
+
+        return 'canceled';
     }
 
     /**
@@ -187,32 +259,44 @@ final class PayLink
     public static function flagSecondPayment($orderId, $transaction = '')
     {
         $order = self::fresh((int) $orderId);
-        if (!$order instanceof \WC_Order || !$order->get_date_paid()) return;
-
-        $dnaOrder = (string) $order->get_meta(self::ORDER_META);
-        $second = (string) $transaction === '' ? 'no transaction id' : (string) $transaction;
-        if ($dnaOrder === '' || $second === $dnaOrder || self::hasMeta($order, self::SECOND_META, $second)) return;
-
-        $order->add_meta_data(self::SECOND_META, $second);
-        $order->save_meta_data();
-        self::tellShop($order, sprintf('Order %s was paid twice', $order->get_order_number()), sprintf(
-            'This order was paid twice: by an AI agent through DNA (DNA order %s), and by a second payment (%s). Refund one of them. The agent\'s money is in your D3 wallet, and came from %s.',
-            $dnaOrder,
-            $second,
-            $order->get_meta(self::PAYER_META)
-        ));
+        if ($order instanceof \WC_Order && $order->get_date_paid()) self::flag($order, (string) $transaction);
     }
 
-    /** Money the shop has to send back: an order note, and an email to whoever hears of new orders. */
-    private static function tellShop(\WC_Order $order, $subject, $text)
+    /** After a payment or a new status: one that was saved over DNA's, or came with no call to payment_complete(). */
+    public static function flagOtherPayment($orderId)
     {
-        $order->add_order_note($text);
+        $order = self::fresh((int) $orderId);
+        if ($order instanceof \WC_Order && $order->get_transaction_id() !== '') self::flag($order, $order->get_transaction_id());
+    }
+
+    private static function flag(\WC_Order $order, $transaction)
+    {
+        $dnaOrder = (string) $order->get_meta(self::ORDER_META);
+        $second = $transaction === '' ? 'no transaction id' : $transaction;
+        if ($dnaOrder === '' || $second === $dnaOrder || self::hasMeta($order, self::SECOND_META, $second)) return;
+
+        $agent = sprintf('An AI agent paid this order through DNA (DNA order %s). That money is in your D3 wallet, and came from %s.', $dnaOrder, $order->get_meta(self::PAYER_META));
+        if ($transaction === '') {
+            self::tellShop($order, sprintf('Check order %s for a second payment', $order->get_order_number()), $agent
+                . ' The order was then marked paid once more, with no transaction id: check whether a second payment arrived, and if it did, refund one of them.');
+        } else {
+            self::tellShop($order, sprintf('Order %s was paid twice', $order->get_order_number()), $agent
+                . sprintf(' It was paid twice: a second payment (%s) arrived as well. Refund one of them.', $second));
+        }
+        $order->add_meta_data(self::SECOND_META, $second);
+        $order->save_meta_data();
+    }
+
+    /** Money the shop has to send back: a note on its order if there still is one, and an email to whoever hears of new orders. */
+    private static function tellShop($order, $subject, $text)
+    {
+        if ($order !== null) $order->add_order_note($text);
 
         $to = get_option('woocommerce_new_order_settings', [])['recipient'] ?? '';
         wp_mail(
             is_string($to) && $to !== '' ? $to : get_option('admin_email'),
             '[' . wp_specialchars_decode(get_bloginfo('name'), ENT_QUOTES) . '] ' . $subject,
-            $text . "\n\n" . $order->get_edit_order_url()
+            $order === null ? $text : $text . "\n\n" . $order->get_edit_order_url()
         );
     }
 

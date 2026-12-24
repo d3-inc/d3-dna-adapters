@@ -9,6 +9,7 @@ $checks = [
     'with no hint of ours' => codes($order) === ['ESCALATION_REQUIRED'],
     'no note in the Store API' => !isset(store('GET', '/cart')['json']['agent_checkout']),
     'and no calls for DNA' => rest('POST', '/d3-dna/v1/ucp/checkout-sessions', [])['status'] === 404,
+    'but a payment DNA already took is not turned away' => rest('POST', '/d3-dna/v1/ucp/checkout-sessions/wcp_1/complete', [])['status'] === 503,
     'a second payment is still flagged' => has_action('woocommerce_pre_payment_complete', ['D3\Dna\PayLink', 'flagSecondPayment']) !== false,
 ];
 foreach (array_keys($checks, false, true) as $name) echo "  FAIL off: $name\n";

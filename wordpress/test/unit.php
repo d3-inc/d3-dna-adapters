@@ -662,7 +662,8 @@ check('a key of another kind is left out', Stamp::keysIn('{"keys":[{"kid":"a","k
 check('no key list is no keys', Stamp::keysIn('<html>') === [] && Stamp::keysIn('') === []);
 
 check('the issuer is the endpoint\'s origin', Stamp::issuerOf('https://edge-api.d3.com/v1/decision') === 'https://edge-api.d3.com');
-check('its port stays', Stamp::issuerOf('http://mock:9010/v1/decision') === 'http://mock:9010');
+check('its port stays', Stamp::issuerOf('https://mock:9010/v1/decision') === 'https://mock:9010');
+check('keys are only read over https', Stamp::issuerOf('http://edge-api.d3.com/v1/decision') === null);
 check('no endpoint, no issuer', Stamp::issuerOf(null) === null && Stamp::issuerOf('nonsense') === null);
 
 // ── A WooCommerce payment link ───────────────────────────────────────────────

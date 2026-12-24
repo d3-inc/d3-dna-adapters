@@ -192,10 +192,21 @@ order as for any other payment. People see the normal payment page.
   its own total. Any other gets the normal page, and so does every order while
   DNA can't sell it.
 - **An order is marked paid only from a note DNA signed** for this shop, this
-  order and this exact total. The same note twice changes nothing.
+  order and this exact total, before the deadline in it. The same note twice
+  changes nothing. `DNA_ENDPOINT` has to be `https`.
+- **DNA takes one payment for an order**, through any link to it. While that
+  payment waits for your shop, or waits to be refunded, another agent is told
+  the order is paid. This holds when you change the total too: refund the
+  payment on DNA first, or make a new order.
 - **The money is in your D3 wallet.** When an order was cancelled, changed or
-  paid in the meantime, or a person pays it as well, the order gets a note and
-  whoever receives new-order emails gets one: refund the payer from that wallet.
+  paid in the meantime, the order gets a note and whoever receives new-order
+  emails gets one: refund the payer from that wallet.
+- **A person can still pay on the normal page at the same moment.** The plugin
+  flags a second payment that WooCommerce records. Some gateways drop one
+  without a trace, so compare their list with your orders if a buyer asks.
+- **An order your shop was down for is completed when it is back**, until the
+  deadline your DNA rule sets. If the shop stopped part-way, a note asks you to
+  check the order's stock, downloads and emails.
 - **WooCommerce's `/.well-known/ucp` and `/llms.txt` are served**, not DNA's.
 - WooCommerce's agent checkout has to be on, with guest checkout. Leave
   `/wp-json/d3-dna/` out of rules that block unknown agents: DNA calls it.

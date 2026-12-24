@@ -94,8 +94,8 @@ final class Stamp
     public static function issuerOf($endpoint)
     {
         $host = Runtime::hostOf($endpoint);
-        $scheme = $host === null ? null : parse_url($endpoint, PHP_URL_SCHEME);
-        return $scheme === null ? null : strtolower($scheme) . '://' . $host;
+        // Whoever could answer for its signing keys could mark any order paid.
+        return $host !== null && strtolower((string) parse_url($endpoint, PHP_URL_SCHEME)) === 'https' ? 'https://' . $host : null;
     }
 
     /** DNA's public keys by id, kept for an hour. `$fresh` asks again for one that is not among them. */

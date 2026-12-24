@@ -80,7 +80,7 @@ function claims_for(WC_Order $order, $session, array $over = [])
         'path' => '/checkout/order-pay/' . $order->get_id(),
         'query' => 'pay_for_order=true&key=' . $order->get_order_key(),
         'order' => 'ord_' . ++$n . bin2hex(random_bytes(4)),
-        'amount_usd' => number_format(PayLink::readSessionId($session, 0)['cents'] / 100, 2, '.', '') . '0000',
+        'amount_usd' => number_format((PayLink::readSessionId($session, 0)['cents'] ?? 0) / 100, 2, '.', '') . '0000',
         'rail' => 'x402', 'funds' => 'taken', 'payer' => PAYER, 'quote_ref' => $session,
         'iat' => time(), 'exp' => time() + 300, 'fulfil_by' => time() + 900,
     ];
@@ -290,11 +290,12 @@ $a = order();
 $b = order();
 $sessionA = session_for($a);
 $sessionB = session_for($b);
-same('stamp for order A, session of order B', PayLink::complete(claims_for($a, $sessionA), $sessionB), 'canceled');
+same('a stamp for another session decides nothing here', PayLink::complete(claims_for($a, $sessionA), $sessionB), 'busy');
+same('and nobody is told to refund it', [notes_with($a, 'send it back'), notes_with($b, 'send it back')], [0, 0]);
 same('a stamp that names both', PayLink::complete(claims_for($a, $sessionB), $sessionB), 'canceled');
 same('a stamp with another key', PayLink::complete(claims_for($b, $sessionB, ['query' => 'key=wc_order_wrong']), $sessionB), 'canceled');
 same('a stamp for another amount', PayLink::complete(claims_for($b, $sessionB, ['amount_usd' => '0.010000']), $sessionB), 'canceled');
-same('a session of our shape we never made', PayLink::complete(claims_for($b, $sessionB, ['quote_ref' => 'wcp_1_1_1_1_1']), 'wcp_1_1_1_1_1'), 'canceled');
+same('each refusal is told', notes_with($b, 'send it back'), 3);
 same('neither is paid', [fresh($a)->get_status(), fresh($b)->get_status()], ['pending', 'pending']);
 
 $locked = order();
@@ -323,6 +324,98 @@ same('WooCommerce did not take it: ask again', PayLink::complete($claimsS, $sess
 remove_filter('woocommerce_valid_order_statuses_for_payment_complete', $refuse);
 same('and then it does', PayLink::complete($claimsS, $sessionS), 'completed');
 
+// ── DNA's deadline ───────────────────────────────────────────────────────────
+
+$tooLate = after('__return_true', ['fulfil_by' => time() - 1]);
+same('past the deadline the stamp is still good, and the order is not DNA\'s any more', $tooLate['answer'], 'canceled');
+same('it stays unpaid, and the shop is told of the money', [$tooLate['order']->get_status(), notes_with($tooLate['order'], 'send it back')], ['pending', 1]);
+same('a stamp that names no deadline is as good as late', after('__return_true', ['fulfil_by' => null])['answer'], 'canceled');
+$inTime = after('__return_true');
+same('an order paid in time is confirmed after the deadline', PayLink::complete(['fulfil_by' => time() - 1] + $inTime['claims'], $inTime['session']), 'completed');
+
+// ── The shop stops part-way ──────────────────────────────────────────────────
+
+/** Ends the request at the nth write to the database, as a killed process would. Whether it got that far. */
+function dies_at_write($nth, callable $work)
+{
+    $writes = 0;
+    $die = function ($sql) use (&$writes, $nth) {
+        // WooCommerce catches an Exception and carries on; nothing catches this.
+        if (preg_match('/^\s*(INSERT|UPDATE|DELETE|REPLACE)/i', $sql) && strpos($sql, '_order_lock_') === false && ++$writes === $nth) throw new Error('killed');
+        return $sql;
+    };
+    add_filter('query', $die);
+    try {
+        $work();
+        return false;
+    } catch (Error $error) {
+        if ($error->getMessage() !== 'killed') throw $error;
+        return true;
+    } finally {
+        remove_filter('query', $die);
+    }
+}
+
+$physical = wc_get_product($physical->get_id());
+$physical->set_stock_quantity(500);
+$physical->save();
+$wrong = [];
+$deaths = 0;
+for ($nth = 1; $nth < 200; $nth++) {
+    $order = order([], $physical);
+    $session = session_for($order);
+    $claims = claims_for($order, $session);
+    $died = dies_at_write($nth, function () use ($claims, $session) {
+        PayLink::complete($claims, $session);
+    });
+    if (!$died) break;
+
+    $deaths++;
+    wp_cache_flush();
+    $answer = PayLink::complete($claims, $session);
+    $after = fresh($order);
+    $state = [$answer, $after->get_status(), $after->get_transaction_id() === $claims['order'], (bool) $after->get_date_paid(), notes_with($order, PAYER) >= 1, notes_with($order, 'send it back')];
+    if ($state !== ['completed', 'processing', true, true, true, 0]) $wrong[$nth] = $state;
+}
+same('the shop can die at any write and the next try still completes the order', $wrong, []);
+same('and it did die at many', $deaths > 5, true);
+
+$cut = order([], $physical);
+$cutSession = session_for($cut);
+$cutClaims = claims_for($cut, $cutSession);
+$kill = function () {
+    throw new Error('killed');
+};
+add_action('woocommerce_order_status_processing', $kill, 1);
+try {
+    PayLink::complete($cutClaims, $cutSession);
+} catch (Error $error) {
+}
+remove_action('woocommerce_order_status_processing', $kill, 1);
+same('an order that was cut short completes', PayLink::complete($cutClaims, $cutSession), 'completed');
+same('and the shop is told to look at its stock and emails', notes_with($cut, 'stopped part-way'), 1);
+same('once', [PayLink::complete($cutClaims, $cutSession), notes_with($cut, 'stopped part-way')], ['completed', 1]);
+same('an order that was not says no such thing', notes_with($shipped, 'stopped part-way'), 0);
+
+$untold = order(['status' => 'cancelled']);
+$untoldSession = session_for($untold);
+$untoldClaims = claims_for($untold, $untoldSession);
+add_filter('pre_wp_mail', $kill, 1);
+try {
+    PayLink::complete($untoldClaims, $untoldSession);
+} catch (Error $error) {
+}
+remove_filter('pre_wp_mail', $kill, 1);
+same('cut short while it told the shop to refund, it tells it on the next try', [PayLink::complete($untoldClaims, $untoldSession), mails_with($untoldClaims['order'])], ['canceled', 1]);
+
+$deleted = order();
+$deletedSession = session_for($deleted);
+$deletedClaims = claims_for($deleted, $deletedSession);
+$deleted->delete(true);
+same('an order deleted since is refused, and the shop gets an email', [PayLink::complete($deletedClaims, $deletedSession), mails_with($deletedClaims['order'])], ['canceled', 1]);
+
+// ── Paid twice ───────────────────────────────────────────────────────────────
+
 // Read before DNA's payment landed, as a request that waited on a card processor holds it.
 $raced = order();
 $stale = wc_get_order($raced->get_id());
@@ -336,6 +429,32 @@ same('and the shop gets an email', mails_with('paid twice') - $mailsBefore, 1);
 fresh($raced)->payment_complete('card-123');
 same('the same second payment, reported again, is not', [notes_with($raced, 'paid twice'), mails_with('paid twice') - $mailsBefore], [1, 1]);
 same('DNA still hears its own payment landed', PayLink::complete($claimsR, $sessionR), 'completed');
+$overlap = order();
+$cardRequest = wc_get_order($overlap->get_id());
+$overlapSession = session_for($overlap);
+$overlapClaims = claims_for($overlap, $overlapSession);
+$dnaFirst = function () use (&$dnaFirst, $overlapClaims, $overlapSession) {
+    remove_action('woocommerce_pre_payment_complete', $dnaFirst, 99);
+    PayLink::complete($overlapClaims, $overlapSession);
+};
+add_action('woocommerce_pre_payment_complete', $dnaFirst, 99);
+$cardRequest->payment_complete('card-77');
+same('two payments saved at the same moment are flagged', notes_with($overlap, 'card-77'), 1);
+
+$status = order();
+$statusSession = session_for($status);
+PayLink::complete(claims_for($status, $statusSession), $statusSession);
+$byStatus = fresh($status);
+$byStatus->set_transaction_id('card-88');
+$byStatus->update_status('on-hold');
+same('a gateway that only sets a status and its own id is flagged too', notes_with($status, 'card-88'), 1);
+
+$noId = order();
+$noIdSession = session_for($noId);
+PayLink::complete(claims_for($noId, $noIdSession), $noIdSession);
+fresh($noId)->payment_complete();
+same('a payment with no id may be no payment: the shop is asked to check', [notes_with($noId, 'check whether a second payment'), notes_with($noId, 'was paid twice')], [1, 0]);
+
 $byCard = order();
 $byCard->payment_complete('card-1');
 fresh($byCard)->payment_complete('card-2');
@@ -349,6 +468,14 @@ $created = call('POST', '/checkout-sessions', create_body($item));
 $json = $created['json'];
 same('create answers 201', $created['status'], 201);
 same('ready, in dollars', [$json['status'], $json['currency']], ['ready_for_complete', 'USD']);
+$name = $json['ucp']['payment_handlers']['com.d3.dna.stamp'][0]['config']['pay_once'] ?? null;
+same('it names the purchase DNA takes one payment for', preg_match('/^[A-Za-z0-9_]{1,200}$/D', (string) $name), 1);
+$again = call('POST', '/checkout-sessions', create_body('/checkout/order-pay/' . $sold->get_id() . '/?key=' . $sold->get_order_key() . '&utm_source=x'))['json'];
+same('by the same name through any link to it', [$again['id'] === $json['id'], $again['ucp']['payment_handlers']['com.d3.dna.stamp'][0]['config']['pay_once']], [false, $name]);
+$otherOrder = order();
+$other = call('POST', '/checkout-sessions', create_body('/checkout/order-pay/' . $otherOrder->get_id() . '/?key=' . $otherOrder->get_order_key()))['json'];
+same('and another order by another', $other['ucp']['payment_handlers']['com.d3.dna.stamp'][0]['config']['pay_once'] === $name, false);
+same('the name gives nothing of the order\'s key away', strpos($name, substr($sold->get_order_key(), 9)), false);
 same('one total, in cents', $json['totals'], [['type' => 'total', 'amount' => 1249]]);
 same('it says what is bought', $json['line_items'][0]['item']['title'], 'Payment for order ' . $sold->get_id());
 same('it takes DNA\'s stamp', $json['ucp']['payment_handlers']['com.d3.dna.stamp'][0]['id'], 'd3_stamp');
@@ -416,6 +543,10 @@ same('complete says completed', [$done['status'], $done['json']['status'], $done
 $read = call('GET', '/checkout-sessions/' . $json['id']);
 same('get says completed too', [$read['json']['status'], $read['json']['order']['id']], ['completed', (string) $sold->get_id()]);
 same('a second agent with the same session is refused', call('POST', $complete, complete_body(token(claims_for($sold, $json['id']))))['json']['status'], 'canceled');
+$unreadable = order();
+$signedBefore = preg_replace('/.{40}$/', str_repeat('0', 40), session_for($unreadable));
+same('a session from before the shop changed its secret keys: asked again', PayLink::complete(claims_for($unreadable, $signedBefore, ['amount_usd' => '12.490000']), $signedBefore), 'busy');
+same('until the deadline, when the shop is told', [PayLink::complete(claims_for($unreadable, $signedBefore, ['amount_usd' => '12.490000', 'fulfil_by' => time() - 1]), $signedBefore), notes_with($unreadable, 'send it back')], ['canceled', 1]);
 same('no session of ours', call('GET', '/checkout-sessions/wcp_1_1_1_1_1')['status'], 404);
 same('a refused order gives no order id', isset(call('POST', $complete, complete_body(token(claims_for($sold, $json['id']))))['json']['order']), false);
 
@@ -494,6 +625,7 @@ forget_keys();
 $late = order();
 $lateSession = session_for($late);
 $lateToken = token(claims_for($late, $lateSession));
+same('nothing is sold while a payment could not be confirmed', isset(call('POST', '/checkout-sessions', create_body('/checkout/order-pay/' . $late->get_id() . '/?key=' . $late->get_order_key()))['json']['totals']), false);
 same('DNA\'s keys cannot be read: asked again, not refused', call('POST', "/checkout-sessions/$lateSession/complete", complete_body($lateToken))['status'], 503);
 $keyList['answers'] = true;
 forget_keys(['_asked']);

@@ -25,9 +25,11 @@ final class WooCommerce
 
         // Whatever the setting says now: an order DNA paid earlier can still be paid twice.
         add_action('woocommerce_pre_payment_complete', [PayLink::class, 'flagSecondPayment'], 10, 2);
+        add_action('woocommerce_payment_complete', [PayLink::class, 'flagOtherPayment']);
+        add_action('woocommerce_order_status_changed', [PayLink::class, 'flagOtherPayment']);
+        add_action('rest_api_init', [SellerRoutes::class, 'register']);
         if (!self::on()) return;
 
-        add_action('rest_api_init', [SellerRoutes::class, 'register']);
         add_filter('rest_request_after_callbacks', [AgentHint::class, 'apply'], 10, 3);
     }
 

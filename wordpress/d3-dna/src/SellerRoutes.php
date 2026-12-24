@@ -18,7 +18,8 @@ final class SellerRoutes
     public static function register()
     {
         $session = '/checkout-sessions/(?P<id>[A-Za-z0-9_]{1,200})';
-        self::route('POST', '/checkout-sessions', 'create');
+        // The others stay with the setting off: DNA may hold money for an order it sold before.
+        if (WooCommerce::on()) self::route('POST', '/checkout-sessions', 'create');
         self::route('GET', $session, 'read');
         self::route('POST', $session . '/complete', 'complete');
         self::route('POST', $session . '/cancel', 'cancel');
@@ -42,7 +43,7 @@ final class SellerRoutes
         $item = is_array($line) && ($line['quantity'] ?? null) === 1 && is_array($line['item'] ?? null) ? $line['item']['id'] ?? null : null;
         $target = PayLink::target($item, Runtime::settings()['pay_link_path']);
         $cents = $target === null || !self::askedByOwnName() ? null : PayLink::price(wc_get_order($target['order']), $target['key']);
-        if ($cents === null) return self::error(200, 'not_payable', 'This order cannot be paid by an agent.');
+        if ($cents === null || Stamp::keys(Stamp::issuer()) === []) return self::error(200, 'not_payable', 'This order cannot be paid by an agent.');
 
         $expires = time() + PayLink::PRICE_HOLDS_S;
         $id = PayLink::sessionId($target['order'], $cents, $expires);
@@ -74,7 +75,7 @@ final class SellerRoutes
         if ($result === 'busy') return self::error(self::ASK_AGAIN, 'busy', 'The order is in use. Try again.');
 
         $session = PayLink::readSessionId($id, 0);
-        if ($session === null) return self::error(200, 'not_found', 'No such session.', 'canceled');
+        if ($session === null) return self::error(200, 'not_found', 'No such session.', $result);
 
         return self::session($id, $session, $result);
     }
@@ -119,8 +120,10 @@ final class SellerRoutes
 
     private static function session($id, array $session, $status, $http = 200)
     {
+        $order = wc_get_order($session['order']);
+        $handler = ['id' => 'd3_stamp', 'version' => self::UCP_VERSION] + ($order instanceof \WC_Order ? ['config' => ['pay_once' => PayLink::purchase($order)]] : []);
         $body = [
-            'ucp' => self::envelope('success') + ['payment_handlers' => [self::HANDLER => [['id' => 'd3_stamp', 'version' => self::UCP_VERSION]]]],
+            'ucp' => self::envelope('success') + ['payment_handlers' => [self::HANDLER => [$handler]]],
             'id' => $id,
             'status' => $status,
             'currency' => 'USD',
