@@ -74,6 +74,9 @@ real-IP module, and `HTTPS` above the include line in `wp-config.php`, so
    your path. The `is_file` guard keeps your site up while WordPress replaces
    the plugin's files during an update.
 
+With WooCommerce 11.4 or later the same screen is **WooCommerce → Agent
+payments → Server details**, and there is no **Tools → DNA**.
+
 Check it under **Tools → DNA**: **Check the home page** fetches it and reads
 `x-d3-edge`. Or run `curl -sI https://www.example.com/`.
 
@@ -112,6 +115,8 @@ PHP's environment. A constant wins.
 | `DNA_SEND_BODY`             | unset                                 | `false` keeps every request body on your server, whatever DNA asks.                                                |
 | `DNA_PAY_LINK_PATH`         | unset                                 | Lets agents pay WooCommerce orders: see [WooCommerce](#woocommerce-agents-pay-an-order).                           |
 | `DNA_ENDPOINT`              | `https://edge-api.d3.com/v1/decision` | Leave unset unless we give you another.                                                                            |
+| `DNA_CONNECT_URL`           | `https://dashboard.d3.com`            | Where a shop connects. Leave unset unless we give you another.                                                     |
+| `DNA_API_URL`               | `https://api.d3.com`                  | Where a shop reads its status and tests its checkout. Likewise.                                                    |
 
 `DNA_HOSTS` matters because the `Host` header is the visitor's to write: on a
 server that answers any name, a request naming a host with no rules would skip
@@ -251,6 +256,23 @@ when a browser is navigating, and serves the page once the visitor pays.
   streamed or compressed result goes out without the receipt.
 
 ## WooCommerce: agents pay an order
+
+Set it up under **WooCommerce → Agent payments**:
+
+1. **Connect to DNA** opens the DNA dashboard. Sign in, set the most an agent
+   can pay for one order, and approve. The shop gets a key of its own, kept
+   encrypted in the database with the secret keys from `wp-config.php`. A
+   setting made in `wp-config.php` or the server's environment wins over it.
+2. DNA checks that the shop is yours. The page shows this, with your payout
+   wallet and the order limit.
+3. **Test my checkout** has DNA ask for the price of a temporary order as an
+   agent would, and stop before paying. The order has no product and no
+   customer, sends no email and no webhook, and is deleted when the result is
+   in, or after 15 minutes. It does use up an order number.
+
+**Disconnect** makes the shop forget its key. The rule and the key stay in DNA
+until you remove them there. A WordPress in a folder (`example.com/shop`), or
+with its admin at another address, can't connect yet: enter a key by hand.
 
 WooCommerce 11.4 sells to agents over [UCP](https://ucp.dev), and hands the
 payment to a person at a payment link. With `DNA_PAY_LINK_PATH` set to the path

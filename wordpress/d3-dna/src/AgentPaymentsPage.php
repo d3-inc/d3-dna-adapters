@@ -395,7 +395,7 @@ JS;
 .d3-dna table.widefat>tbody>tr>*{padding:12px 14px;vertical-align:top;border-bottom:1px solid #dcdcde}.d3-dna table.widefat>tbody>tr:last-child>*{border-bottom:0}
 .d3-dna th[scope=row]{width:130px;font-weight:600}.d3-dna td p.description{margin:2px 0 0}.d3-dna td code{padding:0;background:none;overflow-wrap:anywhere}
 .d3-dna-state{width:110px}.d3-dna-good{color:#007017!important}.d3-dna-warn{color:#8a5a00!important}.d3-dna-bad{color:#b32d2e!important}
-.d3-dna details{margin:16px 0}.d3-dna summary{color:#2271b1;cursor:pointer;width:fit-content}.d3-dna pre{overflow-x:auto;padding:12px;background:#fff;border:1px solid #c3c4c7}
+.d3-dna details{margin:16px 0}.d3-dna summary{color:var(--wp-admin-theme-color,#2271b1);cursor:pointer;width:fit-content}.d3-dna pre{overflow-x:auto;padding:12px;background:#fff;border:1px solid #c3c4c7}
 @media(max-width:600px){.d3-dna table.widefat>tbody>tr{display:grid;grid-template-columns:1fr auto;border-bottom:1px solid #dcdcde}.d3-dna table.widefat>tbody>tr>*{border:0;width:auto}
 .d3-dna table.widefat>tbody>tr>th{padding-bottom:0}.d3-dna table.widefat>tbody>tr>td{grid-column:1/-1;padding-top:4px}.d3-dna table.widefat>tbody>tr>td.d3-dna-state{grid-area:1/2;padding:12px 14px 0}}
 </style>';
