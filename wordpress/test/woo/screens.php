@@ -67,6 +67,10 @@ foreach ([
 }
 $dna['answer'] = ['rule' => ['overridden_by' => ['id' => 'r2', 'url' => 'https://dashboard.d3.com/rules/r2']] + $status['rule']] + $status;
 $html = $page();
+$dna['answer'] = ['ownership' => null, 'rule' => null] + $status;
+same('with no rule, it says what the ownership check waits for', strpos($page(), 'once a payment rule is on') !== false, true);
+$dna['answer'] = ['rule' => ['overridden_by' => ['id' => 'r2', 'url' => 'https://dashboard.d3.com/rules/r2']] + $status['rule']] + $status;
+$html = $page();
 same('it links to the rule in the way, and calls ours not in use', [strpos($html, 'href="https://dashboard.d3.com/rules/r2"') !== false, strpos($html, 'Not in use</td>') !== false], [true, true]);
 $dna['answer'] = ['payout' => null] + $status;
 same('no wallet details is no error', $says($page())[0], 'success');

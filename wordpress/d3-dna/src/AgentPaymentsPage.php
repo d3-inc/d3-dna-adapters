@@ -321,7 +321,7 @@ JS;
                 $ago = $checked === null ? '' : 'Last checked ' . esc_html(human_time_diff($checked, time())) . ' ago';
                 return ['Shop ownership', 'DNA is asking your shop to confirm its key', $ago, 'Checking', 'warn'];
             default:
-                return ['Shop ownership', 'DNA checks this once payments are switched on', '', 'Not started', 'warn'];
+                return ['Shop ownership', 'DNA checks this once a payment rule is on', '', 'Not started', 'warn'];
         }
     }
 
