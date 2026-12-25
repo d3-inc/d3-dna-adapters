@@ -133,5 +133,6 @@ jobs:
           node-version: 22
       # WordPress, PHP and MariaDB run in Docker, pinned by digest in run.sh: moving one is a deliberate edit there.
       - run: bash wordpress/test/run.sh
+      - run: bash wordpress/test/woo/run.sh
       # The release zip, built and checked as a wordpress-v* tag builds it.
       - run: bash wordpress/release.sh

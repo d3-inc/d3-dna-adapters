@@ -7,6 +7,9 @@
 
 if (defined('D3_DNA_ENTRY')) return;
 
+// A key saved in the database can't be read before WordPress loads: the must-use loader runs DNA with it a moment later.
+if (!function_exists('did_action') && !defined('DNA_API_KEY') && (string) getenv('DNA_API_KEY') === '' && ($_SERVER['DNA_API_KEY'] ?? '') === '') return;
+
 define('D3_DNA_ENTRY', !function_exists('did_action') ? 'wp-config' : (did_action('muplugins_loaded') ? 'plugin' : 'mu-plugin'));
 if (PHP_SAPI === 'cli' || PHP_SAPI === 'phpdbg') return;
 
@@ -86,6 +89,7 @@ try {
     $d3_dna_loaded = (@include_once __DIR__ . '/src/Protocol.php')
         && (@include_once __DIR__ . '/src/Memory.php')
         && (@include_once __DIR__ . '/src/InputStream.php')
+        && (@include_once __DIR__ . '/src/Settings.php')
         && (@include_once __DIR__ . '/src/Runtime.php');
 } catch (\Throwable $e) {
     error_log('d3-dna: cannot load, so DNA is off for this request: ' . $e->getMessage());

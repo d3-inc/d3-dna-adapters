@@ -10,8 +10,10 @@ x-wordpress-env: &wordpress-env
   # The install line from README.md, switchable so one phase runs from the must-use loader.
   WORDPRESS_CONFIG_EXTRA: |
     define('WP_CACHE', true);
+    if (getenv('DNA_TEST_KEY_CONSTANT')) define('DNA_API_KEY', getenv('DNA_TEST_KEY_CONSTANT'));
     if (getenv('DNA_TEST_BOOT') !== 'no' && is_file('/var/www/html/wp-content/plugins/d3-dna/boot.php')) include '/var/www/html/wp-content/plugins/d3-dna/boot.php';
-  DNA_API_KEY: test-key
+  DNA_API_KEY: ${DNA_TEST_KEY-test-key}
+  DNA_TEST_KEY_CONSTANT: ${DNA_TEST_KEY_CONSTANT:-}
   DNA_ENDPOINT: ${DNA_ENDPOINT:-http://mock:9010/v1/decision}
   # Short budgets keep the timeout checks quick; production defaults are 5 s and 15 s.
   DNA_TIMEOUT_MS: '500'
@@ -21,6 +23,7 @@ x-wordpress-env: &wordpress-env
   DNA_HOSTS: 127.0.0.1:8130,127.0.0.1:8131,127.0.0.1:8132
   DNA_ENABLED: ${DNA_ENABLED:-}
   DNA_FAIL_MODE: ${DNA_FAIL_MODE:-}
+  DNA_PAY_LINK_PATH: ${DNA_PAY_LINK_PATH:-}
   DNA_LOCAL_RULES: ${DNA_LOCAL_RULES:-}
   DNA_SEND_BODY: ${DNA_SEND_BODY:-}
   DNA_SEND_HEADERS: ${DNA_SEND_HEADERS:-}

@@ -42,7 +42,7 @@ add_action('init', function () {
     if (defined('WP_CLI') && WP_CLI) return;
 
     $path = strtok($_SERVER['REQUEST_URI'], '?');
-    if (strncmp($path, '/wp-', 4) === 0) return;
+    if (strncmp($path, '/wp-', 4) === 0 || isset($_SERVER['HTTP_X_TEST_REAL_PAGE'])) return;
 
     // A site's own callback, which header_register_callback gives one slot.
     if (isset($_SERVER['HTTP_X_TEST_OWN_CALLBACK'])) {

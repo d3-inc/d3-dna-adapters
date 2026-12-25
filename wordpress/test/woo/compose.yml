@@ -1,0 +1,56 @@
+# A real WooCommerce shop with no web server: wp-cli runs cases.php inside it, on
+# PHP 8.3 and 7.4. run.sh drives it; images are pinned there.
+name: dna-woocommerce-test
+
+x-shop: &shop
+  user: '33:33'
+  environment:
+    WORDPRESS_DB_HOST: db
+    WORDPRESS_DB_USER: wp
+    WORDPRESS_DB_PASSWORD: wp
+    WORDPRESS_DB_NAME: wp
+    WORDPRESS_DEBUG: '1'
+    HOME: /tmp
+    DNA_API_KEY: test-key
+    DNA_ENDPOINT: https://dna.example/v1/decision
+    DNA_PAY_LINK_PATH: ${DNA_PAY_LINK_PATH-/checkout/order-pay}
+  volumes:
+    - wp:/var/www/html
+    - ../../d3-dna:/var/www/html/wp-content/plugins/d3-dna:ro
+    - .:/cases:ro
+  depends_on:
+    db:
+      condition: service_healthy
+
+services:
+  db:
+    image: ${DB_IMAGE}
+    environment:
+      MARIADB_ROOT_PASSWORD: root
+      MARIADB_DATABASE: wp
+      MARIADB_USER: wp
+      MARIADB_PASSWORD: wp
+    healthcheck:
+      test: ['CMD', 'healthcheck.sh', '--connect', '--innodb_initialized']
+      interval: 1s
+      retries: 120
+
+  # Installs WordPress's files and wp-config.php into the volume, then waits.
+  core:
+    <<: *shop
+    image: ${WORDPRESS_IMAGE}
+    user: root
+
+  php83:
+    <<: *shop
+    image: ${CLI_IMAGE}
+    profiles: [tools]
+
+  php74:
+    <<: *shop
+    image: ${PHP74_IMAGE}
+    profiles: [tools]
+    entrypoint: ['php', '-d', 'memory_limit=512M', '/var/www/html/wp-cli.phar']
+
+volumes:
+  wp: {}

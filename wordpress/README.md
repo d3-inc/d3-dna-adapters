@@ -77,10 +77,13 @@ real-IP module, and `HTTPS` above the include line in `wp-config.php`, so
 Check it under **Tools → DNA**: **Check the home page** fetches it and reads
 `x-d3-edge`. Or run `curl -sI https://www.example.com/`.
 
+With WooCommerce 11.4 or later, that screen is **WooCommerce → Agent payments →
+Server details** instead, wherever this page says **Tools → DNA**.
+
 | You see              | It means                                                                                                                                                                        |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `pass`               | DNA is live.                                                                                                                                                                    |
-| `disabled`           | DNA is off: `DNA_ENABLED` is `false`, or `DNA_API_KEY` is not set where PHP can see it.                                                                                         |
+| `disabled`           | DNA is off: `DNA_ENABLED` is `false`, or PHP finds no key: `DNA_API_KEY` is not set, and none is saved by connecting.                                                           |
 | `fail-open`          | DNA can't be reached, or PHP has no curl. The PHP error log says which.                                                                                                         |
 | `block`, `payment-*` | DNA is live; a rule answered that page itself.                                                                                                                                  |
 | `fail-closed`        | DNA can't be reached and `DNA_FAIL_MODE` is `closed`: visitors get a `403`. The PHP error log says why.                                                                         |
@@ -92,11 +95,11 @@ Deactivating the plugin removes its must-use loader but not your
 ## Configuration
 
 Each is a constant in `wp-config.php`, above the include line, or a variable in
-PHP's environment. A constant wins. Nothing is stored in the database.
+PHP's environment. A constant wins.
 
 | Name                        | Default                               | What it does                                                                                                       |
 | --------------------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `DNA_API_KEY`               | unset                                 | Your org's key. **Unset means pure passthrough**: nothing is asked.                                                |
+| `DNA_API_KEY`               | unset                                 | Your org's key. Unset, and none saved by connecting, nothing is asked.                                             |
 | `DNA_ENABLED`               | unset                                 | `false` turns DNA off without removing the key.                                                                    |
 | `DNA_FAIL_MODE`             | `open`                                | `open`: serve the page when DNA can't answer. `closed`: answer `403` instead.                                      |
 | `DNA_TIMEOUT_MS`            | `5000`                                | The limit on the whole call to DNA, connecting included.                                                           |
@@ -110,7 +113,10 @@ PHP's environment. A constant wins. Nothing is stored in the database.
 | `DNA_SAMPLE_RATE`           | `1`                                   | The share of requests sent to DNA, as 1/n. See [Sampling](#sampling).                                              |
 | `DNA_LOCAL_RULES`           | unset                                 | `false` ignores the block rules DNA sends ahead, so every request asks DNA.                                        |
 | `DNA_SEND_BODY`             | unset                                 | `false` keeps every request body on your server, whatever DNA asks.                                                |
+| `DNA_PAY_LINK_PATH`         | unset                                 | Lets agents pay WooCommerce orders: see [WooCommerce](#woocommerce-agents-pay-an-order).                           |
 | `DNA_ENDPOINT`              | `https://edge-api.d3.com/v1/decision` | Leave unset unless we give you another.                                                                            |
+| `DNA_CONNECT_URL`           | `https://dashboard.d3.com`            | Where a shop connects. Leave unset unless we give you another.                                                     |
+| `DNA_API_URL`               | `https://api.d3.com`                  | Where a shop reads its status and tests its checkout. Likewise.                                                    |
 
 `DNA_HOSTS` matters because the `Host` header is the visitor's to write: on a
 server that answers any name, a request naming a host with no rules would skip
@@ -128,7 +134,8 @@ it. On PHP 8.5 the connection is kept between requests.
 (`0.25` sends 1 in 4; `0.3` is read as 1 in 3). The rest go to WordPress with
 DNA's credentials stripped, tagged `x-d3-edge: unsampled`, and nothing is
 reported for them. A request that pays, a signed one, `/.well-known/d3/*` and
-`/.well-known/poppy.json` are always sent. Each call states its rate in
+`/.well-known/poppy.json` are always sent, and so is a payment link under
+`DNA_PAY_LINK_PATH`. Each call states its rate in
 `x-d3-sample-rate`, so DNA scales its counts back up
 ([protocol](../PROTOCOL.md#sampling)). Once a minute per host one request takes
 the call whatever the draw says, and so does the first after a start, so a
@@ -248,6 +255,61 @@ when a browser is navigating, and serves the page once the visitor pays.
   a `GET` or `DELETE` the override turns into another method gets a `400`. A
   streamed or compressed result goes out without the receipt.
 
+## WooCommerce: agents pay an order
+
+Set it up under **WooCommerce → Agent payments**, or with **Set up** on the
+Plugins page:
+
+1. **Connect to DNA** opens the DNA dashboard. Sign in, set the most an agent
+   can pay for one order, and approve. The shop gets a key of its own, kept
+   encrypted in the database with the secret keys from `wp-config.php`. A
+   setting made in `wp-config.php` or the server's environment wins over it.
+2. DNA checks that the shop is yours. The page shows this, with your payout
+   wallet and the order limit.
+3. **Test my checkout** has DNA ask for the price of a temporary order as an
+   agent would, and stop before paying. The order has no product and no
+   customer, sends no email and no webhook, and is deleted when the result is
+   in, or after 15 minutes. It does use up an order number.
+
+**Disconnect** makes the shop forget its key. The rule and the key stay in DNA
+until you remove them there. A payment DNA had already taken still completes its
+order for the next 75 minutes. A WordPress in a folder (`example.com/shop`), or
+with its admin at another address, can't connect yet: enter a key by hand.
+
+WooCommerce 11.4 sells to agents over [UCP](https://ucp.dev), and hands the
+payment to a person at a payment link. With `DNA_PAY_LINK_PATH` set to the path
+those links sit under, usually `/checkout/order-pay`, and a DNA rule that
+charges for it, an agent pays the link itself and WooCommerce completes the
+order as for any other payment. People see the normal payment page.
+
+- **What can be paid**: an unpaid guest order in US dollars, still in stock, at
+  its own total. Any other gets the normal page, and so does every order while
+  DNA can't sell it. When only the price came late, an agent gets a `503` with
+  `Retry-After`, and a person the normal page.
+- **An order is marked paid only from a note DNA signed** for this shop, this
+  order and this exact total, before the deadline in it. The same note twice
+  changes nothing. `DNA_ENDPOINT` has to be `https`.
+- **DNA takes one payment for an order**, through any link to it. While that
+  payment waits for your shop, or waits to be refunded, another agent is told
+  the order is paid. This holds when you change the total too: refund the
+  payment on DNA first, or make a new order.
+- **The money is in your D3 wallet.** When an order was cancelled, changed or
+  paid in the meantime, the order gets a note and whoever receives new-order
+  emails gets one: refund the payer from that wallet.
+- **A person can still pay on the normal page at the same moment.** The plugin
+  flags a second payment that WooCommerce records. Some gateways drop one
+  without a trace, so compare their list with your orders if a buyer asks.
+- **An order your shop was down for is completed when it is back**, until the
+  deadline your DNA rule sets, and at most an hour after the price ran out
+  (about 75 minutes in all). If the shop stopped part-way, a note asks you to
+  check the order's stock, downloads and emails.
+- **WooCommerce's `/.well-known/ucp` and `/llms.txt` are served**, not DNA's.
+  While agents can pay, the plugin adds one working purchase to that
+  `/llms.txt`. Another plugin's `/llms.txt`, or a file, is left as it is.
+- WooCommerce's agent checkout has to be on, with guest checkout. Leave
+  `/wp-json/d3-dna/` out of rules that block unknown agents: DNA calls it. A
+  block DNA sent ahead does not apply there, but one DNA answers with does.
+
 ## Outcome reports
 
 After each response the plugin tells DNA what WordPress answered (status,
@@ -273,3 +335,5 @@ PHP-FPM with nginx and under Apache on PHP 8.3 and 7.4, against a mock DNA. It
 first checks the port against the protocol package's own answers
 (`openresty/test/parity.json`, and the profile cases in
 `packages/protocol/src/vectors`) on PHP 7.4, 8.3 and 8.5.
+`wordpress/test/woo/run.sh` runs the WooCommerce half in a real shop, with both
+of WooCommerce's order storages on PHP 7.4 and 8.3.

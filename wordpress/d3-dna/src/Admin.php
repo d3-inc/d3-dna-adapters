@@ -1,7 +1,7 @@
 <?php
 // The plugin's WordPress half: the must-use loader it installs on activation,
-// and a read-only status screen under Tools. Settings are never stored here:
-// they live in wp-config.php or the server's environment.
+// and a read-only status screen under Tools, which a shop finds on
+// WooCommerce > Agent payments instead.
 
 namespace D3\Dna;
 
@@ -26,13 +26,14 @@ final class Admin
     /**
      * The loader runs DNA before the site's other plugins load. Guarded, so a
      * plugin deleted by hand never takes the site down; by WP_PLUGIN_DIR, so a
-     * copy of the site elsewhere runs its own plugin.
+     * copy of the site elsewhere runs its own plugin. Not include_once: where the
+     * wp-config.php line stepped aside, that would skip the file.
      */
     public static function loaderSource()
     {
         $boot = var_export('/' . basename(dirname(__DIR__)) . '/boot.php', true);
         return "<?php\n" . self::LOADER_MARK . "\n"
-            . "if (is_file(WP_PLUGIN_DIR . $boot)) include_once WP_PLUGIN_DIR . $boot;\n";
+            . "if (is_file(WP_PLUGIN_DIR . $boot)) include WP_PLUGIN_DIR . $boot;\n";
     }
 
     /** A must-use plugin runs on every site of a network, so only a network activation installs one. */
@@ -44,17 +45,29 @@ final class Admin
         @file_put_contents(self::loaderPath(), self::loaderSource());
     }
 
+    /** One written before settings could be saved runs too little for a key saved here. */
+    public static function updateLoader()
+    {
+        if (self::isOurLoader() && file_get_contents(self::loaderPath()) !== self::loaderSource()) @file_put_contents(self::loaderPath(), self::loaderSource());
+    }
+
+    /** Whichever version wrote it: a file of that name someone else wrote is theirs. */
+    private static function isOurLoader()
+    {
+        return is_file(self::loaderPath()) && strpos((string) @file_get_contents(self::loaderPath()), self::LOADER_MARK) !== false;
+    }
+
     public static function removeLoader($networkWide = false)
     {
         if (is_multisite() && !$networkWide) return;
 
-        $path = self::loaderPath();
-        // Only ours, whichever version wrote it: a file of that name someone else wrote stays.
-        if (is_file($path) && strpos((string) @file_get_contents($path), self::LOADER_MARK) !== false) @unlink($path);
+        if (self::isOurLoader()) @unlink(self::loaderPath());
     }
 
     public static function addPage()
     {
+        if (self::isShop()) return;
+
         add_management_page('DNA by D3', 'DNA', 'manage_options', self::PAGE, [self::class, 'renderPage']);
     }
 
@@ -67,8 +80,14 @@ final class Admin
         $response = wp_remote_get(home_url('/'), ['timeout' => 15, 'redirection' => 0, 'sslverify' => false]);
         $edge = is_wp_error($response) ? 'error' : (string) wp_remote_retrieve_header($response, 'x-d3-edge');
         set_transient('d3_dna_check_' . get_current_user_id(), ['edge' => $edge === '' ? '(none)' : $edge, 'at' => time()], 300);
-        wp_safe_redirect(admin_url('tools.php?page=' . self::PAGE));
+        wp_safe_redirect(self::isShop() ? AgentPaymentsPage::url() : admin_url('tools.php?page=' . self::PAGE));
         exit;
+    }
+
+    /** WooCommerce.php loads that page where the plugin works with the shop. */
+    private static function isShop()
+    {
+        return class_exists(AgentPaymentsPage::class, false);
     }
 
     private static function meaningOf($edge)
@@ -87,15 +106,21 @@ final class Admin
         return $meanings[$edge] ?? 'DNA is live: a rule answered your home page itself.';
     }
 
+    private static function hasSavedKey()
+    {
+        return Settings::get('DNA_API_KEY') !== null && !Runtime::isSetBySite('DNA_API_KEY');
+    }
+
     /** One line that says whether DNA protects the site, and what to do when it doesn't. */
     private static function verdict(array $settings, $entry)
     {
         if ($settings['endpoint'] === null) {
             return Runtime::setting('DNA_ENABLED') !== null && strtolower(trim(Runtime::setting('DNA_ENABLED'))) === 'false'
                 ? 'DNA is off: DNA_ENABLED is false.'
-                : 'DNA is off: add DNA_API_KEY to wp-config.php (Setup below).';
+                : 'DNA is off: ' . (self::isShop() ? 'connect the shop, or ' : '') . 'add DNA_API_KEY to wp-config.php (Setup below).';
         }
         if (!function_exists('curl_init')) return "DNA can't run: install PHP's curl extension. Until then every page is served as if DNA could not be reached.";
+        if (self::hasSavedKey()) return 'DNA is on, after any page cache.';
         if ($entry !== 'wp-config') return 'DNA is on, but cached pages skip it: add the wp-config.php lines below.';
         if (Runtime::siteHosts() === []) return 'DNA is on, but a visitor can send another host name and skip your rules: add DNA_HOSTS (Setup below).';
 
@@ -111,6 +136,31 @@ final class Admin
             return;
         }
 
+        echo '<div class="wrap"><h1>DNA by D3</h1>';
+        self::renderDetails();
+        echo '</div>';
+    }
+
+    public static function renderServerDetails()
+    {
+        // Open where a check was just run, so its result shows.
+        echo '<details' . (get_transient('d3_dna_check_' . get_current_user_id()) ? ' open' : '') . '><summary>Server details</summary>';
+        self::renderDetails();
+        echo '</details>';
+    }
+
+    /** The lines for wp-config.php, with a place for the key. */
+    public static function configLines()
+    {
+        $boot = var_export(dirname(__DIR__) . '/boot.php', true);
+        $hosts = implode(',', Runtime::siteHosts()) ?: (string) Runtime::hostOf(home_url());
+        return "define('DNA_API_KEY', 'your key from dashboard.d3.com/keys');\n"
+            . 'define(\'DNA_HOSTS\', ' . var_export($hosts, true) . ");\n"
+            . "if (is_file($boot)) include $boot;";
+    }
+
+    private static function renderDetails()
+    {
         $settings = Runtime::settings();
         $entry = defined('D3_DNA_ENTRY') ? D3_DNA_ENTRY : null;
         $check = get_transient('d3_dna_check_' . get_current_user_id());
@@ -135,13 +185,6 @@ final class Admin
                 ? 'sent after each response'
                 : 'not sent: needs PHP-FPM or LiteSpeed. Your rules still apply.',
         ];
-        $boot = var_export(dirname(__DIR__) . '/boot.php', true);
-        $hostsSetting = implode(',', $hosts) ?: (string) Runtime::hostOf(home_url());
-        $config = "define('DNA_API_KEY', 'your key from dashboard.d3.com/keys');\n"
-            . 'define(\'DNA_HOSTS\', ' . var_export($hostsSetting, true) . ");\n"
-            . "if (is_file($boot)) include $boot;";
-
-        echo '<div class="wrap"><h1>DNA by D3</h1>';
         echo '<p><strong>' . esc_html(self::verdict($settings, $entry)) . '</strong></p>';
         echo '<table class="widefat striped"><tbody>';
         foreach ($rows as $label => $value) {
@@ -160,10 +203,15 @@ final class Admin
         submit_button('Check the home page', 'secondary', 'submit', false);
         echo '</form>';
 
+        if (self::hasSavedKey()) {
+            echo "<h2>Setup</h2><p>This shop's key and settings are saved in WordPress, so <code>wp-config.php</code> needs none of them. ";
+            echo "To turn DNA off, add <code>define('DNA_ENABLED', false);</code> there.</p>";
+            return;
+        }
+
         echo '<h2>Setup</h2><p>Add these lines to <code>wp-config.php</code>, above the line that requires <code>wp-settings.php</code>. ';
-        echo 'They set your key and your domains, and run DNA before any page cache. Settings live there or in the server environment, never in the database.</p>';
-        echo '<pre>' . esc_html($config) . '</pre>';
+        echo 'They set your key and your domains, and run DNA before any page cache.</p>';
+        echo '<pre>' . esc_html(self::configLines()) . '</pre>';
         echo "<p>To turn DNA off, add <code>define('DNA_ENABLED', false);</code>. Deactivating the plugin leaves these lines running.</p>";
-        echo '</div>';
     }
 }

@@ -116,6 +116,7 @@ final class Protocol
         'send_body' => ['DNA_SEND_BODY'],
         'send_headers' => ['DNA_SEND_HEADERS'],
         'send_cookies' => ['DNA_SEND_COOKIES'],
+        'pay_link_path' => ['DNA_PAY_LINK_PATH'],
     ];
 
     public static function mcpKeyArgumentSchema()
@@ -233,6 +234,13 @@ final class Protocol
         return $n > 0 && is_finite($n) ? $n : $fallback;
     }
 
+    /** The path WooCommerce's payment links sit under, or null: unset, or no plain path below the root. */
+    public static function payLinkPath($raw)
+    {
+        $path = '/' . trim((string) $raw, "/ \t");
+        return preg_match('~^(?:/(?!\.\.?(?:/|$))[A-Za-z0-9._\~%-]+)+$~D', $path) === 1 ? $path : null;
+    }
+
     /** readAdapterSettings. `$lookup(name)` is a string or null. */
     public static function settings(callable $lookup)
     {
@@ -272,6 +280,7 @@ final class Protocol
                 'payment_timeout_ms' => $read($names['payment_timeout_ms']) !== null,
                 'sample_rate' => $read($names['sample_rate']) !== null,
             ],
+            'pay_link_path' => self::payLinkPath($read($names['pay_link_path'])),
         ];
     }
 

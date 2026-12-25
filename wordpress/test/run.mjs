@@ -113,7 +113,7 @@ async function core(label, { port, reports }) {
   check(`${label}: pass: the key as a bearer`, s.decisions[0]?.auth === 'Bearer test-key');
   check(
     `${label}: pass: names this plugin, never the visitor's dna-adapter`,
-    s.decisions[0]?.adapter === 'wordpress:1.3.1',
+    s.decisions[0]?.adapter === 'wordpress:1.4.0',
     s.decisions[0]?.adapter
   );
   check(
@@ -1225,6 +1225,187 @@ async function prefix() {
   );
 }
 
+/** A shop whose payment links agents pay: DNA_PAY_LINK_PATH is set. */
+async function payLink() {
+  const { port } = SITES.fpm;
+  const ask = (path, scenario, headers = {}) =>
+    send(port, `${path}?t=${tag()}&scenario=${scenario}`, { headers });
+  const isSite = (res) => res.status === 200 && res.json?.origin && res.headers['x-d3-edge'] === 'pass';
+
+  for (const path of ['/.well-known/ucp', '/llms.txt', '/.well-known/x402']) {
+    let res = await ask(path, 'discovery');
+    check(`pay link: ${path} is the site's own`, isSite(res), res.text);
+    res = await ask(path, 'unproved');
+    check(`pay link: ${path} is the site's own on a host not proved yet`, isSite(res), res.text);
+    res = await ask(path, 'gate402');
+    check(`pay link: ${path} keeps the 402 of a site that charges for it`, res.status === 402, res.status);
+    res = await ask(path, 'block');
+    check(`pay link: ${path} keeps a rule's block`, res.status === 403 && res.json?.blocked, res.text);
+  }
+
+  const link = '/checkout/order-pay/12/';
+  let res = await ask(link, 'gate402');
+  check('pay link: an agent gets the 402', res.status === 402 && res.headers['payment-required'], res.status);
+  for (const scenario of ['unproved', 'noprice']) {
+    res = await ask(link, scenario);
+    check(`pay link: ${scenario}: the normal page`, isSite(res), res.text);
+    res = await ask(link, scenario, { 'payment-signature': 'x' });
+    check(`pay link: ${scenario}: a paying request gets DNA's answer`, !res.json?.origin, res.text);
+  }
+
+  res = await ask(link, 'lateprice', { 'user-agent': 'agent/1.0', accept: '*/*' });
+  check(
+    'pay link: a late price tells an agent when to try again',
+    res.status === 503 && res.headers['retry-after'] === '2' && res.json?.error === 'price_unavailable',
+    { status: res.status, headers: res.headers }
+  );
+  res = await ask(link, 'lateprice', { 'user-agent': 'Mozilla/5.0', accept: 'text/html,*/*;q=0.8' });
+  check('pay link: a late price: a person gets the normal page', isSite(res), res.text);
+  check('pay link: and is not told to try again', res.headers['retry-after'] === undefined, res.headers);
+  res = await ask(link, 'alreadypaid');
+  check("pay link: an order already paid for is DNA's answer", res.status === 409, res.status);
+  res = await ask(link, 'block');
+  check("pay link: a rule's block stands", res.status === 403 && res.json?.blocked, res.text);
+  const real = { 'x-test-real-page': '1', 'user-agent': 'Mozilla/5.0' };
+  for (const [path, scenario] of [
+    [link, 'noprice'],
+    [link, 'unproved'],
+    ['/llms.txt', 'unproved'],
+  ]) {
+    const status = scenario === 'noprice' ? 503 : 403;
+    res = await send(port, `${path}?t=${tag()}&scenario=${scenario}&rest_route=/`, { headers: real });
+    check(
+      `pay link: ${path} ${scenario}: no way to the REST API`,
+      res.status === status && !res.json?.routes,
+      res.status
+    );
+    res = await send(port, `${path}?t=${tag()}&scenario=${scenario}`, {
+      method: 'POST',
+      headers: { ...real, 'content-type': 'application/x-www-form-urlencoded' },
+      body: 'rest_route=/',
+    });
+    check(
+      `pay link: ${path} ${scenario}: nor by a form`,
+      res.status === status && !res.json?.routes,
+      res.status
+    );
+    res = await send(port, `${path}?t=${tag()}&scenario=${scenario}&key=k`, { headers: real });
+    check(
+      `pay link: ${path} ${scenario}: a plain one is WordPress's`,
+      res.status === 404 && !res.json,
+      res.status
+    );
+  }
+
+  res = await ask('/shop', 'noprice');
+  check("pay link: DNA's answer stands on every other page", res.status === 503, res.status);
+
+  res = await ask('/page', 'discoverylinks');
+  check(
+    "pay link: DNA's own checkout is not named on the site's pages",
+    isSite(res) && !res.headers.link?.includes('dna.d3.com') && !res.headers['x-agent-checkout'],
+    res.headers
+  );
+  res = await ask('/page', 'paid');
+  check('pay link: a receipt still is', res.headers['payment-receipt'] === 'receipt-1', res.headers);
+  res = await send(SITES.apache.port, `/llms.txt?t=${tag()}&scenario=discovery`);
+  check("pay link: off, DNA's discovery files are its own", res.json?.dna === 'discovery', res.text);
+  res = await send(SITES.apache.port, `/page?t=${tag()}&scenario=discoverylinks`);
+  check('pay link: off, its headers too', res.headers['x-agent-checkout'] !== undefined, res.headers);
+}
+
+async function sendMany(path, times, options) {
+  const id = tag();
+  const marked = path.includes('TAG') ? path.replace('TAG', id) : `${path}?t=${id}`;
+  const edges = {};
+  for (let sent = 0; sent < times; sent += 20) {
+    const batch = Array.from({ length: Math.min(20, times - sent) }, () =>
+      send(SITES.fpm.port, marked, options)
+    );
+    for (const res of await Promise.all(batch)) {
+      const edge = res.headers['x-d3-edge'];
+      edges[edge] = (edges[edge] ?? 0) + 1;
+    }
+  }
+
+  return { calls: (await profileCalls(id)).length, edges };
+}
+
+async function linksAlwaysAsk(by) {
+  await sendMany('/page', 2);
+  const page = await sendMany('/page', 40);
+  check(`sampled ${by}: other pages are left out`, (page.edges.unsampled ?? 0) >= 30, page);
+  const link = await sendMany('/checkout/order-pay/12/', 200);
+  check(`sampled ${by}: 200 of 200 payment link requests reach DNA`, link.calls === 200, link);
+  const respelled = await sendMany('/checkout//order-pay/12/', 20);
+  check(`sampled ${by}: and one spelled another way`, respelled.calls === 20, respelled);
+  const near = await sendMany('/checkout/order-payments/12/', 40);
+  check(`sampled ${by}: a path that only starts like one is left out`, near.calls < 10, near);
+  const paying = await sendMany('/page', 40, { headers: { 'payment-signature': 'x' } });
+  check(`sampled ${by}: a request that pays is never left out`, paying.calls === 40, paying);
+  const seller = await sendMany('/wp-json/d3-dna/v1/ucp/checkout-sessions/TAG', 40);
+  check(
+    `sampled ${by}: DNA's own calls to the shop are answered, and DNA hears of each`,
+    seller.edges.pass === 40 && seller.calls === 40,
+    seller
+  );
+}
+
+/** The site sends DNA the smallest share it can. */
+const payLinkSampled = () => linksAlwaysAsk('by the site');
+
+/** DNA itself asks for the smallest share, and blocks some paths ahead. */
+async function payLinkProfile() {
+  await sendSeen('/page?scenario=shopprofile');
+  await linksAlwaysAsk('by DNA');
+
+  let { res, calls } = await sendSeen('/checkout/order-pay/66/');
+  check(
+    'local block: one on a payment link stands',
+    res.status === 403 && res.headers['x-d3-edge'] === 'local-block' && calls.length === 0,
+    { status: res.status, edge: res.headers['x-d3-edge'] }
+  );
+  ({ res, calls } = await sendSeen('/checkout/order-pay/12/'));
+  check('local block: one on another path leaves the link alone', calls.length === 1, res.status);
+  ({ res } = await sendSeen('/wp-json/wp/v2/posts'));
+  check('local block: the REST API is blocked', res.headers['x-d3-edge'] === 'local-block', res.status);
+  for (const query of ['rest_route=/wp/v2/posts', 'wc-api=x', 'wc-ajax=x', 'add-to-cart=1']) {
+    ({ res } = await sendSeen(`/wp-json/d3-dna/v1/ucp/checkout-sessions?${query}`));
+    check(
+      `local block: nor a way round it by ?${query}`,
+      res.headers['x-d3-edge'] === 'local-block',
+      res.status
+    );
+  }
+
+  ({ res } = await sendSeen('/wp-json/d3-dna/v1/ucp/checkout-sessions', {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: 'rest_route=/wp/v2/posts',
+  }));
+  check('local block: nor in a form', res.headers['x-d3-edge'] === 'local-block', res.status);
+  res = await send(SITES.fpm.port, '/wp-json/d3-dna/v1/ucp/checkout-sessions');
+  check(
+    "local block: but not DNA's own calls to the shop",
+    res.headers['x-d3-edge'] !== 'local-block' && res.status !== 403,
+    { status: res.status, edge: res.headers['x-d3-edge'] }
+  );
+}
+
+/** The key each install decides with, and where DNA ran from. */
+async function savedKey(name, entry, key) {
+  const id = tag();
+  const res = await send(SITES.fpm.port, `/page?t=${id}`);
+  const s = await seen(id);
+  check(`${name}: the page is served`, res.status === 200 && res.json?.origin, res.status);
+  check(`${name}: DNA runs from ${entry}`, res.json?.entry === entry, res.json?.entry);
+  check(
+    `${name}: ${key ? `decided with ${key}` : 'no key is sent'}`,
+    s.decisions.length === 1 && (key ? s.decisions[0].auth === `Bearer ${key}` : !s.decisions[0].auth),
+    { edge: res.headers['x-d3-edge'], auth: s.decisions.map((d) => d.auth) }
+  );
+}
+
 async function unloaded() {
   let res = await send(SITES.fpm.port, `/page?t=${tag()}`, {
     headers: { cookie: 'a=1', 'x-d3-tier': 'proven' },
@@ -1287,7 +1468,7 @@ const PROFILE_MOCK = 'http://127.0.0.1:9021';
 async function profileCalls(id) {
   await sleep(300);
   const { decisions } = await (await fetch(`${PROFILE_MOCK}/__log`)).json();
-  return decisions.filter((d) => d.payload.url.includes(`t=${id}`));
+  return decisions.filter((d) => d.payload.url.includes(id));
 }
 
 /** A request and the decision calls it made. */
@@ -1328,7 +1509,7 @@ async function profile() {
   );
   check(
     'profile: names the build that holds one',
-    calls[0]?.adapter === 'wordpress:1.3.1',
+    calls[0]?.adapter === 'wordpress:1.4.0',
     calls[0]?.adapter
   );
 
@@ -1672,6 +1853,14 @@ const PHASES = {
   dead,
   closed,
   disabled,
+  'pay-link': payLink,
+  'pay-link-sampled': payLinkSampled,
+  'pay-link-profile': payLinkProfile,
+  'saved-line': () => savedKey('saved-line', 'mu-plugin', 'saved-key'),
+  'saved-old-loader': () => savedKey('saved-old-loader', 'plugin', 'saved-key'),
+  'saved-no-line': () => savedKey('saved-no-line', 'mu-plugin', 'saved-key'),
+  'saved-constant': () => savedKey('saved-constant', 'wp-config', 'constant-key'),
+  'saved-unreadable': () => savedKey('saved-unreadable', 'mu-plugin', null),
   'mu-plugin': () => fromPlugin('mu-plugin'),
   plugin: () => fromPlugin('plugin'),
   unloaded,

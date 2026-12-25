@@ -9,7 +9,7 @@ namespace D3\Dna;
 final class Runtime
 {
     // Our build of this plugin. A copy you change sends a type of its own (PROTOCOL.md, Naming your adapter).
-    const DNA_ADAPTER = 'wordpress:1.3.1';
+    const DNA_ADAPTER = 'wordpress:1.4.0';
 
     const DECISION_MAX_BYTES = 4194304;
     const BODY_CHUNK = 65536;
@@ -30,6 +30,11 @@ final class Runtime
 
     // Headers that describe WordPress's bytes, which a rewritten MCP result no longer is.
     const BYTE_HEADERS = ['Content-Length', 'Content-Digest', 'Repr-Digest', 'Content-MD5', 'ETag'];
+
+    const SELLER_CALLS = '~^/wp-json/d3-dna/v1/ucp/(?:checkout-sessions(?:/\w+(?:/(?:complete|cancel))?)?|orders/\d+)$~D';
+    const DISCOVERY_FILES = ['/.well-known/ucp', '/llms.txt', '/.well-known/x402'];
+    // The host is not proved yet, the link is too long to sign, or the shop gave no price.
+    const NOT_FOR_SALE = [403, 414, 503];
 
     /** This request's state once DNA decided it; null before, and on a request DNA never asked about. */
     private static $state = null;
@@ -103,6 +108,7 @@ final class Runtime
             'blocks' => $settings['local_rules'],
             'site_sample_rate' => $settings['chosen_by_site']['sample_rate'] ? $settings['sample_rate'] : null,
         ]);
+        $local = self::shopOutcome($local, Protocol::pathOf($target), $settings['pay_link_path'], self::queryOf($target) !== '' || $_POST !== []);
         // Not reported: the endpoint never hears of a local block.
         $rate = Protocol::sampleRateFor($local, $settings['sample_rate']);
         $refresh = $local['kind'] === 'block'
@@ -147,6 +153,7 @@ final class Runtime
             'mode' => null,
             'answer' => null,
             'no_report' => false,
+            'withheld' => null,
             'payment_headers' => [],
             'payment_cookies' => [],
             'mcp_edits' => null,
@@ -234,11 +241,18 @@ final class Runtime
         $payment = Protocol::isRecord($decision->payment ?? null) ? $decision->payment : null;
         if ($payment !== null && property_exists($payment, 'status')) {
             $status = is_int($payment->status) ? $payment->status : 502;
-            self::send(Protocol::buildPaymentAnswer($payment, Protocol::paymentEdgeMode($status), $mcp['rpc'] ?? null));
+            $late = isset(array_change_key_case(Protocol::headerSafePaymentHeaders($payment->headers ?? null))['retry-after']);
+            $answer = Protocol::buildPaymentAnswer($payment, Protocol::paymentEdgeMode($status), $mcp['rpc'] ?? null);
+            if (!self::siteAnswers(self::$state['path'], $status, $paying, $settings['pay_link_path'], self::wantsPage($byName), $late)) {
+                self::send($answer);
+            }
+            self::$state['withheld'] = $answer;
+            self::addFilter('parse_request', [self::class, 'sendWithheld'], PHP_INT_MIN, 1);
+            $payment = null;
         }
 
         self::toOrigin($mcp);
-        self::$state['payment_headers'] = Protocol::headerSafePaymentHeaders($payment->headers ?? null);
+        self::$state['payment_headers'] = self::withoutDiscovery(Protocol::headerSafePaymentHeaders($payment->headers ?? null), $settings['pay_link_path']);
         self::$state['payment_cookies'] = Protocol::headerSafeSetCookies($payment->setCookies ?? null);
         if ($mcp !== null && $mcp['rpc'] !== null) {
             $keyArgument = property_exists($decision, 'mcpKeyArgument') ? $decision->mcpKeyArgument === true : self::keyArgumentOn($host);
@@ -257,6 +271,88 @@ final class Runtime
         }
 
         self::passOn('pass');
+    }
+
+    /**
+     * A local outcome on a shop whose payment links agents pay. A link left to
+     * sampling shows no price, and a rule that blocks bots would block DNA's
+     * own calls to the shop, so there DNA is asked instead. `$asksMore`: a
+     * query or a form, which DNA never sends there and WordPress or a plugin may act on.
+     */
+    public static function shopOutcome(array $local, $path, $payPath, $asksMore = false)
+    {
+        if ($payPath === null) return $local;
+
+        $ask = ['kind' => 'sample', 'ruleId' => null, 'rate' => 1.0];
+        if (preg_match(self::SELLER_CALLS, (string) $path) === 1) return $asksMore ? $local : $ask;
+
+        return $local['kind'] !== 'block' && self::isUnder($path, $payPath) ? $ask : $local;
+    }
+
+    /**
+     * `/checkout//order-pay/1` is the same link. One that climbs is not: a web
+     * server or WordPress, which each read the path as it was sent, would serve
+     * `<parent>/..%2fx` or `/category/x/../..<parent>` as another page.
+     */
+    private static function isUnder($path, $parent)
+    {
+        $read = Protocol::canonicalLocalPath($path) ?? (string) $path;
+        if (strncmp($read, $parent . '/', strlen($parent) + 1) !== 0) return false;
+
+        return preg_match('~(?:/|\\\\|%2f|%5c)(?:\.|%2e){2}(?:/|\\\\|%2f|%5c|$)~i', (string) $path) !== 1;
+    }
+
+    /**
+     * Whether WordPress answers in place of DNA, on a shop whose payment links
+     * agents pay. Its own discovery files win over DNA's, which know nothing of
+     * its catalog, and a link DNA cannot sell right now is the page people see.
+     * An agent is told when to ask again (`$late`) if only the price was slow.
+     */
+    public static function siteAnswers($path, $status, $paying, $payPath, $wantsPage = true, $late = false)
+    {
+        if ($payPath === null || $paying) return false;
+
+        if (in_array(rtrim($path, '/'), self::DISCOVERY_FILES, true)) return $status !== 402 && ($status < 300 || $status > 399);
+
+        if ($status === 503 && $late && !$wantsPage) return false;
+
+        return self::isUnder($path, $payPath) && in_array($status, self::NOT_FOR_SALE, true);
+    }
+
+    /**
+     * WordPress lets a query or a form name the page over the path, so
+     * `<payment link>?rest_route=/wp/v2/posts` would get what DNA refused.
+     * Asked once WordPress knows which names do that.
+     */
+    public static function sendWithheld($wp)
+    {
+        $answer = self::$state['withheld'] ?? null;
+        if ($answer !== null && self::namesAnotherPage($_GET + $_POST, (array) $wp->public_query_vars)) self::send($answer);
+    }
+
+    /**
+     * WooCommerce acts on `wc-ajax` without telling WordPress. The names left
+     * out show the same page, and payment companies send some of them back.
+     */
+    public static function namesAnotherPage(array $given, array $publicVars)
+    {
+        return array_diff(array_intersect(array_map('strval', array_keys($given)), array_merge($publicVars, ['wc-ajax'])), ['lang', 'error', 'order', 'orderby']) !== [];
+    }
+
+    /** Whether a browser is asking. One that takes anything is not: most agents send the same. */
+    public static function wantsPage(array $byName)
+    {
+        return stripos($byName['accept'] ?? '', 'text/html') !== false || strpos($byName['user-agent'] ?? '', 'Mozilla/') !== false;
+    }
+
+    /** DNA names its own checkout on every page it passes; a shop with a pay path has WooCommerce's. */
+    public static function withoutDiscovery(array $headers, $payPath)
+    {
+        if ($payPath === null) return $headers;
+
+        return array_filter($headers, function ($name) {
+            return !in_array(strtolower($name), ['link', 'x-agent-checkout'], true);
+        }, ARRAY_FILTER_USE_KEY);
     }
 
     /** Opens the breaker once DNA has timed out BREAKER_TIMEOUTS times within the window. */
@@ -983,6 +1079,12 @@ final class Runtime
         return hexdec(substr(hash('sha256', $key), 0, 6)) % self::PROFILE_SLOTS;
     }
 
+    /** Names the key a profile came for: a site that changes keys may have changed organizations. */
+    private static function keyMark()
+    {
+        return substr(hash('sha256', (string) self::settings()['api_key']), 0, 16);
+    }
+
     /** The host's profile, read again as it arrived each time: a file in a shared temp directory is never trusted unread. */
     public static function heldProfile($host)
     {
@@ -990,7 +1092,7 @@ final class Runtime
         if ($key === null) return null;
 
         $held = Protocol::jsonDecode(Memory::recall('profile ' . self::profileSlot($key), Protocol::PROFILE_MAX_TTL_S));
-        if (!Protocol::isRecord($held) || ($held->host ?? null) !== $key) return null;
+        if (!Protocol::isRecord($held) || ($held->host ?? null) !== $key || ($held->for ?? null) !== self::keyMark()) return null;
 
         return Protocol::parseProfile($held->profile ?? null);
     }
@@ -1011,7 +1113,7 @@ final class Runtime
             return $decision->profile === null ? 'dropped' : 'refused';
         }
 
-        $held = Protocol::jsonEncode((object) ['host' => $key, 'profile' => $decision->profile]);
+        $held = Protocol::jsonEncode((object) ['host' => $key, 'for' => self::keyMark(), 'profile' => $decision->profile]);
         Memory::remember('profile ' . self::profileSlot($key), $held, $profile['ttlSeconds']);
         self::noteProfileCall($key, true);
         // A profile that lives under a minute must not run out while this clock still counts.
@@ -1177,6 +1279,22 @@ final class Runtime
             return is_scalar($value) ? (string) $value : null;
         }
 
+        $value = self::fromServer($name);
+        return self::isSetBySite($name) ? $value : Settings::get($name) ?? $value;
+    }
+
+    /** Whether wp-config.php or the server sets it, which wins over a saved setting. */
+    public static function isSetBySite($name)
+    {
+        if (defined($name)) return true;
+
+        $value = self::fromServer($name);
+        // An empty endpoint is a setting of its own: it turns DNA off.
+        return $value !== null && ($value !== '' || $name === 'DNA_ENDPOINT');
+    }
+
+    private static function fromServer($name)
+    {
         $value = getenv($name);
         if (is_string($value)) return $value;
 
