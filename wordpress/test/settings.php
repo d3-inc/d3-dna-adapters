@@ -95,6 +95,8 @@ foreach ([
     check("$name: not saved", $said['said'] === [false, null] && $said['option'] === false, $said);
 }
 
+check('can keep a key only with salts of its own', site([['Settings::canSave']])['said'] === [true] && site([['Settings::canSave']], false, [])['said'] === [false]);
+
 $early = site([$get, $setting], false, SALTS, [], false);
 check('before WordPress loads: none, and no error', $early['said'] === [null, null], $early);
 

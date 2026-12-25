@@ -675,6 +675,10 @@ update_option('woocommerce_enable_guest_checkout', 'no');
 same('nor where guests may not', strpos(llms_section(), 'USDC'), false);
 update_option('woocommerce_enable_guest_checkout', 'yes');
 
+// ── Connecting to DNA ────────────────────────────────────────────────────────
+
+require '/cases/connect.php';
+
 $keyList['answers'] = false;
 forget_keys();
 $late = order();

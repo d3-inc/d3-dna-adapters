@@ -52,6 +52,12 @@ final class Settings
         delete_option(self::OPTION);
     }
 
+    /** False when the site has no salts of its own to encrypt with. */
+    public static function canSave()
+    {
+        return self::key() !== null;
+    }
+
     /** Whether something is saved that these salts do not open: they changed since. */
     public static function unreadable()
     {

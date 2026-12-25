@@ -1,0 +1,171 @@
+<?php
+// Connecting the shop, against a stand-in for DNA. Runs inside cases.php.
+use D3\Dna\Connect;
+use D3\Dna\Settings;
+
+const SITE_KEY = 'dna_site_key_that_nobody_may_see';
+
+$owner = get_users(['role' => 'administrator', 'number' => 1])[0]->ID;
+$dna = ['status' => 200, 'answer' => [], 'asked' => []];
+$goodAnswer = [
+    'api_key' => SITE_KEY, 'hosts' => ['shop.example', 'www.shop.example'], 'pay_path' => '/checkout/order-pay', 'endpoint' => 'https://dna.example/v1/decision',
+    'rule' => ['id' => 'r1', 'state' => 'created', 'mode' => 'enforce', 'limit_usd' => '50.00'], 'test_money' => false,
+];
+$standIn = function ($early, $args, $url) use (&$dna) {
+    if (strpos($url, '/v1/site-connect/') === false) return $early;
+
+    $dna['asked'][] = ['url' => $url, 'args' => $args, 'body' => json_decode($args['body'], true)];
+    if ($dna['status'] === 0) return new WP_Error('http_request_failed', 'timed out');
+    return ['headers' => [], 'body' => is_string($dna['answer']) ? $dna['answer'] : json_encode($dna['answer']), 'response' => ['code' => $dna['status'], 'message' => ''], 'cookies' => [], 'filename' => null];
+};
+add_filter('pre_http_request', $standIn, 5, 3);
+
+$start = function () {
+    parse_str((string) wp_parse_url(Connect::start(), PHP_URL_QUERY), $query);
+    return $query;
+};
+$dna['answer'] = $goodAnswer;
+
+wp_set_current_user(0);
+same('a visitor cannot start', Connect::start(), '');
+wp_set_current_user($owner);
+same('a shop agents can buy from has nothing in the way', Connect::problems(), []);
+
+$address = Connect::start();
+$query = $start();
+same('it opens the dashboard', strpos($address, 'https://dashboard.d3.com/connect/wordpress?'), 0);
+same('with what the contract names', array_keys($query), ['site', 'challenge', 'state', 'pay_path', 'limit']);
+same('for this shop and its payment links', [$query['site'], $query['pay_path']], ['https://shop.example', '/checkout/order-pay']);
+same('and fresh secrets each time', $start()['state'] !== $start()['state'], true);
+
+$dear = product('1234.50');
+$hidden = product('9999.00');
+wp_update_post(['ID' => $hidden->get_id(), 'post_status' => 'draft']);
+same('it suggests the highest published price', $start()['limit'], '1234.50');
+$dear->delete(true);
+$hidden->delete(true);
+
+$query = $start();
+$back = ['code' => 'code_1', 'state' => $query['state']];
+foreach (['another state' => ['state' => str_repeat('a', 43)] + $back, 'no state' => ['code' => 'code_1'], 'a list' => ['state' => [$query['state']]] + $back, 'no code' => ['state' => $query['state']], 'a code that is a list' => ['code' => ['x']] + $back] as $name => $bad) {
+    same("$name is refused", [Connect::finish($bad), Connect::error()], [false, 'state_invalid']);
+}
+$shopper = wp_insert_user(['user_login' => 'shopper' . wp_rand(), 'user_pass' => wp_generate_password(), 'role' => 'shop_manager']);
+wp_set_current_user($shopper);
+same('someone who does not manage the site is refused', [Connect::finish($back), Connect::error()], [false, 'not_allowed']);
+$other = wp_insert_user(['user_login' => 'other' . wp_rand(), 'user_pass' => wp_generate_password(), 'role' => 'administrator']);
+wp_set_current_user($other);
+same('so is another administrator, who did not start it', Connect::finish($back), false);
+same('and DNA was asked nothing', $dna['asked'], []);
+same('and nothing is saved', get_option(Settings::OPTION), false);
+
+wp_set_current_user($owner);
+same('whoever started it finishes it', [Connect::finish($back), Connect::error()], [true, null]);
+$asked = $dna['asked'][0];
+same('DNA is asked once, at its API', [count($dna['asked']), $asked['url']], [1, 'https://api.d3.com/v1/site-connect/exchange']);
+same('for the code and the site', [array_keys($asked['body']), $asked['body']['code'], $asked['body']['site']], [['code', 'verifier', 'site'], 'code_1', 'https://shop.example']);
+$hash = rtrim(strtr(base64_encode(hash('sha256', $asked['body']['verifier'], true)), '+/', '-_'), '=');
+same('with the secret the dashboard got a hash of', [$hash, strlen($asked['body']['verifier'])], [$query['challenge'], 43]);
+same('a redirect is not followed with it, and TLS is checked', [$asked['args']['redirection'], $asked['args']['sslverify'] ?? true], [0, true]);
+same('the settings are kept', array_map([Settings::class, 'get'], Settings::NAMES), [SITE_KEY, 'shop.example,www.shop.example', '/checkout/order-pay', 'https://dna.example/v1/decision']);
+same('the key is not readable in the database', strpos((string) get_option(Settings::OPTION), SITE_KEY), false);
+same('coming back twice changes nothing', [Connect::finish($back), Connect::error(), count($dna['asked'])], [false, 'state_invalid', 1]);
+same('a setting made in wp-config.php or the server is named, as it wins', Connect::overridden(), ['DNA_API_KEY']);
+
+require_once ABSPATH . 'wp-admin/includes/template.php';
+ob_start();
+D3\Dna\Admin::renderPage();
+$page = ob_get_clean();
+same('the key is not on the page', [strpos($page, SITE_KEY), $page !== ''], [false, true]);
+
+// Before the exit that follows a redirect ends this run, and before wp-cli prints a trace of it.
+$leaving = function ($address) {
+    throw new RuntimeException($address);
+};
+add_filter('wp_redirect', $leaving, 1);
+$returned = function (array $query) {
+    $_GET = $query;
+    try {
+        do_action('admin_post_' . Connect::RETURN_ACTION);
+    } catch (RuntimeException $e) {
+        return $e->getMessage();
+    }
+};
+same('the return address refuses a stranger\'s code', $returned(['code' => 'theirs', 'state' => 'theirs']), admin_url('tools.php?page=d3-dna&connect=state_invalid'));
+same('and leaves with no code or key in the address', $returned(['code' => 'code_1', 'state' => $start()['state']]), admin_url('tools.php?page=d3-dna&connect=done'));
+same('for a signed-in owner only', has_action('admin_post_nopriv_' . Connect::RETURN_ACTION), false);
+remove_filter('wp_redirect', $leaving, 1);
+$_GET = [];
+
+$again = function ($status, $answer) use (&$dna, $start) {
+    $dna['status'] = $status;
+    $dna['answer'] = $answer;
+    return [Connect::finish(['code' => 'code_2', 'state' => $start()['state']]), Connect::error()];
+};
+$before = get_option(Settings::OPTION);
+foreach (['code_invalid', 'site_mismatch', 'not_allowed', 'rate_limited'] as $code) {
+    same("DNA says $code", $again(400, ['error' => ['code' => $code, 'message' => 'x']]), [false, $code]);
+}
+same('DNA cannot be reached', $again(0, []), [false, 'unreachable']);
+same('an error of another shape', $again(500, '<html>'), [false, 'bad_answer']);
+same('a code we do not know is not passed on', $again(400, ['error' => ['code' => '<script>']]), [false, 'bad_answer']);
+foreach ([
+    'no key' => ['api_key' => ''], 'a key with a line break' => ['api_key' => "a\r\nx: y"], 'another shop\'s hosts' => ['hosts' => ['other.example']],
+    'hosts that are no list' => ['hosts' => 'shop.example'], 'a host that is two' => ['hosts' => ['shop.example', 'a.example,b.example']],
+    'another path' => ['pay_path' => '/shop'], 'a plain http endpoint' => ['endpoint' => 'http://dna.example/v1/decision'], 'no endpoint' => ['endpoint' => null],
+] as $name => $change) {
+    same("an answer with $name is not saved", $again(200, $change + $goodAnswer), [false, 'bad_answer']);
+}
+same('and what was saved before stays', get_option(Settings::OPTION), $before);
+
+same('connecting again replaces the key', [$again(200, ['api_key' => 'dna_second_key'] + $goodAnswer), Settings::get('DNA_API_KEY')], [[true, null], 'dna_second_key']);
+$pending = $start();
+same('disconnecting forgets it all, and says a key set elsewhere is still used', [Connect::disconnect(), get_option(Settings::OPTION)], [false, false]);
+same('a connection under way ends too', Connect::finish(['code' => 'c', 'state' => $pending['state']]), false);
+wp_set_current_user($shopper);
+Settings::save(['DNA_API_KEY' => 'kept']);
+Connect::disconnect();
+same('only who manages the site disconnects', Settings::get('DNA_API_KEY'), 'kept');
+Settings::forget();
+wp_set_current_user($owner);
+
+$checkout = wc_get_page_id('checkout');
+$slug = get_post($checkout)->post_name;
+wp_update_post(['ID' => $checkout, 'post_name' => 'pay-here']);
+update_option('woocommerce_checkout_pay_endpoint', 'settle');
+WC()->query->init_query_vars();
+same('a renamed checkout page and link', $start()['pay_path'], '/pay-here/settle');
+$link = wp_parse_url(order()->get_checkout_payment_url(), PHP_URL_PATH);
+same('where the shop puts its links', strpos($link, '/pay-here/settle/'), 0);
+wp_update_post(['ID' => $checkout, 'post_name' => $slug]);
+update_option('woocommerce_checkout_pay_endpoint', 'order-pay');
+WC()->query->init_query_vars();
+
+$without = function ($option, $value) {
+    $was = get_option($option);
+    update_option($option, $value);
+    $said = [Connect::problems(), Connect::start()];
+    update_option($option, $was);
+    return $said;
+};
+same('plain permalinks: it says why, and does not start', $without('permalink_structure', ''), [['plain_permalinks'], '']);
+same('AI shopping off', $without('woocommerce_feature_ucp_enabled', 'no'), [['agent_checkout_off'], '']);
+same('no guest checkout', $without('woocommerce_enable_guest_checkout', 'no'), [['guest_checkout_off'], '']);
+same('euros', $without('woocommerce_currency', 'EUR'), [['currency'], '']);
+same('WordPress in a folder of its own', $without('siteurl', 'https://shop.example/wp'), [['admin_elsewhere'], '']);
+
+putenv('DNA_CONNECT_URL=https://dashboard.test.example/');
+putenv('DNA_API_URL=https://api.test.example');
+same('another dashboard', strpos(Connect::start(), 'https://dashboard.test.example/connect/wordpress?'), 0);
+$dna['asked'] = [];
+$again(200, $goodAnswer);
+same('and its API', $dna['asked'][0]['url'], 'https://api.test.example/v1/site-connect/exchange');
+putenv('DNA_API_URL=http://api.test.example');
+same('never in the clear', [Connect::problems(), Connect::start()], [['dna_address'], '']);
+putenv('DNA_API_URL=http://api.localhost:8787');
+same('but on this machine', Connect::problems(), []);
+putenv('DNA_CONNECT_URL');
+putenv('DNA_API_URL');
+Settings::forget();
+wp_set_current_user(0);
+remove_filter('pre_http_request', $standIn, 5);
