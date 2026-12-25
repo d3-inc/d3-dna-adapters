@@ -74,11 +74,11 @@ real-IP module, and `HTTPS` above the include line in `wp-config.php`, so
    your path. The `is_file` guard keeps your site up while WordPress replaces
    the plugin's files during an update.
 
-With WooCommerce 11.4 or later the same screen is **WooCommerce → Agent
-payments → Server details**, and there is no **Tools → DNA**.
-
 Check it under **Tools → DNA**: **Check the home page** fetches it and reads
 `x-d3-edge`. Or run `curl -sI https://www.example.com/`.
+
+With WooCommerce 11.4 or later, that screen is **WooCommerce → Agent payments →
+Server details** instead, wherever this page says **Tools → DNA**.
 
 | You see              | It means                                                                                                                                                                        |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

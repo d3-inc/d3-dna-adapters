@@ -811,6 +811,12 @@ foreach (['/..%2f..%2fwp-login.php', '/x%2f..%2F..%5c..', '/..\\..\\wp-login.php
     check("no way round a block through $way", Runtime::shopOutcome($block, $seller . $way, $pay) === $block);
     check("nor to a free page through $way", Runtime::siteAnswers($pay . $way, 503, false, $pay) === false);
 }
+foreach (['/category/x/../..', '/category/x/%2e%2E/..', '/category/x\\..\\..', '/x/.%2e'] as $from) {
+    check("WordPress reads the path as sent, so $from leads to no exemption", Runtime::shopOutcome($block, "$from$seller/news", $pay) === $block);
+    check("nor to a free page from $from", Runtime::siteAnswers("$from$pay/1/", 503, false, $pay) === false);
+}
+foreach (["$seller/x.php", "$seller/checkout-sessions/a%2fb", "$seller/news;x", "$seller/other"] as $odd) check("DNA never calls $odd", Runtime::shopOutcome($block, $odd, $pay) === $block);
+foreach (["$seller/checkout-sessions", "$seller/checkout-sessions/wcp_1_2_3_ab/complete", "$seller/checkout-sessions/wcp_1/cancel", "$seller/orders/12"] as $own) check("DNA does call $own", Runtime::shopOutcome($block, $own, $pay)['kind'] === 'sample');
 check('a link in another alphabet is a payment link', Runtime::siteAnswers('/%d0%ba/order-pay/1/', 503, false, '/%d0%ba/order-pay') === true);
 check('a local sample does not leave out a payment link', Runtime::shopOutcome(['kind' => 'sample', 'ruleId' => 'r', 'rate' => 0.001], "$pay/12/", $pay)['rate'] === 1.0);
 check('and a local block on one stands', Runtime::shopOutcome($block, "$pay/12/", $pay) === $block);

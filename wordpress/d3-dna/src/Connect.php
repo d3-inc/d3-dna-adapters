@@ -28,7 +28,6 @@ final class Connect
         return $found === [] && self::payPath() === null ? ['no_checkout_page'] : $found;
     }
 
-    /** What keeps this shop from connecting; empty when it can. */
     public static function problems(): array
     {
         return array_merge(self::shopProblems(), array_keys([
@@ -41,13 +40,19 @@ final class Connect
         ], true, true));
     }
 
-    /** Whether the shop's payment links sit elsewhere than where DNA was set up to charge. */
+    /** By a renamed checkout page, or a copy of the site at another address. */
     public static function checkoutMoved(): bool
     {
-        return Runtime::settings()['pay_link_path'] !== self::payPath();
+        $hosts = Runtime::siteHosts();
+        return Runtime::settings()['pay_link_path'] !== self::payPath() || ($hosts !== [] && !in_array(Runtime::hostOf(home_url()), $hosts, true));
     }
 
-    /** Keeps a key the owner typed in; what went wrong, or null. */
+    /** Whether this side is ready to be paid; the other side is SiteStatus. */
+    public static function isReady(): bool
+    {
+        return Runtime::settings()['endpoint'] !== null && self::shopProblems() === [] && !self::checkoutMoved();
+    }
+
     public static function saveKey($key): ?string
     {
         $key = is_string($key) ? trim($key) : '';
@@ -98,7 +103,7 @@ final class Connect
         return self::$error;
     }
 
-    /** On admin_post_d3_dna_connected. Redirects, so the code does not stay in the address bar. */
+    /** Redirects, so the code does not stay in the address bar. */
     public static function handleReturn()
     {
         $done = self::finish(wp_unslash($_GET));
@@ -177,7 +182,7 @@ final class Connect
         return (float) $price > 0 ? number_format((float) $price, 2, '.', '') : '';
     }
 
-    private static function site(): string
+    public static function site(): string
     {
         $home = wp_parse_url(home_url());
         return ($home['scheme'] ?? 'https') . '://' . Runtime::hostOf(home_url());

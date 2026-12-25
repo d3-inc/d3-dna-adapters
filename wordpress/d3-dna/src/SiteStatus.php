@@ -10,7 +10,6 @@ final class SiteStatus
     // While DNA checks the shop, and after a call that failed.
     const CHANGING_S = 10;
 
-    /** DNA's answer, or `['error' => code]`. */
     public static function read(): array
     {
         $key = SiteApi::key();
@@ -32,7 +31,6 @@ final class SiteStatus
         delete_transient(self::KEPT);
     }
 
-    /** Whether the checkout can be tested, and up to what price. */
     public static function limitToTest(array $status): ?string
     {
         $rule = $status['rule'] ?? null;

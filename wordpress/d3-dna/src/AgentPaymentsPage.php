@@ -111,6 +111,7 @@ final class AgentPaymentsPage
         self::connectButton('Connect to DNA', $problems !== [], 'button-hero');
         echo '<p class="description">No DNA account? You can create one on the next page. Shoppers keep your normal checkout.</p></div>';
         self::renderKeyForm();
+        Admin::renderServerDetails();
     }
 
     private static function renderKeyForm()
@@ -131,7 +132,7 @@ final class AgentPaymentsPage
     {
         $status = SiteStatus::read();
         $last = CheckoutTest::lastResult();
-        $limit = Connect::shopProblems() === [] && !Connect::checkoutMoved() ? SiteStatus::limitToTest($status) : null;
+        $limit = Connect::isReady() ? SiteStatus::limitToTest($status) : null;
         if (self::asked('tested') !== '' && $last !== null) self::testNotice($last);
         else self::statusNotice($status);
 
@@ -154,7 +155,10 @@ final class AgentPaymentsPage
     {
         $problems = Connect::shopProblems();
         $site = esc_html((string) Runtime::hostOf(home_url()));
-        $again = 'Connect the shop again.';
+        $canConnect = Connect::problems() === [];
+        $keyElsewhere = in_array('DNA_API_KEY', Connect::overridden(), true);
+        $again = $canConnect ? 'Connect the shop again.' : 'Disconnect below, then enter a new key by hand.';
+        if ($keyElsewhere) $again = 'Replace <code>DNA_API_KEY</code> in <code>wp-config.php</code> or on your server.';
         $rule = $status['rule'] ?? null;
         $error = $status['error'] ?? null;
         $dashboard = self::link(SiteApi::dashboard(), 'Open DNA');
@@ -163,15 +167,19 @@ final class AgentPaymentsPage
             self::notice('error', 'DNA is turned off', "Agents can't pay until <code>DNA_ENABLED</code> or <code>DNA_ENDPOINT</code> is changed in <code>wp-config.php</code> or on your server.");
         } elseif ($problems !== []) {
             self::problemNotice("Agents can't pay on this shop now", $problems);
+        } elseif (Runtime::settings()['pay_link_path'] === null && $keyElsewhere) {
+            $line = esc_html("define('DNA_PAY_LINK_PATH', '" . Connect::payPath() . "');");
+            self::notice('info', "Agent payments aren't set up", "This site has a DNA key, but doesn't let agents pay orders. To turn that on, add <code>$line</code> to <code>wp-config.php</code>, and a payment rule for that path in DNA. $dashboard");
         } elseif (Connect::checkoutMoved()) {
-            $path = '<code>' . esc_html((string) Connect::payPath()) . '</code>';
-            $isElsewhere = in_array('DNA_PAY_LINK_PATH', Connect::overridden(), true);
-            $fix = $isElsewhere ? "Set <code>DNA_PAY_LINK_PATH</code> to $path in <code>wp-config.php</code> or on your server." : $again;
-            self::notice('error', "DNA isn't charging on your payment page", "The page is at $path, and this shop was set up for another address, so agents can't pay. $fix", !$isElsewhere);
+            $path = esc_html((string) Connect::payPath());
+            $page = esc_html(Connect::site()) . $path;
+            $isElsewhere = array_intersect(['DNA_PAY_LINK_PATH', 'DNA_HOSTS'], Connect::overridden()) !== [];
+            $fix = $isElsewhere ? "Set <code>DNA_PAY_LINK_PATH</code> to <code>$path</code>, and add <code>$site</code> to <code>DNA_HOSTS</code>, in <code>wp-config.php</code> or on your server." : $again;
+            self::notice('error', "DNA isn't charging on your payment page", "The page is at <code>$page</code>, and this shop was set up for another address, so agents can't pay. $fix", !$isElsewhere);
         } elseif ($error === 'invalid_key') {
             self::notice('error', self::TEST_FAILURES['invalid_key'][0], "It may have been removed in DNA. Agents can't pay until this is fixed. $again", true);
         } elseif ($error === 'not_connected') {
-            self::notice('info', 'This shop uses a key entered by hand', "DNA can't show its status here. Connect the shop to see it on this page. $dashboard", true);
+            self::notice('info', 'This shop uses a key entered by hand', "DNA can't show its status here. " . ($canConnect ? 'Connect the shop to see it on this page.' : 'See it in DNA.') . " $dashboard", true);
         } elseif ($error === 'other_dna') {
             self::notice('info', 'This shop uses its own DNA address', 'To see its status here, set <code>DNA_API_URL</code> in <code>wp-config.php</code> to the API address of that DNA.');
         } elseif ($error !== null) {
@@ -236,15 +244,19 @@ function (dna) {
   var button = document.getElementById('d3-dna-test'), said = document.getElementById('d3-dna-testing'), tries = 0;
   function ask(action) {
     var body = new URLSearchParams({ action: action, _ajax_nonce: dna.nonce });
-    return fetch(dna.url, { method: 'POST', credentials: 'same-origin', body: body }).then(function (answer) { return answer.json(); });
+    return fetch(dna.url, { method: 'POST', credentials: 'same-origin', body: body }).then(function (answer) {
+      if (!answer.ok) throw new Error(answer.status);
+      return answer.json();
+    });
   }
-  function failed() {
+  function stop(why) {
     button.disabled = false;
-    said.textContent = "Your shop didn't answer this page. Reload it and try again.";
+    said.textContent = why;
   }
+  function failed() { stop('This page got no answer. Reload it and try again.'); }
   function next(result, wait) {
     if (result.state !== 'running') { location.href = dna.done; return; }
-    if (++tries > 40) { failed(); return; }
+    if (++tries > 40) { stop('No result yet. Reload this page and test again.'); return; }
     setTimeout(function () { ask(dna.read).then(function (again) { next(again, 3000); }).catch(failed); }, wait);
   }
   button.addEventListener('click', function () {
@@ -319,7 +331,7 @@ JS;
         if ($rule === null) return ['Order limit', 'No payment rule', '', 'Off', 'bad'];
 
         $text = 'Up to ' . self::dollars($rule['limit_usd']) . ' for one order ' . self::link($rule['url'], 'Change in DNA');
-        return $rule['mode'] === 'enforce' ? ['Order limit', $text, '', 'On', 'good'] : ['Order limit', $text, '', 'Not on yet', 'warn'];
+        return $rule['mode'] === 'enforce' && $status['ownership'] === 'confirmed' && Connect::isReady() ? ['Order limit', $text, '', 'On', 'good'] : ['Order limit', $text, '', 'Not in use', 'warn'];
     }
 
     private static function speedRow(?array $last): array
@@ -347,11 +359,10 @@ JS;
         echo '<p><button type="submit" class="button">Disconnect</button></p></form></details>';
     }
 
-    /** `$text` is HTML. `$connect` adds a button that connects again. */
-    private static function notice($type, $title, $text, $connect = false)
+    private static function notice($type, $title, $html, $offersConnect = false)
     {
-        echo '<div class="notice notice-' . $type . '" role="' . ($type === 'error' ? 'alert' : 'status') . "\"><p><strong>$title</strong><br>$text</p>";
-        if ($connect && Connect::problems() === []) self::connectButton('Connect again');
+        echo '<div class="notice notice-' . $type . '" role="' . ($type === 'error' ? 'alert' : 'status') . "\"><p><strong>$title</strong><br>$html</p>";
+        if ($offersConnect && Connect::problems() === []) self::connectButton('Connect again');
         echo '</div>';
     }
 

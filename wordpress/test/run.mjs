@@ -1304,7 +1304,7 @@ async function payLink() {
 
 async function sendMany(path, times, options) {
   const id = tag();
-  const marked = path.includes('TAG') ? path.replace('TAG', `t=${id}`) : `${path}?t=${id}`;
+  const marked = path.includes('TAG') ? path.replace('TAG', id) : `${path}?t=${id}`;
   const edges = {};
   for (let sent = 0; sent < times; sent += 20) {
     const batch = Array.from({ length: Math.min(20, times - sent) }, () =>
@@ -1454,7 +1454,7 @@ const PROFILE_MOCK = 'http://127.0.0.1:9021';
 async function profileCalls(id) {
   await sleep(300);
   const { decisions } = await (await fetch(`${PROFILE_MOCK}/__log`)).json();
-  return decisions.filter((d) => d.payload.url.includes(`t=${id}`));
+  return decisions.filter((d) => d.payload.url.includes(id));
 }
 
 /** A request and the decision calls it made. */

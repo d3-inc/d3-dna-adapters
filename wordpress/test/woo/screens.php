@@ -16,6 +16,9 @@ $reload = function () {
     $settings->setValue(null, null);
     SiteStatus::forget();
 };
+$reread = function () {
+    (function () { self::$values = null; })->bindTo(null, Settings::class)();
+};
 $page = function (array $query = []) use ($reload) {
     $reload();
     $_GET = $query;
@@ -90,17 +93,50 @@ foreach (['permalink_structure' => '', 'woocommerce_feature_ucp_enabled' => 'no'
 $checkout = wc_get_page_id('checkout');
 $slug = get_post($checkout)->post_name;
 wp_update_post(['ID' => $checkout, 'post_name' => 'pay-here']);
-same('a checkout page that moved', $says($page()), ['error', "DNA isn't charging on your payment page"]);
+$html = $page();
+same('a checkout page that moved', $says($html), ['error', "DNA isn't charging on your payment page"]);
+same('and the limit is not called on', strpos($html, '>On</td>'), false);
+same('nor is it tested', CheckoutTest::start()['reason'], 'not_confirmed');
 wp_update_post(['ID' => $checkout, 'post_name' => $slug]);
+$home = get_option('home');
+update_option('home', 'https://staging.example');
+$html = $page();
+same('a copy of the shop at another address does not say agents can pay', [$says($html), strpos($html, 'https://staging.example/checkout/order-pay') !== false], [['error', "DNA isn't charging on your payment page"], true]);
+update_option('home', $home);
 
+$connected = get_option(Settings::OPTION);
 putenv('DNA_API_KEY=set-elsewhere');
 putenv('DNA_ENDPOINT=https://dna.example/v1/decision');
 $dna['asked'] = [];
 $html = $page();
 same('a key of another DNA is not sent to d3.com', [$says($html), $dna['asked']], [['info', 'This shop uses its own DNA address'], []]);
-same('and cannot be disconnected here', [strpos($html, D3\Dna\AgentPaymentsPage::DISCONNECT_ACTION), strpos($html, 'remove <code>DNA_API_KEY</code> there') !== false], [false, true]);
+Connect::saveKey('typed_in_key_1');
 putenv('DNA_API_KEY');
+$page();
+same('nor is one typed in on the page', $dna['asked'], []);
+putenv('DNA_API_KEY=set-elsewhere');
+$html = $page();
+same('and cannot be disconnected here', [strpos($html, D3\Dna\AgentPaymentsPage::DISCONNECT_ACTION), strpos($html, 'remove <code>DNA_API_KEY</code> there') !== false], [false, true]);
 putenv('DNA_ENDPOINT');
+Settings::forget();
+$html = $page();
+same('a key in wp-config.php and no pay path: it names the line to add', [$says($html), strpos($html, "define(&#039;DNA_PAY_LINK_PATH&#039;, &#039;/checkout/order-pay&#039;);") !== false], [['info', "Agent payments aren't set up"], true]);
+$dna['status'] = 401;
+$dna['answer'] = ['error' => ['code' => 'invalid_key']];
+putenv('DNA_PAY_LINK_PATH=/checkout/order-pay');
+$html = $page();
+same('a refused key there is not for this page to replace', [strpos($html, 'Connect the shop'), strpos($html, 'Replace <code>DNA_API_KEY</code>') !== false], [false, true]);
+putenv('DNA_PAY_LINK_PATH');
+putenv('DNA_API_KEY');
+$dna['status'] = 200;
+$dna['answer'] = $status;
+update_option(Settings::OPTION, $connected);
+$reread();
+
+putenv('DNA_ENABLED=false');
+$html = $page();
+same('DNA turned off: no test and nothing on', [$says($html), strpos($html, 'id="d3-dna-test"'), strpos($html, '>On</td>')], [['error', 'DNA is turned off'], false, false]);
+putenv('DNA_ENABLED');
 
 wp_set_current_user($shopper);
 same('a shop manager sees nothing', $page(), '');
@@ -137,6 +173,7 @@ $sent = end($dna['asked']);
 $id = $orders()[0];
 $test = wc_get_order($id);
 same('DNA gets the link and the price', [$sent['url'], $sent['body']], ['https://api.d3.com/v1/site-connect/tests', ['pay_url' => $test->get_checkout_payment_url(), 'price_usd' => '1.00']]);
+same('a second click joins the test that runs', [CheckoutTest::start(), end($dna['asked'])['url'] === $sent['url'], $orders()], [['state' => 'running'], true, [$id]]);
 same('of an order an agent could pay', PayLink::price($test, $test->get_order_key()), 100);
 same('with no customer and no product', [$test->get_customer_id(), $test->get_billing_email(), count($test->get_items())], [0, '', 0]);
 same('a clean-up is planned, for a browser that closes', WC()->queue()->get_next(CheckoutTest::CLEAN_UP, [$id], 'd3-dna') !== null, true);
@@ -194,6 +231,7 @@ same('never above the limit', end($dna['asked'])['body']['price_usd'], '0.01');
 $left = $orders()[0];
 do_action(CheckoutTest::CLEAN_UP, $left);
 same('the clean-up removes what a closed browser left', $orders(), []);
+delete_transient(CheckoutTest::RUNNING);
 
 CheckoutTest::start();
 $paid = wc_get_order($orders()[0]);
@@ -204,7 +242,33 @@ $paid->delete(true);
 $real = order();
 CheckoutTest::remove($real->get_id());
 same('nor any other order', fresh($real) instanceof WC_Order, true);
-same('starting is for administrators', has_action('wp_ajax_nopriv_' . CheckoutTest::START_ACTION), false);
+$die = function () {
+    return function ($said) {
+        throw new RuntimeException((string) $said);
+    };
+};
+add_filter('wp_doing_ajax', '__return_true');
+add_filter('wp_die_ajax_handler', $die);
+$ajax = function ($action, $nonce) {
+    $_REQUEST['_ajax_nonce'] = $nonce;
+    ob_start();
+    try {
+        do_action('wp_ajax_' . $action);
+    } catch (RuntimeException $e) {
+        return ob_get_clean() . $e->getMessage();
+    }
+};
+foreach ([CheckoutTest::START_ACTION, CheckoutTest::READ_ACTION] as $action) {
+    $dna['asked'] = [];
+    same("$action needs this page's nonce", [$ajax($action, 'x'), $dna['asked'], $orders()], ['-1', [], []]);
+    wp_set_current_user($shopper);
+    same("$action is not for a shop manager", [$ajax($action, wp_create_nonce(CheckoutTest::START_ACTION)), $dna['asked'], $orders()], ['{"state":"failed","reason":"not_allowed"}', [], []]);
+    wp_set_current_user($owner);
+}
+same('nor for a visitor', has_action('wp_ajax_nopriv_' . CheckoutTest::START_ACTION), false);
+unset($_REQUEST['_ajax_nonce']);
+remove_filter('wp_doing_ajax', '__return_true');
+remove_filter('wp_die_ajax_handler', $die);
 
 remove_action('woocommerce_webhook_process_delivery', $heard, 1);
 $webhook->delete(true);
@@ -229,6 +293,6 @@ wp_set_current_user($shopper);
 same('not by a shop manager', Connect::saveKey('dna_by_hand_2'), 'not_allowed');
 wp_set_current_user($owner);
 update_option(Settings::OPTION, $kept);
-(function () { self::$values = null; })->bindTo(null, Settings::class)();
+$reread();
 $reload();
 $dna['answer'] = $goodAnswer;

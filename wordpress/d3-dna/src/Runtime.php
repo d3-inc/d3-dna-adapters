@@ -32,7 +32,8 @@ final class Runtime
     const BYTE_HEADERS = ['Content-Length', 'Content-Digest', 'Repr-Digest', 'Content-MD5', 'ETag'];
 
     // Where SellerRoutes.php answers DNA.
-    const SELLER_PATH = '/wp-json/d3-dna/v1/ucp';
+    // What DNA calls in SellerRoutes.php.
+    const SELLER_CALLS = '~^/wp-json/d3-dna/v1/ucp/(?:checkout-sessions(?:/\w+(?:/(?:complete|cancel))?)?|orders/\d+)$~D';
     const DISCOVERY_FILES = ['/.well-known/ucp', '/llms.txt', '/.well-known/x402'];
     // The host is not proved yet, the link is too long to sign, or the shop gave no price.
     const NOT_FOR_SALE = [403, 414, 503];
@@ -285,22 +286,22 @@ final class Runtime
         if ($payPath === null) return $local;
 
         $ask = ['kind' => 'sample', 'ruleId' => null, 'rate' => 1.0];
-        if (self::isUnder($path, self::SELLER_PATH)) return $asksMore ? $local : $ask;
+        if (preg_match(self::SELLER_CALLS, (string) $path) === 1) return $asksMore ? $local : $ask;
 
         return $local['kind'] !== 'block' && self::isUnder($path, $payPath) ? $ask : $local;
     }
 
     /**
-     * `/checkout//order-pay/1` is the same link. A path no rule can read, as one
-     * in another alphabet, is taken as it came unless it climbs: a web server
-     * would serve `<parent>/..%2fx` as another page.
+     * `/checkout//order-pay/1` is the same link. One that climbs is not: a web
+     * server or WordPress, which each read the path as it was sent, would serve
+     * `<parent>/..%2fx` or `/category/x/../..<parent>` as another page.
      */
     private static function isUnder($path, $parent)
     {
         $read = Protocol::canonicalLocalPath($path) ?? (string) $path;
         if (strncmp($read, $parent . '/', strlen($parent) + 1) !== 0) return false;
 
-        return preg_match('~(?:/|\\\\|%2f|%5c)(?:\.|%2e){2}(?:/|\\\\|%2f|%5c|$)~i', $read) !== 1;
+        return preg_match('~(?:/|\\\\|%2f|%5c)(?:\.|%2e){2}(?:/|\\\\|%2f|%5c|$)~i', (string) $path) !== 1;
     }
 
     /**

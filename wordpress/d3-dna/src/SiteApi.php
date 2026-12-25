@@ -42,7 +42,8 @@ final class SiteApi
         $key = $settings['api_key'];
         if ($key === null || $key === '') return null;
 
-        $ours = $key === Settings::get('DNA_API_KEY')
+        $isConnected = $key === Settings::get('DNA_API_KEY') && Runtime::setting('DNA_ENDPOINT') === Settings::get('DNA_ENDPOINT');
+        $ours = $isConnected
             || Runtime::setting('DNA_API_URL') !== null
             || Runtime::hostOf($settings['endpoint']) === Runtime::hostOf(Protocol::DEFAULT_ENDPOINT);
         return $ours ? $key : null;

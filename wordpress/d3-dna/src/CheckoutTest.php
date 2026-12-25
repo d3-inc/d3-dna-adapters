@@ -38,11 +38,13 @@ final class CheckoutTest
         });
     }
 
-    /** `['state' => 'running']`, or 'failed' with why. */
     public static function start(): array
     {
+        // Another would delete the order DNA is reading.
+        if (get_transient(self::RUNNING)) return ['state' => 'running'];
+
         $limit = SiteStatus::limitToTest(SiteStatus::read());
-        if ($limit === null || Connect::shopProblems() !== []) return self::finish(['state' => 'failed', 'reason' => 'not_confirmed']);
+        if ($limit === null || !Connect::isReady()) return self::finish(['state' => 'failed', 'reason' => 'not_confirmed']);
 
         self::removeLeftOvers();
         $price = number_format(min(self::PRICE_USD, floor((float) $limit * 100) / 100), 2, '.', '');
@@ -83,7 +85,6 @@ final class CheckoutTest
         ]);
     }
 
-    /** `state`, `reason`, `price_usd`, `ms` and `at` of the last test, or null. */
     public static function lastResult(): ?array
     {
         $last = get_option(self::RESULT);
