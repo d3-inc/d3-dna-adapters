@@ -16,6 +16,8 @@ final class Admin
     {
         add_action('admin_menu', [self::class, 'addPage']);
         add_action('admin_post_' . self::CHECK_ACTION, [self::class, 'runCheck']);
+        // An update replaces the plugin's files, not the loader an earlier version wrote.
+        add_action('admin_init', [self::class, 'updateLoader']);
     }
 
     public static function loaderPath()
@@ -120,7 +122,7 @@ final class Admin
                 : 'DNA is off: ' . (self::isShop() ? 'connect the shop, or ' : '') . 'add DNA_API_KEY to wp-config.php (Setup below).';
         }
         if (!function_exists('curl_init')) return "DNA can't run: install PHP's curl extension. Until then every page is served as if DNA could not be reached.";
-        if (self::hasSavedKey()) return 'DNA is on, after any page cache.';
+        if (self::hasSavedKey()) return 'DNA is on. A page a cache serves skips it.';
         if ($entry !== 'wp-config') return 'DNA is on, but cached pages skip it: add the wp-config.php lines below.';
         if (Runtime::siteHosts() === []) return 'DNA is on, but a visitor can send another host name and skip your rules: add DNA_HOSTS (Setup below).';
 
@@ -175,6 +177,7 @@ final class Admin
                 'plugin' => 'the plugin itself, after a page cache and the must-use plugins',
             ][$entry] ?? 'nowhere: reinstall the plugin',
             'Endpoint' => $settings['endpoint'] ?? 'none',
+            'Payment links' => $settings['pay_link_path'] ?? 'not set',
             'Hosts' => $hosts === [] ? 'not set' : implode(', ', $hosts),
             'API key' => $key !== null && $key !== '' ? 'set, ending ' . substr($key, -4) : 'not set',
             'If DNA cannot answer' => $settings['fail_mode'] === 'closed' ? 'answer 403 (DNA_FAIL_MODE is closed)' : 'serve the page',

@@ -118,6 +118,7 @@ foreach (['permalink_structure' => '', 'woocommerce_feature_ucp_enabled' => 'no'
     same("$option changed later: agents can't pay, and it says so", [$says($html), strpos($html, 'id="d3-dna-test"')], [['error', "Agents can't pay on this shop now"], false]);
     update_option($option, $was);
 }
+same('the limit is on while agents can pay', strpos($page(), '>On</td>') !== false, true);
 $checkout = wc_get_page_id('checkout');
 $slug = get_post($checkout)->post_name;
 wp_update_post(['ID' => $checkout, 'post_name' => 'pay-here']);
@@ -155,6 +156,9 @@ same('and cannot be disconnected here', [strpos($html, D3\Dna\AgentPaymentsPage:
 putenv('DNA_ENDPOINT');
 Settings::forget();
 $html = $page();
+update_option('woocommerce_currency', 'EUR');
+same('nor is a shop that never let agents pay told they can\'t', $says($page()), ['info', "Agent payments aren't set up"]);
+update_option('woocommerce_currency', 'USD');
 same('a key in wp-config.php and no pay path: it names the line to add', [$says($html), strpos($html, "define(&#039;DNA_PAY_LINK_PATH&#039;, &#039;/checkout/order-pay&#039;);") !== false], [['info', "Agent payments aren't set up"], true]);
 $dna['status'] = 401;
 $dna['answer'] = ['error' => ['code' => 'invalid_key']];
@@ -259,7 +263,9 @@ $reload();
 SiteStatus::read();
 $dna['answer'] = ['id' => 'test_lost'];
 CheckoutTest::start();
-delete_transient(CheckoutTest::RUNNING);
+$ended = "UPDATE {$wpdb->options} SET option_value = JSON_SET(option_value, '$.until', 1) WHERE option_name = %s";
+$wpdb->query($wpdb->prepare($ended, CheckoutTest::STATE));
+same('a test that is lost does not end with the last one\'s result', CheckoutTest::read()['reason'], 'not_found');
 $dna['answer'] = ['id' => 'test_a'];
 CheckoutTest::start();
 $newer = null;
@@ -274,14 +280,23 @@ $tab = function ($early, $args, $url) use (&$newer, &$dna) {
 };
 add_filter('pre_http_request', $tab, 4, 3);
 $dna['answer'] = ['state' => 'passed', 'price_usd' => '1.00', 'ms' => 5];
-same('a slow tab with an ended test leaves the newer one running', [CheckoutTest::read(), get_transient(CheckoutTest::RUNNING)['id'] ?? null, count($orders())], [['state' => 'running'], 'test_b', 1]);
+same('a slow tab with an ended test leaves the newer one running', [CheckoutTest::read(), json_decode((string) $wpdb->get_var($wpdb->prepare("SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", CheckoutTest::STATE)), true)['id'] ?? null, count($orders())], [['state' => 'running'], 'test_b', 1]);
 remove_filter('pre_http_request', $tab, 4);
 CheckoutTest::forget();
-$dna['answer'] = ['id' => 'test_lost'];
-CheckoutTest::start();
-delete_transient(CheckoutTest::RUNNING);
-same('a test that is lost does not end with the last one\'s result', CheckoutTest::read()['reason'], 'not_found');
-CheckoutTest::forget();
+same('a disconnected shop keeps no test and no order of one', [CheckoutTest::lastResult(), $orders()], [null, []]);
+$raw = json_encode(['until' => time() + 60, 'mark' => 'another-request', 'id' => 'test_c', 'order' => 0]);
+$elsewhereStarts = function ($early, $args, $url) use (&$raw, $wpdb) {
+    if ($raw !== null && strpos($url, '/status') !== false) $wpdb->insert($wpdb->options, ['option_name' => CheckoutTest::STATE, 'option_value' => $raw, 'autoload' => 'no']);
+    $raw = null;
+    return $early;
+};
+add_filter('pre_http_request', $elsewhereStarts, 4, 3);
+$dna['answer'] = $status;
+$reload();
+$dna['asked'] = [];
+same('a test another request began since this one looked is joined', [CheckoutTest::start(), count($dna['asked']), $orders()], [['state' => 'running'], 1, []]);
+remove_filter('pre_http_request', $elsewhereStarts, 4);
+$wpdb->delete($wpdb->options, ['option_name' => CheckoutTest::STATE]);
 
 $run = function (array $result) use (&$dna, $status, $reload) {
     $dna['status'] = 200;
@@ -317,7 +332,7 @@ same('never above the limit', end($dna['asked'])['body']['price_usd'], '0.01');
 $left = $orders()[0];
 do_action(CheckoutTest::CLEAN_UP, $left);
 same('the clean-up removes what a closed browser left', $orders(), []);
-delete_transient(CheckoutTest::RUNNING);
+$wpdb->delete($wpdb->options, ['option_name' => CheckoutTest::STATE]);
 
 CheckoutTest::start();
 $paid = wc_get_order($orders()[0]);

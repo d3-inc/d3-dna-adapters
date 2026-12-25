@@ -11,8 +11,7 @@ final class CheckoutTest
     const READ_ACTION = 'd3_dna_test_read';
     const CLEAN_UP = 'd3_dna_remove_test_order';
     const VIA = 'd3-dna-test';
-    const RUNNING = 'd3_dna_test_running';
-    const RESULT = 'd3_dna_test_result';
+    const STATE = 'd3_dna_test';
     const KEPT_S = 900;
     const STARTING_S = 60;
     const PRICE_USD = 1.0;
@@ -41,21 +40,15 @@ final class CheckoutTest
 
     public static function start(): array
     {
+        $before = self::stored();
         // Another would delete the order DNA is reading.
-        if (get_transient(self::RUNNING)) return ['state' => 'running'];
+        if (self::isRunning($before)) return ['state' => 'running'];
 
         $limit = SiteStatus::limitToTest(SiteStatus::read());
-        if ($limit === null || !Connect::isReady()) return self::finish(['state' => 'failed', 'reason' => 'not_confirmed']);
+        if ($limit === null || !Connect::isReady()) return self::finish($before, ['state' => 'failed', 'reason' => 'not_confirmed']);
 
-        $starting = ['id' => null, 'order' => null, 'mark' => bin2hex(random_bytes(8))];
-        $isFirst = self::alone(function () use ($starting) {
-            if (get_transient(self::RUNNING)) return false;
-
-            // Or a test that gets lost would end with the last one's result.
-            delete_option(self::RESULT);
-            return set_transient(self::RUNNING, $starting, self::STARTING_S);
-        });
-        if (!$isFirst) return ['state' => 'running'];
+        $starting = self::running(null, null, self::STARTING_S);
+        if (!self::change($before, $starting)) return ['state' => 'running'];
 
         self::removeLeftOvers();
         $price = number_format(min(self::PRICE_USD, floor((float) $limit * 100) / 100), 2, '.', '');
@@ -64,35 +57,29 @@ final class CheckoutTest
 
         $answer = SiteApi::call('POST', 'tests', ['pay_url' => $order->get_checkout_payment_url(), 'price_usd' => $price], SiteApi::key());
         $id = is_array($answer) ? $answer['id'] ?? null : null;
-        if (!is_string($id) || preg_match('/^[A-Za-z0-9_-]{1,128}$/D', $id) !== 1) {
-            self::remove($order->get_id());
-            return self::end($starting, ['state' => 'failed', 'reason' => is_string($answer) ? $answer : 'bad_answer']);
-        }
+        $isAnId = is_string($id) && preg_match('/^[A-Za-z0-9_-]{1,128}$/D', $id) === 1;
+        if ($isAnId && self::change($starting, self::running($id, $order->get_id(), self::KEPT_S))) return ['state' => 'running'];
 
-        $isKept = self::alone(function () use ($starting, $id, $order) {
-            return get_transient(self::RUNNING) === $starting
-                && set_transient(self::RUNNING, ['id' => $id, 'order' => $order->get_id()] + $starting, self::KEPT_S);
-        });
-        if (!$isKept) self::remove($order->get_id());
-        return $isKept ? ['state' => 'running'] : self::read();
+        self::remove($order->get_id());
+        return $isAnId ? self::now() : self::finish($starting, ['state' => 'failed', 'reason' => is_string($answer) ? $answer : 'bad_answer']);
     }
 
     public static function read(): array
     {
-        $running = get_transient(self::RUNNING);
-        if (!is_array($running)) return self::lastResult() ?? ['state' => 'failed', 'reason' => 'not_found'];
-        if ($running['id'] === null) return ['state' => 'running'];
+        $stored = self::stored();
+        $test = self::isRunning($stored) ? json_decode($stored, true) : null;
+        if ($test === null || $test['id'] === null) return self::now();
 
-        $answer = SiteApi::call('GET', 'tests/' . $running['id'], null, SiteApi::key(), 5);
+        $answer = SiteApi::call('GET', 'tests/' . $test['id'], null, SiteApi::key(), 5);
         // One lost answer is not the test's result: the browser asks again.
         if ($answer === 'unreachable' || $answer === 'rate_limited' || ($answer['state'] ?? null) === 'running') return ['state' => 'running'];
 
-        self::remove($running['order']);
-        if (!is_array($answer)) return self::end($running, ['state' => 'failed', 'reason' => $answer]);
+        self::remove($test['order']);
+        if (!is_array($answer)) return self::finish($stored, ['state' => 'failed', 'reason' => $answer]);
 
         $passed = ($answer['state'] ?? null) === 'passed';
         $reason = in_array($answer['reason'] ?? null, self::REASONS, true) ? $answer['reason'] : 'bad_answer';
-        return self::end($running, [
+        return self::finish($stored, [
             'state' => $passed ? 'passed' : 'failed',
             'reason' => $passed ? null : $reason,
             'price_usd' => is_numeric($answer['price_usd'] ?? null) ? (string) $answer['price_usd'] : null,
@@ -102,45 +89,52 @@ final class CheckoutTest
 
     public static function lastResult(): ?array
     {
-        $last = get_option(self::RESULT);
-        return is_array($last) ? $last : null;
+        return json_decode((string) self::stored(), true)['result'] ?? null;
     }
 
     public static function forget()
     {
-        self::alone(function () {
-            delete_transient(self::RUNNING);
-            delete_option(self::RESULT);
-        });
-        self::removeLeftOvers();
+        $order = json_decode((string) self::stored(), true)['order'] ?? null;
+        delete_option(self::STATE);
+        if ($order !== null) self::remove($order);
     }
 
-    /** Saves how this test ended, unless another tab did or a newer test runs: then that one's state. */
-    private static function end(array $running, array $result): array
+    private static function now(): array
     {
-        $isMine = self::alone(function () use ($running, $result) {
-            if (get_transient(self::RUNNING) !== $running) return false;
-
-            delete_transient(self::RUNNING);
-            self::finish($result);
-            return true;
-        });
-        if ($isMine) return $result;
-
-        return get_transient(self::RUNNING) ? ['state' => 'running'] : self::lastResult() ?? ['state' => 'failed', 'reason' => 'not_found'];
+        return self::isRunning(self::stored()) ? ['state' => 'running'] : self::lastResult() ?? ['state' => 'failed', 'reason' => 'not_found'];
     }
 
-    /** One request at a time: a transient alone can't be claimed, as two may both find it empty. */
-    private static function alone(callable $change)
+    /** Saves how this test ended, unless another tab did or a newer one runs. */
+    private static function finish(?string $test, array $result): array
+    {
+        if ($result['reason'] === 'invalid_key') SiteStatus::forget();
+        return self::change($test, json_encode(['result' => $result + ['at' => time()]])) ? $result : self::now();
+    }
+
+    private static function running(?string $id, ?int $order, int $seconds): string
+    {
+        return json_encode(['until' => time() + $seconds, 'mark' => bin2hex(random_bytes(8)), 'id' => $id, 'order' => $order]);
+    }
+
+    private static function isRunning(?string $stored): bool
+    {
+        return (json_decode((string) $stored, true)['until'] ?? 0) > time();
+    }
+
+    /** Not get_option(), which answers from a copy this request made before another changed it. */
+    private static function stored(): ?string
     {
         global $wpdb;
-        $lock = 'd3_dna_test_' . md5(DB_NAME . $wpdb->prefix);
-        $wpdb->get_var($wpdb->prepare('SELECT GET_LOCK(%s, 5)', $lock));
-        try {
-            return $change();
-        } finally {
-            $wpdb->get_var($wpdb->prepare('SELECT RELEASE_LOCK(%s)', $lock));
-        }
+        return $wpdb->get_var($wpdb->prepare("SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", self::STATE));
+    }
+
+    /** One statement each, so of two requests that saw the same `$from` only one goes on. */
+    private static function change(?string $from, string $to): bool
+    {
+        global $wpdb;
+        return 1 === ($from === null
+            ? $wpdb->query($wpdb->prepare("INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')", self::STATE, $to))
+            : $wpdb->query($wpdb->prepare("UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND option_value = %s", $to, self::STATE, $from)));
     }
 
     /** Only an order made here, and never one that was paid. */
@@ -185,13 +179,6 @@ final class CheckoutTest
     private static function removeLeftOvers()
     {
         foreach (wc_get_orders(['created_via' => self::VIA, 'limit' => 20, 'return' => 'ids']) as $id) self::remove($id);
-    }
-
-    private static function finish(array $result): array
-    {
-        update_option(self::RESULT, $result + ['at' => time()], false);
-        if ($result['reason'] === 'invalid_key') SiteStatus::forget();
-        return $result;
     }
 
     private static function answer(callable $do)

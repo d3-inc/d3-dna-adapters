@@ -13,6 +13,16 @@ $checks = [
     'but a payment DNA already took is not turned away' => rest('POST', '/d3-dna/v1/ucp/checkout-sessions/wcp_1/complete', [])['status'] === 503,
     'a second payment is still flagged' => has_action('woocommerce_pre_payment_complete', ['D3\Dna\PayLink', 'flagSecondPayment']) !== false,
 ];
+define('DNA_API_KEY', '');
+$settings = new ReflectionProperty(D3\Dna\Runtime::class, 'settings');
+$settings->setAccessible(true);
+$settings->setValue(null, null);
+wp_set_current_user(get_users(['role' => 'administrator', 'number' => 1])[0]->ID);
+ob_start();
+D3\Dna\AgentPaymentsPage::render();
+$html = ob_get_clean();
+$checks['an empty key in wp-config.php: it says so'] = strpos($html, 'is set there, but it is empty') !== false;
+$checks['and offers no key form, which would change nothing'] = strpos($html, 'id="d3-dna-key"') === false;
 foreach (array_keys($checks, false, true) as $name) echo "  FAIL off: $name\n";
 echo 'off: ' . count(array_filter($checks)) . ' passed, ' . count(array_keys($checks, false, true)) . " failed\n";
 exit(in_array(false, $checks, true) ? 1 : 0);

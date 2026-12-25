@@ -142,9 +142,16 @@ final class AgentPaymentsPage
             return;
         }
 
+        if (Runtime::isSetBySite('DNA_API_KEY')) {
+            echo '<p>Set it as <code>DNA_API_KEY</code> in <code>wp-config.php</code>, or remove that line and reload this page.</p></details>';
+            return;
+        }
+
         self::openForm(self::KEY_ACTION);
         echo '<p><label for="d3-dna-key">DNA key</label></p><p><input type="password" id="d3-dna-key" name="key" class="regular-text" required autocomplete="off" spellcheck="false" aria-describedby="d3-dna-key-help"></p>';
-        echo '<p class="description" id="d3-dna-key-help">Make one in DNA, and set up a payment rule for your order payment page there too. ' . self::link(SiteApi::dashboard(), 'Open DNA') . '</p>';
+        $path = Connect::payPath();
+        $page = 'your order payment page' . ($path === null ? '' : ', <code>' . esc_html($path) . '</code>,');
+        echo '<p class="description" id="d3-dna-key-help">Make one in DNA, and set up a payment rule for ' . $page . ' there too. ' . self::link(SiteApi::dashboard(), 'Open DNA') . '</p>';
         echo '<p><button type="submit" class="button">Save key</button></p></form></details>';
     }
 
@@ -185,17 +192,17 @@ final class AgentPaymentsPage
 
         if (Runtime::settings()['endpoint'] === null) {
             self::notice('error', 'DNA is turned off', "Agents can't pay until <code>DNA_ENABLED</code> or <code>DNA_ENDPOINT</code> is changed in <code>wp-config.php</code> or on your server.");
-        } elseif ($problems !== []) {
-            self::problemNotice("Agents can't pay on this shop now", $problems);
-        } elseif (Runtime::settings()['pay_link_path'] === null && $keyElsewhere) {
+        } elseif (Runtime::settings()['pay_link_path'] === null && $keyElsewhere && Connect::payPath() !== null) {
             $line = esc_html("define('DNA_PAY_LINK_PATH', '" . Connect::payPath() . "');");
             self::notice('info', "Agent payments aren't set up", "This site has a DNA key, but doesn't let agents pay orders. To turn that on, add <code>$line</code> to <code>wp-config.php</code>, and a payment rule for that path in DNA. $dashboard");
+        } elseif ($problems !== []) {
+            self::problemNotice("Agents can't pay on this shop now", $problems);
         } elseif (Connect::checkoutMoved()) {
             $path = esc_html((string) Connect::payPath());
             $page = esc_html(Connect::site()) . $path;
             $byHand = [
                 'DNA_PAY_LINK_PATH' => "Set <code>DNA_PAY_LINK_PATH</code> to <code>$path</code>",
-                'DNA_HOSTS' => "Add <code>$site</code> to <code>DNA_HOSTS</code>",
+                'DNA_HOSTS' => 'Add <code>' . esc_html((string) Connect::hostOf(home_url())) . '</code> to <code>DNA_HOSTS</code>',
             ];
             $byHand = array_intersect_key($byHand, array_flip(array_intersect(Connect::movedSettings(), Connect::overridden())));
             $isElsewhere = $byHand !== [];
@@ -248,6 +255,7 @@ final class AgentPaymentsPage
             'no_checkout_page' => 'WooCommerce has no checkout page. ' . self::link(admin_url('admin.php?page=wc-settings&tab=advanced'), 'Choose one'),
             'no_salts' => 'WordPress has no secret keys of its own, so a DNA key can\'t be stored safely. Add them to <code>wp-config.php</code>. ' . self::link('https://api.wordpress.org/secret-key/1.1/salt/', 'Get secret keys'),
             'admin_elsewhere' => 'WordPress is in a folder, or its admin has another address than the shop. Connecting isn\'t supported for that yet. You can still enter a key by hand.',
+            'key_elsewhere' => 'DNA uses the <code>DNA_API_KEY</code> in <code>wp-config.php</code>. It is set there, but it is empty. Remove that line, then connect.',
             'dna_address' => '<code>DNA_CONNECT_URL</code> and <code>DNA_API_URL</code> must be https addresses.',
         ];
         $shown = array_values(array_intersect_key($texts, array_flip($problems)));

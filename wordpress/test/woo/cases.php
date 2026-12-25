@@ -678,6 +678,10 @@ update_option('woocommerce_feature_ucp_enabled', 'no');
 same('nor with its agent checkout off', isset(store('GET', '/cart')['json']['agent_checkout']), false);
 update_option('woocommerce_feature_ucp_enabled', 'yes');
 same('and again once it is on', isset(store('GET', '/cart')['json']['agent_checkout']), true);
+$inCart = store('POST', '/cart/add-item', ['id' => $ebook->get_id(), 'quantity' => 1]);
+same('a cart with something in it says so too', isset($inCart['json']['agent_checkout']), true);
+same('but a list in it stays a list', [array_keys(store('GET', '/cart/items')['json']), store('GET', '/cart/coupons')['json']], [[0], []]);
+store('DELETE', '/cart/items');
 
 // ── How to buy, in llms.txt ──────────────────────────────────────────────────
 
@@ -732,11 +736,17 @@ $zone = new WC_Shipping_Zone();
 $zone->set_zone_name('Canada');
 $zone->add_location('CA', 'country');
 $zone->save();
-$zone->add_shipping_method('free_shipping');
+$method = $zone->add_shipping_method('free_shipping');
 same('nor goods it ships to another country only', strpos(llms_section(), 'USDC'), false);
 $zone->clear_locations();
 $zone->add_location('US', 'country');
 $zone->save();
+update_option('woocommerce_free_shipping_' . $method . '_settings', ['requires' => 'min_amount', 'min_amount' => '100']);
+same('nor where shipping is offered from a higher total only', strpos(llms_section(), 'USDC'), false);
+$flat = $zone->add_shipping_method('flat_rate');
+update_option('woocommerce_flat_rate_' . $flat . '_settings', ['cost' => '']);
+same('nor by a rate with its price left empty', strpos(llms_section(), 'USDC'), false);
+update_option('woocommerce_free_shipping_' . $method . '_settings', ['requires' => '']);
 $printed = printed_request(llms_section()) ?? ['method' => 'POST', 'url' => rest_url('none'), 'headers' => [], 'body' => '{}'];
 $sent = json_decode($printed['body'], true);
 same('goods that ship come with an address to ship to', [$sent['line_items'][0]['item']['id'] ?? null, isset($sent['shipping_address'])], [(string) $poster->get_id(), true]);

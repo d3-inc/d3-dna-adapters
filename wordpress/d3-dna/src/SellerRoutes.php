@@ -101,7 +101,7 @@ final class SellerRoutes
     /** The names a stamp may be addressed to: the shop's own address, and the hosts its rules are for. */
     public static function hosts()
     {
-        return array_values(array_unique(array_filter(array_merge([Runtime::hostOf(home_url())], Runtime::siteHosts()))));
+        return array_values(array_unique(array_filter(array_merge([Connect::hostOf(home_url())], Runtime::siteHosts()))));
     }
 
     /** DNA addresses the stamp to the name it called, so an order is priced only where that stamp will check out. */

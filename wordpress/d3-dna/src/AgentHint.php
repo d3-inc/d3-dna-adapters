@@ -67,7 +67,7 @@ TEXT;
     /** Whether DNA would be given a price at this link. */
     private static function payable($url)
     {
-        $host = Runtime::hostOf($url);
+        $host = Connect::hostOf($url);
         if ($host === null || !in_array($host, SellerRoutes::hosts(), true)) return false;
 
         $item = parse_url($url, PHP_URL_PATH) . '?' . parse_url($url, PHP_URL_QUERY);
@@ -78,7 +78,8 @@ TEXT;
     private static function withNote(\WP_REST_Response $response)
     {
         $data = $response->get_data();
-        if (!is_array($data) || !self::sellsToAgents() || self::isFree($data)) return $response;
+        // The cart's items and coupons are lists: a name in one makes it an object.
+        if (!is_array($data) || $data === [] || isset($data[0]) || !self::sellsToAgents() || self::isFree($data)) return $response;
 
         $note = sprintf(self::NOTE, rest_url('wc/ucp/v1/checkout-sessions'), home_url('/.well-known/ucp'));
         $response->set_data(['agent_checkout' => $note] + $data);
@@ -117,11 +118,18 @@ TEXT;
         return null;
     }
 
+    /** By a method of WooCommerce's own with a price for any cart: others may want a minimum, or ask a carrier. */
     private static function shipsToExample()
     {
         $to = ['country' => self::ADDRESS['address_country'], 'state' => self::ADDRESS['address_region'], 'postcode' => self::ADDRESS['postal_code']];
-        return isset(WC()->countries->get_shipping_countries()[$to['country']])
-            && \WC_Shipping_Zones::get_zone_matching_package(['destination' => $to])->get_shipping_methods(true) !== [];
+        if (!isset(WC()->countries->get_shipping_countries()[$to['country']])) return false;
+
+        foreach (\WC_Shipping_Zones::get_zone_matching_package(['destination' => $to])->get_shipping_methods(true) as $method) {
+            if ($method->id === 'free_shipping' && (string) $method->get_option('requires') === '') return true;
+            if ($method->id === 'flat_rate' && (string) $method->get_option('cost') !== '') return true;
+        }
+
+        return false;
     }
 
     /** An order placed now could be priced: PayLink::price()'s conditions on the shop, and WooCommerce's agent checkout on. */

@@ -120,6 +120,10 @@ foreach ([
     check("whether the site sets the key itself: $name", $said['said'] === [$wins], $said);
 }
 check('an empty endpoint is one', site([['Runtime::isSetBySite', 'DNA_ENDPOINT']], $option, SALTS, ['DNA_ENDPOINT' => ''])['said'] === [true]);
+$elsewhere = site([['Settings::save', ['DNA_API_KEY' => 'dna_secret_1', 'DNA_ENDPOINT' => 'https://dna.example/v1/decision']]]);
+$endpoint = [['Runtime::setting', 'DNA_ENDPOINT']];
+check('the saved address goes with the saved key', site($endpoint, $elsewhere['option'])['said'] === ['https://dna.example/v1/decision'], $elsewhere);
+check('and a key from wp-config.php is not sent there', site($endpoint, $elsewhere['option'], SALTS + ['DNA_API_KEY' => 'from wp-config'])['said'] === [null], $elsewhere);
 check('no other name, and nothing but text', $other['said'] === [true, null, null], $other);
 $gone = site([$save, ['Settings::forget'], $get], $option);
 check('forgotten is gone', $gone['said'][2] === null && $gone['option'] === false, $gone);

@@ -18,12 +18,12 @@ own copies never reach `$_SERVER`.
 
 DNA runs in PHP, so it sees what PHP serves.
 
-| Request                                                                                                                                                                | Checked                                         |
-| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
-| Pages, the REST API, `wp-admin`, `wp-login.php`, feeds                                                                                                                 | Yes                                             |
-| A page-cache plugin's hit served by PHP (WP Super Cache, W3 Total Cache…)                                                                                              | Only with the `wp-config.php` line (Install, 3) |
-| Files your web server sends itself: images, CSS, JS, uploads, and cached pages a cache plugin's rewrite rules serve as files (WP Rocket, WP Super Cache's expert mode) | No: they never reach PHP                        |
-| Pages your host caches in front of PHP (WP Engine, Kinsta, Cloudflare APO)                                                                                             | No                                              |
+| Request                                                                                                                                                                | Checked                                                                                     |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Pages, the REST API, `wp-admin`, `wp-login.php`, feeds                                                                                                                 | Yes                                                                                         |
+| A page-cache plugin's hit served by PHP (WP Super Cache, W3 Total Cache…)                                                                                              | Only with the key and line in `wp-config.php` (Install, 3), so not in a shop that connected |
+| Files your web server sends itself: images, CSS, JS, uploads, and cached pages a cache plugin's rewrite rules serve as files (WP Rocket, WP Super Cache's expert mode) | No: they never reach PHP                                                                    |
+| Pages your host caches in front of PHP (WP Engine, Kinsta, Cloudflare APO)                                                                                             | No                                                                                          |
 
 A paid page is never stored by a page-cache plugin: DNA sets `DONOTCACHEPAGE`
 on it, which they all honour. For the last two rows, put DNA in front of your
@@ -62,9 +62,11 @@ real-IP module, and `HTTPS` above the include line in `wp-config.php`, so
    installs, before your other plugins load. On a multisite network, activate
    it for the network: activated on one site, it runs there alone, after the
    must-use plugins.
-3. In `wp-config.php`, above the line that requires `wp-settings.php`, set
-   your key from [dashboard.d3.com/keys](https://dashboard.d3.com/keys), the
-   domains your site serves, and run DNA before any page cache:
+3. A WooCommerce shop can [connect](#woocommerce-agents-pay-an-order) instead of
+   this step: a key set here turns connecting off. Otherwise, in
+   `wp-config.php`, above the line that requires `wp-settings.php`, set your key
+   from [dashboard.d3.com/keys](https://dashboard.d3.com/keys), the domains your
+   site serves, and run DNA before any page cache:
    ```php
    define('DNA_API_KEY', 'your key');
    define('DNA_HOSTS', 'www.example.com,example.com');
@@ -261,9 +263,11 @@ Set it up under **WooCommerce → Agent payments**, or with **Set up** on the
 Plugins page:
 
 1. **Connect to DNA** opens the DNA dashboard. Sign in, set the most an agent
-   can pay for one order, and approve. The shop gets a key of its own, kept
-   encrypted in the database with the secret keys from `wp-config.php`. A
-   setting made in `wp-config.php` or the server's environment wins over it.
+   can pay for one order, and approve. The link carries the shop's address, its
+   payment path and its highest product price, to suggest that limit. The shop
+   gets a key of its own, kept encrypted in the database with the secret keys
+   from `wp-config.php`. A setting made in `wp-config.php` or the server's
+   environment wins over it.
 2. DNA checks that the shop is yours. The page shows this, with your payout
    wallet and the order limit.
 3. **Test my checkout** has DNA ask for the price of a temporary order as an
@@ -304,7 +308,8 @@ order as for any other payment. People see the normal payment page.
   (about 75 minutes in all). If the shop stopped part-way, a note asks you to
   check the order's stock, downloads and emails.
 - **WooCommerce's `/.well-known/ucp` and `/llms.txt` are served**, not DNA's.
-  While agents can pay, the plugin adds one working purchase to that
+  So is the site's own `/.well-known/x402`. While this shop is set up to be paid,
+  whatever your rule in DNA says, the plugin adds one working purchase to that
   `/llms.txt`. Another plugin's `/llms.txt`, or a file, is left as it is.
 - WooCommerce's agent checkout has to be on, with guest checkout. Leave
   `/wp-json/d3-dna/` out of rules that block unknown agents: DNA calls it. A

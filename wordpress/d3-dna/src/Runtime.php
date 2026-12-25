@@ -1280,7 +1280,11 @@ final class Runtime
         }
 
         $value = self::fromServer($name);
-        return self::isSetBySite($name) ? $value : Settings::get($name) ?? $value;
+        if (self::isSetBySite($name)) return $value;
+        // A key set by hand is not for the DNA this shop was once connected to.
+        if ($name === 'DNA_ENDPOINT' && self::isSetBySite('DNA_API_KEY')) return $value;
+
+        return Settings::get($name) ?? $value;
     }
 
     /** Whether wp-config.php or the server sets it, which wins over a saved setting. */

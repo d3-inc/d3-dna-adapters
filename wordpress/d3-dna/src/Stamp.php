@@ -27,13 +27,20 @@ final class Stamp
     /** The claims of a token addressed to this shop, checked against DNA's published keys. */
     public static function read($token, $typ, array $hosts)
     {
-        $issuer = self::issuer();
-        if ($issuer === null && is_array($last = get_transient(self::LAST))) {
-            $issuer = $last['issuer'];
-            $hosts = array_merge($hosts, $last['hosts']);
-        }
+        $now = self::issuer();
+        $claims = $now === null ? null : self::readFrom($now, $token, $typ, $hosts);
+        if ($claims !== null) return $claims;
+
+        $last = get_option(self::LAST);
+        if (!is_array($last) || $last['until'] <= time() || $last['issuer'] === $now) return null;
+
+        return self::readFrom($last['issuer'], $token, $typ, array_merge($hosts, $last['hosts']));
+    }
+
+    private static function readFrom($issuer, $token, $typ, array $hosts)
+    {
         $kid = self::keyIdOf($token);
-        if ($issuer === null || $kid === null) return null;
+        if ($kid === null) return null;
 
         $keys = self::keys($issuer);
         if (!isset($keys[$kid])) $keys = self::keys($issuer, true);
@@ -103,7 +110,7 @@ final class Stamp
     public static function keepLast(array $hosts)
     {
         $issuer = self::issuer();
-        if ($issuer !== null) set_transient(self::LAST, ['issuer' => $issuer, 'hosts' => $hosts], self::LAST_KEPT_S);
+        if ($issuer !== null) update_option(self::LAST, ['issuer' => $issuer, 'hosts' => $hosts, 'until' => time() + self::LAST_KEPT_S], false);
     }
 
     public static function issuerOf($endpoint)

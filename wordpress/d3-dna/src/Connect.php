@@ -34,7 +34,7 @@ final class Connect
         return array_merge(self::shopProblems(), array_keys([
             'no_salts' => !Settings::canSave(),
             // DNA sends the owner back to <site>/wp-admin/.
-            'admin_elsewhere' => admin_url('admin-post.php') !== self::site() . '/wp-admin/admin-post.php',
+            'admin_elsewhere' => admin_url('admin-post.php') !== self::scheme() . '://' . Runtime::hostOf(home_url()) . '/wp-admin/admin-post.php',
             // It wins, so DNA would wait for a key this shop never sends.
             'key_elsewhere' => in_array('DNA_API_KEY', self::overridden(), true),
             'dna_address' => SiteApi::dashboard() === null || SiteApi::api() === null,
@@ -52,7 +52,7 @@ final class Connect
         $hosts = Runtime::siteHosts();
         return array_keys([
             'DNA_PAY_LINK_PATH' => Runtime::settings()['pay_link_path'] !== self::payPath(),
-            'DNA_HOSTS' => $hosts !== [] && !in_array(Runtime::hostOf(home_url()), $hosts, true),
+            'DNA_HOSTS' => $hosts !== [] && !in_array(self::hostOf(home_url()), $hosts, true),
         ], true, true);
     }
 
@@ -69,7 +69,7 @@ final class Connect
         if (!self::isKey($key)) return 'bad_key';
 
         SiteStatus::forget();
-        $saved = Settings::save(['DNA_API_KEY' => $key, 'DNA_HOSTS' => Runtime::hostOf(home_url()), 'DNA_PAY_LINK_PATH' => self::payPath(), 'DNA_ENDPOINT' => null, Settings::KEY_FROM => null]);
+        $saved = Settings::save(['DNA_API_KEY' => $key, 'DNA_HOSTS' => self::hostOf(home_url()), 'DNA_PAY_LINK_PATH' => self::payPath(), 'DNA_ENDPOINT' => null, Settings::KEY_FROM => null]);
         Admin::updateLoader();
         return $saved ? null : 'not_saved';
     }
@@ -139,9 +139,10 @@ final class Connect
         $state = $query['state'] ?? null;
         $code = $query['code'] ?? null;
         if (!is_array($pending) || $pending['user'] !== get_current_user_id() || !is_string($state) || !is_string($code) || $code === '' || !hash_equals($pending['state'], $state)) return 'state_invalid';
+        // Before the claim, or a disconnect between the two would be missed.
+        set_transient(self::EXCHANGING, 1, self::PENDING_SECONDS);
         // Deleting is the claim: of two requests with one state, one goes on.
         if (!delete_transient(self::PENDING)) return 'state_invalid';
-        set_transient(self::EXCHANGING, 1, self::PENDING_SECONDS);
 
         $answer = SiteApi::call('POST', 'exchange', ['code' => $code, 'verifier' => $pending['verifier'], 'site' => $pending['site']]);
         if (!is_array($answer)) return $answer;
@@ -201,8 +202,23 @@ final class Connect
 
     public static function site(): string
     {
-        $home = wp_parse_url(home_url());
-        return ($home['scheme'] ?? 'https') . '://' . Runtime::hostOf(home_url());
+        return self::scheme() . '://' . self::hostOf(home_url());
+    }
+
+    /** As browsers and DNA write it: WordPress keeps `café.example` as it was typed. */
+    public static function hostOf($url): ?string
+    {
+        $host = Runtime::hostOf($url);
+        try {
+            return $host === null ? null : \WpOrg\Requests\IdnaEncoder::encode($host);
+        } catch (\Throwable $e) {
+            return $host;
+        }
+    }
+
+    private static function scheme(): string
+    {
+        return wp_parse_url(home_url(), PHP_URL_SCHEME) ?: 'https';
     }
 
     private static function isKey($key): bool
