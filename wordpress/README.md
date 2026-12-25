@@ -257,7 +257,8 @@ when a browser is navigating, and serves the page once the visitor pays.
 
 ## WooCommerce: agents pay an order
 
-Set it up under **WooCommerce → Agent payments**:
+Set it up under **WooCommerce → Agent payments**, or with **Set up** on the
+Plugins page:
 
 1. **Connect to DNA** opens the DNA dashboard. Sign in, set the most an agent
    can pay for one order, and approve. The shop gets a key of its own, kept

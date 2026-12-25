@@ -39,6 +39,7 @@ final class AgentPaymentsPage
     public static function register()
     {
         add_action('admin_menu', [self::class, 'addPage'], 55);
+        add_filter('plugin_action_links_' . plugin_basename(dirname(__DIR__) . '/d3-dna.php'), [self::class, 'addLink']);
         add_action('admin_post_' . self::CONNECT_ACTION, [self::class, 'handleConnect']);
         add_action('admin_post_' . self::KEY_ACTION, [self::class, 'handleKey']);
         add_action('admin_post_' . self::DISCONNECT_ACTION, [self::class, 'handleDisconnect']);
@@ -47,6 +48,19 @@ final class AgentPaymentsPage
     public static function addPage()
     {
         add_submenu_page('woocommerce', 'Agent payments', 'Agent payments', 'manage_options', Admin::PAGE, [self::class, 'render']);
+    }
+
+    public static function addLink($links)
+    {
+        if (!current_user_can('manage_options')) return $links;
+
+        $text = self::hasKey() ? 'Settings' : 'Set up';
+        return array_merge(['d3-dna' => sprintf('<a href="%s">%s</a>', esc_url(self::url()), $text)], $links);
+    }
+
+    private static function hasKey(): bool
+    {
+        return (string) Runtime::settings()['api_key'] !== '';
     }
 
     public static function url(array $query = []): string
@@ -84,14 +98,13 @@ final class AgentPaymentsPage
     {
         if (!current_user_can('manage_options')) return;
 
-        $connected = (string) Runtime::settings()['api_key'] !== '';
         echo '<div class="wrap d3-dna">';
         self::style();
         echo '<h1>Agent payments</h1><hr class="wp-header-end">';
         $failure = self::asked('connect');
         if ($failure !== '') self::notice('error', "The shop wasn't connected", self::CONNECT_FAILURES[$failure] ?? self::CONNECT_FAILURES['bad_answer']);
 
-        $connected ? self::renderConnected() : self::renderStart();
+        self::hasKey() ? self::renderConnected() : self::renderStart();
         echo '</div>';
     }
 

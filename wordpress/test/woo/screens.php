@@ -154,9 +154,23 @@ $html = $page();
 same('DNA turned off: no test and nothing on', [$says($html), strpos($html, 'id="d3-dna-test"'), strpos($html, '>On</td>')], [['error', 'DNA is turned off'], false, false]);
 putenv('DNA_ENABLED');
 
+$links = function () use ($reload) {
+    $reload();
+    return apply_filters('plugin_action_links_d3-dna/d3-dna.php', ['deactivate' => 'Deactivate']);
+};
+$linked = function ($text) {
+    return [sprintf('<a href="%s">%s</a>', esc_url(admin_url('admin.php?page=d3-dna')), $text), 'Deactivate'];
+};
+same('the Plugins page links to the settings of a shop with a key', array_values($links()), $linked('Settings'));
 wp_set_current_user($shopper);
 same('a shop manager sees nothing', $page(), '');
+same('nor a link to it', $links(), ['deactivate' => 'Deactivate']);
 wp_set_current_user($owner);
+$kept = get_option(Settings::OPTION);
+Settings::forget();
+same('and to the setup of one without', array_values($links()), $linked('Set up'));
+update_option(Settings::OPTION, $kept);
+$reread();
 
 // ── Test my checkout ─────────────────────────────────────────────────────────
 

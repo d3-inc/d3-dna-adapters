@@ -51,6 +51,8 @@ wp core install --url=http://127.0.0.1:8130 --title=DNA --admin_user=admin --adm
   --admin_email=admin@example.com --skip-email || fail 'wp core install'
 wp rewrite structure '/%postname%/' || fail 'wp rewrite structure'
 wp plugin activate d3-dna dna-test-origin || fail 'wp plugin activate'
+wp eval 'wp_set_current_user(1); if (apply_filters("plugin_action_links_d3-dna/d3-dna.php", []) !== []) exit(1);' \
+  || fail 'without WooCommerce the Plugins page has no page of ours to link to'
 # Apache's half of pretty permalinks; nginx's is in nginx.conf.
 compose exec -T fpm sh -c 'printf "%s\n" "RewriteEngine On" "RewriteRule ^index\.php$ - [L]" \
   "RewriteCond %{REQUEST_FILENAME} !-f" "RewriteCond %{REQUEST_FILENAME} !-d" "RewriteRule . /index.php [L]" \
