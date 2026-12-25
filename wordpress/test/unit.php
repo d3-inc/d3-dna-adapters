@@ -803,6 +803,8 @@ check('a block stands where the visitor may name another route', Runtime::shopOu
 $vars = ['rest_route', 'pagename', 'p', 'lang'];
 check('a plain payment link is the page its path names', Runtime::namesAnotherPage(['key' => 'k', 'pay_for_order' => 'true', 'utm_source' => 'x', 'lang' => 'fr'], $vars) === false);
 check('one with a route in its query is not', Runtime::namesAnotherPage(['key' => 'k', 'rest_route' => '/wp/v2/posts'], $vars) === true);
+check('nor one WooCommerce answers with an action', Runtime::namesAnotherPage(['key' => 'k', 'wc-ajax' => 'get_refreshed_fragments'], $vars) === true);
+check('a payment company\'s own words on the way back change no page', Runtime::namesAnotherPage(['key' => 'k', 'error' => 'declined', 'order' => '12'], ['error', 'order', 'orderby']) === false);
 check('nor with an empty page name', Runtime::namesAnotherPage(['pagename' => ''], $vars) === true);
 check('it does with the feature off', Runtime::shopOutcome($block, "$seller/checkout-sessions", null) === $block);
 foreach (['/..%2f..%2fwp-login.php', '/x%2f..%2F..%5c..', '/..\\..\\wp-login.php', '/../../../../wp-login.php', '/%2e%2e/%2E%2E/%2e%2e/%2e%2e/wp-login.php', '/%2e./x/..', '/..'] as $way) {

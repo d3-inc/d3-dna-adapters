@@ -109,7 +109,7 @@ final class Runtime
             'blocks' => $settings['local_rules'],
             'site_sample_rate' => $settings['chosen_by_site']['sample_rate'] ? $settings['sample_rate'] : null,
         ]);
-        $local = self::shopOutcome($local, Protocol::pathOf($target), $settings['pay_link_path'], isset($_GET['rest_route']) || isset($_POST['rest_route']));
+        $local = self::shopOutcome($local, Protocol::pathOf($target), $settings['pay_link_path'], self::queryOf($target) !== '' || $_POST !== []);
         // Not reported: the endpoint never hears of a local block.
         $rate = Protocol::sampleRateFor($local, $settings['sample_rate']);
         $refresh = $local['kind'] === 'block'
@@ -277,15 +277,15 @@ final class Runtime
     /**
      * A local outcome on a shop whose payment links agents pay. A link left to
      * sampling shows no price, and a rule that blocks bots would block DNA's
-     * own calls to the shop, so there DNA is asked instead. `$namesRoute`: a
-     * rest_route in the query or a form, which WordPress takes over the path.
+     * own calls to the shop, so there DNA is asked instead. `$asksMore`: a
+     * query or a form, which DNA never sends there and WordPress or a plugin may act on.
      */
-    public static function shopOutcome(array $local, $path, $payPath, $namesRoute = false)
+    public static function shopOutcome(array $local, $path, $payPath, $asksMore = false)
     {
         if ($payPath === null) return $local;
 
         $ask = ['kind' => 'sample', 'ruleId' => null, 'rate' => 1.0];
-        if (self::isUnder($path, self::SELLER_PATH)) return $namesRoute ? $local : $ask;
+        if (self::isUnder($path, self::SELLER_PATH)) return $asksMore ? $local : $ask;
 
         return $local['kind'] !== 'block' && self::isUnder($path, $payPath) ? $ask : $local;
     }
@@ -331,10 +331,13 @@ final class Runtime
         if ($answer !== null && self::namesAnotherPage($_GET + $_POST, (array) $wp->public_query_vars)) self::send($answer);
     }
 
-    /** `lang` only picks the language of the same page. */
+    /**
+     * WooCommerce acts on `wc-ajax` without telling WordPress. The names left
+     * out show the same page, and payment companies send some of them back.
+     */
     public static function namesAnotherPage(array $given, array $publicVars)
     {
-        return array_diff(array_intersect(array_map('strval', array_keys($given)), $publicVars), ['lang']) !== [];
+        return array_diff(array_intersect(array_map('strval', array_keys($given)), array_merge($publicVars, ['wc-ajax'])), ['lang', 'error', 'order', 'orderby']) !== [];
     }
 
     /** Whether a browser is asking. One that takes anything is not: most agents send the same. */

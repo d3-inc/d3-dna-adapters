@@ -1304,10 +1304,11 @@ async function payLink() {
 
 async function sendMany(path, times, options) {
   const id = tag();
+  const marked = path.includes('TAG') ? path.replace('TAG', `t=${id}`) : `${path}?t=${id}`;
   const edges = {};
   for (let sent = 0; sent < times; sent += 20) {
     const batch = Array.from({ length: Math.min(20, times - sent) }, () =>
-      send(SITES.fpm.port, `${path}?t=${id}`, options)
+      send(SITES.fpm.port, marked, options)
     );
     for (const res of await Promise.all(batch)) {
       const edge = res.headers['x-d3-edge'];
@@ -1329,7 +1330,7 @@ async function linksAlwaysAsk(by) {
   check(`sampled ${by}: a path that only starts like one is left out`, near.calls < 10, near);
   const paying = await sendMany('/page', 40, { headers: { 'payment-signature': 'x' } });
   check(`sampled ${by}: a request that pays is never left out`, paying.calls === 40, paying);
-  const seller = await sendMany('/wp-json/d3-dna/v1/ucp/checkout-sessions', 40);
+  const seller = await sendMany('/wp-json/d3-dna/v1/ucp/checkout-sessions/TAG', 40);
   check(
     `sampled ${by}: DNA's own calls to the shop are answered, and DNA hears of each`,
     seller.edges.pass === 40 && seller.calls === 40,
@@ -1355,15 +1356,21 @@ async function payLinkProfile() {
   check('local block: one on another path leaves the link alone', calls.length === 1, res.status);
   ({ res } = await sendSeen('/wp-json/wp/v2/posts'));
   check('local block: the REST API is blocked', res.headers['x-d3-edge'] === 'local-block', res.status);
-  ({ res } = await sendSeen('/wp-json/d3-dna/v1/ucp/x?rest_route=/wp/v2/posts'));
-  check('local block: nor a way round it', res.headers['x-d3-edge'] === 'local-block', res.status);
+  for (const query of ['rest_route=/wp/v2/posts', 'wc-api=x', 'wc-ajax=x', 'add-to-cart=1']) {
+    ({ res } = await sendSeen(`/wp-json/d3-dna/v1/ucp/x?${query}`));
+    check(
+      `local block: nor a way round it by ?${query}`,
+      res.headers['x-d3-edge'] === 'local-block',
+      res.status
+    );
+  }
   ({ res } = await sendSeen('/wp-json/d3-dna/v1/ucp/x', {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
     body: 'rest_route=/wp/v2/posts',
   }));
   check('local block: nor in a form', res.headers['x-d3-edge'] === 'local-block', res.status);
-  ({ res } = await sendSeen('/wp-json/d3-dna/v1/ucp/checkout-sessions'));
+  res = await send(SITES.fpm.port, '/wp-json/d3-dna/v1/ucp/checkout-sessions');
   check(
     "local block: but not DNA's own calls to the shop",
     res.headers['x-d3-edge'] !== 'local-block' && res.status !== 403,
