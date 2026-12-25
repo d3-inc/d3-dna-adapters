@@ -9,7 +9,7 @@ namespace D3\Dna;
 final class Runtime
 {
     // Our build of this plugin. A copy you change sends a type of its own (PROTOCOL.md, Naming your adapter).
-    const DNA_ADAPTER = 'wordpress:1.2.0';
+    const DNA_ADAPTER = 'wordpress:1.3.1';
 
     const DECISION_MAX_BYTES = 4194304;
     const BODY_CHUNK = 65536;
@@ -95,15 +95,30 @@ final class Runtime
         $entries = self::headerEntriesFromServer($_SERVER);
         $byName = Protocol::lookup($entries);
         $method = self::restMethod(strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET')), $target, $_GET, $_SERVER);
-        $body = self::readBody($method, $byName['content-type'] ?? null);
         $host = self::decidedHost(self::requestHost($_SERVER), self::siteHosts());
-        $requestId = self::requestId();
         $exclude = [
             'headers' => $settings['exclude']['headers'],
             'cookies' => self::withWordPressSessionCookies($settings['exclude']['cookies'], $byName['cookie'] ?? null),
         ];
 
-        list($payload, $mcp) = Protocol::extract([
+        $facts = Protocol::requestFacts($method, $target, $entries, $exclude);
+        $profile = self::heldProfile($host);
+        $local = $profile === null ? Protocol::NO_LOCAL_OUTCOME : Protocol::localOutcome($profile, $facts, [
+            'blocks' => $settings['local_rules'],
+            'site_sample_rate' => $settings['chosen_by_site']['sample_rate'] ? $settings['sample_rate'] : null,
+        ]);
+        // Not reported: the endpoint never hears of a local block.
+        $rate = Protocol::sampleRateFor($local, $settings['sample_rate']);
+        $refresh = $local['kind'] === 'block'
+            ? self::claimProfileRefresh($host)
+            : Protocol::mayBeSkipped($rate, $byName, Protocol::pathOf($target)) && self::claimSampledCall($host, $profile !== null);
+        if ($refresh) $rate = 1.0;
+        if ($local['kind'] === 'block' && !$refresh) self::send(Protocol::localBlockAnswer($local['ruleId']));
+
+        $body = self::readBody($method, $byName['content-type'] ?? null);
+        $requestId = self::requestId();
+
+        $request = [
             'method' => $method,
             'url' => $target,
             'host' => $host,
@@ -114,8 +129,19 @@ final class Runtime
             'body' => $body['data'] ?? null,
             'streamed' => $body['streamed'] ?? null,
             'body_unavailable' => !empty($body['unavailable']),
-        ], ['revision' => Protocol::ADAPTER_SET, 'exclude' => $exclude, 'debug' => $settings['debug_log_raw_payload']]);
-        $payload['requestId'] = $requestId;
+        ];
+        $extractUnder = function ($held, $sendBody, array $againValues) use ($request, $exclude, $requestId, $body, $settings) {
+            list($payload, $mcp) = Protocol::extract($request, [
+                'revision' => Protocol::ADAPTER_SET,
+                'exclude' => $exclude,
+                'send' => Protocol::valuesToSend($settings['send_values'], $held, $againValues),
+                'debug' => $settings['debug_log_raw_payload'],
+            ]);
+            $payload['requestId'] = $requestId;
+            $bodyField = Protocol::requestBodyField($body, $sendBody, $settings['send_body']);
+            return [Protocol::withProfile($payload, $held, $bodyField), $mcp];
+        };
+        list($payload, $mcp) = $extractUnder($profile, Protocol::profileAsksForBody($profile, $facts), Protocol::NO_VALUES);
 
         self::$state = [
             'request_id' => $requestId,
@@ -140,31 +166,71 @@ final class Runtime
         });
 
         if ($mcp !== null && $mcp['unreadable_credential']) {
+            if ($refresh) self::giveBackTurn($host, $profile !== null);
             self::send(Protocol::unreadableCallAnswer($mcp['unreadable_reason']));
         }
 
-        $paying = Protocol::presentsPayment($byName, self::queryOf($target), $payload['headers']);
-        // A paying request still asks: it never falls open, so waiting is the only way it is served.
-        $res = !$paying && Memory::holds('breaker open', self::BREAKER_OPEN_S)
-            ? ['status' => null, 'body' => null, 'error' => 'not asked: DNA timed out repeatedly just now', 'errno' => -1]
-            : self::decide($settings, $payload, $paying ? $settings['payment_timeout_ms'] : $settings['timeout_ms']);
-        self::$state['decided_at'] = microtime(true);
-        if (!$paying && $res['errno'] === self::CURL_TIMED_OUT) self::countTimeout();
+        $paying = Protocol::presentsPayment($byName, self::queryOf($target), $payload['headers'])
+            || Protocol::presentsProfileCredential($profile, $facts);
+        $drawn = Protocol::drawSampleRate($rate, $paying, $byName, Protocol::pathOf($target), mt_rand(0, 999999) / 1000000);
+        if ($drawn === null) {
+            // No decision and no report: an unsampled request costs what the plugin costs switched off.
+            self::$state['no_report'] = true;
+            self::toOrigin($mcp);
+            self::passOn('unsampled');
+            return;
+        }
 
+        $statedRate = $settings['sample_rate'] < 1 || $rate < 1 ? $drawn : null;
+        $budgets = Protocol::decisionBudgets($settings, $profile);
+        $ask = function (array $payload, $budgetMs) use ($settings, &$paying, $statedRate) {
+            // A paying request still asks: it never falls open, so waiting is the only way it is served.
+            $res = !$paying && Memory::holds('breaker open', self::BREAKER_OPEN_S)
+                ? ['status' => null, 'body' => null, 'error' => 'not asked: DNA timed out repeatedly just now', 'errno' => -1]
+                : self::decide($settings, $payload, $budgetMs, $statedRate);
+            if (!$paying && $res['errno'] === self::CURL_TIMED_OUT) self::countTimeout();
+            return $res;
+        };
+
+        self::noteProfileCall($host, $profile !== null);
+        $res = $ask($payload, $paying ? $budgets['payment_timeout_ms'] : $budgets['timeout_ms']);
         $decision = self::validDecision($res);
+        if ($decision !== null && Protocol::asksAgain($decision)) {
+            self::takeProfile($host, $decision);
+            // Not read back: where PHP can keep nothing, the second call must still carry what the first answer asked for.
+            $againProfile = Protocol::profileAfterDecision($decision, $profile);
+            $paying = $paying || Protocol::presentsProfileCredential($againProfile, $facts);
+            $againBudgets = Protocol::decisionBudgets($settings, $againProfile);
+            $againMs = Protocol::againBudgetMs($decision, $paying, $againBudgets, $settings['chosen_by_site']);
+            $sendBody = Protocol::againAsksForBody($decision) || Protocol::profileAsksForBody($againProfile, $facts);
+            list($repeated) = $extractUnder($againProfile, $sendBody, Protocol::againAsksForValues($decision));
+            $repeated['again'] = true;
+            $res = $ask($repeated, $againMs);
+            $decision = self::validDecision($res);
+            if ($decision !== null && Protocol::asksAgain($decision)) {
+                $res['error'] = 'DNA asked for another call twice in a row';
+                $decision = null;
+            }
+        }
+        self::$state['decided_at'] = microtime(true);
+
         if ($decision === null) {
             self::logDecisionFailure($res);
-            // An endpoint that did not answer at all is not asked again for the report.
-            if ($res['status'] === null) self::$state['no_report'] = true;
-            // A paying request never falls open: the page is priced and the charge may already have landed.
-            if ($paying) self::send(Protocol::paymentUnavailableAnswer());
-            if ($settings['fail_mode'] === 'closed') self::send(Protocol::blockAnswer(null, 'fail-closed'));
+            // An endpoint that did not answer at all is not asked again for the report, nor told of a local block.
+            $blockedRule = $refresh && $local['kind'] === 'block' ? $local['ruleId'] : null;
+            if ($res['status'] === null || $blockedRule !== null) self::$state['no_report'] = true;
+            // The once-a-minute call is no failure of a request sampling would have let through uncalled.
+            $answer = Protocol::failedCallAnswer($blockedRule, $paying, $refresh ? 'open' : $settings['fail_mode']);
+            if ($answer !== null) self::send($answer);
 
             self::toOrigin($mcp);
             self::passOn('fail-open');
             return;
         }
 
+        if (self::takeProfile($host, $decision) === 'refused') {
+            self::logEvery('profile refused', 3600, 'DNA sent a profile this build cannot read, so every request on ' . $host . ' takes the decision call');
+        }
         if (property_exists($decision, 'mcpKeyArgument')) self::rememberKeyArgument($host, $decision->mcpKeyArgument === true);
 
         if ($decision->action === 'block') self::send(Protocol::blockAnswer($decision, 'block'));
@@ -482,7 +548,7 @@ final class Runtime
     /**
      * The body as the payload needs it: `data` whole when it is small enough to
      * read as a call, `streamed` (digest and credential search) past that, or
-     * `unavailable` when PHP consumed it into $_POST and $_FILES (multipart).
+     * `unavailable` when there was one and php://input does not hold it.
      */
     public static function readBody($method, $contentType)
     {
@@ -496,10 +562,11 @@ final class Runtime
 
         if (strlen($first) <= Protocol::MCP_BODY_MAX_BYTES) {
             if ($in !== false) fclose($in);
-            // PHP empties php://input only when it parsed a multipart body: one without a boundary it leaves whole.
-            $consumed = $first === '' && ((int) ($_SERVER['CONTENT_LENGTH'] ?? 0)) > 0
-                && stripos((string) $contentType, 'multipart/form-data') === 0;
-            return $consumed ? ['unavailable' => true] : ['data' => $first];
+            if ($first !== '' || !self::hadBody($_SERVER, $contentType, $_POST, $_FILES)) {
+                return ['data' => $first, 'cut' => self::isCutShort($_SERVER, $first)];
+            }
+
+            return ['unavailable' => true, 'too_large' => (int) ($_SERVER['CONTENT_LENGTH'] ?? 0) > Protocol::SEND_BODY_MAX_BYTES];
         }
 
         // Past the read cap: hashed as it streams, and searched for our keys only where a call could be.
@@ -532,6 +599,21 @@ final class Runtime
             // Only a JSON POST past the read cap is streamed and still a call.
             'too_large' => $jsonCall,
         ]];
+    }
+
+    /** Asked when php://input reads empty: PHP parses a multipart POST and keeps no bytes of it, and a chunked one declares no length. */
+    public static function hadBody(array $server, $contentType, array $post, array $files)
+    {
+        if ((int) ($server['CONTENT_LENGTH'] ?? 0) > 0) return true;
+
+        return stripos((string) $contentType, 'multipart/form-data') === 0
+            && ($post !== [] || $files !== [] || isset($server['HTTP_TRANSFER_ENCODING']));
+    }
+
+    /** A visitor who left mid-upload: the part PHP got is not the body. */
+    public static function isCutShort(array $server, $data)
+    {
+        return strlen($data) < (int) ($server['CONTENT_LENGTH'] ?? 0);
     }
 
     private static function serverKey($header)
@@ -620,7 +702,7 @@ final class Runtime
      * connecting and resolving included. Returns status (null when none came back),
      * body, error and curl's error number.
      */
-    private static function decide(array $settings, array $payload, $budgetMs)
+    private static function decide(array $settings, array $payload, $budgetMs, $sampleRate = null)
     {
         $failed = function ($error, $errno = 0) {
             return ['status' => null, 'body' => null, 'error' => $error, 'errno' => $errno];
@@ -632,6 +714,7 @@ final class Runtime
 
         $headers = ['Content-Type: application/json', 'dna-adapter: ' . self::DNA_ADAPTER, 'Expect:'];
         if ($settings['api_key'] !== null) $headers[] = 'Authorization: Bearer ' . Protocol::trim($settings['api_key']);
+        if ($sampleRate !== null) $headers[] = Protocol::SAMPLE_RATE_HEADER . ': ' . Protocol::jsNumberText($sampleRate);
 
         $body = '';
         $ch = curl_init($settings['endpoint']);
@@ -913,6 +996,101 @@ final class Runtime
     private static function keyArgumentOn($host)
     {
         return Memory::holds('key-argument ' . $host, self::KEY_ARGUMENT_MEMORY_S);
+    }
+
+    // ── The profile (profile-store.ts) ───────────────────────────────────────
+
+    // Hosts share this many slots, so a visitor naming hosts cannot fill the disk: one that collides is dropped and takes the call again.
+    const PROFILE_SLOTS = 256;
+    // The longest a host goes without a call while requests arrive that a block rule or sampling would answer without one.
+    const PROFILE_REFRESH_S = 60;
+
+    /** A host in DNA_HOSTS has a slot of its own: that list is the site's, so it is short and no visitor adds to it. */
+    private static function profileSlot($key)
+    {
+        $listed = array_search($key, array_map([Protocol::class, 'profileHostOf'], self::siteHosts()), true);
+        if ($listed !== false) return "listed $listed";
+
+        return hexdec(substr(hash('sha256', $key), 0, 6)) % self::PROFILE_SLOTS;
+    }
+
+    /** The host's profile, read again as it arrived each time: a file in a shared temp directory is never trusted unread. */
+    public static function heldProfile($host)
+    {
+        $key = Protocol::profileHostOf($host);
+        if ($key === null) return null;
+
+        $held = Protocol::jsonDecode(Memory::recall('profile ' . self::profileSlot($key), Protocol::PROFILE_MAX_TTL_S));
+        if (!Protocol::isRecord($held) || ($held->host ?? null) !== $key) return null;
+
+        return Protocol::parseProfile($held->profile ?? null);
+    }
+
+    /**
+     * takeFromDecision: the profile a decision carried replaces the one held. One
+     * this build cannot read is refused and the old one goes too: the endpoint sent
+     * a new one only because the old one is out of date.
+     */
+    public static function takeProfile($host, $decision)
+    {
+        $key = Protocol::profileHostOf($host);
+        if (!property_exists($decision, 'profile') || $key === null) return 'none';
+
+        $profile = $decision->profile === null ? null : Protocol::parseProfile($decision->profile);
+        if ($profile === null) {
+            if (self::heldProfile($key) !== null) Memory::drop('profile ' . self::profileSlot($key));
+            return $decision->profile === null ? 'dropped' : 'refused';
+        }
+
+        $held = Protocol::jsonEncode((object) ['host' => $key, 'profile' => $decision->profile]);
+        Memory::remember('profile ' . self::profileSlot($key), $held, $profile['ttlSeconds']);
+        self::noteProfileCall($key, true);
+        // A profile that lives under a minute must not run out while this clock still counts.
+        self::giveBackTurn($key, false);
+        return 'taken';
+    }
+
+    /** True once a minute per host: that request takes the call instead of the local block, and claims the turn. */
+    private static function claimProfileRefresh($host)
+    {
+        $key = Protocol::profileHostOf($host);
+        return $key !== null && Memory::claim(self::callKey($key, true), self::PROFILE_REFRESH_S);
+    }
+
+    /**
+     * As claimProfileRefresh, for a request sampling could skip. Read back, because where PHP can keep nothing every
+     * claim succeeds, and every request would take the call.
+     */
+    private static function claimSampledCall($host, $held)
+    {
+        $key = Protocol::profileHostOf($host);
+        if ($key === null) return false;
+
+        $call = self::callKey($key, $held);
+        return Memory::claim($call, self::PROFILE_REFRESH_S) && Memory::holds($call, self::PROFILE_REFRESH_S);
+    }
+
+    /**
+     * Two clocks, since nothing here notices a profile running out: the first request without one finds the other
+     * clock unset and asks again, rather than being drawn at the site's own rate.
+     */
+    private static function callKey($key, $held)
+    {
+        return ($held ? 'profile call ' : 'call without a profile ') . self::profileSlot($key);
+    }
+
+    /** The request that claimed the turn ended without a call, so the next one may claim it. */
+    private static function giveBackTurn($host, $held)
+    {
+        $key = Protocol::profileHostOf($host);
+        if ($key !== null) Memory::drop(self::callKey($key, $held));
+    }
+
+    /** A call is being made, so the host's next refresh turn is a minute from now. */
+    private static function noteProfileCall($host, $held)
+    {
+        $key = Protocol::profileHostOf($host);
+        if ($key !== null) Memory::hold(self::callKey($key, $held), self::PROFILE_REFRESH_S);
     }
 
     // ── The report ───────────────────────────────────────────────────────────

@@ -1,5 +1,6 @@
 // What the protocol package answers for each input, written to parity.json so
 // the OpenResty port (openresty/dna.lua) is checked against it under real OpenResty.
+import { againAsksForBody, asksAgain } from '../../packages/protocol/src/adapter/again.ts';
 import { liftedPaymentToForward, mcpCarriageOf } from '../../packages/protocol/src/adapter/mcp.ts';
 import {
   MCP_KEY_ARGUMENT_SCHEMA,
@@ -7,27 +8,40 @@ import {
   withMcpResult,
 } from '../../packages/protocol/src/adapter/mcp-response.ts';
 import { privateCacheControl } from '../../packages/protocol/src/adapter/payment-response.ts';
+import { againAsksForValues } from '../../packages/protocol/src/adapter/send-values.ts';
 import {
   ADAPTER_SET,
+  againBudgetMs,
   buildPaymentResponse,
   cookiesOf,
   debugHeadersOf,
+  decisionBudgets,
   exclusionOverflowWarning,
+  extractPayload,
   forwardAll,
   FORWARDED_HEADER_SET,
   FORWARDED_HEADERS,
   HEADER_LENGTH_CAPS,
   NEVER_FORWARDED_HEADERS,
   parseExclusionList,
+  parseProfile,
   paymentEdgeMode,
+  profileAsksForBody,
   readAdapterSettings,
   readCookie,
   recordableName,
+  requestFacts,
+  sampleRateOf,
+  SEND_BODY_MAX_BYTES,
   stripOwnCookies,
   stripPayParams,
   withheldOf,
+  type ClientDecision,
+  type DecisionBudgets,
   type ForwardExclusions,
+  type NamedValues,
   type PaymentInstruction,
+  type SiteBudgets,
 } from '../../packages/protocol/src/index.ts';
 
 type Pairs = [string, string][];
@@ -37,9 +51,11 @@ const long = (n: number, c = 'x') => c.repeat(n);
 const names = (n: number) => Array.from({ length: n }, (_, i) => `x-${i}`);
 const handoff = `${long(22, 'A')}.${long(43, 'b')}`;
 
-const forwardAllCases: { name: string; headers: Pairs; exclude: ForwardExclusions }[] = [
+const asking = (...cookies: string[]): NamedValues => ({ headers: [], cookies });
+
+const forwardAllCases: { name: string; headers: Pairs; exclude: ForwardExclusions; send?: NamedValues }[] = [
   {
-    name: 'every header but the never-sent, every cookie but ours',
+    name: 'every header but the never-sent, every cookie but ours held',
     headers: [
       ['User-Agent', 'agent/1'],
       ['Accept', 'text/html'],
@@ -71,6 +87,7 @@ const forwardAllCases: { name: string; headers: Pairs; exclude: ForwardExclusion
       ['Cookie', `${Array.from({ length: 300 }, (_, i) => `c${i}=v`).join('; ')}; __Secure-d3visitor=V`],
     ],
     exclude: NONE,
+    send: asking(...Array.from({ length: 300 }, (_, i) => `c${i}`)),
   },
   {
     name: 'the id we set outlasts cookies wearing our prefix',
@@ -111,6 +128,7 @@ const forwardAllCases: { name: string; headers: Pairs; exclude: ForwardExclusion
       ['cookie', `huge=${long(2049)}; small=1`],
     ],
     exclude: NONE,
+    send: asking('huge', 'small'),
   },
   {
     name: 'past the total the longest go first',
@@ -127,11 +145,13 @@ const forwardAllCases: { name: string; headers: Pairs; exclude: ForwardExclusion
       ['cookie', `c1=${long(1800)}; c2=${long(100)}`],
     ],
     exclude: NONE,
+    send: asking('c1', 'c2'),
   },
   {
     name: 'a repeated cookie forwards its first value',
     headers: [['cookie', 'dup=first; other=1; dup=second']],
     exclude: NONE,
+    send: asking('dup', 'other'),
   },
   {
     name: 'past 256 cookies the rest are dropped by name',
@@ -139,6 +159,7 @@ const forwardAllCases: { name: string; headers: Pairs; exclude: ForwardExclusion
       ['cookie', Array.from({ length: 260 }, (_, i) => `k${String(i).padStart(3, '0')}=v`).join('; ')],
     ],
     exclude: NONE,
+    send: asking(...Array.from({ length: 260 }, (_, i) => `k${String(i).padStart(3, '0')}`)),
   },
   {
     name: 'past 128 drops the rest go unnamed',
@@ -156,6 +177,36 @@ const forwardAllCases: { name: string; headers: Pairs; exclude: ForwardExclusion
   {
     name: 'a header named __proto__ is forwarded like any other',
     headers: [['__proto__', 'p']],
+    exclude: NONE,
+  },
+  {
+    name: 'only the values asked for go, never one excluded or never sent',
+    headers: [
+      ['x-api-key', 'k'],
+      ['x-csrf', 'c'],
+      ['x-site-token', 't'],
+      ['authorization', 'Bearer b'],
+      ['cookie', 'tier=gold; sid=s; session=x'],
+    ],
+    exclude: { headers: ['x-site-token'], cookies: ['sid'] },
+    send: { headers: ['x-api-key', 'x-site-token', 'authorization'], cookies: ['tier', 'sid'] },
+  },
+  {
+    name: 'a value asked for keeps the caps, one held has none',
+    headers: [
+      ['x-api-key', long(2049)],
+      ['x-auth', long(2049)],
+      ['cookie', `held=${long(2049)}`],
+    ],
+    exclude: NONE,
+    send: { headers: ['x-api-key'], cookies: [] },
+  },
+  {
+    name: 'past 128 held headers the rest go unnamed',
+    headers: Array.from({ length: 130 }, (_, i): [string, string] => [
+      `x-key-${String(i).padStart(3, '0')}`,
+      'v',
+    ]),
     exclude: NONE,
   },
 ];
@@ -668,6 +719,8 @@ const settingsCases: { name: string; env: Record<string, string> }[] = [
       DNA_DEBUG_LOG_RAW_PAYLOAD: 'true',
       DNA_EXCLUDE_HEADERS: ' X-Internal , x-internal,,x-two ',
       DNA_EXCLUDE_COOKIES: 'Sid, sid',
+      DNA_SEND_HEADERS: ' X-Api-Key , x-api-key,,x-two ',
+      DNA_SEND_COOKIES: 'Tier, tier',
     },
   },
   {
@@ -692,7 +745,191 @@ const settingsCases: { name: string; env: Record<string, string> }[] = [
     name: 'a DNA_ name wins over an earlier one',
     env: { DNA_API_KEY: 'new', POLICY_ADAPTER_KEY: 'old', DNA_FAIL_MODE: 'open', FAIL_MODE: 'closed' },
   },
+  { name: 'a sample rate is read as 1/n', env: { DNA_API_KEY: 'k', DNA_SAMPLE_RATE: '0.3' } },
+  { name: 'a sample rate below 1/1000 is held there', env: { DNA_API_KEY: 'k', DNA_SAMPLE_RATE: '0.0001' } },
+  { name: 'a sample rate past 1 sends everything', env: { DNA_API_KEY: 'k', DNA_SAMPLE_RATE: '2' } },
+  { name: 'an unreadable sample rate sends everything', env: { DNA_API_KEY: 'k', DNA_SAMPLE_RATE: 'half' } },
+  { name: 'local rules switched off', env: { DNA_API_KEY: 'k', DNA_LOCAL_RULES: ' False ' } },
+  { name: 'local rules left on by anything else', env: { DNA_API_KEY: 'k', DNA_LOCAL_RULES: 'no' } },
+  { name: 'bodies switched off', env: { DNA_API_KEY: 'k', DNA_SEND_BODY: ' FALSE ' } },
+  { name: 'bodies left on by anything else', env: { DNA_API_KEY: 'k', DNA_SEND_BODY: '0' } },
 ];
+
+const SITE: SiteBudgets = {
+  timeoutMs: 5000,
+  paymentTimeoutMs: 15000,
+  chosenBySite: { timeoutMs: false, paymentTimeoutMs: false },
+};
+
+const budgetCases: { name: string; site: SiteBudgets; budgets?: unknown }[] = [
+  { name: 'no profile keeps the defaults', site: SITE },
+  { name: "DNA's budgets within the bounds", site: SITE, budgets: { decisionMs: 2500, payingMs: 20000 } },
+  { name: "DNA's budgets held to the bounds", site: SITE, budgets: { decisionMs: 1, payingMs: 600000 } },
+  { name: 'only one of the two', site: SITE, budgets: { payingMs: 6000 } },
+  {
+    name: 'a budget the site set is never moved',
+    site: { ...SITE, timeoutMs: 300, chosenBySite: { timeoutMs: true, paymentTimeoutMs: false } },
+    budgets: { decisionMs: 9000, payingMs: 9000 },
+  },
+];
+
+const BUDGETS: DecisionBudgets = { timeoutMs: 5000, paymentTimeoutMs: 15000 };
+
+const asksAgainCases: { name: string; decision: ClientDecision }[] = [
+  { name: 'a pass with no again is final', decision: { action: 'pass' } },
+  { name: 'a pass asking again with an object', decision: { action: 'pass', again: {} } },
+  { name: 'a null again is ignored', decision: { action: 'pass', again: null } as unknown as ClientDecision },
+  { name: 'a true again is ignored', decision: { action: 'pass', again: true } as unknown as ClientDecision },
+  { name: 'a list again is ignored', decision: { action: 'pass', again: [] } as unknown as ClientDecision },
+  { name: 'a block never asks', decision: { action: 'block', again: { budgetMs: 3000 } } },
+  {
+    name: 'a pass with a payment never asks',
+    decision: { action: 'pass', again: { budgetMs: 3000 }, payment: { headers: {} } },
+  },
+];
+
+const DNA_SETS_BUDGETS = { timeoutMs: false, paymentTimeoutMs: false };
+
+const againCases: {
+  name: string;
+  decision: ClientDecision;
+  paying: boolean;
+  chosenBySite: { timeoutMs: boolean; paymentTimeoutMs: boolean };
+}[] = [
+  {
+    name: 'a pass asking again within its bounds',
+    decision: { action: 'pass', again: { budgetMs: 3000 } },
+    paying: false,
+    chosenBySite: DNA_SETS_BUDGETS,
+  },
+  {
+    name: 'a budget held to the bounds',
+    decision: { action: 'pass', again: { budgetMs: 50 } },
+    paying: false,
+    chosenBySite: DNA_SETS_BUDGETS,
+  },
+  {
+    name: 'a paying budget held to its own',
+    decision: { action: 'pass', again: { budgetMs: 90000 } },
+    paying: true,
+    chosenBySite: DNA_SETS_BUDGETS,
+  },
+  {
+    name: 'a fraction rounded',
+    decision: { action: 'pass', again: { budgetMs: 2500.5 } },
+    paying: false,
+    chosenBySite: DNA_SETS_BUDGETS,
+  },
+  {
+    name: 'no number takes the request budget',
+    decision: { action: 'pass', again: {} },
+    paying: false,
+    chosenBySite: DNA_SETS_BUDGETS,
+  },
+  {
+    name: 'a budget the site set wins',
+    decision: { action: 'pass', again: { budgetMs: 3000 } },
+    paying: false,
+    chosenBySite: { timeoutMs: true, paymentTimeoutMs: false },
+  },
+  {
+    name: 'a paying budget the site set wins',
+    decision: { action: 'pass', again: { budgetMs: 6000 } },
+    paying: true,
+    chosenBySite: { timeoutMs: false, paymentTimeoutMs: true },
+  },
+  {
+    name: 'a site budget of the other kind does not',
+    decision: { action: 'pass', again: { budgetMs: 6000 } },
+    paying: true,
+    chosenBySite: { timeoutMs: true, paymentTimeoutMs: false },
+  },
+];
+
+const againSends: { name: string; again: unknown }[] = [
+  { name: 'nothing named', again: {} },
+  { name: 'the body', again: { send: ['body'] } },
+  { name: 'the body beside a name from a later contract', again: { send: ['later', null, 'body'] } },
+  { name: 'only a name from a later contract', again: { send: ['later'] } },
+  { name: 'an empty list', again: { send: [] } },
+  { name: 'text, not a list', again: { send: 'body' } },
+  { name: 'an object, not a list', again: { send: { 0: 'body' } } },
+  { name: 'null', again: { send: null } },
+];
+
+const againValues: { name: string; again: unknown }[] = [
+  { name: 'nothing named', again: {} },
+  { name: 'both kinds', again: { send: ['values'], values: { headers: ['x-api-key'], cookies: ['tier'] } } },
+  { name: 'beside a later name', again: { send: ['later', 'values'], values: { cookies: ['tier'] } } },
+  { name: 'values without asking for them', again: { send: ['body'], values: { cookies: ['tier'] } } },
+  { name: 'text, not a list', again: { send: 'values', values: { cookies: ['tier'] } } },
+  { name: 'a list, not names by kind', again: { send: ['values'], values: ['tier'] } },
+  { name: 'null', again: { send: ['values'], values: null } },
+  { name: 'a kind that is no list', again: { send: ['values'], values: { headers: 'x-a', cookies: ['b'] } } },
+  {
+    name: 'names it may not send, skipped',
+    again: {
+      send: ['values'],
+      values: {
+        headers: ['authorization', 'X-Upper', 7, null, '', 'x-api-key', long(257)],
+        cookies: ['__Host-d3pay', '__Secure-d3visitor', 'a b', 'tier'],
+      },
+    },
+  },
+  {
+    name: 'past 32 readable ones, skipped',
+    again: {
+      send: ['values'],
+      values: { cookies: ['__Host-d3pay', ...Array.from({ length: 40 }, (_, i) => `c${i}`)] },
+    },
+  },
+];
+
+const BODY_PROFILE = {
+  id: 'b',
+  rules: [],
+  sendBody: [
+    { path: { op: 'exact', value: '/form' }, method: ['POST'] },
+    { path: { op: 'prefix', value: '/api' }, header: { 'x-kind': { op: 'exact', value: 'a' } } },
+  ],
+};
+
+const bodyWantedCases: { name: string; url: string; method: string; headers?: Record<string, string> }[] = [
+  { name: 'the first match', url: 'https://example.com/form', method: 'POST' },
+  { name: 'a later match', url: 'https://example.com/api/x', method: 'PUT', headers: { 'x-kind': 'a' } },
+  { name: 'another method', url: 'https://example.com/form', method: 'PUT' },
+  {
+    name: 'another header value',
+    url: 'https://example.com/api/x',
+    method: 'PUT',
+    headers: { 'x-kind': 'b' },
+  },
+  { name: 'another path', url: 'https://example.com/', method: 'POST' },
+  { name: 'a path no rule reads', url: 'https://example.com/%66orm', method: 'POST' },
+];
+
+// Base64, since a body is bytes. A run of `A` is zero bytes, which parity.json keeps short.
+const bodyCases: { name: string; base64: string; asked: boolean; allowed: boolean }[] = [
+  { name: 'asked', base64: btoa('{"q":"x"}'), asked: true, allowed: true },
+  { name: 'not asked', base64: btoa('{"q":"x"}'), asked: false, allowed: true },
+  { name: 'binary, not UTF-8', base64: 'AP/+gMMoCg0A', asked: true, allowed: true },
+  { name: 'empty', base64: '', asked: true, allowed: true },
+  { name: 'just under the cap', base64: long(1_398_100, 'A'), asked: true, allowed: true },
+  { name: 'past the cap', base64: long(1_398_104, 'A'), asked: true, allowed: true },
+  { name: 'past the cap, not asked', base64: long(1_398_104, 'A'), asked: false, allowed: true },
+  { name: 'kept back by the site', base64: btoa('x'), asked: true, allowed: false },
+  { name: 'kept back by the site, not asked', base64: btoa('x'), asked: false, allowed: false },
+  { name: 'empty, kept back by the site', base64: '', asked: false, allowed: false },
+];
+
+async function bodyCase(c: (typeof bodyCases)[number]) {
+  const request = new Request('https://example.com/form', {
+    method: 'POST',
+    body: Uint8Array.from(atob(c.base64), (char) => char.charCodeAt(0)),
+  });
+  const { body } = await extractPayload(request, { sendBody: c.asked, bodyAllowed: c.allowed });
+  return { ...c, out: body ?? null };
+}
 
 export async function buildParity() {
   return {
@@ -703,10 +940,11 @@ export async function buildParity() {
       HEADER_LENGTH_CAPS: Object.fromEntries(HEADER_LENGTH_CAPS),
       NEVER_FORWARDED_HEADERS: [...NEVER_FORWARDED_HEADERS],
       MCP_KEY_ARGUMENT_SCHEMA,
+      SEND_BODY_MAX_BYTES,
     },
     forwardAll: forwardAllCases.map((c) => ({
       ...c,
-      out: forwardAll(headersOf(c.headers), c.exclude, HEADER_LENGTH_CAPS),
+      out: forwardAll(headersOf(c.headers), c.exclude, HEADER_LENGTH_CAPS, c.send),
     })),
     withheld: withheldCases.map((c) => ({ ...c, out: withheldOf(c.exclude, c.unlisted) })),
     exclusionList: [' A, b ,,a ', '', undefined, 'Sid,sid, Sid '].flatMap((raw) =>
@@ -769,9 +1007,10 @@ export async function buildParity() {
     })),
     debugHeaders: [
       {
-        name: 'the never-sent and excluded go, and each value is bounded',
+        name: 'the never-sent, the held and the excluded go, and each value is bounded',
         headers: [
           ['authorization', 'a'],
+          ['x-api-key', 'secret'],
           ['x-keep', 'k'],
           ['x-excluded', 'e'],
           ['x-long', long(2049)],
@@ -803,5 +1042,38 @@ export async function buildParity() {
       })
     ),
     settings: settingsCases.map((c) => ({ ...c, out: readAdapterSettings((name) => c.env[name]) })),
+    budgets: budgetCases.map((c) => ({
+      ...c,
+      out: decisionBudgets(c.site, parseProfile({ id: 'b', rules: [], budgets: c.budgets })),
+    })),
+    asksAgain: asksAgainCases.map((c) => ({ ...c, out: asksAgain(c.decision) })),
+    again: againCases.map((c) => ({
+      ...c,
+      out: againBudgetMs(c.decision, c.paying, BUDGETS, c.chosenBySite),
+    })),
+    sampleRateOf: [1, 0.5, 1 / 3, 0.3, 0.001, 0.0004, 0, -1, 1.5].map((rate) => ({
+      rate,
+      out: sampleRateOf(rate),
+    })),
+    againSends: againSends.map((c) => ({
+      ...c,
+      out: againAsksForBody({ action: 'pass', again: c.again }),
+    })),
+    againValues: againValues.map((c) => ({
+      ...c,
+      out: againAsksForValues({ action: 'pass', again: c.again } as ClientDecision),
+    })),
+    bodyWanted: {
+      profile: BODY_PROFILE,
+      cases: bodyWantedCases.map(({ name, ...request }) => ({
+        name,
+        request,
+        out: profileAsksForBody(
+          parseProfile(BODY_PROFILE),
+          requestFacts(new Request(request.url, { method: request.method, headers: request.headers }), NONE)
+        ),
+      })),
+    },
+    bodies: await Promise.all(bodyCases.map(bodyCase)),
   };
 }

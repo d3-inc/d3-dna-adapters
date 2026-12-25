@@ -83,9 +83,10 @@ same("constants: FORWARDED_HEADERS", dna.FORWARDED_HEADERS, c.FORWARDED_HEADERS)
 same("constants: HEADER_LENGTH_CAPS", dna.HEADER_LENGTH_CAPS, c.HEADER_LENGTH_CAPS)
 same("constants: NEVER_FORWARDED_HEADERS", dna.NEVER_FORWARDED_HEADERS, c.NEVER_FORWARDED_HEADERS)
 same("constants: MCP_KEY_ARGUMENT_SCHEMA", dna.MCP_KEY_ARGUMENT_SCHEMA, c.MCP_KEY_ARGUMENT_SCHEMA)
+same("constants: SEND_BODY_MAX_BYTES", dna.SEND_BODY_MAX_BYTES, c.SEND_BODY_MAX_BYTES)
 
 for _, case in ipairs(parity.forwardAll) do
-  same("forwardAll: " .. case.name, dna.forward_all(entries_of(case.headers), case.exclude, dna.HEADER_LENGTH_CAPS), case.out)
+  same("forwardAll: " .. case.name, dna.forward_all(entries_of(case.headers), case.exclude, dna.HEADER_LENGTH_CAPS, case.send), case.out)
 end
 
 for _, case in ipairs(parity.withheld) do
@@ -193,12 +194,129 @@ end
 for _, case in ipairs(parity.settings) do
   local s = dna.settings(function(name) return case.env[name] end)
   local want = case.out
-  -- This port does not sample: every request is sent, so it states no rate.
-  want.sampleRate = nil
+  -- This port relays nothing to DNA but its own MCP path.
+  want.relay = nil
+  want.relayCarry = nil
   same("readAdapterSettings: " .. case.name, {
     endpoint = s.endpoint, apiKey = s.api_key, failMode = s.fail_mode, timeoutMs = s.timeout_ms,
     paymentTimeoutMs = s.payment_timeout_ms, debugLogRawPayload = s.debug_log_raw_payload, exclude = s.exclude,
+    sampleRate = s.sample_rate, localRules = s.local_rules, sendBody = s.send_body, sendValues = s.send_values,
+    chosenBySite = {
+      timeoutMs = s.chosen_by_site.timeout_ms, paymentTimeoutMs = s.chosen_by_site.payment_timeout_ms,
+      sampleRate = s.chosen_by_site.sample_rate,
+    },
   }, want)
+end
+
+-- ── The shared vectors (packages/protocol/src/vectors) ───────────────────────
+
+local function vectors(name)
+  local file = assert(io.open(here .. "../../packages/protocol/src/vectors/" .. name, "rb"))
+  local decoded_file = cjson.decode(file:read("*a"))
+  file:close()
+  return decoded_file
+end
+
+local NO_EXCLUSIONS = { headers = {}, cookies = {} }
+
+-- A vector's request as nginx hands it over: the request target, and the headers as entries.
+local function facts_of(request, exclude)
+  local target = string.match(request.url, "^https?://[^/]+(.*)$")
+  local headers = {}
+  for name, value in pairs(request.headers or {}) do headers[#headers + 1] = { name, value } end
+  return dna.request_facts(request.method or "GET", target, entries_of(headers), exclude or NO_EXCLUSIONS)
+end
+
+-- This build has neither relay rules nor standing steps: it refuses a profile that needs one,
+-- and never reads `standing`.
+local function valid_in_this_build(case)
+  for _, mechanism in ipairs(case.needs or {}) do
+    if mechanism == "relay" or mechanism == "standing" then return false end
+  end
+  for _, field in ipairs(case.ignoredWithout or {}) do
+    if field == "standing" then return true end
+  end
+  return case.valid
+end
+
+for _, case in ipairs(vectors("profile-parse.json").cases) do
+  local valid = valid_in_this_build(case)
+  same((valid and "parseProfile accepts " or "parseProfile refuses ") .. case.name,
+    dna.parse_profile(case.profile) ~= nil, valid)
+end
+
+for _, case in ipairs(vectors("held-values.json").cases) do
+  local headers = {}
+  for name, value in pairs(case.headers) do headers[#headers + 1] = { name, value } end
+  if case.cookie then headers[#headers + 1] = { "cookie", case.cookie } end
+  local out = dna.forward_all(entries_of(headers), case.exclude or NO_EXCLUSIONS, dna.HEADER_LENGTH_CAPS, case.send)
+  table.sort(out.held.headers)
+  table.sort(case.expect.held.headers)
+  same("held values: " .. case.name,
+    { headers = out.headers, cookies = out.cookies, held = out.held, droppedUnlisted = out.droppedUnlisted },
+    { headers = case.expect.headers, cookies = case.expect.cookies, held = case.expect.held,
+      droppedUnlisted = case.expect.droppedUnlisted or { headers = false, cookies = false } })
+end
+
+for _, group in ipairs(vectors("local-rules.json").groups) do
+  local profile = dna.parse_profile(group.profile)
+  check("localOutcome: " .. group.name .. ": reads the group profile", profile ~= nil)
+  for _, case in ipairs(profile and group.cases or {}) do
+    local switches = case.switches or { blocks = true }
+    local site_rate = switches.siteSampleRate
+    local outcome = dna.local_outcome(profile, facts_of(case.request, case.exclude ~= NULL and case.exclude or nil),
+      { blocks = switches.blocks, site_sample_rate = site_rate ~= NULL and site_rate or nil })
+    same("localOutcome: " .. group.name .. ": " .. case.name, outcome, case.expect)
+  end
+end
+
+for _, case in ipairs(vectors("profile-host.json").cases) do
+  same("profileHostOf: " .. case.name, dna.profile_host(case.host), case.expect)
+end
+
+for _, case in ipairs(parity.budgets) do
+  local site = case.site
+  local settings = {
+    timeout_ms = site.timeoutMs, payment_timeout_ms = site.paymentTimeoutMs,
+    chosen_by_site = { timeout_ms = site.chosenBySite.timeoutMs, payment_timeout_ms = site.chosenBySite.paymentTimeoutMs },
+  }
+  local profile = dna.parse_profile({ id = "b", rules = dna.array(), budgets = case.budgets })
+  local budgets = dna.decision_budgets(settings, profile)
+  same("decisionBudgets: " .. case.name, { timeoutMs = budgets.timeout_ms, paymentTimeoutMs = budgets.payment_timeout_ms }, case.out)
+end
+
+for _, case in ipairs(parity.asksAgain) do
+  same("asksAgain: " .. case.name, dna.asks_again(case.decision), case.out)
+end
+
+for _, case in ipairs(parity.again) do
+  local chosen = { timeout_ms = case.chosenBySite.timeoutMs, payment_timeout_ms = case.chosenBySite.paymentTimeoutMs }
+  same("againBudgetMs: " .. case.name,
+    dna.again_budget_ms(case.decision, case.paying, { timeout_ms = 5000, payment_timeout_ms = 15000 }, chosen), case.out)
+end
+
+for _, case in ipairs(parity.sampleRateOf) do
+  same("sampleRateOf: " .. string.format("%.17g", case.rate), dna.sample_rate_of(case.rate), case.out)
+end
+
+for _, case in ipairs(parity.againSends) do
+  same("againAsksForBody: " .. case.name, dna.again_asks_for_body({ action = "pass", again = case.again }), case.out)
+end
+
+for _, case in ipairs(parity.againValues) do
+  same("againAsksForValues: " .. case.name, dna.again_asks_for_values({ action = "pass", again = case.again }), case.out)
+end
+
+local body_profile = dna.parse_profile(parity.bodyWanted.profile)
+for _, case in ipairs(parity.bodyWanted.cases) do
+  same("profileAsksForBody: " .. case.name, dna.profile_asks_for_body(body_profile, facts_of(case.request)), case.out)
+end
+check("profileAsksForBody: nothing held, nothing asked",
+  not dna.profile_asks_for_body(nil, facts_of({ method = "POST", url = "https://example.com/form" })))
+
+for _, case in ipairs(parity.bodies) do
+  same("requestBodyField: " .. case.name,
+    dna.request_body_field({ data = ngx.decode_base64(case.base64) }, case.asked, case.allowed), case.out)
 end
 
 -- ── The port's own ───────────────────────────────────────────────────────────
@@ -280,7 +398,11 @@ local p3, m3 = dna.extract(req, { revision = 3, exclude = { headers = { "x-custo
 check("revision 3 keeps an excluded header back", p3.headers["x-custom"] == nil)
 check("revision 3 echoes the exclusion", p3.excluded and p3.excluded.headers[1] == "x-custom")
 check("revision 3 never forwards authorization", p3.headers.authorization == nil)
-check("revision 3 forwards the site's cookies, not ours", p3.cookies.sid == "1" and p3.cookies["__Host-d3pay"] == nil)
+check("revision 3 names the site's cookie and keeps its value, an empty kind a list",
+  p3.cookies.sid == nil and dna.json_encode(p3.held) == '{"cookies":["sid"],"headers":[]}', dna.json_encode(p3.held))
+check("revision 1 holds nothing, since it never sent it", p1.held == nil)
+local p_sent = dna.extract(req, { revision = 3, exclude = NO_EXCLUSIONS, send_values = { headers = {}, cookies = { "sid" } } })
+check("revision 3 sends a value asked for, and then holds nothing", p_sent.cookies.sid == "1" and p_sent.held == nil)
 check("revision 3 lifts the call's key", p3.headers["payment-authorization"] == "Payment k")
 check("revision 3 strips it from the origin's body", m3.origin_body and not m3.origin_body:find("dna.d3.com/key", 1, true))
 check("revision 3 names the call", p3.mcp and p3.mcp.method == "tools/call" and p3.mcp.tool == "a")
@@ -432,6 +554,199 @@ do
   same("site MCP: suppress HTML", reply(200, "text/html", "secret"), { 503 })
   same("site MCP: bound replies", reply(200, "application/json", string.rep("x", dna.MCP_RESULT_MAX_BYTES + 1)), { 503 })
 end
+
+-- A body nginx spooled to a file, as read_body then hands it over.
+local function with_spooled_body(content, run)
+  local req, var = ngx.req, ngx.var
+  local path = os.tmpname()
+  local f = assert(io.open(path, "wb"))
+  f:write(content)
+  f:close()
+  ngx.var = {}
+  ngx.req = { read_body = function() end, get_body_data = function() end, get_body_file = function() return path end }
+  run(dna.read_body("POST", "application/octet-stream"), path)
+  ngx.var, ngx.req = var, req
+  os.remove(path)
+end
+
+local at_cap = string.rep("\0\255\r\n", dna.SEND_BODY_MAX_BYTES / 4)
+same("body: exactly the cap goes whole", dna.request_body_field({ data = at_cap }, true, true),
+  { base64 = ngx.encode_base64(at_cap) })
+same("body: one byte past it is kept back", dna.request_body_field({ data = at_cap .. "x" }, true, true),
+  { omitted = "too-large" })
+with_spooled_body(at_cap, function(body, path)
+  check("body on disk: streamed for its digest, not held", body.data == nil and body.streamed ~= nil)
+  same("body on disk: exactly the cap goes whole", dna.request_body_field(body, true, true),
+    { base64 = ngx.encode_base64(at_cap) })
+  os.remove(path)
+  same("body on disk: one that cannot be read again is named so, never sent as empty",
+    dna.request_body_field(body, true, true), { omitted = "unreadable" })
+end)
+with_spooled_body(at_cap .. "x", function(body, path)
+  os.remove(path)
+  same("body on disk: past the cap is kept back without reading it again", dna.request_body_field(body, true, true),
+    { omitted = "too-large" })
+end)
+
+-- ── The profile: what only the port has ──────────────────────────────────────
+
+-- The worker reads the path the URL parser gives: dot segments resolve before empty ones go.
+same("canonical path: dot segments resolve before empty ones go", dna.canonical_local_path("/a//../b"), "/a/b")
+same("canonical path: a trailing .. resolves to the root", dna.canonical_local_path("/x/.."), "/")
+for _, raw in ipairs({ "/a\\b", '/a"b', "/a<b", "/a`b", "/a{b", "/a^b", "/%2e", "/a b", "a/b", "/caf\195\169" }) do
+  check("canonical path: nothing read from " .. raw, dna.canonical_local_path(raw) == nil)
+end
+
+same("raw #: a path is read from a target without one", dna.local_path_of("/a/../.env?x=1"), "/.env")
+for _, raw in ipairs({ "/.env#x", "/.env?t=1#x", "/a#x?token=1", "#/.env" }) do
+  check("raw #: no path read from " .. raw, dna.local_path_of(raw) == nil)
+end
+local hashed = dna.request_facts("GET", "/.env#x", entries_of({}), NO_EXCLUSIONS)
+local env_and_rate = dna.parse_profile(cjson.decode([[{"id":"h","rules":[
+  {"id":"env","then":"block","match":{"path":{"op":"exact","value":"/.env"}}},
+  {"id":"priced","then":"sample","rate":1,"match":{"path":{"op":"prefix","value":"/premium"}}}]}]]))
+same("raw #: no block applies; the request is drawn as an unreadable path",
+  dna.local_outcome(env_and_rate, hashed, { blocks = true }), { kind = "sample", ruleId = "priced", rate = 1 })
+
+local query_facts = dna.request_facts("GET", "/p?a+b=c%20d&a%20b=e&&f#x=1", entries_of({}), NO_EXCLUSIONS)
+same("query: names and values decoded, every value kept", query_facts.query["a b"], { "c d", "e" })
+same("query: a bare name has the empty value", query_facts.query.f, { "" })
+check("query: the fragment is not the query", query_facts.query.x == nil)
+
+local many = {}
+for i = 1, 129 do many[i] = { "x-h" .. i, "v" } end
+local crowded = dna.request_facts("GET", "/beta", entries_of(many), NO_EXCLUSIONS)
+local absent_header = { path = { op = "prefix", value = "/beta" }, header = { ["x-tester"] = { op = "absent" } } }
+check("absent: not held past 128 headers", not dna.matches_request(absent_header, crowded))
+check("absent: held within them",
+  dna.matches_request(absent_header, dna.request_facts("GET", "/beta", entries_of({}), NO_EXCLUSIONS)))
+
+local credited = dna.parse_profile(cjson.decode([[{"id":"c","rules":[],"credentials":[
+  {"header":{"x-site-pay":{"op":"present"}}},{"cookie":{"site-pass":{"op":"prefix","value":"v1."}}}]}]]))
+local function pays(headers) return dna.presents_profile_credential(credited, facts_of({ url = "https://e.example/x", headers = headers })) end
+check("credential: a header the profile names pays", pays({ ["x-site-pay"] = "1" }))
+check("credential: a cookie the profile names pays", pays({ cookie = "a=1; site-pass=v1.abc" }))
+check("credential: one that does not match does not", not pays({ cookie = "site-pass=v2.abc" }))
+check("credential: nothing held, nothing pays", not dna.presents_profile_credential(nil, facts_of({ url = "https://e.example/x" })))
+
+local blocked_here = dna.local_block_answer("env")
+same("local block: a 403 naming the rule, tagged local-block",
+  { blocked_here.status, cjson.decode(blocked_here.body), headers_object(blocked_here.headers)["x-d3-edge"] },
+  { 403, { blocked = true, ruleId = "env" }, "local-block" })
+
+local refreshed = dna.failed_call_answer("env", true, "closed")
+same("failed call: the refresh turn's request gets its local block, paying or not",
+  { refreshed.status, cjson.decode(refreshed.body), headers_object(refreshed.headers) },
+  { blocked_here.status, cjson.decode(blocked_here.body), headers_object(blocked_here.headers) })
+same("failed call: a paying request gets the 502", dna.failed_call_answer(false, true, "open").status, 502)
+same("failed call: fail-closed answers 403", dna.failed_call_answer(false, false, "closed").mode, "fail-closed")
+same("failed call: otherwise it falls open", dna.failed_call_answer(false, false, "open"), nil)
+
+local naming = dna.parse_profile(cjson.decode('{"id":"v","rules":[],"sendValues":{"cookies":["p"]}}'))
+local site_values = { headers = { "x-a" }, cookies = {} }
+same("values to send: the site's, the profile's and an again's",
+  dna.values_to_send(site_values, naming, { headers = {}, cookies = { "g" } }),
+  { headers = { "x-a" }, cookies = { "p", "g" } })
+same("values to send: the site's alone with no profile", dna.values_to_send(site_values, nil),
+  { headers = { "x-a" }, cookies = dna.array() })
+for _, kind in ipairs({ "headers", "cookies" }) do
+  local function reads(length)
+    return dna.parse_profile({ id = "n", rules = dna.array(), sendValues = { [kind] = dna.array({ string.rep("n", length) }) } }) ~= nil
+  end
+  check("sendValues: a name of 256 is read, one of 257 refuses the profile, in " .. kind, reads(256) and not reads(257))
+end
+
+local function profile_with_standing(standing)
+  return { id = "st", rules = dna.array(), standing = standing }
+end
+check("standing: never read, so steps this build cannot check are no reason to refuse",
+  dna.parse_profile(profile_with_standing({ unknown = true, [1] = "x" })) ~= nil)
+local read_without_standing = dna.parse_profile(profile_with_standing(dna.array()))
+check("standing: left off the profile it reads", read_without_standing ~= nil and read_without_standing.standing == nil)
+check("standing: its bytes still count toward the 16 KB cap",
+  dna.parse_profile(profile_with_standing(string.rep("s", dna.PROFILE_LIMITS.bytes))) == nil)
+
+local site_set = dna.settings(function(name)
+  return ({ DNA_API_KEY = "k", DNA_SAMPLE_RATE = "0.25", DNA_LOCAL_RULES = "false" })[name]
+end)
+same("switches: the site's own rate and its switch", dna.local_rule_switches(site_set), { blocks = false, site_sample_rate = 0.25 })
+same("switches: no rate of the site's own", dna.local_rule_switches(dna.settings(function(name) return name == "DNA_API_KEY" and "k" or nil end)),
+  { blocks = true })
+
+check("draw: a rate of 1 always sends", dna.draw_sample_rate(1, false, false) == 1)
+check("draw: a paying request is never drawn out", dna.draw_sample_rate(0.001, true, false, function() return 0.9 end) == 1)
+check("draw: a signed request is never drawn out", dna.draw_sample_rate(0.001, false, true, function() return 0.9 end) == 1)
+check("draw: inside the rate is sent at it", dna.draw_sample_rate(0.25, false, false, function() return 0.2 end) == 0.25)
+check("draw: outside it is skipped", dna.draw_sample_rate(0.25, false, false, function() return 0.3 end) == nil)
+check("always sent: a signature", dna.always_sent({ ["signature-input"] = "x" }, { "/a" }))
+check("always sent: DNA's endpoints", dna.always_sent({}, { "/x", "/.well-known/d3/pay" }) and dna.always_sent({}, { "/.well-known/poppy.json" }))
+check("always sent: not an ordinary page", not dna.always_sent({}, { "/a", "/a" }))
+same("the stated rate is written as JS writes it", { dna.js_number_string(1 / 3), dna.js_number_string(0.25), dna.js_number_string(1) },
+  { "0.3333333333333333", "0.25", "1" })
+
+-- Both stores: the site's lua_shared_dict, and each worker's own when there is none.
+local stored = cjson.decode('{"id":"s1","ttlSeconds":1,"rules":[{"id":"env","then":"block","match":{"path":{"op":"exact","value":"/.env"}}}]}')
+for _, dict_name in ipairs({ "dna_profiles", "dna_not_declared" }) do
+  dna.PROFILE_DICT = dict_name
+  local label = (ngx.shared[dict_name] and "shared" or "per worker") .. " store: "
+  local host = dict_name .. ".example"
+  check(label .. "nothing held at first", dna.held_profile(host) == nil)
+  check(label .. "a decision without a profile changes nothing", dna.take_profile(host, nil) == "none")
+  check(label .. "takes a readable profile", dna.take_profile(host, stored) == "taken" and dna.held_profile(host).id == "s1")
+  check(label .. "no refresh turn within a minute of a call", not dna.claim_refresh(host, true))
+  check(label .. "refuses an unreadable one and drops the one it held",
+    dna.take_profile(host, { id = "s2", rules = dna.array(), sendBody = dna.array() }) == "refused" and dna.held_profile(host) == nil)
+  dna.take_profile(host, stored)
+  check(label .. "drops it on a null profile", dna.take_profile(host, dna.null) == "dropped" and dna.held_profile(host) == nil)
+
+  dna.PROFILE_REFRESH_S = 0.05
+  dna.take_profile(host, stored)
+  ngx.sleep(0.06)
+  check(label .. "one request claims the refresh turn once it is due", dna.claim_refresh(host, true) and not dna.claim_refresh(host, true))
+  ngx.sleep(0.06)
+  dna.note_call(host, true)
+  check(label .. "a call puts the next turn off", not dna.claim_refresh(host, true))
+  dna.PROFILE_REFRESH_S = 60
+
+  ngx.sleep(1.05)
+  check(label .. "drops the profile once its life has passed", dna.held_profile(host) == nil)
+  dna.note_call(host, true)
+  check(label .. "the first request after a profile runs out claims a turn, however recent the last call",
+    dna.claim_refresh(host, false) and not dna.claim_refresh(host, false))
+end
+
+local turns = 0
+for _ = 1, 2 do
+  for i = 1, 1000 do
+    if dna.claim_refresh("busy" .. i .. ".example", false) then turns = turns + 1 end
+  end
+end
+check("per worker store: past its host limit a host claims no turn, rather than one per request", turns > 0 and turns <= 256)
+
+dna.PROFILE_DICT = "dna_profiles"
+
+dna.note_call("short.example", false)
+dna.take_profile("short.example", stored)
+ngx.sleep(1.05)
+check("refresh: a profile that lives under a minute leaves no clock that delays the next call",
+  dna.held_profile("short.example") == nil and dna.claim_refresh("short.example", false))
+dna.give_back_turn("short.example", false)
+check("refresh: a turn given back goes to the next request", dna.claim_refresh("short.example", false))
+
+dna.PROFILE_REFRESH_S = 0.05
+dna.take_profile("refresh.example", stored)
+ngx.sleep(0.06)
+check("refresh: one blocked request a minute takes the call, so a corrected profile can arrive",
+  dna.claim_refresh("refresh.example", true) and not dna.claim_refresh("refresh.example", true))
+dna.PROFILE_REFRESH_S = 60
+
+local site_budgets = dna.settings(function(name)
+  return ({ DNA_API_KEY = "k", DNA_TIMEOUT_MS = "300" })[name]
+end)
+local moved = dna.decision_budgets(site_budgets, dna.parse_profile(cjson.decode(
+  '{"id":"b","rules":[],"budgets":{"decisionMs":9000,"payingMs":9000}}')))
+check("budgets: never moves a budget the site set itself",
+  moved.timeout_ms == 300 and moved.payment_timeout_ms == 9000, moved.timeout_ms .. "/" .. moved.payment_timeout_ms)
 
 print(string.format("%d passed, %d failed", passed, failed))
 os.exit(failed == 0 and 0 or 1)

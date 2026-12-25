@@ -1,0 +1,109 @@
+{
+	admin off
+	auto_https off
+}
+
+:9001 {
+	handle /pass {
+		respond `{"action":"pass"}` 200
+	}
+	handle /block {
+		respond `{"action":"block","ruleId":"r1"}` 200
+	}
+	handle /paid {
+		respond `{"action":"pass","payment":{"headers":{"payment-response":"r1"},"setCookies":["__Host-d3pay=t"]}}` 200
+	}
+	handle /leaks {
+		@leaked expression `{http.request.body}.contains("cookie-value") || {http.request.body}.contains("key-value")`
+		respond @leaked `{"action":"block","ruleId":"leaked"}` 200
+		respond `{"action":"pass"}` 200
+	}
+	handle /profile-asks {
+		@sent expression `{http.request.body}.contains("cookie-value") && {http.request.body}.contains("key-value")`
+		respond @sent `{"action":"block","ruleId":"values-sent"}` 200
+		respond `{"action":"pass","profile":{"id":"p1","rules":[],"sendValues":{"headers":["x-api-key"],"cookies":["tier"]}}}` 200
+	}
+	handle /again-asks {
+		@sent expression `{http.request.body}.contains("cookie-value") && {http.request.body}.contains("key-value")`
+		respond @sent `{"action":"block","ruleId":"values-sent"}` 200
+		respond `{"action":"pass","again":{"send":["values"],"values":{"headers":["x-api-key"],"cookies":["tier"]}}}` 200
+	}
+	respond 503
+}
+
+:9002 {
+	respond "origin cookie=[{http.request.header.Cookie}] key=[{http.request.header.X-Api-Key}] query=[{http.request.uri.query}] orig=[{http.request.orig_uri}]" 200
+}
+
+:8080 {
+	dna {
+		api_key test
+		endpoint http://127.0.0.1:9001/pass
+	}
+	reverse_proxy 127.0.0.1:9002
+}
+
+:8081 {
+	dna {
+		api_key test
+		endpoint http://127.0.0.1:9001/block
+	}
+	reverse_proxy 127.0.0.1:9002
+}
+
+:8082 {
+	dna {
+		api_key test
+		endpoint http://127.0.0.1:9001/down
+	}
+	reverse_proxy 127.0.0.1:9002
+}
+
+:8083 {
+	dna
+	rewrite * /rewritten?{query}
+	respond "origin cookie=[{http.request.header.Cookie}] query=[{http.request.uri.query}] orig=[{http.request.orig_uri}]" 200
+}
+
+:8084 {
+	dna {
+		api_key test
+		endpoint http://127.0.0.1:9001/paid
+	}
+	reverse_proxy 127.0.0.1:9
+}
+
+:8085 {
+	dna {
+		api_key test
+		endpoint http://127.0.0.1:9001/paid
+	}
+	reverse_proxy 127.0.0.1:9
+	handle_errors {
+		respond "sorry" 502
+	}
+}
+
+:8086 {
+	dna {
+		api_key test
+		endpoint http://127.0.0.1:9001/leaks
+	}
+	reverse_proxy 127.0.0.1:9002
+}
+
+:8087 {
+	dna {
+		api_key test
+		endpoint http://127.0.0.1:9001/profile-asks
+	}
+	reverse_proxy 127.0.0.1:9002
+}
+
+:8088 {
+	dna {
+		api_key test
+		endpoint http://127.0.0.1:9001/again-asks
+	}
+	reverse_proxy 127.0.0.1:9002
+}

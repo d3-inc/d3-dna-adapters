@@ -94,15 +94,23 @@ export interface RequestPayload {
   adapterSet?: number;
   /** This install can relay /.well-known/d3/mcp on this origin. Absent on older builds and service bindings. */
   supportsSiteMcp?: true;
+  /** The id of the profile this build holds for the host; absent when it holds none. */
+  profileId?: string;
+  /** This call answers an `again`. The endpoint never asks twice: a second `again` would be a failed call. */
+  again?: true;
+  /** The request body, when the profile's `sendBody` or an `again` asked for it; or why it was kept back. */
+  body?: RequestBody;
   /** Whether the visitor reached the site over HTTPS. Chrome sends client hints and `Sec-Fetch-*` only to a secure origin, so their absence means nothing without this. */
   secure?: boolean;
   /** Forwarded headers the adapter dropped for length: present on the wire, so their absence is the cap's, not the visitor's. */
   droppedHeaders?: string[];
-  /** From revision 2: every cookie but the site's exclusions and our two; never stored. */
+  /** From revision 2: our own cookies but the two sent as headers, and the site's cookies DNA asked for; never stored. */
   cookies?: Record<string, string>;
   droppedCookies?: string[];
   /** More drops than a list holds: any unlisted name of that kind may have been sent. */
   droppedUnlisted?: { headers: boolean; cookies: boolean };
+  /** On this request, with the value kept at the site until DNA asks for it by name. Absent when nothing was. */
+  held?: NamedValues;
   /** The names the site keeps back, echoed so the worker reads them as withheld rather than absent. */
   excluded?: { headers: string[]; cookies: string[] };
   /** From revision 3; `source: 'headers'` is the client's own `Mcp-*` claim, not a call the adapter read. */
@@ -256,6 +264,7 @@ export const EDGE_MODES = [
   'payment-required',
   'payment-redirect',
   'payment-stub',
+  'relay',
 ] as const;
 
 export type EdgeMode = (typeof EDGE_MODES)[number];
@@ -290,6 +299,8 @@ export interface ResponseReport {
   contentLength?: number;
   /** The answer the adapter built itself (a 402, 302, 502 or 403); absent when the origin answered. */
   answer?: BuiltAnswer;
+  /** Each plan step's outcome, when the plan asked for a report. */
+  steps?: StepResult[];
 }
 
 /** Request attributes the policy engine matches on (beyond the verdict). */
@@ -333,6 +344,140 @@ export interface ClientDecision {
   payment?: PaymentInstruction;
   /** The site offers the DNA key as a tool argument: a revision 3 adapter adds it to `tools/list` and lifts it from calls. */
   mcpKeyArgument?: boolean;
+  /** Replaces the profile the build holds for this host; `null` drops it. Unchecked: `parseProfile` reads it. */
+  profile?: unknown;
+  /** Call once more, with the profile this answer carries and what `send` names, within `budgetMs`. Unchecked: `again.ts` reads it. */
+  again?: unknown;
+  /** Steps for this request and its response. Unchecked: `parsePlan` reads it. */
+  plan?: unknown;
+}
+
+export type HeaderStep =
+  | { do: 'header.set' | 'header.append'; name: string; value: string; must?: boolean }
+  | { do: 'header.remove'; name: string; must?: boolean };
+
+/** A named DNA service, never an address: the endpoint maps the name to the service it reaches. */
+export interface RelayTarget {
+  to: string;
+  budgetMs?: number;
+  /** `origin`, when absent, wherever the request or answer can still be served; `error` answers 502. */
+  onFail?: 'error' | 'origin';
+  /** `all` also sends the site's `Authorization` and cookies, and only where the site's own setting allows it. */
+  carry?: 'all';
+}
+
+/** A step this build cannot read, kept in its place so every other step reports under its own index. */
+export interface UnreadStep {
+  do: 'unread';
+  must?: boolean;
+}
+
+export type RequestStep =
+  | HeaderStep
+  | UnreadStep
+  | { do: 'cookie.remove'; name: string; must?: boolean }
+  | { do: 'query.remove'; name: string; must?: boolean }
+  | ({ do: 'relay' } & RelayTarget);
+
+/** Every part present must hold for a response step to run. `type` is the media type, lowercase, no parameters. */
+export interface StepCondition {
+  status?: number[];
+  type?: string[];
+}
+
+/** A tag from the closed list `html.insert` may add. `json` is a `<script type="application/ld+json">` block. */
+export type HtmlTag =
+  | { tag: 'script' | 'link' | 'meta'; attrs: Record<string, string> }
+  | { tag: 'json'; json: unknown; attrs?: Record<string, string> };
+
+export type HtmlAnchor = 'head-start' | 'head-end' | 'body-start' | 'body-end';
+
+export type HtmlInsertStep = { do: 'html.insert'; at: HtmlAnchor } & HtmlTag;
+
+/** In this phase a relay sends DNA the origin's answer, and serves what DNA makes of it. */
+export type ResponseStep =
+  | (HeaderStep & { when?: StepCondition })
+  | (HtmlInsertStep & { must?: boolean; when?: StepCondition })
+  | (RelayTarget & { do: 'relay'; when?: StepCondition })
+  | (UnreadStep & { when?: undefined });
+
+/** Response steps the profile keeps for every matching request that reaches the origin, with or without a plan. */
+export interface StandingSteps {
+  match: RequestMatch;
+  response: ResponseStep[];
+}
+
+export interface Plan {
+  request: RequestStep[];
+  response: ResponseStep[];
+  /** Send each step's outcome on the outcome report. */
+  report: boolean;
+  /** False switches the profile's standing steps off for this request. */
+  standing: boolean;
+}
+
+/**
+ * `skipped`: its `when` failed or the answer did not fit. `unsupported`: this build cannot run or read it. `failed`:
+ * it could not apply, as a relay not served. A step the plan requires that is unsupported or failed answers 502.
+ */
+export interface StepResult {
+  phase: 'request' | 'response';
+  index: number;
+  outcome: 'applied' | 'skipped' | 'unsupported' | 'failed';
+}
+
+/** One test on a header, query parameter or cookie value. Meanings match the worker's access rules; names follow Envoy's string matcher. */
+export type ValueTest =
+  | { op: 'exact' | 'prefix' | 'suffix' | 'contains'; value: string }
+  | { op: 'in'; values: string[] }
+  | { op: 'present' | 'absent' };
+
+/** One test on the canonical path. `prefix` covers whole segments, so `/a` never covers `/ab`. */
+export interface PathTest {
+  op: 'exact' | 'prefix' | 'suffix' | 'contains';
+  value: string;
+}
+
+/** Every test present must hold. Header names are lowercase; query and cookie names are exact. */
+export interface RequestMatch {
+  path?: PathTest;
+  method?: string[];
+  header?: Record<string, ValueTest>;
+  query?: Record<string, ValueTest>;
+  cookie?: Record<string, ValueTest>;
+}
+
+/**
+ * `site`: the site keeps bodies back. `too-large`: past the cap. `unreadable`: the platform could not hand it over
+ * whole. An empty body is an empty `base64`.
+ */
+export type RequestBody = { base64: string } | { omitted: 'site' | 'too-large' | 'unreadable' };
+
+export type ProfileRule =
+  | { id: string; then: 'block'; match: RequestMatch }
+  | { id: string; then: 'sample'; rate: number; match: RequestMatch }
+  | ({ id: string; then: 'relay'; match: RequestMatch } & RelayTarget);
+
+/** Header names are lowercase; cookie names are as sent. */
+export interface NamedValues {
+  headers: string[];
+  cookies: string[];
+}
+
+/** What a build applies before it calls, remembered per host until `ttlSeconds` pass. */
+export interface Profile {
+  id: string;
+  ttlSeconds: number;
+  /** First match wins. */
+  rules: ProfileRule[];
+  budgets?: { decisionMs?: number; payingMs?: number };
+  /** One header or cookie test each. A request any of them matches pays, as one presenting a built-in credential. */
+  credentials?: RequestMatch[];
+  /** Requests whose body goes with the call. Each names paths, so a profile never asks for every body. */
+  sendBody?: RequestMatch[];
+  /** Headers and cookies whose value goes with every call for the host, though it would otherwise stay at the site. */
+  sendValues?: Partial<NamedValues>;
+  standing?: StandingSteps[];
 }
 
 /**

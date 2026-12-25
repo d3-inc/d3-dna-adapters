@@ -163,6 +163,478 @@ async function siteMcp() {
   }
 }
 
+/** Requests to one host, which holds its own profile. */
+const onHost =
+  (host, port = SITES.include) =>
+  (path, init = {}) =>
+    send(port, path, { ...init, headers: { host, ...(init.headers ?? {}) } });
+
+/** Sends each tagged path, then reads DNA's log once. */
+async function sendAll(at, paths, init) {
+  const sent = [];
+  for (const path of paths) {
+    const id = tag();
+    sent.push({ id, res: await at(`${path}${path.includes('?') ? '&' : '?'}t=${id}`, init) });
+  }
+
+  await sleep(150);
+  const { decisions } = await log();
+  return sent.map(({ id, res }) => ({
+    res,
+    decisions: decisions.filter((d) => d.payload.url.includes(`t=${id}`)),
+  }));
+}
+
+const reportsFor = async (host, path) =>
+  (await log()).reports.filter((r) => r.report.host === host && r.report.path === path);
+
+const CREDENTIALS = { 'x-api-key': 'k3y-value', cookie: 'session=s3cret-value; theme=dark' };
+const HELD = { headers: ['x-api-key'], cookies: ['session', 'theme'] };
+const sameNames = (held, want) =>
+  JSON.stringify([held?.headers, held?.cookies]) === JSON.stringify([want.headers, want.cookies]);
+const keptHome = (payload) =>
+  payload !== undefined &&
+  sameNames(payload.held, HELD) &&
+  !/k3y-value|s3cret-value/.test(JSON.stringify(payload));
+const sentAsAsked = (payload) =>
+  payload?.headers['x-api-key'] === 'k3y-value' &&
+  JSON.stringify(payload.cookies) === '{"session":"s3cret-value"}' &&
+  sameNames(payload.held, { headers: [], cookies: ['theme'] });
+const originGotAll = (res) =>
+  res.json?.headers['x-api-key'] === CREDENTIALS['x-api-key'] &&
+  res.json?.headers.cookie === CREDENTIALS.cookie;
+
+async function heldValues() {
+  const ask = async (host, scenario) => {
+    const id = tag();
+    const res = await onHost(host)(`/page?t=${id}&scenario=${scenario}`, { headers: CREDENTIALS });
+    const payloads = (await seen(id)).decisions.map((d) => d.payload);
+    check(
+      `held values: the origin gets every one, on ${host} ${scenario}`,
+      originGotAll(res),
+      res.json?.headers
+    );
+    return payloads;
+  };
+
+  const plain = await ask('held.example', 'pass');
+  check('held values: named, never sent by default', plain.length === 1 && keptHome(plain[0]), plain);
+
+  const before = await ask('held-profile.example', 'profilevalues');
+  const under = await ask('held-profile.example', 'pass');
+  check(
+    'held values: sent on every call once the profile names them, and not before',
+    keptHome(before[0]) && under[0]?.profileId === 'p4' && sentAsAsked(under[0]),
+    [before, under]
+  );
+
+  const asked = await ask('held-again.example', 'againvalues');
+  check(
+    'held values: sent on the one more call an again asks for them on',
+    asked.length === 2 && keptHome(asked[0]) && sentAsAsked(asked[1]),
+    asked
+  );
+  const after = await ask('held-again.example', 'pass');
+  check('held values: and on no later one', after.length === 1 && keptHome(after[0]), after);
+}
+
+async function profiles() {
+  // ── A profile, held per host ───────────────────────────────────────────────
+  const host = 'profiled.example';
+  const at = onHost(host);
+  let id = tag();
+  await at(`/premium/a?t=${id}&scenario=profile`);
+  check(
+    'profile: the first call holds no profile, so names none',
+    (await seen(id)).decisions[0]?.payload.profileId === undefined
+  );
+
+  id = tag();
+  let res = await at(`/premium/a?t=${id}`);
+  let s = await seen(id);
+  check(
+    'profile: sends the id of the profile it holds on the next call',
+    s.decisions[0]?.payload.profileId === 'p1' && res.headers['x-d3-edge'] === 'pass',
+    s.decisions[0]?.payload.profileId
+  );
+  check(
+    'profile: a rule drawing at 1 states no rate when the site samples nothing',
+    s.decisions[0]?.sampleRate === undefined,
+    s.decisions[0]?.sampleRate
+  );
+
+  id = tag();
+  await send(SITES.include, `/premium/a?t=${id}`);
+  check(
+    'profile: held per host, so another host names none',
+    (await seen(id)).decisions[0]?.payload.profileId === undefined
+  );
+
+  for (const spelled of ['Profiled.Example', 'profiled.example:8443', 'profiled.example.:8443']) {
+    id = tag();
+    res = await onHost(spelled)(`/.env?t=${id}`);
+    s = await seen(id);
+    check(
+      `profile: ${spelled} is the host DNA read, so it holds that host's profile and evicts none`,
+      res.status === 403 && res.headers['x-d3-edge'] === 'local-block' && s.decisions.length === 0,
+      { status: res.status, n: s.decisions.length }
+    );
+  }
+
+  // ── Block rules, answered here ────────────────────────────────────────────
+  for (const [path, rule] of [
+    ['/.env', 'env'],
+    ['/notes.txt', 'txt'],
+  ]) {
+    id = tag();
+    res = await at(`${path}?t=${id}`);
+    s = await seen(id);
+    check(
+      `profile: blocks ${path} itself, a 403 naming the rule, with no call`,
+      res.status === 403 &&
+        res.json?.blocked === true &&
+        res.json?.ruleId === rule &&
+        res.headers['x-d3-edge'] === 'local-block' &&
+        s.decisions.length === 0,
+      { status: res.status, body: res.text, n: s.decisions.length }
+    );
+  }
+
+  check('profile: a local block is never reported', (await reportsFor(host, '/.env')).length === 0);
+
+  id = tag();
+  res = await at(`/robots.txt?t=${id}`);
+  s = await seen(id);
+  check(
+    'profile: never answers a well-known path locally',
+    res.status === 200 && res.headers['x-d3-edge'] === 'pass' && s.decisions.length === 1,
+    { status: res.status, n: s.decisions.length }
+  );
+
+  id = tag();
+  res = await at(`/a/../.env?t=${id}`);
+  check(
+    'profile: reads the path the way DNA does, dot segments resolved',
+    res.headers['x-d3-edge'] === 'local-block'
+  );
+  id = tag();
+  res = await at(`/%2Eenv?t=${id}`);
+  check('profile: an encoded path is left to DNA', res.headers['x-d3-edge'] !== 'local-block', res.headers);
+  id = tag();
+  res = await at(`/.env?t=${id}#x`);
+  s = await seen(id);
+  check(
+    'profile: a raw # in the target reads no path, so no block applies and the call is made',
+    res.headers['x-d3-edge'] !== 'local-block' && s.decisions.length === 1,
+    { edge: res.headers['x-d3-edge'], n: s.decisions.length }
+  );
+
+  // ── Sample rules ──────────────────────────────────────────────────────────
+  const coins = await sendAll(at, Array(12).fill('/coin'), {
+    headers: { cookie: '__Host-d3person=p; site=1' },
+  });
+  const sent = coins.filter((c) => c.decisions.length === 1);
+  const skipped = coins.filter((c) => c.decisions.length === 0);
+  check(
+    "profile: draws at a sample rule's rate and states it on the call",
+    sent.length > 0 && skipped.length > 0 && sent.every((c) => c.decisions[0].sampleRate === '0.5'),
+    { sent: sent.length, rates: sent.map((c) => c.decisions[0].sampleRate) }
+  );
+  check(
+    'profile: a request left out reaches the origin with nothing of ours, tagged unsampled',
+    skipped.every(
+      (c) =>
+        c.res.status === 200 &&
+        c.res.json?.origin &&
+        c.res.json.headers.cookie === 'site=1' &&
+        c.res.headers['x-d3-edge'] === 'unsampled'
+    ),
+    skipped.map((c) => [c.res.status, c.res.headers['x-d3-edge'], c.res.json?.headers?.cookie])
+  );
+  check(
+    'profile: a request left out is never reported',
+    (await reportsFor(host, '/coin')).length === sent.length
+  );
+
+  const blog = await sendAll(at, ['/blog', '/blog', '/blog']);
+  check(
+    'profile: the empty match sets the rate for every other request',
+    blog.filter((c) => c.decisions.length > 0).length <= 1,
+    blog.map((c) => c.res.headers['x-d3-edge'])
+  );
+
+  // ── Credentials ───────────────────────────────────────────────────────────
+  const paying = await sendAll(at, ['/blog', '/blog', '/blog'], { headers: { 'x-site-pay': '1' } });
+  check(
+    'profile: a request carrying a credential it names is never drawn out',
+    paying.every((c) => c.decisions.length === 1 && c.res.headers['x-d3-edge'] === 'pass'),
+    paying.map((c) => c.res.headers['x-d3-edge'])
+  );
+  res = await at(`/blog?t=${tag()}&scenario=error500`, { headers: { 'x-site-pay': '1' } });
+  check(
+    'profile: a request carrying a credential it names never fails open',
+    res.status === 502 && res.headers['x-d3-edge'] === 'fail-closed',
+    res.status
+  );
+  res = await at(`/contained/x?t=${tag()}`, { headers: { 'x-site-pay': '1' } });
+  check(
+    'profile: a request carrying a credential it names pays once M.access has raised',
+    res.headers['x-test-paying'] === 'true',
+    res.headers
+  );
+  res = await at(`/contained/x?t=${tag()}`);
+  check('profile: one without it does not', res.headers['x-test-paying'] === 'false', res.headers);
+
+  // ── The request body ──────────────────────────────────────────────────────
+  const binary = Buffer.from(Array.from({ length: 96 * 1024 }, (_, i) => (i * 7) % 256));
+  for (const [label, sentBody, type] of [
+    ['a JSON body', Buffer.from('{"q":"x"}'), 'application/json'],
+    ['a binary body nginx spooled to disk', binary, 'application/octet-stream'],
+    [
+      'a JSON body nginx spooled to disk',
+      Buffer.from(JSON.stringify({ q: 'x'.repeat(40_000) })),
+      'application/json',
+    ],
+    ['an empty body', Buffer.alloc(0), 'application/json'],
+  ]) {
+    id = tag();
+    res = await at(`/premium/body?t=${id}`, {
+      method: 'POST',
+      headers: { 'content-type': type },
+      body: sentBody,
+    });
+    s = await seen(id);
+    const sentToDna = s.decisions[0]?.payload.body;
+    check(
+      `body: ${label} the profile asks for goes with the call, byte for byte`,
+      sentToDna?.base64 === sentBody.toString('base64'),
+      sentToDna
+    );
+    check(
+      `body: the origin still gets ${label}`,
+      res.status === 200 && res.json?.bodyBytes === sentBody.length,
+      res.json?.bodyBytes
+    );
+  }
+
+  id = tag();
+  await at(`/premium/body?t=${id}`);
+  s = await seen(id);
+  check(
+    'body: a request without one says so when asked',
+    s.decisions[0]?.payload.body?.base64 === '',
+    s.decisions[0]?.payload.body
+  );
+
+  id = tag();
+  res = await at(`/premium/body?t=${id}`, { method: 'POST', body: Buffer.alloc(1_048_577, 1) });
+  s = await seen(id);
+  check(
+    'body: one past 1 MiB is named as kept back, and the origin gets it whole',
+    s.decisions[0]?.payload.body?.omitted === 'too-large' &&
+      s.decisions[0].payload.body.base64 === undefined &&
+      res.json?.bodyBytes === 1_048_577,
+    { omitted: s.decisions[0]?.payload.body?.omitted, bytes: res.json?.bodyBytes }
+  );
+
+  id = tag();
+  await at(`/premium/other?t=${id}`, { method: 'POST', headers: JSON_TYPE, body: '{"q":"x"}' });
+  s = await seen(id);
+  check(
+    'body: none goes off the paths the profile names',
+    s.decisions.length === 1 && !('body' in s.decisions[0].payload),
+    s.decisions[0]?.payload.body
+  );
+
+  // ── The install from before the include never holds one ───────────────────
+  id = tag();
+  res = await onHost(host, SITES.legacy)(`/.env?t=${id}`);
+  s = await seen(id);
+  check(
+    'profile: revision 1 never applies the host profile, nor names it',
+    res.headers['x-d3-edge'] === 'pass' && s.decisions[0]?.payload.profileId === undefined,
+    { edge: res.headers['x-d3-edge'], n: s.decisions.length }
+  );
+
+  // ── Dropped: on null, and on one this build cannot read ───────────────────
+  for (const [scenario, label] of [
+    ['profilenull', 'on profile: null'],
+    ['profilebad', 'on a profile it cannot read'],
+  ]) {
+    const dropping = onHost(`${scenario}.example`);
+    await dropping(`/premium/a?t=${tag()}&scenario=profile`);
+    await dropping(`/premium/a?t=${tag()}&scenario=${scenario}`);
+    id = tag();
+    res = await dropping(`/.env?t=${id}`);
+    s = await seen(id);
+    check(
+      `profile: drops the profile it holds ${label}`,
+      res.headers['x-d3-edge'] === 'pass' && s.decisions[0]?.payload.profileId === undefined,
+      { edge: res.headers['x-d3-edge'], profileId: s.decisions[0]?.payload.profileId }
+    );
+  }
+
+  // ── Again ─────────────────────────────────────────────────────────────────
+  id = tag();
+  res = await onHost('again.example')(`/again?t=${id}&scenario=again`, {
+    method: 'POST',
+    headers: JSON_TYPE,
+    body: '{"q":"x"}',
+  });
+  s = await seen(id);
+  const [first, second] = s.decisions.map((d) => d.payload);
+  check(
+    'again: calls once more under the profile the answer carried, as the same request',
+    s.decisions.length === 2 &&
+      first.requestId === second.requestId &&
+      first.profileId === undefined &&
+      first.body === undefined &&
+      first.again === undefined &&
+      second.again === true &&
+      second.profileId === 'p2' &&
+      second.body?.base64 === btoa('{"q":"x"}'),
+    s.decisions.map((d) => [d.payload.profileId, d.payload.body])
+  );
+  check(
+    'again: the second answer decides',
+    res.status === 200 && res.headers['x-d3-edge'] === 'pass',
+    res.headers
+  );
+
+  id = tag();
+  res = await onHost('again-body.example')(`/page?t=${id}&scenario=againbody`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/octet-stream' },
+    body: binary,
+  });
+  s = await seen(id);
+  check(
+    'again: sends a body only once the answer asks for it, from disk too',
+    s.decisions.length === 2 &&
+      !('body' in s.decisions[0].payload) &&
+      s.decisions[1].payload.body?.base64 === binary.toString('base64'),
+    s.decisions.map((d) => String(d.payload.body?.base64).slice(0, 40))
+  );
+  check('again: the origin still gets that body', res.json?.bodyBytes === binary.length, res.json?.bodyBytes);
+
+  id = tag();
+  res = await onHost('again-twice.example')(`/page?t=${id}&scenario=againtwice`);
+  s = await seen(id);
+  check(
+    'again: a second again in a row is a failed call',
+    s.decisions.length === 2 && res.headers['x-d3-edge'] === 'fail-open',
+    { n: s.decisions.length, edge: res.headers['x-d3-edge'] }
+  );
+  check('again: that failed call is reported as fail-open', s.reports[0]?.mode === 'fail-open', s.reports);
+
+  id = tag();
+  res = await onHost('again-paying.example')(`/page?t=${id}&scenario=againpaying`, {
+    headers: { 'x-site-pay': '1' },
+  });
+  s = await seen(id);
+  check(
+    'again: a credential the new profile names makes the request paying, so it never falls open',
+    s.decisions.length === 2 && res.status === 502 && res.json?.error === 'payment_unavailable',
+    { n: s.decisions.length, status: res.status, edge: res.headers['x-d3-edge'] }
+  );
+}
+
+// DNA_SAMPLE_RATE=0.001, DNA_LOCAL_RULES=false, DNA_SEND_BODY off, and an x-api-key and a session always sent:
+// what the site set itself, over the profile.
+async function site() {
+  const host = 'site-keeps.example';
+  const at = onHost(host);
+  let id = tag();
+  await at(`/premium/a?t=${id}&scenario=profile`, { headers: { 'signature-input': 'sig=()' } });
+  let s = await seen(id);
+  check(
+    'site: a signed request is never drawn out, and states rate 1',
+    s.decisions.length === 1 && s.decisions[0].sampleRate === '1',
+    s.decisions.map((d) => d.sampleRate)
+  );
+
+  const fresh = await sendAll(onHost('site-fresh.example'), ['/blog', '/blog', '/blog', '/blog']);
+  check(
+    'site: the first request on a host it holds nothing for takes the call at rate 1, whatever the draw says',
+    fresh[0].decisions.length === 1 && fresh[0].decisions[0].sampleRate === '1',
+    fresh.map((c) => c.decisions.map((d) => d.sampleRate))
+  );
+  check(
+    'site: and the rest of that minute is drawn as before',
+    fresh.slice(1).some((c) => c.decisions.length === 0 && c.res.headers['x-d3-edge'] === 'unsampled'),
+    fresh.map((c) => c.res.headers['x-d3-edge'])
+  );
+
+  const priced = await sendAll(at, ['/premium/a', '/premium/b', '/premium/c']);
+  check(
+    "site: keeps a priced path out of the site's own draw",
+    priced.every(
+      (c) =>
+        c.decisions.length === 1 &&
+        c.decisions[0].sampleRate === '1' &&
+        c.decisions[0].payload.profileId === 'p1'
+    ),
+    priced.map((c) => c.decisions.map((d) => d.sampleRate))
+  );
+
+  const encoded = await sendAll(at, ['/premium/%61', '/premium;x=1', '/premium/%61']);
+  check(
+    "site: an unreadable path is drawn at the profile's highest rate, not the site's own",
+    encoded.every((c) => c.decisions.length === 1 && c.decisions[0].sampleRate === '1'),
+    encoded.map((c) => c.decisions.map((d) => d.sampleRate))
+  );
+
+  const blocked = await sendAll(at, ['/.env', '/.env', '/.env']);
+  check(
+    'site: ignores block rules under DNA_LOCAL_RULES=false',
+    blocked.every((c) => c.res.status === 200 && c.res.headers['x-d3-edge'] !== 'local-block'),
+    blocked.map((c) => c.res.headers['x-d3-edge'])
+  );
+
+  const blog = await sendAll(at, ['/blog', '/blog', '/blog']);
+  check(
+    'site: its own rate wins over a sample rule that would not raise it',
+    blog.filter((c) => c.decisions.length > 0).length <= 1,
+    blog.map((c) => c.res.headers['x-d3-edge'])
+  );
+
+  for (const [label, ask] of [
+    ['the profile asks', (path) => at(`/premium/body?${path}`, { method: 'POST', body: 'private' })],
+    [
+      'an again asks',
+      (path) => at(`/premium/a?${path}&scenario=againbody`, { method: 'POST', body: 'private' }),
+    ],
+    ['nothing asks', (path) => at(`/premium/a?${path}`)],
+  ]) {
+    id = tag();
+    const kept = await ask(`t=${id}`);
+    s = await seen(id);
+    check(
+      `site: DNA_SEND_BODY off keeps the body back and says so when ${label}`,
+      s.decisions.length === (label === 'an again asks' ? 2 : 1) &&
+        s.decisions.every((d) => JSON.stringify(d.payload.body) === '{"omitted":"site"}') &&
+        kept.json?.body === (label === 'nothing asks' ? '' : 'private'),
+      { bodies: s.decisions.map((d) => d.payload.body), origin: kept.json?.body }
+    );
+  }
+
+  id = tag();
+  const res = await send(SITES.include, `/.well-known/d3/pay?t=${id}`, {
+    headers: { ...CREDENTIALS, cookie: `${CREDENTIALS.cookie}; sid=private` },
+  });
+  s = await seen(id);
+  check(
+    "site: DNA's own paths are never drawn out",
+    s.decisions.length === 1 && res.headers['x-d3-edge'] !== 'unsampled',
+    { n: s.decisions.length, edge: res.headers['x-d3-edge'] }
+  );
+  check(
+    'site: the values it chose to send go on every call, but one it also excludes',
+    sentAsAsked(s.decisions[0]?.payload),
+    s.decisions[0]?.payload
+  );
+}
+
 async function live() {
   // ── A pass, and what crossed to DNA ────────────────────────────────────────
   let id = tag();
@@ -193,7 +665,7 @@ async function live() {
   check('pass: the key as a bearer', s.decisions[0]?.auth === 'Bearer test-key');
   check(
     "pass: names this install, never the visitor's dna-adapter",
-    s.decisions[0]?.adapter === 'openresty:1.3.0',
+    s.decisions[0]?.adapter === 'openresty:1.4.1',
     s.decisions[0]?.adapter
   );
   check(
@@ -203,8 +675,8 @@ async function live() {
   );
   check(
     'pass: the site cookies but sid and ours',
-    p.cookies?.theme === 'dark' && !p.cookies?.sid && !p.cookies?.['__Host-d3pay'],
-    p.cookies
+    JSON.stringify(p.cookies) === '{}' && sameNames(p.held, { headers: [], cookies: ['theme'] }),
+    { cookies: p.cookies, held: p.held }
   );
   check(
     'pass: our cookies on their own headers',
@@ -1027,7 +1499,11 @@ async function live() {
   const lp = s.decisions[0]?.payload ?? {};
   check(
     'legacy: revision 1, the fixed list, no cookies',
-    lp.adapterSet === 1 && lp.headers && !lp.headers['x-custom'] && lp.cookies === undefined,
+    lp.adapterSet === 1 &&
+      lp.headers &&
+      !lp.headers['x-custom'] &&
+      lp.cookies === undefined &&
+      lp.held === undefined,
     lp
   );
   check(
@@ -1050,6 +1526,9 @@ async function live() {
     res.json?.result?.echo?._meta?.['dna.d3.com/key'] === 'k',
     res.text
   );
+
+  await heldValues();
+  await profiles();
 }
 
 async function disabled() {
@@ -1256,7 +1735,7 @@ async function unloaded() {
   check('no dna.lua: named once, at load', logCount(/cannot load dna\.lua/g) === 1);
 }
 
-const PHASES = { live, dead, disabled, nolib, unloaded };
+const PHASES = { live, site, dead, disabled, nolib, unloaded };
 const denied = await send(SITES.include, '/.well-known/d3/mcp?private', {
   method: 'POST',
   headers: JSON_TYPE,

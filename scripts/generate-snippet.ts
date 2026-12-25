@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { format, resolveConfig } from 'prettier';
 import { checkOrWrite } from './generated-file.ts';
-import { bundleProblem, sizeProblem, sizeReport } from './snippet-bundle.ts';
+import { bundleProblem, sizeProblem, sizeReport, withoutModulePathComments } from './snippet-bundle.ts';
 
 const ROOT = new URL('../', import.meta.url);
 
@@ -42,9 +42,12 @@ async function render(): Promise<string> {
     // The Workers runtime, and no platform shims: a Snippet has no Node built-ins.
     platform: 'neutral',
     target: 'es2022',
-    // Readable on purpose. Customers review what they paste into their own CDN,
-    // and a minified blob is not reviewable; the size budget is what pays for it.
-    minify: false,
+    // Names and syntax are minified, whitespace is not: with a decision's plan
+    // and relay the readable bundle is 46 KB of a 32 KB budget. One statement per
+    // line keeps the paste reviewable. Full minify is 23 KB on one line: the
+    // lever left for the next time the budget binds.
+    minifyIdentifiers: true,
+    minifySyntax: true,
     charset: 'utf8',
     legalComments: 'none',
     metafile: true,
@@ -55,7 +58,7 @@ async function render(): Promise<string> {
   if (problem !== undefined) refuse(problem);
 
   const config = await readFile(CONFIG_BLOCK, 'utf8');
-  const source = `${HEADER}\n${config}\n${out.text}`;
+  const source = `${HEADER}\n${config}\n${withoutModulePathComments(out.text)}`;
   const options = await resolveConfig(fileURLToPath(OUTPUT));
   return format(source, { ...options, parser: 'babel' });
 }

@@ -42,8 +42,9 @@ for image in "$PHP74_IMAGE" "$PHP83_IMAGE" "$PHP85_IMAGE"; do
 done
 
 down
-compose up -d --quiet-pull db mock fpm web >>"$setup_log" 2>&1 || fail 'starting the FPM site'
+compose up -d --quiet-pull db mock profilemock fpm web >>"$setup_log" 2>&1 || fail 'starting the FPM site'
 up 127.0.0.1:9020/__log
+up 127.0.0.1:9021/__log
 up 127.0.0.1:8130/
 wp() { compose run --rm -T cli wp "$@" >>"$setup_log" 2>&1; }
 wp core install --url=http://127.0.0.1:8130 --title=DNA --admin_user=admin --admin_password=admin \
@@ -112,11 +113,18 @@ cp -R ../d3-dna "$work/d3-dna" && rm "$work/d3-dna/src/Runtime.php"
 restart_fpm PLUGIN_DIR="$work/d3-dna"
 phase unloaded; unloaded=$?
 
+# DNA's profile: local blocks, sample rules, credentials, request bodies, held values and one more call; then what the site set wins.
+restart_fpm DNA_ENDPOINT=http://profilemock:9011/v1/decision
+phase profile; profiled=$?
+restart_fpm DNA_ENDPOINT=http://profilemock:9011/v1/decision DNA_LOCAL_RULES=false DNA_SAMPLE_RATE=1 DNA_SEND_BODY=false \
+  DNA_SEND_HEADERS=X-Api-Key DNA_SEND_COOKIES=tier
+phase profile-site; site_kept=$?
+
 # A REST prefix a plugin renamed, which nothing before WordPress's plugins can know. Last: it rewrites the site's routes.
 restart_fpm DNA_TEST_REST_PREFIX=wp-api
 compose run --rm -T -e DNA_TEST_REST_PREFIX=wp-api cli wp rewrite flush >>"$setup_log" 2>&1 || fail 'wp rewrite flush'
 phase prefix; prefix=$?
 
-failed=$(( live || dead || closed || off || pay || saved || mu || plugin || unloaded || prefix ))
+failed=$(( live || dead || closed || off || pay || saved || mu || plugin || unloaded || profiled || site_kept || prefix ))
 [ "$failed" -eq 0 ] || { echo "--- fpm log"; compose logs --tail 40 fpm; }
 exit "$failed"

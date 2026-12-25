@@ -19,7 +19,9 @@ interface Harness {
 
 // Fakes the Vercel seams so the middleware runs in plain Node. `hang` answers
 // only when the middleware's own budget aborts the call.
-function harness(decision: ClientDecision | { status: number } | 'throw' | 'hang'): Harness {
+function harness(
+  decision: ClientDecision | ClientDecision[] | { status: number } | 'throw' | 'hang'
+): Harness {
   const nextCalls: Harness['nextCalls'] = [];
   const rewriteCalls: Harness['rewriteCalls'] = [];
   const policyCalls: Harness['policyCalls'] = [];
@@ -59,11 +61,14 @@ function harness(decision: ClientDecision | { status: number } | 'throw' | 'hang
         });
       }
 
-      if ('status' in decision && !('action' in decision)) {
+      if (!Array.isArray(decision) && 'status' in decision && !('action' in decision)) {
         return new Response('boom', { status: decision.status });
       }
 
-      return Response.json(decision);
+      // A list answers each call in turn, and repeats its last answer.
+      return Response.json(
+        Array.isArray(decision) ? decision[Math.min(policyCalls.length, decision.length) - 1] : decision
+      );
     }) as typeof fetch,
   };
   return {
@@ -118,13 +123,39 @@ describe('createD3Middleware', () => {
     );
     const body = h.policyCalls[0].body as {
       headers: Record<string, string>;
-      cookies: unknown;
+      held: unknown;
       excluded: unknown;
     };
     expect(body.headers['x-partner']).toBe('acme');
     expect(body.headers['x-api-key']).toBeUndefined();
-    expect(body.cookies).toEqual({ plan: 'pro' });
+    expect(body.held).toEqual({ headers: [], cookies: ['plan'] });
     expect(body.excluded).toEqual({ headers: ['x-api-key'], cookies: ['sid'] });
+  });
+
+  it('sends the values an again asks for, then those its profile names, and no other', async () => {
+    const profile = { id: 'v1', rules: [], sendValues: { cookies: ['tier'] } };
+    const again = { send: ['values'], values: { headers: ['x-api-key'] } };
+    const h = harness([{ action: 'pass', profile, again }, { action: 'pass' }, { action: 'pass' }]);
+    const middleware = createD3Middleware(BASE_CONFIG, h.deps);
+    const visit = () =>
+      middleware(
+        new Request('https://values.example/offers', {
+          headers: { 'x-api-key': 'k3y', cookie: 'tier=gold; session=s3cret' },
+        })
+      );
+    await visit();
+    await visit();
+
+    const [first, second, next] = h.policyCalls.map(
+      (sent) =>
+        sent.body as { headers: Record<string, string>; cookies: unknown; held: unknown; again?: true }
+    );
+    expect(JSON.stringify(first)).not.toMatch(/k3y|gold|s3cret/);
+    expect(second.headers['x-api-key']).toBe('k3y');
+    expect(second.cookies).toEqual({ tier: 'gold' });
+    expect(next.cookies).toEqual({ tier: 'gold' });
+    expect(next.held).toEqual({ headers: ['x-api-key'], cookies: ['session'] });
+    expect([first.again, second.again, next.again]).toEqual([undefined, true, undefined]);
   });
 
   it('forwards every header but the credentials as debugHeaders only when configured', async () => {
@@ -544,10 +575,7 @@ describe('the request the site receives', () => {
       );
 
       expect(res.headers.get('x-d3-edge')).toBe(mode);
-      expect((h.policyCalls[0].body as { cookies: unknown }).cookies).toEqual({
-        theme: 'dark',
-        '__Host-d3visitor': 'V1',
-      });
+      expect((h.policyCalls[0].body as { cookies: unknown }).cookies).toEqual({ '__Host-d3visitor': 'V1' });
       expect(h.nextCalls[0]?.request?.headers?.get('cookie')).toBe('theme=dark');
     }
   });
@@ -583,21 +611,69 @@ describe('sampling', () => {
   it('sends a request the draw hits, stating its rate', async () => {
     vi.spyOn(Math, 'random').mockReturnValue(0.1);
     const h = harness({ action: 'pass' });
-    await createD3Middleware(SAMPLED, h.deps)(siteRequest());
-    expect(h.policyCalls[0].headers['x-d3-sample-rate']).toBe('0.25');
+    const middleware = createD3Middleware(SAMPLED, h.deps);
+    await middleware(siteRequest());
+    await middleware(siteRequest());
+    expect(h.policyCalls.map((call) => call.headers['x-d3-sample-rate'])).toEqual(['1', '0.25']);
+  });
+
+  it('calls once a minute whatever the draw says, so a newly priced page is not served free for long', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.9);
+    const clock = vi.spyOn(Date, 'now');
+    const h = harness({ action: 'pass' });
+    const middleware = createD3Middleware(SAMPLED, h.deps);
+    const modes: (string | null)[] = [];
+    for (const at of [3_000_000, 3_059_999, 3_060_000, 3_060_001]) {
+      clock.mockReturnValue(at);
+      modes.push((await middleware(siteRequest())).headers.get('x-d3-edge'));
+    }
+
+    expect(modes).toEqual(['pass', 'unsampled', 'pass', 'unsampled']);
+    expect(h.policyCalls.map((call) => call.headers['x-d3-sample-rate'])).toEqual(['1', '1']);
+  });
+
+  it('lets a request through when the once-a-minute call it took fails, even where the site fails closed', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.1);
+    const h = harness({ action: 'pass' });
+    const middleware = createD3Middleware(
+      { ...SAMPLED, failMode: 'closed' },
+      { ...h.deps, fetchImpl: (async () => new Response('boom', { status: 503 })) as typeof fetch }
+    );
+    const turn = await middleware(siteRequest());
+    const drawn = await middleware(siteRequest());
+
+    expect(turn.headers.get('x-d3-edge')).toBe('fail-open');
+    expect(drawn.headers.get('x-d3-edge')).toBe('fail-closed');
+  });
+
+  it('never lets a paying request through when the once-a-minute call it took fails', async () => {
+    const h = harness({ action: 'pass' });
+    const paying = new Request('https://ai.d3.com/page', {
+      headers: { 'payment-signature': 'eyJ4NDAyVmVyc2lvbiI6Mn0=' },
+    });
+    const res = await createD3Middleware(SAMPLED, {
+      ...h.deps,
+      fetchImpl: (async () => new Response('boom', { status: 503 })) as typeof fetch,
+    })(paying);
+
+    expect(res.status).toBe(502);
+    expect(res.headers.get('x-d3-edge')).toBe('fail-closed');
   });
 
   it('continues a request the draw misses without a decision or a report, credentials stripped', async () => {
     vi.spyOn(Math, 'random').mockReturnValue(0.9);
     const h = harness({ action: 'block' });
     const request = new Request('https://ai.d3.com/page', { headers: { 'x-payment': 'b'.repeat(8192) } });
-    const res = await createD3Middleware(SAMPLED, h.deps)(request);
+    const middleware = createD3Middleware(SAMPLED, h.deps);
+    await middleware(siteRequest());
+    await h.flushReports();
+    const called = { decisions: h.policyCalls.length, reports: h.reportCalls.length };
+    const res = await middleware(request);
     await h.flushReports();
 
     expect(res.headers.get('x-d3-edge')).toBe('unsampled');
-    expect(h.policyCalls).toHaveLength(0);
-    expect(h.reportCalls).toHaveLength(0);
-    expect(h.nextCalls[0]?.request?.headers?.get('x-payment')).toBeNull();
+    expect({ decisions: h.policyCalls.length, reports: h.reportCalls.length }).toEqual(called);
+    expect(h.nextCalls.at(-1)?.request?.headers?.get('x-payment')).toBeNull();
   });
 
   it('always sends a signed or paying request, at rate 1', async () => {
@@ -615,6 +691,130 @@ describe('sampling', () => {
     const h = harness({ action: 'pass' });
     await createD3Middleware(BASE_CONFIG, h.deps)(siteRequest());
     expect(h.policyCalls[0].headers).not.toHaveProperty('x-d3-sample-rate');
+  });
+});
+
+describe('profile', () => {
+  const profile = {
+    id: 'p1',
+    ttlSeconds: 300,
+    rules: [{ id: 'env', then: 'block', match: { path: { op: 'exact', value: '/.env' } } }],
+  };
+
+  it('blocks a request a profile rule matches, with no decision call, and sends its profile id on the next', async () => {
+    const h = harness({ action: 'pass', profile });
+    const middleware = createD3Middleware(BASE_CONFIG, h.deps);
+    await middleware(siteRequest('https://ai.d3.com/'));
+    const blocked = await middleware(siteRequest('https://ai.d3.com/.env'));
+    await middleware(siteRequest('https://ai.d3.com/page'));
+
+    expect(blocked.status).toBe(403);
+    expect(blocked.headers.get('x-d3-edge')).toBe('local-block');
+    expect(await blocked.json()).toEqual({ blocked: true, ruleId: 'env' });
+    expect(h.policyCalls).toHaveLength(2);
+    expect(h.policyCalls[1].body).toMatchObject({ profileId: 'p1' });
+  });
+
+  it('holds one profile for every spelling DNA reads as the host, so many ports never push it out', async () => {
+    const h = harness({ action: 'pass', profile });
+    const middleware = createD3Middleware(BASE_CONFIG, h.deps);
+    await middleware(siteRequest('https://spelled.example/'));
+    for (let port = 8000; port < 8300; port++) {
+      await middleware(siteRequest(`https://spelled.example:${port}/`));
+    }
+
+    const blocked = await middleware(siteRequest('https://spelled.example/.env'));
+
+    expect(blocked.headers.get('x-d3-edge')).toBe('local-block');
+    expect(
+      h.policyCalls.slice(1).every((call) => (call.body as { profileId?: string }).profileId === 'p1')
+    ).toBe(true);
+  });
+
+  it('answers a blocked request locally when the once-a-minute call it took fails', async () => {
+    const h = harness({ action: 'pass', profile });
+    let down = false;
+    const middleware = createD3Middleware(BASE_CONFIG, {
+      ...h.deps,
+      fetchImpl: (async (url: RequestInfo | URL, init?: RequestInit) =>
+        down && String(url) === URL
+          ? new Response('boom', { status: 503 })
+          : h.deps.fetchImpl!(url, init)) as typeof fetch,
+    });
+    const clock = vi.spyOn(Date, 'now');
+    try {
+      clock.mockReturnValue(2_000_000);
+      await middleware(siteRequest('https://ai.d3.com/'));
+      down = true;
+      clock.mockReturnValue(2_060_000);
+      const res = await middleware(siteRequest('https://ai.d3.com/.env'));
+
+      expect(res.status).toBe(403);
+      expect(res.headers.get('x-d3-edge')).toBe('local-block');
+      expect(h.nextCalls).toHaveLength(1);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("draws at a sample rule's rate and states it on the call", async () => {
+    const sampled = { id: 'p3', rules: [{ id: 'half', then: 'sample', rate: 0.5, match: {} }] };
+    const h = harness({ action: 'pass', profile: sampled });
+    const middleware = createD3Middleware(BASE_CONFIG, h.deps);
+    await middleware(siteRequest('https://ai.d3.com/'));
+    const draw = vi.spyOn(Math, 'random');
+    try {
+      draw.mockReturnValue(0.9);
+      const skipped = await middleware(siteRequest('https://ai.d3.com/a'));
+      draw.mockReturnValue(0.1);
+      await middleware(siteRequest('https://ai.d3.com/b'));
+
+      expect(skipped.headers.get('x-d3-edge')).toBe('unsampled');
+      expect(h.policyCalls).toHaveLength(2);
+      expect(h.policyCalls[1].headers['x-d3-sample-rate']).toBe('0.5');
+    } finally {
+      draw.mockRestore();
+    }
+  });
+
+  it('drops the profile it holds when a decision carries one it cannot read', async () => {
+    const h = harness([
+      { action: 'pass', profile },
+      { action: 'pass', profile: { id: 'p2', rules: 'not rules' } },
+      { action: 'pass' },
+    ]);
+    const middleware = createD3Middleware(BASE_CONFIG, h.deps);
+    await middleware(siteRequest('https://ai.d3.com/'));
+    await middleware(siteRequest('https://ai.d3.com/'));
+    const res = await middleware(siteRequest('https://ai.d3.com/.env'));
+
+    expect(h.policyCalls[1].body).toMatchObject({ profileId: profile.id });
+    expect(res.headers.get('x-d3-edge')).toBe('pass');
+    expect(h.policyCalls[2].body).not.toHaveProperty('profileId');
+  });
+
+  it('never answers a well-known path locally', async () => {
+    const wellKnown = {
+      id: 'p5',
+      rules: [{ id: 'known', then: 'block', match: { path: { op: 'contains', value: '.well-known' } } }],
+    };
+    const h = harness({ action: 'pass', profile: wellKnown });
+    const middleware = createD3Middleware(BASE_CONFIG, h.deps);
+    await middleware(siteRequest('https://ai.d3.com/'));
+    const res = await middleware(siteRequest('https://ai.d3.com/.well-known/acme-challenge/x'));
+
+    expect(res.headers.get('x-d3-edge')).toBe('pass');
+    expect(h.policyCalls).toHaveLength(2);
+  });
+
+  it('ignores block rules when localRules is false', async () => {
+    const h = harness({ action: 'pass', profile });
+    const middleware = createD3Middleware({ ...BASE_CONFIG, localRules: false }, h.deps);
+    await middleware(siteRequest('https://ai.d3.com/'));
+    const res = await middleware(siteRequest('https://ai.d3.com/.env'));
+
+    expect(res.headers.get('x-d3-edge')).toBe('pass');
+    expect(h.policyCalls).toHaveLength(2);
   });
 });
 
@@ -700,5 +900,405 @@ describe('same-site MCP', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('profile additions: credentials, request bodies and again', () => {
+  const order = () => new Request('https://ai.d3.com/quote', { method: 'POST', body: 'sku=1&size=é' });
+  const FORM_BODY = { base64: 'c2t1PTEmc2l6ZT3DqQ==' };
+  const asking = { id: 'asks', rules: [], sendBody: [{ path: { op: 'exact', value: '/quote' } }] };
+
+  it('calls once more with the profile an again answer carries, and acts on that answer', async () => {
+    const h = harness([{ action: 'pass', again: { budgetMs: 3000 }, profile: asking }, { action: 'block' }]);
+    const res = await createD3Middleware(BASE_CONFIG, h.deps)(order());
+
+    expect(res.status).toBe(403);
+    expect(h.policyCalls).toHaveLength(2);
+    expect(h.policyCalls[0].body).not.toHaveProperty('body');
+    expect(h.policyCalls[1].body).toMatchObject({ body: FORM_BODY, profileId: 'asks' });
+  });
+
+  it('sends the body an again asks for, and none when the site keeps bodies back', async () => {
+    const asked = harness([{ action: 'pass', again: { send: ['body'] } }, { action: 'pass' }]);
+    await createD3Middleware(BASE_CONFIG, asked.deps)(order());
+    const kept = harness([{ action: 'pass', again: { send: ['body'] } }, { action: 'pass' }]);
+    await createD3Middleware({ ...BASE_CONFIG, sendBody: false }, kept.deps)(order());
+
+    expect(asked.policyCalls[1].body).toMatchObject({ body: FORM_BODY });
+    expect(kept.policyCalls[1].body).toMatchObject({ body: { omitted: 'site' } });
+  });
+
+  it('treats a second again as a failed call, which falls open', async () => {
+    const h = harness({ action: 'pass', again: {}, profile: asking });
+    const res = await createD3Middleware(BASE_CONFIG, h.deps)(siteRequest());
+
+    expect(h.policyCalls).toHaveLength(2);
+    expect(res.headers.get('x-d3-edge')).toBe('fail-open');
+  });
+
+  it('fails closed when the profile an again answer carries makes the request paying and the second call fails', async () => {
+    const credentialed = {
+      id: 'cred-again',
+      rules: [],
+      credentials: [{ header: { 'x-site-pay': { op: 'present' } } }],
+    };
+    const h = harness([
+      { action: 'pass', again: {}, profile: credentialed },
+      { action: 'pass', again: {} },
+    ]);
+    const res = await createD3Middleware(
+      BASE_CONFIG,
+      h.deps
+    )(
+      new Request('https://ai.d3.com/paid', {
+        headers: { 'user-agent': 'GPTBot/1.0', 'x-site-pay': 'token' },
+      })
+    );
+
+    expect(res.status).toBe(502);
+  });
+
+  it('fails closed on a plan it refuses once the same answer names the credential the request carries', async () => {
+    const credentialed = {
+      id: 'cred-now',
+      rules: [],
+      credentials: [{ header: { 'x-site-pay': { op: 'present' } } }],
+    };
+    const h = harness({ action: 'pass', profile: credentialed, plan: { request: 'header.set' } });
+    const request = new Request('https://ai.d3.com/paid', { headers: { 'x-site-pay': 'token' } });
+
+    expect((await createD3Middleware(BASE_CONFIG, h.deps)(request)).status).toBe(502);
+  });
+
+  it('gives a paying first call no more than the time left before the platform deadline', async () => {
+    vi.useFakeTimers();
+    try {
+      const h = harness('hang');
+      const middleware = createD3Middleware({ ...BASE_CONFIG, paymentTimeoutMs: 25_000 }, h.deps);
+      let settled = false;
+      const res = middleware(
+        new Request('https://ai.d3.com/paid', {
+          headers: { 'user-agent': 'GPTBot/1.0', 'payment-signature': 'x' },
+        })
+      ).finally(() => (settled = true));
+      await vi.advanceTimersByTimeAsync(23_000);
+
+      expect(settled).toBe(true);
+      expect((await res).status).toBe(502);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('gives the second call only the time left before the platform deadline', async () => {
+    vi.useFakeTimers();
+    try {
+      const h = harness('hang');
+      let calls = 0;
+      const middleware = createD3Middleware(
+        { ...BASE_CONFIG, paymentTimeoutMs: 25_000 },
+        {
+          ...h.deps,
+          fetchImpl: (async (...args: Parameters<typeof fetch>) => {
+            if (calls++ > 0) return h.deps.fetchImpl!(...args);
+
+            vi.setSystemTime(Date.now() + 20_000);
+            return Response.json({ action: 'pass', again: { budgetMs: 25_000 } });
+          }) as typeof fetch,
+        }
+      );
+      const res = middleware(
+        new Request('https://ai.d3.com/paid', {
+          headers: { 'user-agent': 'GPTBot/1.0', 'payment-signature': 'x' },
+        })
+      );
+      await vi.advanceTimersByTimeAsync(3_000);
+
+      expect((await res).status).toBe(502);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('fails closed on a failed call for a request carrying a credential the profile names', async () => {
+    const credentialed = {
+      id: 'cred',
+      rules: [],
+      credentials: [{ header: { 'x-site-pay': { op: 'present' } } }],
+    };
+    const learn = harness({ action: 'pass', profile: credentialed });
+    const failing = harness({ status: 500 });
+    let calls = 0;
+    const middleware = createD3Middleware(BASE_CONFIG, {
+      ...learn.deps,
+      fetchImpl: ((...args: Parameters<typeof fetch>) =>
+        calls++ === 0 ? learn.deps.fetchImpl!(...args) : failing.deps.fetchImpl!(...args)) as typeof fetch,
+    });
+    await middleware(siteRequest('https://ai.d3.com/'));
+    const paying = await middleware(
+      new Request('https://ai.d3.com/paid', {
+        headers: { 'user-agent': 'GPTBot/1.0', 'x-site-pay': 'token' },
+      })
+    );
+    const plain = await middleware(siteRequest('https://ai.d3.com/paid'));
+
+    expect(paying.status).toBe(502);
+    expect(plain.headers.get('x-d3-edge')).toBe('fail-open');
+  });
+});
+
+describe('plan', () => {
+  it('runs the request steps on the request next() hands the site', async () => {
+    const h = harness({
+      action: 'pass',
+      plan: { request: [{ do: 'header.set', name: 'x-dna-agent', value: 'GPTBot' }], report: true },
+    });
+    await createD3Middleware(BASE_CONFIG, h.deps)(siteRequest());
+    await h.flushReports();
+
+    expect(h.rewriteCalls).toHaveLength(0);
+    expect(h.nextCalls[0].request?.headers?.get('x-dna-agent')).toBe('GPTBot');
+    expect(h.reportCalls[0].report.steps).toEqual([{ phase: 'request', index: 0, outcome: 'applied' }]);
+  });
+
+  it('answers 502 for a must response step it cannot run, and reports one it skips', async () => {
+    const must = harness({
+      action: 'pass',
+      plan: { response: [{ do: 'header.set', name: 'x-a', value: '1', must: true }] },
+    });
+    const refused = await createD3Middleware(BASE_CONFIG, must.deps)(siteRequest());
+
+    const optional = harness({
+      action: 'pass',
+      plan: { response: [{ do: 'header.set', name: 'x-a', value: '1' }], report: true },
+    });
+    await createD3Middleware(BASE_CONFIG, optional.deps)(siteRequest());
+    await optional.flushReports();
+
+    expect(refused.status).toBe(502);
+    expect(await refused.json()).toEqual({ error: 'step_unavailable' });
+    expect(must.nextCalls).toHaveLength(0);
+    expect(optional.reportCalls[0].report.steps).toEqual([
+      { phase: 'response', index: 0, outcome: 'unsupported' },
+    ]);
+  });
+
+  it('reports every step of a plan it refused with a 502', async () => {
+    const h = harness({
+      action: 'pass',
+      plan: {
+        request: [{ do: 'header.set', name: 'x-dna-agent', value: 'GPTBot' }],
+        response: [{ do: 'header.set', name: 'x-a', value: '1', must: true }],
+        report: true,
+      },
+    });
+    await createD3Middleware(BASE_CONFIG, h.deps)(siteRequest());
+    await h.flushReports();
+
+    expect(h.reportCalls[0].report.steps).toEqual([
+      { phase: 'request', index: 0, outcome: 'skipped' },
+      { phase: 'response', index: 0, outcome: 'unsupported' },
+    ]);
+  });
+
+  it('continues with next() when a query step names a parameter the URL does not carry', async () => {
+    const h = harness({ action: 'pass', plan: { request: [{ do: 'query.remove', name: 'utm_source' }] } });
+    await createD3Middleware(BASE_CONFIG, h.deps)(new Request('https://ai.d3.com/a?b=c%20d&flag'));
+
+    expect(h.nextCalls).toHaveLength(1);
+    expect(h.rewriteCalls).toHaveLength(0);
+  });
+});
+
+describe('relay', () => {
+  it('relays a request a profile rule names, and never sends the site its body', async () => {
+    const markdown = {
+      id: 'relay',
+      rules: [{ id: 'md', then: 'relay', to: 'markdown', match: { path: { op: 'exact', value: '/md' } } }],
+    };
+    const h = harness({ action: 'pass', profile: markdown });
+    const learnFetch = h.deps.fetchImpl!;
+    const relayed: Array<{ url: string; headers: Headers }> = [];
+    const middleware = createD3Middleware(BASE_CONFIG, {
+      ...h.deps,
+      fetchImpl: (async (url: RequestInfo | URL, init?: RequestInit) => {
+        if (String(url) === 'https://edge-api.d3.com/v1/relay') {
+          relayed.push({ url: String(url), headers: new Headers(init?.headers) });
+          return new Response('# md', { headers: { 'x-d3-relay': 'served' } });
+        }
+
+        return learnFetch(url, init);
+      }) as typeof fetch,
+    });
+    await middleware(siteRequest('https://ai.d3.com/'));
+    const res = await middleware(siteRequest('https://ai.d3.com/md'));
+
+    expect(await res.text()).toBe('# md');
+    expect(relayed[0].headers.get('x-d3-relay-service')).toBe('markdown');
+    expect(h.nextCalls).toHaveLength(1);
+  });
+  function withRelay(h: Harness, answer: () => Response) {
+    const relayed: Headers[] = [];
+    const deps: MiddlewareDeps = {
+      ...h.deps,
+      fetchImpl: (async (url: RequestInfo | URL, init?: RequestInit) => {
+        if (String(url) !== 'https://edge-api.d3.com/v1/relay') return h.deps.fetchImpl!(url, init);
+
+        relayed.push(new Headers(init?.headers));
+        return answer();
+      }) as typeof fetch,
+    };
+    return { deps, relayed };
+  }
+
+  it('sends a plan relay our cookies as headers and the payment credentials, as a rule relay does', async () => {
+    const h = harness({ action: 'pass', plan: { request: [{ do: 'relay', to: 'mcp' }] } });
+    const { deps, relayed } = withRelay(h, () => new Response('ok', { headers: { 'x-d3-relay': 'served' } }));
+    await createD3Middleware(
+      BASE_CONFIG,
+      deps
+    )(
+      new Request('https://ai.d3.com/mcp', {
+        headers: {
+          'user-agent': 'GPTBot/1.0',
+          cookie: 'session=abc; __Host-d3pay=pay123',
+          'payment-signature': 'sig',
+        },
+      })
+    );
+
+    expect(relayed[0].get('d3pay-session')).toBe('pay123');
+    expect(relayed[0].get('payment-signature')).toBe('sig');
+    expect(relayed[0].has('cookie')).toBe(false);
+  });
+
+  it('carries a settled payment receipt onto a relayed answer', async () => {
+    const h = harness({
+      action: 'pass',
+      payment: { headers: { 'payment-response': 'receipt' } },
+      plan: { request: [{ do: 'relay', to: 'mcp' }] },
+    } as unknown as ClientDecision);
+    const { deps } = withRelay(h, () => new Response('ok', { headers: { 'x-d3-relay': 'served' } }));
+    const res = await createD3Middleware(BASE_CONFIG, deps)(siteRequest('https://ai.d3.com/mcp'));
+
+    expect(res.headers.get('payment-response')).toBe('receipt');
+  });
+
+  it('carries a settled payment receipt onto the site answer a failed relay falls back to', async () => {
+    const h = harness({
+      action: 'pass',
+      payment: { headers: { 'payment-response': 'receipt' } },
+      plan: { request: [{ do: 'relay', to: 'markdown', onFail: 'origin' }] },
+    } as unknown as ClientDecision);
+    const { deps } = withRelay(h, () => {
+      throw new Error('unreachable');
+    });
+    const res = await createD3Middleware(BASE_CONFIG, deps)(siteRequest());
+
+    expect(res.headers.get('x-d3-edge')).toBe('fail-open');
+    expect(res.headers.get('payment-response')).toBe('receipt');
+  });
+
+  it('with relay switched off, skips a plan relay to the site, and answers 502 under onFail error', async () => {
+    const skip = harness({ action: 'pass', plan: { request: [{ do: 'relay', to: 'mcp' }] } });
+    const skipped = await createD3Middleware({ ...BASE_CONFIG, relay: false }, skip.deps)(siteRequest());
+
+    const must = harness({
+      action: 'pass',
+      plan: { request: [{ do: 'relay', to: 'mcp', onFail: 'error' }] },
+    });
+    const refused = await createD3Middleware({ ...BASE_CONFIG, relay: false }, must.deps)(siteRequest());
+
+    expect(skipped.headers.get('x-d3-edge')).toBe('pass');
+    expect(skip.nextCalls).toHaveLength(1);
+    expect(refused.status).toBe(502);
+    expect(await refused.json()).toEqual({ error: 'relay_unavailable' });
+  });
+
+  it('answers 502 for a relay that fails under onFail error', async () => {
+    const h = harness({
+      action: 'pass',
+      plan: { request: [{ do: 'relay', to: 'mcp', onFail: 'error' }] },
+    });
+    const { deps } = withRelay(h, () => {
+      throw new Error('unreachable');
+    });
+    const res = await createD3Middleware(BASE_CONFIG, deps)(siteRequest());
+
+    expect(res.status).toBe(502);
+    expect(await res.json()).toEqual({ error: 'relay_unavailable' });
+    expect(h.nextCalls).toHaveLength(0);
+  });
+
+  it('answers 502 for a response relay under onFail error, which this build can never run', async () => {
+    const h = harness({
+      action: 'pass',
+      plan: { response: [{ do: 'relay', to: 'edit', onFail: 'error' }] },
+    });
+    const res = await createD3Middleware(BASE_CONFIG, h.deps)(siteRequest());
+
+    expect(res.status).toBe(502);
+    expect(h.nextCalls).toHaveLength(0);
+  });
+
+  it.each([
+    [
+      'a must response step it cannot run',
+      { response: [{ do: 'header.set', name: 'x-a', value: '1', must: true }] },
+      {},
+    ],
+    ['a must step it cannot read', { request: [{ do: 'body.sign', must: true }] }, {}],
+    ['a relay that fails under onFail error', { request: [{ do: 'relay', to: 'mcp', onFail: 'error' }] }, {}],
+    [
+      'a relay under onFail error with relay off',
+      { request: [{ do: 'relay', to: 'mcp', onFail: 'error' }] },
+      { relay: false },
+    ],
+  ])("carries a settled payment's receipt and cookie on the 502 for %s", async (_case, plan, config) => {
+    const h = harness({
+      action: 'pass',
+      payment: { headers: { 'payment-response': 'receipt' }, setCookies: ['__Host-d3pay=s; Path=/; Secure'] },
+      plan,
+    } as unknown as ClientDecision);
+    const { deps } = withRelay(h, () => {
+      throw new Error('unreachable');
+    });
+    const res = await createD3Middleware({ ...BASE_CONFIG, ...config }, deps)(siteRequest());
+
+    expect(res.status).toBe(502);
+    expect(res.headers.get('x-d3-edge')).toBe('fail-closed');
+    expect(res.headers.get('payment-response')).toBe('receipt');
+    expect(res.headers.getSetCookie()).toEqual(['__Host-d3pay=s; Path=/; Secure']);
+  });
+
+  it("carries a settled payment's receipt onto the site when it refuses the plan and fails open", async () => {
+    const h = harness({
+      action: 'pass',
+      payment: { headers: { 'payment-response': 'receipt' } },
+      plan: { request: 'header.set' },
+    } as unknown as ClientDecision);
+    const res = await createD3Middleware(BASE_CONFIG, h.deps)(siteRequest());
+
+    expect(res.headers.get('x-d3-edge')).toBe('fail-open');
+    expect(res.headers.get('payment-response')).toBe('receipt');
+  });
+});
+
+describe('standing steps', () => {
+  it('ignores standing steps, must or not, which are not its mechanism, and keeps the rules beside them', async () => {
+    const profile = {
+      id: 'standing',
+      rules: [{ id: 'env', then: 'block', match: { path: { op: 'exact', value: '/.env' } } }],
+      standing: [{ match: {}, response: [{ do: 'html.insert', at: 'head-end', tag: 'nope', must: true }] }],
+    };
+    const h = harness({ action: 'pass', profile });
+    const middleware = createD3Middleware(BASE_CONFIG, h.deps);
+    await middleware(siteRequest('https://ai.d3.com/'));
+    const page = await middleware(siteRequest('https://ai.d3.com/page'));
+    const blocked = await middleware(siteRequest('https://ai.d3.com/.env'));
+
+    expect(page.headers.get('x-d3-edge')).toBe('pass');
+    expect(blocked.headers.get('x-d3-edge')).toBe('local-block');
+    expect(h.policyCalls[1].body).toMatchObject({ profileId: 'standing' });
   });
 });

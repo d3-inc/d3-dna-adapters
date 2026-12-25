@@ -115,7 +115,7 @@ function to_array($v)
 $parity = expand(json_decode(file_get_contents(__DIR__ . '/../../openresty/test/parity.json')));
 // A section the file lost would otherwise run no checks and pass.
 foreach (['constants', 'forwardAll', 'withheld', 'exclusionList', 'privateCacheControl', 'cookies', 'payParams', 'mcp', 'answers',
-    'results', 'exclusionOverflow', 'unreadableAnswers', 'edgeModes', 'recordableName', 'debugHeaders', 'settings'] as $section) {
+    'results', 'exclusionOverflow', 'unreadableAnswers', 'edgeModes', 'recordableName', 'debugHeaders', 'settings', 'againValues'] as $section) {
     if (empty($parity->{$section})) {
         echo "parity.json has no $section section\n";
         exit(1);
@@ -161,7 +161,8 @@ same('constants: NEVER_FORWARDED_HEADERS', P::NEVER_FORWARDED_HEADERS, $c->NEVER
 same('constants: MCP_KEY_ARGUMENT_SCHEMA', P::mcpKeyArgumentSchema(), $c->MCP_KEY_ARGUMENT_SCHEMA);
 
 foreach ($parity->forwardAll as $case) {
-    same('forwardAll: ' . $case->name, P::forwardAll(entries_of($case->headers), to_array($case->exclude), P::HEADER_LENGTH_CAPS), $case->out);
+    $forwarded = P::forwardAll(entries_of($case->headers), to_array($case->exclude), P::HEADER_LENGTH_CAPS, to_array($case->send ?? P::NO_VALUES));
+    same('forwardAll: ' . $case->name, $forwarded, $case->out);
 }
 
 foreach ($parity->withheld as $case) {
@@ -267,20 +268,32 @@ foreach ($parity->debugHeaders as $case) {
     same('debugHeadersOf: ' . $case->name, P::debugHeadersOf(entries_of($case->headers), $case->excluded), $case->out);
 }
 
+foreach ($parity->againValues as $case) {
+    same('againAsksForValues: ' . $case->name, P::againAsksForValues((object) ['action' => 'pass', 'again' => $case->again]), $case->out);
+}
+
 foreach ($parity->settings as $case) {
     $env = (array) $case->env;
     $s = P::settings(function ($name) use ($env) {
         return $env[$name] ?? null;
     });
     $want = to_array($case->out);
-    // This port does not sample: every request is sent, so it states no rate.
-    unset($want['sampleRate']);
+    // This port relays nothing to DNA but its own MCP path.
+    unset($want['relay'], $want['relayCarry']);
     same('readAdapterSettings: ' . $case->name, [
         'endpoint' => $s['endpoint'], 'apiKey' => $s['api_key'], 'failMode' => $s['fail_mode'],
         'timeoutMs' => $s['timeout_ms'], 'paymentTimeoutMs' => $s['payment_timeout_ms'],
         'debugLogRawPayload' => $s['debug_log_raw_payload'], 'exclude' => $s['exclude'],
+        'sampleRate' => $s['sample_rate'], 'localRules' => $s['local_rules'], 'sendBody' => $s['send_body'],
+        'sendValues' => $s['send_values'],
+        'chosenBySite' => [
+            'timeoutMs' => $s['chosen_by_site']['timeout_ms'], 'paymentTimeoutMs' => $s['chosen_by_site']['payment_timeout_ms'],
+            'sampleRate' => $s['chosen_by_site']['sample_rate'],
+        ],
     ], $want);
 }
+
+require __DIR__ . '/profile.php';
 
 // ── The port's own ───────────────────────────────────────────────────────────
 
@@ -372,7 +385,9 @@ list($p3, $m3) = P::extract($req, ['revision' => 3, 'exclude' => ['headers' => [
 check('revision 3 keeps an excluded header back', !isset($p3['headers']['x-custom']));
 check('revision 3 echoes the exclusion', $p3['excluded']['headers'] === ['x-custom']);
 check('revision 3 never forwards authorization', !isset($p3['headers']['authorization']));
-check('revision 3 forwards the site\'s cookies, not ours', $p3['cookies']['sid'] === '1' && !isset($p3['cookies']['__Host-d3pay']));
+check('revision 3 names the site\'s cookies, not ours, and sends neither', $p3['held'] === ['headers' => [], 'cookies' => ['sid']] && $p3['cookies'] === []);
+list($p3Sent) = P::extract($req, ['revision' => 3, 'exclude' => $none, 'send' => ['headers' => [], 'cookies' => ['sid']]]);
+check('revision 3 sends a cookie asked for, and holds nothing then', $p3Sent['cookies'] === ['sid' => '1'] && !isset($p3Sent['held']));
 check('revision 3 lifts the call\'s key', $p3['headers']['payment-authorization'] === 'Payment k');
 check('revision 3 strips it from the origin\'s body', $m3['origin_body'] !== null && strpos($m3['origin_body'], 'dna.d3.com') === false);
 check('revision 3 names the call', $p3['mcp']['method'] === 'tools/call' && $p3['mcp']['tool'] === 'a');
@@ -404,6 +419,9 @@ list($pEx) = P::extract($req, ['revision' => 3, 'exclude' => ['headers' => ['pay
 check('an excluded payment header is not lifted onto the payload', !isset($pEx['headers']['payment-authorization']));
 
 list($pDbg) = P::extract($req, ['revision' => 3, 'exclude' => $none, 'debug' => true]);
+list($pDbgHeld) = P::extract(['entries' => entries_of([['x-api-key', 'k'], ['sec-websocket-key', 'w']])] + $req, ['revision' => 3, 'exclude' => $none,
+    'debug' => true, 'send' => ['headers' => ['x-api-key'], 'cookies' => []]]);
+same('debug headers never carry a credential, even one the call sends', $pDbgHeld['debugHeaders'], ['sec-websocket-key' => 'w']);
 check('debug headers never carry authorization or cookies', isset($pDbg['debugHeaders']) && !isset($pDbg['debugHeaders']['authorization']) && !isset($pDbg['debugHeaders']['cookie']));
 
 // Our own answers.
@@ -586,6 +604,17 @@ check('strip: a request with nothing of ours is left exactly as PHP read it', [$
 // Flags shared across requests, here through the temp directory: the CLI has no APCu.
 $key = 'unit ' . uniqid();
 check('memory: a claim holds the key for its seconds', D3\Dna\Memory::claim($key, 60) && !D3\Dna\Memory::claim($key, 60));
+$claims = "$key contended";
+D3\Dna\Memory::claim($claims, 60);
+$claimFile = (new ReflectionMethod(D3\Dna\Memory::class, 'file'));
+if (PHP_VERSION_ID < 80100) $claimFile->setAccessible(true);
+$claimPath = $claimFile->invoke(null, $claims);
+touch($claimPath, time() - 120);
+$other = fopen($claimPath, 'c');
+flock($other, LOCK_EX);
+check('memory: a key another request is claiming is not claimed twice', !D3\Dna\Memory::claim($claims, 60));
+fclose($other);
+check('memory: and is claimed once that request lets go without it', D3\Dna\Memory::claim($claims, 60) && !D3\Dna\Memory::claim($claims, 60));
 D3\Dna\Memory::hold("$key held", 60);
 check('memory: a held flag is there, and gone once dropped', D3\Dna\Memory::holds("$key held", 60) && (D3\Dna\Memory::drop("$key held") || true) && !D3\Dna\Memory::holds("$key held", 60));
 check('memory: a flag older than asked is not held', !D3\Dna\Memory::holds($key, -1));

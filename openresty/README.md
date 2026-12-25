@@ -40,8 +40,8 @@ still served, but a request carrying a payment, one of DNA's cookies or a
    `dna.server.conf` to match.
 2. In `nginx.conf`, as [`nginx.conf`](./nginx.conf) here shows:
    - `include /etc/nginx/lua/dna.main.conf;` at the top, outside `http {}`;
-   - a `resolver`, `resolver_timeout` and `lua_ssl_trusted_certificate` in
-     `http {}`;
+   - a `resolver`, `resolver_timeout`, `lua_ssl_trusted_certificate` and
+     `lua_shared_dict dna_profiles 4m;` in `http {}`;
    - `include /etc/nginx/lua/dna.server.conf;` in each `server` you want
      covered. Every location in it inherits DNA.
 3. Set `DNA_API_KEY` in nginx's environment, with your key from
@@ -100,24 +100,87 @@ Each needs its `env` line, which `dna.main.conf` already has:
 | `DNA_PAYMENT_TIMEOUT_MS`    | `15000`                               | The budget for a request that pays: settlement happens inside it.                                            |
 | `DNA_EXCLUDE_HEADERS`       | unset                                 | Comma-separated header names that never leave your server. Up to 128: past that, a warning in the error log. |
 | `DNA_EXCLUDE_COOKIES`       | unset                                 | Comma-separated cookie names that never leave your server. Up to 128, likewise.                              |
+| `DNA_SEND_HEADERS`          | unset                                 | Comma-separated headers whose value is always sent: see [What leaves your server](#what-leaves-your-server). |
+| `DNA_SEND_COOKIES`          | unset                                 | Comma-separated cookies whose value is always sent, likewise.                                                |
 | `DNA_DEBUG_LOG_RAW_PAYLOAD` | unset                                 | `true` keeps every request header (but the excluded and the credentials below) on DNA's record. Debug only.  |
+| `DNA_SAMPLE_RATE`           | `1`                                   | Share of requests sent for a decision, as 1/n: see [Sampling](#sampling).                                    |
+| `DNA_LOCAL_RULES`           | unset                                 | `false` ignores the block rules DNA sends ahead, so every request takes the call.                            |
+| `DNA_SEND_BODY`             | unset                                 | `false` keeps every request body on your server: see [What leaves your server](#what-leaves-your-server).    |
 | `DNA_ENDPOINT`              | `https://edge-api.d3.com/v1/decision` | Leave unset unless we give you another.                                                                      |
+
+If you upgrade by replacing only the Lua files, replace `dna.main.conf` too, or
+add `env DNA_SEND_BODY;`, `env DNA_SEND_HEADERS;` and `env DNA_SEND_COOKIES;` to
+your own: without its line nginx hides a setting, and it does nothing.
+
+## Sampling
+
+`DNA_SAMPLE_RATE` sends only a share of requests for a decision, as 1/n
+(`0.25` sends 1 in 4; `0.3` is read as 1 in 3). The rest go straight to your
+upstream, our credentials stripped, tagged `x-d3-edge: unsampled`, and are not
+reported. Payments, signed requests, `/.well-known/d3/*` and
+`/.well-known/poppy.json` are always sent. Each call states its rate in
+`x-d3-sample-rate`, so DNA scales its counts back up
+([protocol](../PROTOCOL.md#sampling)). Once a minute per host one request takes
+the call whatever the draw says, and so does the first after a start, so a
+page DNA priced since is not skipped for long. If that call fails, the page is
+served even where the site fails closed; a paying request still gets a `502`.
+
+## Rules DNA sends ahead
+
+From 1.4.0 the install keeps the [profile](../PROTOCOL.md#the-profile) DNA
+sends for each host, in `lua_shared_dict dna_profiles` so every nginx worker
+holds the same one. Its block rules answer `403` with no call, tagged
+`x-d3-edge: local-block`, and its sample rules set the rate per path or header.
+Once a minute a request a block rule matches takes the call instead, so a
+corrected profile arrives. If that call fails, the block answers.
+
+| You set                                      | It wins over                                    |
+| -------------------------------------------- | ----------------------------------------------- |
+| `DNA_LOCAL_RULES=false`                      | every block rule                                |
+| `DNA_SAMPLE_RATE`                            | a sample rule with the same rate or a lower one |
+| `DNA_TIMEOUT_MS` or `DNA_PAYMENT_TIMEOUT_MS` | the profile's budget for it, and an `again`'s   |
+
+Without the `lua_shared_dict` line each worker keeps its own profiles, and the
+error log says so once an hour. The install from before the include files
+(revision 1) neither holds nor applies one.
 
 ## What leaves your server
 
-Every request header and cookie, except the names you exclude and these:
+Every request header, except the names you exclude and these:
 `Authorization`, `Proxy-Authorization`, the Cloudflare Access and Vercel OIDC
 headers, and `Mcp-Param-Dna-Key`, which goes as a payment header instead. Our
-own two cookies travel on headers of their own. A value past 2 KB, or past
-16 KB in all, is dropped and named; a few headers have their own limit, such as
-256 bytes for `Accept`. A body is never sent: its SHA-256 digest is, and for an
-MCP call, the method and the tool it names.
+own two cookies travel on headers of their own.
+
+**Your cookies and login headers go by name only.** DNA is told that a `session`
+cookie or an `X-Api-Key` header is there, not what it holds. This covers every
+cookie but DNA's own, and every header whose name
+[reads like a credential](../PROTOCOL.md#what-stays-at-the-site), such as one
+with `auth`, `token` or `key` in it. A value is sent only when:
+
+- DNA asks for it by name, because a rule of yours reads it; or
+- you name it in `DNA_SEND_HEADERS` or `DNA_SEND_COOKIES`.
+
+A name you exclude is never sent, whoever asks. Your upstream gets every header
+and cookie of yours unchanged.
+
+A value past 2 KB, or past 16 KB in all, is dropped and named; a few headers
+have their own limit, such as 256 bytes for `Accept`. Of a body, its SHA-256 digest is always sent, and for
+an MCP call, the method and the tool it names.
+
+**A request's body is sent when DNA asks for it**, because a rule of yours needs
+it: on the paths the profile names, or for one request DNA can't decide without
+it. The body goes whole, with whatever the visitor typed or uploaded in it, and
+your upstream gets it unchanged. One over 1 MiB is never sent: DNA is told it
+was too large. To keep every body on your server, set `DNA_SEND_BODY=false`. DNA
+is then told on each call that your site keeps bodies back, and decides without
+them.
 
 ## Response shape
 
 Every response carries `x-d3-edge`: `pass`, `block`, `fail-open`,
-`fail-closed`, `disabled`, or for a priced route `payment-required`,
-`payment-redirect` or `payment-stub`. A blocked request gets a `403`:
+`fail-closed`, `disabled`, `unsampled`, `local-block`, or for a priced route
+`payment-required`, `payment-redirect` or `payment-stub`. A blocked request
+gets a `403`:
 
 ```json
 { "blocked": true, "ruleId": "…", "tier": "…", "identity": "…" }
@@ -186,7 +249,8 @@ and a `proxy_pass` should not name `$request_uri`.
 
 `openresty/test/run.sh` runs this install in real OpenResty (Docker) against a mock
 DNA and checks the port against the protocol package's own answers
-(`test/parity.json`).
+(`test/parity.json`) and the shared profile cases in
+`packages/protocol/src/vectors/`.
 
 ### Earlier names
 

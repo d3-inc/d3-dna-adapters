@@ -1,10 +1,15 @@
 import {
   ADAPTER_SET,
+  applyRequestSteps,
+  applyResponseSteps,
   blockResponse,
   buildPaymentResponse,
+  canFallBackToOrigin,
   builtAnswerOf,
   configureEdgeLogging,
   createHttpPolicyClient,
+  decideWithOneAgain,
+  decisionBudgets,
   drawSampleRate,
   edgeLogger,
   edgeRequestPresentsPayment,
@@ -12,15 +17,36 @@ import {
   McpKeyArgumentMemory,
   mcpOriginRequest,
   isSwitchedOff,
+  localBlockResponse,
+  ProfileStore,
+  takeLocalTurn,
   readAdapterSettings,
+  relayEndpoint,
+  relayUnavailableResponse,
+  requestResults,
+  requiredStepFailed,
+  responseRelayFor,
+  requestFacts,
+  runRequestRelay,
+  sampleRateFor,
   pathOf,
   paymentEdgeMode,
+  parsePlan,
+  hasUnreadRequiredStep,
+  profileAsksForBody,
+  valuesToSend,
   paymentUnavailableResponse,
+  presentsProfileCredential,
   sendReport,
+  servedByRelay,
   isSiteMcpOrigin,
   serveSiteMcp,
   SITE_MCP_PATH,
   siteMcpRelay,
+  plannedRequestRelay,
+  standingStepsFor,
+  stepUnavailableResponse,
+  unrunResults,
   stripPaymentHeaders,
   unreadableCallResponse,
   withEdgeHeader,
@@ -31,7 +57,13 @@ import {
   type AdapterSettingName,
   type AdapterSettings,
   type EdgeMode,
+  type ResponseRelayHost,
+  type NamedValues,
+  type Profile,
+  type RelayTarget,
+  type StepResult,
 } from '@d3-inc/d3-dna-protocol';
+import { insertHtmlWithRewriter } from './edit-html';
 import { ADAPTER_NAME } from './adapter-name';
 import type { Env } from './env';
 import { handshakeFromTlsClientAuth } from './handshake';
@@ -43,6 +75,8 @@ configureEdgeLogging();
 const log = edgeLogger('cloudflare-adapter');
 
 const keyArgument = new McpKeyArgumentMemory();
+
+const profiles = new ProfileStore();
 
 type FetchHandler<E extends Env> = NonNullable<ExportedHandler<E>['fetch']>;
 
@@ -86,37 +120,123 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
       return withEdgeHeader(response, 'pass');
     }
 
+    const host = url.host;
+    const profile = profiles.current(host, Date.now());
+    const facts = requestFacts(request, settings.exclude);
+    const relayAt = relayEndpoint({
+      decisionUrl: policy.url,
+      bearer: policy.bearer,
+      binding: policy.binding,
+      exclude: settings.exclude,
+      enabled: settings.relay,
+      carryAllowed: settings.relayCarry,
+    });
+    const { outcome: local, refresh } = takeLocalTurn({
+      profiles,
+      host,
+      profile,
+      request,
+      facts,
+      settings,
+      relays: relayAt !== null,
+      now: Date.now(),
+    });
+    if (local.kind === 'block' && !refresh) {
+      return localBlockResponse(local.ruleId);
+    }
+
+    const hostRelay: ResponseRelayHost = {
+      at: relayAt,
+      profiles,
+      host,
+      ip: request.headers.get('cf-connecting-ip') ?? undefined,
+      fetchImpl: policy.fetch,
+      notServed: (to) => log.warn('relay not served', { host, to }),
+    };
+    const relayInstead = (toRelay: Request, target: RelayTarget) => servedByRelay(toRelay, target, hostRelay);
+
+    // The profile's standing steps run on every answer from the origin, called or not, unless a plan turns them off.
+    const standing = standingStepsFor(profile, facts);
+    const stepPowers = {
+      method: request.method,
+      siteOrigin: url.origin,
+      decoded: true,
+      insertHtml: insertHtmlWithRewriter,
+      relay: responseRelayFor(request, hostRelay),
+    };
+    // Null when a required standing step could not run or apply: the answer is then a 502, never the origin's.
+    const runStanding = async (response: Response): Promise<Response | null> => {
+      if (standing.length === 0) return response;
+
+      const edited = await applyResponseSteps(response, standing, stepPowers);
+      if (!requiredStepFailed(standing, edited.results)) return edited.response;
+
+      void edited.response.body?.cancel().catch(() => undefined);
+      return null;
+    };
+
+    const withStanding = async (response: Response, mode: 'fail-open' | 'unsampled'): Promise<Response> => {
+      const edited = await runStanding(response);
+
+      return edited === null ? stepUnavailableResponse(undefined) : withEdgeHeader(edited, mode);
+    };
+
+    const serveLocalRelay = async (target: RelayTarget): Promise<Response> => {
+      const served = await relayInstead(request, target);
+      if (served !== null) return served;
+
+      return canFallBackToOrigin(request.method, target)
+        ? withStanding(await originFetch(stripPaymentHeaders(request), env, ctx), 'fail-open')
+        : relayUnavailableResponse(undefined);
+    };
+
+    if (local.kind === 'relay' && !refresh) return serveLocalRelay(local.target);
+
     // Cloudflare-specific, so core stays platform-free: the client IP comes from
     // cf-connecting-ip, and the client certificate and connection facts from the
     // handshake this zone terminated (never from a header — see ExtractOptions).
     const cf = (request as Request<unknown, IncomingRequestCfProperties>).cf;
-    const host = url.host;
-    const { payload, mcp } = await extractEdgeRequest(request, {
-      ip: request.headers.get('cf-connecting-ip') ?? undefined,
-      handshake: handshakeFromTlsClientAuth(cf?.tlsClientAuth),
-      network: networkFactsFromCf(cf),
-      debugHeaders: settings.debugLogRawPayload,
-      // This adapter honours every revision: the forwarding, the MCP lift, strip and answer.
-      adapterSet: ADAPTER_SET,
-      exclude: settings.exclude,
-    });
-    if (supportsSiteMcp) payload.supportsSiteMcp = true;
+    const extractUnder = async (held: Profile | null, sendBody: boolean, again?: NamedValues) => {
+      const extracted = await extractEdgeRequest(request, {
+        ip: request.headers.get('cf-connecting-ip') ?? undefined,
+        handshake: handshakeFromTlsClientAuth(cf?.tlsClientAuth),
+        network: networkFactsFromCf(cf),
+        debugHeaders: settings.debugLogRawPayload,
+        // This adapter honours every revision: the forwarding, the MCP lift, strip and answer.
+        adapterSet: ADAPTER_SET,
+        exclude: settings.exclude,
+        sendValues: valuesToSend(settings.sendValues, held, again),
+        sendBody,
+        bodyAllowed: settings.sendBody,
+      });
+      if (supportsSiteMcp) extracted.payload.supportsSiteMcp = true;
+
+      if (held) extracted.payload.profileId = held.id;
+
+      return extracted;
+    };
+
+    const { payload, mcp } = await extractUnder(profile, profileAsksForBody(profile, facts));
 
     // Presence of a credential is all the adapter needs to tell the two budgets
     // apart, and it never decodes one (ADR 0032 decision 1); one lifted from an
     // MCP call's body counts when the payload carries it.
-    const paying = edgeRequestPresentsPayment(request, payload);
-    const sampleRate = drawSampleRate(request, settings.sampleRate, paying);
-    const client = createHttpPolicyClient(
-      {
-        url: policy.url,
-        bearer: policy.bearer,
-        timeoutMs: paying ? settings.paymentTimeoutMs : settings.timeoutMs,
-        adapterName: ADAPTER_NAME,
-        sampleRate: settings.sampleRate < 1 && sampleRate !== null ? sampleRate : undefined,
-      },
-      policy.fetch
-    );
+    let paying = edgeRequestPresentsPayment(request, payload) || presentsProfileCredential(profile, facts);
+    const rate = refresh ? 1 : sampleRateFor(local, settings.sampleRate);
+    const sampleRate = drawSampleRate(request, rate, paying);
+    const budgets = decisionBudgets(settings, profile);
+    const clientWithin = (timeoutMs: number) =>
+      createHttpPolicyClient(
+        {
+          url: policy.url,
+          bearer: policy.bearer,
+          timeoutMs,
+          adapterName: ADAPTER_NAME,
+          sampleRate: (settings.sampleRate < 1 || rate < 1) && sampleRate !== null ? sampleRate : undefined,
+        },
+        policy.fetch
+      );
+    const client = clientWithin(paying ? budgets.paymentTimeoutMs : budgets.timeoutMs);
     // The origin never sees a credential: not in a header, a cookie, the URL, or an MCP call's body.
     const forOrigin = () => mcpOriginRequest(stripPaymentHeaders(request), mcp);
     const requestId = crypto.randomUUID();
@@ -126,7 +246,7 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
     const reportOutcome = (
       mode: EdgeMode,
       response: Response,
-      extra: { originLatencyMs?: number; answer?: Promise<BuiltAnswer | undefined> }
+      extra: { originLatencyMs?: number; answer?: Promise<BuiltAnswer | undefined>; steps?: StepResult[] }
     ): Response => {
       const { response: counted, bodyBytes } = withBodyByteCount(response);
       ctx.waitUntil(
@@ -144,6 +264,7 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
               contentType: response.headers.get('content-type') ?? undefined,
               contentLength,
               answer,
+              ...(extra.steps === undefined ? {} : { steps: extra.steps }),
             },
             { url: policy.url, bearer: policy.bearer },
             policy.fetch
@@ -155,43 +276,86 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
 
     // The adapter's own answer goes into the report whole. The clone is taken here,
     // before the byte counter locks the stream; losing it loses the answer, not the report.
-    const reportBuilt = (mode: EdgeMode, response: Response): Response =>
-      reportOutcome(mode, response, { answer: builtAnswerOf(response).catch(() => undefined) });
-    const reportProxied = (mode: EdgeMode, response: Response, originLatencyMs: number): Response =>
-      reportOutcome(mode, response, { originLatencyMs });
+    const reportBuilt = (mode: EdgeMode, response: Response, steps?: StepResult[]): Response =>
+      reportOutcome(mode, response, { answer: builtAnswerOf(response).catch(() => undefined), steps });
+    const reportProxied = (
+      mode: EdgeMode,
+      response: Response,
+      originLatencyMs: number,
+      steps?: StepResult[]
+    ): Response => reportOutcome(mode, response, { originLatencyMs, steps });
 
-    if (mcp?.unreadableCredential) {
-      return reportBuilt('fail-closed', unreadableCallResponse(mcp.unreadableReason));
-    }
+    const serveOriginFailOpen = async (): Promise<Response> => {
+      const { response, originLatencyMs } = await timedOriginFetch(originFetch, forOrigin(), env, ctx);
+      const served = await runStanding(response);
+      return served === null
+        ? reportBuilt('fail-closed', stepUnavailableResponse(undefined))
+        : reportProxied('fail-open', withEdgeHeader(served, 'fail-open'), originLatencyMs);
+    };
 
-    // No decision and no report: an unsampled request costs what the adapter costs uninstalled.
-    if (sampleRate === null) return withEdgeHeader(await originFetch(forOrigin(), env, ctx), 'unsampled');
+    const answerFailedCall = async (): Promise<Response> => {
+      // The host's once-a-minute call failed, so the rule it stood in for answers.
+      if (refresh && local.kind === 'block') return localBlockResponse(local.ruleId);
 
-    let decision: ClientDecision;
-    // I/O unfreezes the Workers clock, so Date.now() advances across the fetch.
-    const policyStart = Date.now();
-    try {
-      decision = await client.getDecision(payload);
-    } catch (err) {
-      log.error('policy call failed', { err, elapsedMs: Date.now() - policyStart, paying });
+      if (refresh && local.kind === 'relay') return serveLocalRelay(local.target);
+
       // A paying request never falls open: the page is priced and the charge may
       // already have landed, so the answer is the same 502 the worker gives (ADR 0044).
       if (paying) {
         return reportBuilt('fail-closed', paymentUnavailableResponse());
       }
 
-      // Enforcement failure must never take the site down (§8), unless opted into fail-closed.
-      if (settings.failMode === 'closed') {
+      // Enforcement failure must never take the site down (§8), unless opted into fail-closed. The once-a-minute
+      // call is no failure of a request sampling would have let through uncalled.
+      if (settings.failMode === 'closed' && !refresh) {
         return reportBuilt('fail-closed', blockResponse({ action: 'block', failOpen: false }, 'fail-closed'));
       }
 
       // Stripped here too: an endpoint we could not reach is no reason to hand
       // the origin a credential, or put a browser-check answer in its access log.
-      const { response, originLatencyMs } = await timedOriginFetch(originFetch, forOrigin(), env, ctx);
-      return reportProxied('fail-open', withEdgeHeader(response, 'fail-open'), originLatencyMs);
+      return serveOriginFailOpen();
+    };
+
+    if (mcp?.unreadableCredential) {
+      if (refresh) profiles.giveBackTurn(host);
+
+      return reportBuilt('fail-closed', unreadableCallResponse(mcp.unreadableReason));
+    }
+
+    // No decision and no report: an unsampled request costs what the adapter costs uninstalled.
+    if (sampleRate === null) {
+      return withStanding(await originFetch(forOrigin(), env, ctx), 'unsampled');
+    }
+
+    let decision: ClientDecision;
+    // I/O unfreezes the Workers clock, so Date.now() advances across the fetch.
+    const policyStart = Date.now();
+    profiles.noteCall(host, Date.now());
+    try {
+      const first = await client.getDecision(payload);
+      decision = await decideWithOneAgain(
+        first,
+        { profiles, host, facts, settings, paying },
+        async (again) => {
+          paying = again.paying;
+          const { payload: repeated } = await extractUnder(again.profile, again.sendBody, again.sendValues);
+          repeated.requestId = requestId;
+          repeated.again = true;
+          return clientWithin(again.budgetMs).getDecision(repeated);
+        }
+      );
+    } catch (err) {
+      log.error('policy call failed', { err, elapsedMs: Date.now() - policyStart, paying });
+      return answerFailedCall();
     }
 
     log.info('policy-call', { elapsedMs: Date.now() - policyStart, action: decision.action });
+    if (profiles.takeFromDecision(host, decision.profile, Date.now()) === 'refused') {
+      log.warn('profile refused', { host });
+    }
+
+    paying ||= presentsProfileCredential(profiles.current(host, Date.now()), facts);
+
     if (decision.mcpKeyArgument !== undefined) keyArgument.remember(host, decision.mcpKeyArgument);
 
     if (decision.action === 'block') {
@@ -206,18 +370,77 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
       return reportBuilt(mode, buildPaymentResponse(decision.payment, mode, mcp?.rpc?.id));
     }
 
-    // The origin sees the receipt on its response and never the credential.
-    const { response, originLatencyMs } = await timedOriginFetch(originFetch, forOrigin(), env, ctx);
-    // A settled payment carries its receipt onto the origin's own response, and into an MCP result's `_meta`.
-    const receipted = withPaymentHeaders(withEdgeHeader(response, 'pass'), decision.payment);
-    const passed = mcp?.rpc
-      ? await withMcpResult(receipted, {
-          method: mcp.rpc.method,
-          meta: decision.payment?.meta,
-          keyArgument: keyArgument.isOn(host),
-        })
-      : receipted;
-    return reportProxied('pass', passed, originLatencyMs);
+    const plan = parsePlan(decision.plan);
+    if (plan === null) {
+      log.warn('plan refused', { host });
+      return withPaymentHeaders(await answerFailedCall(), decision.payment);
+    }
+
+    const requestSteps = plan?.request ?? [];
+    const responseSteps = plan?.response ?? [];
+    const standingOn = plan?.standing !== false;
+    const payment = decision.payment;
+    const reported = (results: StepResult[]) => (plan?.report ? results : undefined);
+    const responseUnrun = unrunResults('response', responseSteps);
+    if (hasUnreadRequiredStep([...requestSteps, ...responseSteps])) {
+      const steps = reported([...unrunResults('request', requestSteps), ...responseUnrun]);
+      return reportBuilt('fail-closed', stepUnavailableResponse(payment), steps);
+    }
+
+    const serveOriginWithSteps = async (
+      mode: 'pass' | 'fail-open',
+      results: StepResult[]
+    ): Promise<Response> => {
+      // The origin sees the receipt on its response and never the credential.
+      const { response: fromOrigin, originLatencyMs } = await timedOriginFetch(
+        originFetch,
+        applyRequestSteps(forOrigin(), requestSteps),
+        env,
+        ctx
+      );
+      const afterStanding = standingOn ? await runStanding(fromOrigin) : fromOrigin;
+      if (afterStanding === null) {
+        const steps = reported([...results, ...responseUnrun]);
+        return reportBuilt('fail-closed', stepUnavailableResponse(payment), steps);
+      }
+
+      const edited = await applyResponseSteps(afterStanding, responseSteps, stepPowers);
+      const steps = reported([...results, ...edited.results]);
+      if (requiredStepFailed(responseSteps, edited.results)) {
+        void edited.response.body?.cancel().catch(() => undefined);
+        return reportBuilt('fail-closed', stepUnavailableResponse(payment), steps);
+      }
+
+      // A settled payment carries its receipt onto the origin's own response, and into an MCP result's `_meta`.
+      const receipted = withPaymentHeaders(withEdgeHeader(edited.response, mode), payment);
+      const passed = mcp?.rpc
+        ? await withMcpResult(receipted, {
+            method: mcp.rpc.method,
+            meta: payment?.meta,
+            keyArgument: keyArgument.isOn(host),
+          })
+        : receipted;
+      return reportProxied(mode, passed, originLatencyMs, steps);
+    };
+
+    const relay = plannedRequestRelay(requestSteps);
+    if (relay === null) return serveOriginWithSteps('pass', requestResults(requestSteps));
+
+    // DNA reads our credentials, so a relay gets the request as the visitor sent it, with the plan's steps applied.
+    const relayed = await runRequestRelay({
+      relay,
+      method: request.method,
+      requestSteps,
+      responseSteps,
+      payment,
+      ...(relayAt === null
+        ? {}
+        : { relayInstead: () => relayInstead(applyRequestSteps(request, requestSteps), relay) }),
+      serveOrigin: (outcomes) => serveOriginWithSteps('fail-open', outcomes),
+      answerBuilt: (mode, response, failed) => reportBuilt(mode, response, reported(failed)),
+      answerRelayed: (response, applied) => reportOutcome('relay', response, { steps: reported(applied) }),
+    });
+    return 'answer' in relayed ? relayed.answer : serveOriginWithSteps('pass', relayed.results);
   };
 }
 
@@ -248,6 +471,7 @@ export function withD3Edge<E extends Env>(handler: ExportedHandler<E>): Exported
 interface PolicyTransport {
   url: string;
   bearer?: string;
+  binding: boolean;
   fetch: typeof fetch;
 }
 
@@ -268,12 +492,13 @@ function policyTransport(env: Env, settings: AdapterSettings): PolicyTransport |
     return {
       url: BINDING_DECISION_URL,
       bearer: envSetting(env, 'DNA_API_KEY') || undefined,
+      binding: true,
       fetch: (input, init) => binding.fetch(input, init),
     };
   }
 
   if (!settings.endpoint) return null;
-  return { url: settings.endpoint, bearer: settings.apiKey, fetch };
+  return { url: settings.endpoint, bearer: settings.apiKey, binding: false, fetch };
 }
 
 // wrangler passes unquoted TOML vars (`DNA_ENABLED = false`) as booleans and numbers, despite `Env`.

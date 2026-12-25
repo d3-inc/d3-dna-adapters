@@ -4,5 +4,11 @@
   "singleQuote": true,
   "tabWidth": 2,
   "semi": true,
-  "endOfLine": "lf"
+  "endOfLine": "lf",
+  "overrides": [
+    {
+      "files": "cloudflare-snippet/snippet.js",
+      "options": { "useTabs": true, "printWidth": 160 }
+    }
+  ]
 }

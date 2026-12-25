@@ -14,6 +14,21 @@ export const FORWARDED_MAX_COOKIES = 256;
 /** Per list: dropped headers, dropped cookies, and each exclusion list. */
 export const FORWARDED_MAX_NAMES = 128;
 
+/** Headers about one connection, never passed on: a proxy drops them, and no step may touch them. */
+export const HOP_BY_HOP_HEADERS: ReadonlySet<string> = new Set([
+  'connection',
+  'content-length',
+  'host',
+  'keep-alive',
+  'proxy-authenticate',
+  'proxy-authorization',
+  'proxy-connection',
+  'te',
+  'trailer',
+  'transfer-encoding',
+  'upgrade',
+]);
+
 /** SEP-2243's mirrors of the JSON-RPC method and the tool, resource or prompt it names. */
 export const MCP_METHOD_HEADER = 'mcp-method';
 

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { callsEndpoint, parseAdapterName } from '../packages/protocol/src/adapter/adapter-name.ts';
 import { RECIPES, recipeLiterals, recipeVersionProblems, type RecipeChange } from './recipe-names.ts';
@@ -17,6 +17,14 @@ describe('each recipe names itself', () => {
       expect(callsEndpoint(recipe.type, recipe.endpoint)).toBe(true);
     }
   );
+
+  it('lists every file the Caddy module builds from, so a new one raises the version too', () => {
+    const caddyModule = RECIPES.find((recipe) => recipe.type === 'caddy-module')!;
+    const built = readdirSync(new URL('../caddy-module/', import.meta.url))
+      .filter((file) => /^(?!.*_test\.go$).*\.go$|^go\.(?:mod|sum)$/.test(file))
+      .map((file) => `caddy-module/${file}`);
+    expect([...caddyModule.files].sort()).toEqual(built.sort());
+  });
 
   it('lists only files that exist', () => {
     for (const recipe of RECIPES) {

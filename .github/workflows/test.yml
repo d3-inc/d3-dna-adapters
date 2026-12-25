@@ -89,6 +89,15 @@ jobs:
           RESULT: ${{ needs.caddy.result }}
         run: test "$RESULT" = success
 
+  caddy-module:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Caddy's builder image runs vet, the tests, xcaddy and a smoke test, pinned by digest in run.sh.
+      - run: bash caddy-module/test/run.sh
+
   openresty:
     runs-on: ubuntu-latest
     steps:

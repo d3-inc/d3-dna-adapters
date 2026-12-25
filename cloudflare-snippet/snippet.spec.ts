@@ -4,6 +4,7 @@ import snippetDefault, { createSnippet, dnaEndpoint, type SnippetConfig } from '
 import { extractPayload } from '../packages/protocol/src/adapter/extract';
 import { NO_EXCLUSIONS } from '../packages/protocol/src/adapter/forward-all';
 import type { ClientDecision, RequestPayload } from '../packages/protocol/src/types';
+import planVectors from '../packages/protocol/src/vectors/plan-parse.json';
 
 // A 22-char base64url id, the shape `generateVisitorId` mints.
 const VISITOR_ID = 'v'.repeat(22);
@@ -101,7 +102,7 @@ describe('enforcement', () => {
 
     const call = log.policyCalls[0];
     expect(call.headers.get('authorization')).toBe(`Bearer ${KEY}`);
-    expect(call.headers.get('dna-adapter')).toBe('snippet:2.3.0');
+    expect(call.headers.get('dna-adapter')).toBe('snippet:2.4.0');
     expect(call.payload).toMatchObject({
       method: 'GET',
       url: '/page?x=1',
@@ -680,7 +681,8 @@ describe('revision 2 forwarding', () => {
 
     const { payload } = log.policyCalls[0];
     expect(payload.headers['x-tenant']).toBe('acme');
-    expect(payload.cookies).toMatchObject({ sid: 'abc', theme: 'dark' });
+    expect(payload.cookies).toEqual({});
+    expect(payload.held).toEqual({ headers: [], cookies: ['sid', 'theme'] });
     expect(payload.headerSet).toBeGreaterThanOrEqual(2);
     expect(payload.secure).toBe(true);
   });
@@ -694,11 +696,23 @@ describe('revision 2 forwarding', () => {
 
     const { payload } = log.policyCalls[0];
     expect(payload.headers['x-tenant']).toBeUndefined();
-    expect(payload.cookies?.sid).toBeUndefined();
-    expect(payload.cookies?.theme).toBe('dark');
+    expect(payload.held).toEqual({ headers: [], cookies: ['theme'] });
     // Echoed, not silent: a rule on an excluded name is skipped rather than
     // matching on a value the site never sent.
     expect(payload.excluded).toEqual({ headers: ['x-tenant'], cookies: ['sid'] });
+  });
+
+  it('should send the values CONFIG lists, since DNA cannot ask a Snippet for one', async () => {
+    const log = stubOutbound({ action: 'pass' });
+    await run(jarRequest('sid=abc; tier=gold', { 'x-api-key': 'k', 'x-auth-token': 't' }), {
+      sendHeaders: 'X-Api-Key',
+      sendCookies: 'tier',
+    });
+
+    const { payload } = log.policyCalls[0];
+    expect(payload.headers['x-api-key']).toBe('k');
+    expect(payload.cookies).toEqual({ tier: 'gold' });
+    expect(payload.held).toEqual({ headers: ['x-auth-token'], cookies: ['sid'] });
   });
 
   it('should never forward the credentials the platform owns', async () => {
@@ -896,5 +910,541 @@ describe('the drop list the snippet adds to', () => {
     expect(payload.droppedHeaders).toHaveLength(128);
     expect(payload.droppedHeaders).not.toContain('content-digest');
     expect(payload.droppedUnlisted?.headers).toBe(true);
+  });
+});
+
+const RELAY_URL = 'https://edge-api.d3.com/v1/relay';
+
+interface RelayLog extends FetchLog {
+  relayCalls: Request[];
+}
+
+/** `stubOutbound`, with DNA's relay answering `relayAnswer` and the origin throwing once `originThrows` is set. */
+function stubWithRelay(
+  decision: ClientDecision,
+  relayAnswer: () => Response,
+  { originThrows = false }: { originThrows?: boolean } = {}
+): RelayLog {
+  const log: RelayLog = { policyCalls: [], originCalls: [], otherCalls: [], relayCalls: [] };
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = input instanceof Request ? input : new Request(input, init);
+    if (request.url === POLICY_URL) {
+      log.policyCalls.push({ headers: request.headers, payload: (await request.json()) as RequestPayload });
+      return Response.json(decision);
+    }
+
+    if (request.url === RELAY_URL) {
+      log.relayCalls.push(request);
+      return relayAnswer();
+    }
+
+    if (input instanceof Request) {
+      log.originCalls.push(request);
+      if (originThrows) throw new Error('Too many subrequests');
+
+      return new Response('origin says hi', { status: 200, headers: { 'content-type': 'text/html' } });
+    }
+
+    log.otherCalls.push(request.url);
+    return new Response(null, { status: 500 });
+  });
+  return log;
+}
+
+function served(body = 'markdown says hi'): Response {
+  return new Response(body, {
+    status: 200,
+    headers: { 'x-d3-relay': 'served', 'content-type': 'text/markdown', 'x-from': 'relay' },
+  });
+}
+
+const RELAY_TO_MARKDOWN = { do: 'relay', to: 'markdown' };
+
+describe("a decision's plan: the shared vectors", () => {
+  it.each(planVectors.cases)('reads $reads of $name', async ({ plan, reads }) => {
+    stubOutbound({ action: 'pass', plan });
+    const res = await run(siteRequest(), { relay: false });
+
+    const text = JSON.stringify(plan);
+    const requiresMore = text.includes('"onFail":"error"') || (reads === 'some' && text.includes('"must"'));
+    const mode = reads === 'none' ? 'fail-open' : requiresMore ? 'fail-closed' : 'pass';
+    expect(res.headers.get('x-d3-edge')).toBe(mode);
+  });
+});
+
+describe("a decision's plan", () => {
+  it('runs request steps on what the origin gets, after our credentials are stripped', async () => {
+    const log = stubOutbound({
+      action: 'pass',
+      plan: {
+        request: [
+          { do: 'header.set', name: 'x-dna-agent', value: 'GPTBot' },
+          { do: 'header.append', name: 'accept', value: 'text/markdown' },
+          { do: 'header.remove', name: 'x-drop' },
+          { do: 'cookie.remove', name: 'tracking' },
+          { do: 'query.remove', name: 'utm_source' },
+        ],
+      },
+    });
+    const res = await run(
+      siteRequest({
+        url: 'https://ai.d3.com/page?x=1&utm_source=feed&d3pay_handoff=abc',
+        headers: {
+          accept: 'text/html',
+          'x-drop': 'gone',
+          cookie: `tracking=1; site=kept; __Host-d3pay=${SESSION}`,
+        },
+      })
+    );
+
+    expect(res.headers.get('x-d3-edge')).toBe('pass');
+    const origin = log.originCalls[0];
+    expect(origin.url).toBe('https://ai.d3.com/page?x=1');
+    expect(origin.headers.get('x-dna-agent')).toBe('GPTBot');
+    expect(origin.headers.get('accept')).toBe('text/html, text/markdown');
+    expect(origin.headers.has('x-drop')).toBe(false);
+    expect(origin.headers.get('cookie')).toBe('site=kept');
+  });
+
+  it("runs response header steps whose `when` holds on the origin's answer, before its own header", async () => {
+    stubOutbound(
+      {
+        action: 'pass',
+        plan: {
+          response: [
+            { do: 'header.append', name: 'link', value: '</.well-known/poppy.json>; rel="alternate"' },
+            {
+              do: 'header.set',
+              name: 'x-robots-tag',
+              value: 'noai',
+              when: { status: [200], type: ['text/html'] },
+            },
+            { do: 'header.set', name: 'x-missed', value: '1', when: { status: [404] } },
+            { do: 'header.remove', name: 'x-origin' },
+            { do: 'header.set', name: 'x-later', value: 'seen', when: { type: ['text/html'] } },
+          ],
+        },
+      },
+      { headers: { 'content-type': 'text/html; charset=utf-8', link: '</a>; rel="next"', 'x-origin': 'yes' } }
+    );
+    const res = await run(siteRequest());
+
+    expect(res.headers.get('link')).toBe('</a>; rel="next", </.well-known/poppy.json>; rel="alternate"');
+    expect(res.headers.get('x-robots-tag')).toBe('noai');
+    expect(res.headers.has('x-missed')).toBe(false);
+    expect(res.headers.has('x-origin')).toBe(false);
+    expect(res.headers.get('x-later')).toBe('seen');
+    expect(res.headers.get('x-d3-edge')).toBe('pass');
+  });
+
+  it('never runs a step on a protected header, and runs the ones beside it', async () => {
+    const beside = { do: 'header.set', name: 'x-beside', value: '1' };
+    for (const plan of [
+      { request: [{ do: 'header.set', name: 'authorization', value: 'Bearer forged' }] },
+      { request: [{ do: 'header.set', name: 'd3pay-session', value: SESSION }] },
+      { response: [{ do: 'header.set', name: 'set-cookie', value: 'a=1' }] },
+      { response: [{ do: 'header.remove', name: 'content-security-policy' }] },
+      { response: [{ do: 'header.set', name: 'x-d3-edge', value: 'forged' }] },
+    ]) {
+      const response = [...(plan.response ?? []), beside];
+      const log = stubOutbound({ action: 'pass', plan: { ...plan, response } });
+      const res = await run(siteRequest());
+
+      expect(res.headers.get('x-d3-edge')).toBe('pass');
+      expect(res.headers.get('x-beside')).toBe('1');
+      expect(log.originCalls[0].headers.has('authorization')).toBe(false);
+      expect(log.originCalls[0].headers.has('d3pay-session')).toBe(false);
+      expect(res.headers.has('set-cookie')).toBe(false);
+    }
+  });
+
+  it('answers 502 for a required step on a cookie or a parameter of ours, which it never runs', async () => {
+    for (const step of [
+      { do: 'cookie.remove', name: '__Host-d3pay', must: true },
+      { do: 'cookie.remove', name: '__Host-d3visitor', must: true },
+      { do: 'query.remove', name: 'd3pay_handoff', must: true },
+    ]) {
+      stubOutbound({ action: 'pass', plan: { request: [step] } });
+
+      expect((await run(siteRequest())).status).toBe(502);
+    }
+  });
+
+  it('runs a plan around a step from a later contract', async () => {
+    const log = stubOutbound({
+      action: 'pass',
+      plan: {
+        request: [
+          { do: 'header.rename', name: 'x-a' },
+          { do: 'header.set', name: 'x-dna-agent', value: 'GPTBot' },
+        ],
+      },
+    });
+    const res = await run(siteRequest(), { failMode: 'closed' });
+
+    expect(res.headers.get('x-d3-edge')).toBe('pass');
+    expect(log.originCalls[0].headers.get('x-dna-agent')).toBe('GPTBot');
+  });
+
+  it('answers 502 to a paying request whose plan it refuses, and never calls the origin', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const log = stubWithRelay(
+      { action: 'pass', plan: { request: [RELAY_TO_MARKDOWN, { do: 'header.remove', name: 'x-a' }] } },
+      served
+    );
+    const res = await run(siteRequest({ headers: { cookie: `__Host-d3pay=${SESSION}` } }));
+
+    expect(res.status).toBe(502);
+    expect(await res.json()).toEqual({ error: 'payment_unavailable' });
+    expect(res.headers.get('x-d3-edge')).toBe('fail-closed');
+    expect(log.originCalls).toHaveLength(0);
+    expect(log.relayCalls).toHaveLength(0);
+  });
+
+  it('answers 502 step_unavailable for a must step it cannot run, without calling the origin', async () => {
+    for (const step of [
+      {
+        do: 'html.insert',
+        at: 'head-end',
+        tag: 'meta',
+        attrs: { name: 'robots', content: 'noai' },
+        must: true,
+      },
+      { do: 'body.sign', must: true },
+      { do: 'relay', to: 'markdown', onFail: 'error', when: { status: [404] } },
+    ]) {
+      const log = stubWithRelay({ action: 'pass', plan: { response: [step] } }, served);
+      const res = await run(siteRequest());
+
+      expect(res.status).toBe(502);
+      expect(await res.json()).toEqual({ error: 'step_unavailable' });
+      expect(res.headers.get('x-d3-edge')).toBe('fail-closed');
+      expect(log.originCalls).toHaveLength(0);
+      expect(log.relayCalls).toHaveLength(0);
+    }
+  });
+
+  it('skips a step it cannot run that is not marked must, and runs the rest', async () => {
+    const log = stubWithRelay(
+      {
+        action: 'pass',
+        plan: {
+          response: [
+            { do: 'relay', to: 'markdown', when: { status: [200] } },
+            { do: 'body.sign' },
+            { do: 'header.set', name: 'x-robots-tag', value: 'noai' },
+          ],
+        },
+      },
+      served
+    );
+    const res = await run(siteRequest());
+
+    expect(await res.text()).toBe('origin says hi');
+    expect(res.headers.get('x-robots-tag')).toBe('noai');
+    expect(res.headers.get('x-d3-edge')).toBe('pass');
+    expect(log.relayCalls).toHaveLength(0);
+  });
+
+  it('sends no outcome report, even when the plan asks for one', async () => {
+    const log = stubOutbound({
+      action: 'pass',
+      plan: { request: [{ do: 'header.set', name: 'x-a', value: '1' }], report: true },
+    });
+    await run(siteRequest());
+
+    expect(log.otherCalls).toEqual([]);
+    expect(log.policyCalls).toHaveLength(1);
+    expect(log.originCalls).toHaveLength(1);
+  });
+});
+
+describe('relay by decision', () => {
+  it('serves a marked relay answer in place of the origin, on the one subrequest left', async () => {
+    const log = stubWithRelay(
+      {
+        action: 'pass',
+        plan: { request: [{ do: 'header.set', name: 'x-dna-agent', value: 'GPTBot' }, RELAY_TO_MARKDOWN] },
+      },
+      served
+    );
+    const res = await run(
+      siteRequest({
+        headers: {
+          'user-agent': 'GPTBot/1.0',
+          'cf-connecting-ip': '203.0.113.7',
+          authorization: 'Basic site-login',
+          cookie: `site=kept; __Host-d3pay=${SESSION}`,
+          'x-d3-relay-service': 'forged',
+          'x-internal-key': 'secret',
+        },
+      }),
+      { excludeHeaders: 'X-Internal-Key' }
+    );
+
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe('markdown says hi');
+    expect(res.headers.get('x-d3-edge')).toBe('relay');
+    expect(res.headers.has('x-d3-relay')).toBe(false);
+    expect(res.headers.get('x-from')).toBe('relay');
+    expect(log.originCalls).toHaveLength(0);
+    expect(log.policyCalls).toHaveLength(1);
+
+    const sent = log.relayCalls[0].headers;
+    expect(sent.get('authorization')).toBe(`Bearer ${KEY}`);
+    expect(sent.get('x-d3-relay-service')).toBe('markdown');
+    expect(sent.get('x-d3-method')).toBe('GET');
+    expect(sent.get('x-d3-host')).toBe('ai.d3.com');
+    expect(sent.get('x-d3-uri')).toBe('/page?x=1');
+    expect(sent.get('x-d3-real-ip')).toBe('203.0.113.7');
+    expect(sent.get('x-dna-agent')).toBe('GPTBot');
+    expect(sent.get('d3pay-session')).toBe(SESSION);
+    expect(sent.has('cookie')).toBe(false);
+    expect(sent.has('x-internal-key')).toBe(false);
+  });
+
+  it('sends the relay our credentials as a decision call does, and never the platform credentials', async () => {
+    const log = stubWithRelay({ action: 'pass', plan: { request: [RELAY_TO_MARKDOWN] } }, served);
+    await run(
+      siteRequest({
+        url: `https://ai.d3.com/page?x=1&d3pay_handoff=${HANDOFF}`,
+        headers: {
+          'cf-connecting-ip': '203.0.113.7',
+          cookie: `__Host-d3pay=${SESSION}; __Host-d3person=${PASS}`,
+          'payment-signature': 'sig',
+          'mcp-param-dna-key': KEY,
+          'x-vercel-oidc-token': 'oidc',
+          'cf-access-jwt-assertion': 'jwt',
+          'cf-access-client-id': 'id',
+          'cf-access-client-secret': 'secret',
+        },
+      })
+    );
+
+    const sent = log.relayCalls[0].headers;
+    expect(sent.get('payment-signature')).toBe('sig');
+    expect(sent.get('d3pay-session')).toBe(SESSION);
+    expect(sent.get('d3pay-person')).toBe(PASS);
+    expect(sent.get('x-d3-uri')).toBe(`/page?x=1&d3pay_handoff=${HANDOFF}`);
+    for (const name of [
+      'mcp-param-dna-key',
+      'x-vercel-oidc-token',
+      'cf-access-jwt-assertion',
+      'cf-access-client-id',
+      'cf-access-client-secret',
+    ]) {
+      expect(sent.has(name)).toBe(false);
+    }
+  });
+
+  it("puts the pass's payment headers and cookies on a served relay", async () => {
+    stubWithRelay(
+      {
+        action: 'pass',
+        payment: {
+          headers: { 'payment-receipt': 'receipt' },
+          setCookies: ['__Host-d3pay=ROTATED; Path=/; Secure; HttpOnly'],
+        },
+        plan: { request: [RELAY_TO_MARKDOWN] },
+      },
+      served
+    );
+    const res = await run(siteRequest({ headers: { cookie: `__Host-d3pay=${SESSION}` } }));
+
+    expect(res.headers.get('x-d3-edge')).toBe('relay');
+    expect(res.headers.get('payment-receipt')).toBe('receipt');
+    expect(res.headers.getSetCookie()).toContain('__Host-d3pay=ROTATED; Path=/; Secure; HttpOnly');
+    expect(res.headers.get('cache-control')).toMatch(/^private/);
+  });
+
+  it('answers 502 under onFail error for a relay answer that is not marked served', async () => {
+    for (const answer of [
+      () => new Response('unmarked', { status: 200 }),
+      () => new Response('other', { status: 200, headers: { 'x-d3-relay': 'Served' } }),
+    ]) {
+      const log = stubWithRelay(
+        { action: 'pass', plan: { request: [{ ...RELAY_TO_MARKDOWN, onFail: 'error' }] } },
+        answer
+      );
+      const res = await run(siteRequest());
+
+      expect(res.status).toBe(502);
+      expect(await res.json()).toEqual({ error: 'relay_unavailable' });
+      expect(res.headers.get('x-d3-edge')).toBe('fail-closed');
+      expect(log.originCalls).toHaveLength(0);
+    }
+  });
+
+  it.each([
+    ['a must step it cannot run', { response: [{ do: 'body.sign', must: true }] }, {}],
+    ['a relay not served under onFail error', { request: [{ ...RELAY_TO_MARKDOWN, onFail: 'error' }] }, {}],
+    [
+      'a relay under onFail error with relay off',
+      { request: [{ ...RELAY_TO_MARKDOWN, onFail: 'error' }] },
+      { relay: false },
+    ],
+  ])("carries a settled payment's receipt and cookie on the 502 for %s", async (_case, plan, config) => {
+    stubWithRelay(
+      {
+        action: 'pass',
+        payment: {
+          headers: { 'payment-receipt': 'receipt' },
+          setCookies: ['__Host-d3pay=s; Path=/; Secure'],
+        },
+        plan,
+      } as unknown as ClientDecision,
+      () => new Response('unmarked', { status: 200 })
+    );
+    const res = await run(siteRequest(), config);
+
+    expect(res.status).toBe(502);
+    expect(res.headers.get('x-d3-edge')).toBe('fail-closed');
+    expect(res.headers.get('payment-receipt')).toBe('receipt');
+    expect(res.headers.getSetCookie()).toEqual(['__Host-d3pay=s; Path=/; Secure']);
+  });
+
+  it("carries a settled payment's receipt onto the origin when it refuses the plan and fails open", async () => {
+    stubWithRelay(
+      {
+        action: 'pass',
+        payment: { headers: { 'payment-receipt': 'receipt' } },
+        plan: { request: 'header.set' },
+      } as unknown as ClientDecision,
+      () => new Response('unmarked', { status: 200 })
+    );
+    const res = await run(siteRequest());
+
+    expect(res.headers.get('x-d3-edge')).toBe('fail-open');
+    expect(res.headers.get('payment-receipt')).toBe('receipt');
+  });
+
+  it('falls back to the origin for a GET unless the relay step says otherwise', async () => {
+    const log = stubWithRelay(
+      { action: 'pass', plan: { request: [RELAY_TO_MARKDOWN] } },
+      () => new Response('unmarked', { status: 200 })
+    );
+    const res = await run(
+      siteRequest({
+        url: `https://ai.d3.com/page?x=1&d3pay_handoff=${HANDOFF}`,
+        headers: { cookie: `site=kept; __Host-d3pay=${SESSION}`, 'payment-signature': 'sig' },
+      })
+    );
+
+    expect(await res.text()).toBe('origin says hi');
+    expect(res.headers.get('x-d3-edge')).toBe('fail-open');
+    expect(log.originCalls).toHaveLength(1);
+    expect(log.originCalls[0].url).toBe('https://ai.d3.com/page?x=1');
+    expect(log.originCalls[0].headers.get('cookie')).toBe('site=kept');
+    expect(log.originCalls[0].headers.has('payment-signature')).toBe(false);
+  });
+
+  it("runs the plan's response header steps on the origin answer a failed relay falls back to", async () => {
+    stubWithRelay(
+      {
+        action: 'pass',
+        plan: {
+          request: [RELAY_TO_MARKDOWN],
+          response: [{ do: 'header.set', name: 'x-robots-tag', value: 'noai' }],
+        },
+      },
+      () => new Response('unmarked', { status: 200 })
+    );
+    const res = await run(siteRequest());
+
+    expect(res.headers.get('x-d3-edge')).toBe('fail-open');
+    expect(res.headers.get('x-robots-tag')).toBe('noai');
+  });
+
+  it("puts the pass's payment headers on the origin answer a failed relay falls back to", async () => {
+    stubWithRelay(
+      {
+        action: 'pass',
+        payment: { headers: { 'payment-receipt': 'receipt' } },
+        plan: { request: [{ ...RELAY_TO_MARKDOWN, onFail: 'origin' }] },
+      },
+      () => new Response('unmarked', { status: 200 })
+    );
+    const res = await run(siteRequest());
+
+    expect(res.headers.get('x-d3-edge')).toBe('fail-open');
+    expect(res.headers.get('payment-receipt')).toBe('receipt');
+  });
+
+  it('answers 502 when the platform refuses the fallback as a third subrequest', async () => {
+    stubWithRelay(
+      { action: 'pass', plan: { request: [{ ...RELAY_TO_MARKDOWN, onFail: 'origin' }] } },
+      () => new Response('unmarked', { status: 503 }),
+      { originThrows: true }
+    );
+    const res = await run(siteRequest());
+
+    expect(res.status).toBe(502);
+    expect(await res.json()).toEqual({ error: 'relay_unavailable' });
+  });
+
+  it('never falls back to the origin for a request with a body', async () => {
+    const log = stubWithRelay(
+      { action: 'pass', plan: { request: [{ ...RELAY_TO_MARKDOWN, onFail: 'origin' }] } },
+      () => new Response('unmarked', { status: 200 })
+    );
+    const res = await run(siteRequest({ method: 'POST', body: '{"a":1}' }));
+
+    expect(res.status).toBe(502);
+    expect(log.originCalls).toHaveLength(0);
+  });
+
+  it('streams a POST body to the relay as it came', async () => {
+    const log = stubWithRelay({ action: 'pass', plan: { request: [RELAY_TO_MARKDOWN] } }, served);
+    const res = await run(siteRequest({ method: 'POST', body: '{"a":1}' }));
+
+    expect(res.headers.get('x-d3-edge')).toBe('relay');
+    expect(log.relayCalls[0].method).toBe('POST');
+    expect(await log.relayCalls[0].text()).toBe('{"a":1}');
+  });
+
+  it('with relay off, answers 502 under onFail error and sends any other to the origin', async () => {
+    const must = stubWithRelay(
+      { action: 'pass', plan: { request: [{ ...RELAY_TO_MARKDOWN, onFail: 'error' }] } },
+      served
+    );
+    const refused = await run(siteRequest(), { relay: false });
+    expect(refused.status).toBe(502);
+    expect(await refused.json()).toEqual({ error: 'relay_unavailable' });
+    expect(must.originCalls).toHaveLength(0);
+    expect(must.relayCalls).toHaveLength(0);
+
+    const plain = stubWithRelay(
+      {
+        action: 'pass',
+        plan: { request: [{ do: 'header.set', name: 'x-dna-agent', value: 'GPTBot' }, RELAY_TO_MARKDOWN] },
+      },
+      served
+    );
+    const passed = await run(siteRequest(), { relay: false });
+    expect(passed.headers.get('x-d3-edge')).toBe('pass');
+    expect(plain.relayCalls).toHaveLength(0);
+    expect(plain.originCalls[0].headers.get('x-dna-agent')).toBe('GPTBot');
+  });
+
+  it('relays to nothing but https beside the decision endpoint', async () => {
+    const decisionUrl = 'http://dna.internal/v1/decision';
+    const otherCalls: string[] = [];
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = input instanceof Request ? input : new Request(input, init);
+      if (request.url !== decisionUrl) {
+        otherCalls.push(request.url);
+        return new Response('origin says hi');
+      }
+
+      return Response.json({
+        action: 'pass',
+        plan: { request: [{ ...RELAY_TO_MARKDOWN, onFail: 'error' }] },
+      });
+    });
+    const res = await run(siteRequest(), { endpoint: decisionUrl });
+
+    expect(res.status).toBe(502);
+    expect(await res.json()).toEqual({ error: 'relay_unavailable' });
+    expect(otherCalls).toEqual([]);
   });
 });

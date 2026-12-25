@@ -96,6 +96,110 @@
           "packages/protocol/src/x402/payment-header.spec.ts: counts a session at its cap, as our cookie and as the forwarded header"
         ]
       }
+    },
+    {
+      "since": "0.15.0",
+      "sends": 3,
+      "proves": {
+        "credentials": [
+          "packages/cloudflare-adapter/src/index.spec.ts: forwards only our cookie, strips it before the origin, and appends the Set-Cookie a redemption returns",
+          "packages/cloudflare-adapter/src/index.spec.ts: should still keep our credentials off the origin when it fails open",
+          "packages/protocol/src/adapter/extract.spec.ts: forwards the browser-check pass under its own name, and only under its cap"
+        ],
+        "namespace": [
+          "packages/cloudflare-adapter/src/index.spec.ts: should forward a lone visitor id to DNA and keep it from the origin, on a pass and when it fails open",
+          "packages/cloudflare-adapter/src/index.spec.ts: strips ours from the challenge it sends on",
+          "packages/cloudflare-adapter/src/index.spec.ts: strips ours even with nothing configured",
+          "packages/protocol/src/x402/payment-header.spec.ts: removes the visitor id even when it is the only cookie of ours",
+          "packages/protocol/src/x402/payment-header.spec.ts: removes a parameter wearing our prefix, not only the three we read",
+          "packages/protocol/src/adapter/forward-all.spec.ts: forwards the visitor id behind a jar past the shared cap",
+          "packages/protocol/src/adapter/forward-all.spec.ts: forwards it behind any number of cookies wearing our prefix"
+        ],
+        "forward-all": [
+          "packages/cloudflare-adapter/src/index.spec.ts: declares revision 3, forwards every header and cookie, and keeps back what the site lists",
+          "packages/protocol/src/adapter/forward-all.spec.ts: forwards every header but the never-forwarded, lowercased"
+        ],
+        "answer": [
+          "packages/cloudflare-adapter/src/index.spec.ts: should return a machine-readable 403 on block without touching the origin",
+          "packages/cloudflare-adapter/src/index.spec.ts: never reaches the origin for a status it was handed",
+          "packages/cloudflare-adapter/src/index.spec.ts: fails closed with 502 payment_unavailable when the decision call throws and a payment header is present",
+          "packages/cloudflare-adapter/src/index.spec.ts: never falls open on a payment lifted from the body"
+        ],
+        "decorate": [
+          "packages/cloudflare-adapter/src/index.spec.ts: carries a receipt onto the origin response when nothing terminates",
+          "packages/protocol/src/adapter/payment-response.spec.ts: appends our Set-Cookie after the origin cookie rather than replacing it"
+        ],
+        "bare-pass": [
+          "packages/cloudflare-adapter/src/index.spec.ts: should proxy to origin on pass and tags the response",
+          "packages/cloudflare-adapter/src/index.spec.ts: should build nothing for the origin from a pass verdict"
+        ],
+        "rewrite-body": [
+          "packages/cloudflare-adapter/src/index.spec.ts: lifts a call's payment for the decision and never lets it reach the origin",
+          "packages/cloudflare-adapter/src/index.spec.ts: adds the receipt to the origin's JSON result"
+        ],
+        "set-cookies": [
+          "packages/cloudflare-adapter/src/index.spec.ts: appends a visitor id beside the Set-Cookie a redemption returns",
+          "packages/cloudflare-adapter/src/index.spec.ts: answers a redirect with each cookie it was handed",
+          "packages/protocol/src/adapter/payment-response.spec.ts: answers every cookie, each as a Set-Cookie of its own, after the one in headers",
+          "packages/protocol/src/adapter/payment-response.spec.ts: appends every extra cookie after ours and the origin cookie",
+          "packages/protocol/src/adapter/payment-response.spec.ts: carries a cookie-only instruction and keeps it out of a shared cache"
+        ],
+        "long-credentials": [
+          "packages/cloudflare-adapter/src/index.spec.ts: forwards a pass and a session up to 4096 characters",
+          "packages/protocol/src/adapter/extract.spec.ts: forwards the browser-check pass under its own name, and only under its cap",
+          "packages/protocol/src/adapter/extract.spec.ts: forwards a pay session up to its cap, and drops one past it",
+          "packages/protocol/src/x402/payment-header.spec.ts: counts a session at its cap, as our cookie and as the forwarded header"
+        ],
+        "profile": [
+          "packages/cloudflare-adapter/src/index.spec.ts: sends the id of the profile it holds on the next call",
+          "packages/cloudflare-adapter/src/index.spec.ts: draws at a sample rule's rate and states it on the call",
+          "packages/cloudflare-adapter/src/index.spec.ts: lets the site's own DNA_SAMPLE_RATE win over every sample rule",
+          "packages/cloudflare-adapter/src/index.spec.ts: drops the profile it holds when a decision carries one it cannot read",
+          "packages/protocol/src/adapter/budgets.spec.ts: never moves a budget the site set itself",
+          "packages/cloudflare-adapter/src/index.spec.ts: keeps a priced path out of the draw under the site's own rate",
+          "packages/cloudflare-adapter/src/index.spec.ts: sends the body on the first call for a path the profile names, and for no other",
+          "packages/cloudflare-adapter/src/index.spec.ts: sends the body an again asks for, on that second call alone, and still gives it to the origin",
+          "packages/cloudflare-adapter/src/index.spec.ts: never sends a body under DNA_SEND_BODY=false, whoever asks, and tells DNA so"
+        ],
+        "local-rules": [
+          "packages/cloudflare-adapter/src/index.spec.ts: blocks a request a profile rule matches, with no decision call, once a decision brought the profile",
+          "packages/cloudflare-adapter/src/index.spec.ts: ignores block rules under DNA_LOCAL_RULES=false, so the request takes the call",
+          "packages/protocol/src/adapter/local-rules.spec.ts: never matches a cookie of ours, even on a profile built without the parser",
+          "packages/cloudflare-adapter/src/index.spec.ts: gives one blocked request a minute the call, so a corrected profile can arrive",
+          "packages/cloudflare-adapter/src/index.spec.ts: never answers a well-known path locally"
+        ],
+        "plan": [
+          "packages/cloudflare-adapter/src/index.spec.ts: reports no steps unless the plan asks",
+          "packages/cloudflare-adapter/src/index.spec.ts: skips a step it may not run, keeps the rest of the plan, and reports it unsupported",
+          "packages/cloudflare-adapter/src/index.spec.ts: answers a plan of no shape it knows as a failed call"
+        ],
+        "edit-request": [
+          "packages/cloudflare-adapter/src/index.spec.ts: edits the request before the origin and the response after it, and reports each step",
+          "packages/protocol/src/adapter/plan.spec.ts: edits headers, one cookie and one parameter, in order, and keeps the method and body"
+        ],
+        "edit-headers": [
+          "packages/cloudflare-adapter/src/index.spec.ts: edits the request before the origin and the response after it, and reports each step",
+          "packages/protocol/src/adapter/response-steps.spec.ts: runs a header step whose when holds, and skips one whose when fails"
+        ],
+        "relay": [
+          "packages/cloudflare-adapter/src/index.spec.ts: relays a request a profile rule names to DNA, with no decision call and no origin",
+          "packages/cloudflare-adapter/src/index.spec.ts: relays where a plan ends in a relay, and answers 502 when it fails and may not fall back",
+          "packages/cloudflare-adapter/src/index.spec.ts: answers 502 for a relay not served under onFail error, before the origin or after it",
+          "packages/protocol/src/adapter/relay.spec.ts: keeps the site's credentials and framing headers back, and replaces any of ours the visitor sent"
+        ],
+        "edit-html": [
+          "packages/cloudflare-adapter/src/index.spec.ts: inserts a tag into the page as it streams, from a plan"
+        ],
+        "relay-response": [
+          "packages/cloudflare-adapter/src/index.spec.ts: sends the origin's answer to DNA and serves what comes back, or the origin's own when DNA is down",
+          "packages/cloudflare-adapter/src/index.spec.ts: keeps an answer private to one visitor from DNA, unless both carry locks are open",
+          "packages/cloudflare-adapter/src/index.spec.ts: relays the answer to a POST too, whose body the origin already had",
+          "packages/protocol/src/adapter/response-relay.spec.ts: keeps the site's own security headers and cookies, whatever DNA sends"
+        ],
+        "standing": [
+          "packages/cloudflare-adapter/src/index.spec.ts: runs standing steps on a request the draw skipped, and a plan can turn them off"
+        ]
+      }
     }
   ],
   "vercel-middleware": [
@@ -173,6 +277,69 @@
           "packages/protocol/src/adapter/extract.spec.ts: forwards the browser-check pass under its own name, and only under its cap",
           "packages/protocol/src/adapter/extract.spec.ts: forwards a pay session up to its cap, and drops one past it",
           "packages/protocol/src/x402/payment-header.spec.ts: counts a session at its cap, as our cookie and as the forwarded header"
+        ]
+      }
+    },
+    {
+      "since": "0.15.0",
+      "sends": 2,
+      "proves": {
+        "credentials": [
+          "packages/vercel-middleware/src/middleware.spec.ts: forwards only our cookie, strips it from the upstream request, and sets the cookie a redemption returns",
+          "packages/vercel-middleware/src/middleware.spec.ts: still keeps our credentials off the upstream when it fails open",
+          "packages/vercel-middleware/src/middleware.spec.ts: serves the site its own URL and cookies, none of ours, on a pass and when it fails open",
+          "packages/protocol/src/adapter/extract.spec.ts: forwards the browser-check pass under its own name, and only under its cap"
+        ],
+        "namespace": [
+          "packages/vercel-middleware/src/middleware.spec.ts: forwards a lone visitor id to DNA and keeps it from the site, on a pass and when it fails open",
+          "packages/vercel-middleware/src/middleware.spec.ts: serves the site its own URL and cookies, none of ours, on a pass and when it fails open",
+          "packages/protocol/src/adapter/forward-all.spec.ts: forwards the visitor id behind a jar past the shared cap",
+          "packages/protocol/src/adapter/forward-all.spec.ts: forwards it behind any number of cookies wearing our prefix"
+        ],
+        "forward-all": [
+          "packages/vercel-middleware/src/middleware.spec.ts: forwards every header and cookie but what the config keeps back, and echoes it",
+          "packages/protocol/src/adapter/forward-all.spec.ts: forwards every header but the never-forwarded, lowercased"
+        ],
+        "answer": [
+          "packages/vercel-middleware/src/middleware.spec.ts: never continues to the site for a status it was handed",
+          "packages/vercel-middleware/src/middleware.spec.ts: returns a machine-readable 403 on block, without calling next()",
+          "packages/vercel-middleware/src/middleware.spec.ts: fails closed with 502 payment_unavailable when the decision call throws and a payment header is present",
+          "packages/vercel-middleware/src/middleware.spec.ts: treats a handoff on the URL as paying: 502 rather than a fail-open pass"
+        ],
+        "decorate": [
+          "packages/vercel-middleware/src/middleware.spec.ts: carries a receipt onto the continuation when nothing terminates",
+          "packages/vercel-middleware/src/middleware.spec.ts: forwards only our cookie, strips it from the upstream request, and sets the cookie a redemption returns"
+        ],
+        "bare-pass": [
+          "packages/vercel-middleware/src/middleware.spec.ts: serves the site its own URL and cookies, none of ours, on a pass and when it fails open",
+          "packages/vercel-middleware/src/middleware.spec.ts: continues with only what the visitor sent, building nothing from the verdict"
+        ],
+        "long-credentials": [
+          "packages/protocol/src/adapter/extract.spec.ts: forwards the browser-check pass under its own name, and only under its cap",
+          "packages/protocol/src/adapter/extract.spec.ts: forwards a pay session up to its cap, and drops one past it",
+          "packages/protocol/src/x402/payment-header.spec.ts: counts a session at its cap, as our cookie and as the forwarded header"
+        ],
+        "profile": [
+          "packages/vercel-middleware/src/middleware.spec.ts: draws at a sample rule's rate and states it on the call",
+          "packages/vercel-middleware/src/middleware.spec.ts: drops the profile it holds when a decision carries one it cannot read",
+          "packages/protocol/src/adapter/budgets.spec.ts: never moves a budget the site set itself",
+          "packages/vercel-middleware/src/middleware.spec.ts: calls once more with the profile an again answer carries, and acts on that answer",
+          "packages/vercel-middleware/src/middleware.spec.ts: sends the body an again asks for, and none when the site keeps bodies back"
+        ],
+        "local-rules": [
+          "packages/vercel-middleware/src/middleware.spec.ts: blocks a request a profile rule matches, with no decision call, and sends its profile id on the next",
+          "packages/vercel-middleware/src/middleware.spec.ts: ignores block rules when localRules is false",
+          "packages/vercel-middleware/src/middleware.spec.ts: never answers a well-known path locally"
+        ],
+        "plan": [
+          "packages/vercel-middleware/src/middleware.spec.ts: answers 502 for a must response step it cannot run, and reports one it skips"
+        ],
+        "edit-request": [
+          "packages/vercel-middleware/src/middleware.spec.ts: runs the request steps on the request next() hands the site"
+        ],
+        "relay": [
+          "packages/vercel-middleware/src/middleware.spec.ts: relays a request a profile rule names, and never sends the site its body",
+          "packages/vercel-middleware/src/middleware.spec.ts: answers 502 for a relay that fails under onFail error"
         ]
       }
     }
@@ -372,6 +539,80 @@
           "packages/protocol/src/x402/payment-header.spec.ts: counts a session at its cap, as our cookie and as the forwarded header"
         ]
       }
+    },
+    {
+      "since": "2.4.0",
+      "sends": 2,
+      "proves": {
+        "credentials": [
+          "cloudflare-snippet/snippet.spec.ts: should forward the pay cookie under its own name, never in the jar",
+          "cloudflare-snippet/snippet.spec.ts: should forward the browser-check pass as d3pay-person, and declare the revision that carries it",
+          "cloudflare-snippet/snippet.spec.ts: should let no credential reach the origin: header, cookie, or URL",
+          "cloudflare-snippet/snippet.spec.ts: should keep the pass off the origin, cookie and header alike"
+        ],
+        "namespace": [
+          "cloudflare-snippet/snippet.spec.ts: should carry a visitor id back in the cookie map (ADR 0087)",
+          "cloudflare-snippet/snippet.spec.ts: should strip every param of ours before the origin, not just the handoff",
+          "cloudflare-snippet/snippet.spec.ts: should let no credential reach the origin: header, cookie, or URL",
+          "packages/protocol/src/adapter/forward-all.spec.ts: forwards the visitor id behind a jar past the shared cap",
+          "packages/protocol/src/x402/payment-header.spec.ts: removes the visitor id even when it is the only cookie of ours"
+        ],
+        "forward-all": [
+          "cloudflare-snippet/snippet.spec.ts: should send the site every header and cookie it did not keep back",
+          "cloudflare-snippet/snippet.spec.ts: should keep back the names CONFIG excludes, and say which",
+          "cloudflare-snippet/snippet.spec.ts: should never forward the credentials the platform owns",
+          "packages/protocol/src/adapter/forward-all.spec.ts: forwards every header but the never-forwarded, lowercased"
+        ],
+        "answer": [
+          "cloudflare-snippet/snippet.spec.ts: should return a machine-readable 403 on block without touching the origin",
+          "cloudflare-snippet/snippet.spec.ts: should render the 402 the worker handed it, without reaching the origin",
+          "cloudflare-snippet/snippet.spec.ts: should answer 502 rather than fall open when a paying request gets no decision",
+          "cloudflare-snippet/snippet.spec.ts: should answer 502 for a timed-out redemption carrying its handoff on the URL"
+        ],
+        "decorate": [
+          "cloudflare-snippet/snippet.spec.ts: should append the session cookie to the origin's own Set-Cookie, never replace it",
+          "cloudflare-snippet/snippet.spec.ts: should hand a minted visitor id to the browser without caching it anywhere shared"
+        ],
+        "bare-pass": [
+          "cloudflare-snippet/snippet.spec.ts: should build nothing for the origin from a pass verdict",
+          "cloudflare-snippet/snippet.spec.ts: should pass a request the endpoint answered with no verdict at all"
+        ],
+        "set-cookies": [
+          "cloudflare-snippet/snippet.spec.ts: should answer the check with its pass and a visitor id, each a Set-Cookie of its own",
+          "cloudflare-snippet/snippet.spec.ts: should hand a visitor id beside our cookie, after the origin cookie",
+          "packages/protocol/src/adapter/payment-response.spec.ts: answers every cookie, each as a Set-Cookie of its own, after the one in headers",
+          "packages/protocol/src/adapter/payment-response.spec.ts: appends every extra cookie after ours and the origin cookie",
+          "packages/protocol/src/adapter/payment-response.spec.ts: carries a cookie-only instruction and keeps it out of a shared cache"
+        ],
+        "long-credentials": [
+          "cloudflare-snippet/snippet.spec.ts: should forward a pass and a session up to 4096 characters",
+          "packages/protocol/src/adapter/extract.spec.ts: forwards the browser-check pass under its own name, and only under its cap",
+          "packages/protocol/src/adapter/extract.spec.ts: forwards a pay session up to its cap, and drops one past it",
+          "packages/protocol/src/x402/payment-header.spec.ts: counts a session at its cap, as our cookie and as the forwarded header"
+        ],
+        "plan": [
+          "cloudflare-snippet/snippet.spec.ts: never runs a step on a protected header, and runs the ones beside it",
+          "cloudflare-snippet/snippet.spec.ts: runs a plan around a step from a later contract",
+          "cloudflare-snippet/snippet.spec.ts: answers 502 step_unavailable for a must step it cannot run, without calling the origin",
+          "cloudflare-snippet/snippet.spec.ts: skips a step it cannot run that is not marked must, and runs the rest"
+        ],
+        "edit-request": [
+          "cloudflare-snippet/snippet.spec.ts: runs request steps on what the origin gets, after our credentials are stripped",
+          "cloudflare-snippet/snippet.spec.ts: answers 502 for a required step on a cookie or a parameter of ours, which it never runs"
+        ],
+        "edit-headers": [
+          "cloudflare-snippet/snippet.spec.ts: runs response header steps whose `when` holds on the origin's answer, before its own header"
+        ],
+        "relay": [
+          "cloudflare-snippet/snippet.spec.ts: serves a marked relay answer in place of the origin, on the one subrequest left",
+          "cloudflare-snippet/snippet.spec.ts: answers 502 under onFail error for a relay answer that is not marked served",
+          "cloudflare-snippet/snippet.spec.ts: falls back to the origin for a GET unless the relay step says otherwise",
+          "cloudflare-snippet/snippet.spec.ts: never falls back to the origin for a request with a body",
+          "cloudflare-snippet/snippet.spec.ts: sends the relay our credentials as a decision call does, and never the platform credentials",
+          "cloudflare-snippet/snippet.spec.ts: puts the pass's payment headers and cookies on a served relay",
+          "cloudflare-snippet/snippet.spec.ts: with relay off, answers 502 under onFail error and sends any other to the origin"
+        ]
+      }
     }
   ],
   "openresty": [
@@ -468,6 +709,85 @@
         "long-credentials": [
           "openresty/test/run.mjs: pass: our cookies up to 4096 characters each",
           "openresty/test/run.mjs: pass: neither of our cookies past 4096"
+        ]
+      }
+    },
+    {
+      "since": "1.4.0",
+      "sends": 3,
+      "proves": {
+        "credentials": [
+          "openresty/test/run.mjs: pass: our cookies on their own headers",
+          "openresty/test/run.mjs: pass: the origin gets the verdict, not the credentials",
+          "openresty/test/run.mjs: strip: no payment header, mirrored key or cookie of ours at the origin",
+          "openresty/test/run.mjs: strip: our params gone, the rest in order",
+          "openresty/test/run.mjs: ${scenario}: still no credential at the origin"
+        ],
+        "namespace": [
+          "openresty/test/parity.cases.ts: ours ride outside the shared cookie cap",
+          "openresty/test/parity.cases.ts: the id we set outlasts cookies wearing our prefix",
+          "openresty/test/parity.cases.ts: a host-scoped id outlasts them too",
+          "openresty/test/run.mjs: ours: ${name} alone reaches DNA on ${scenario}, and never the origin",
+          "openresty/test/run.mjs: access raising: our cookie, our param and a forged verdict still never reach the origin"
+        ],
+        "forward-all": [
+          "openresty/test/run.mjs: pass: every header but authorization and the excluded",
+          "openresty/test/run.mjs: pass: the site cookies but sid and ours",
+          "openresty/test/run.mjs: pass: the exclusions echoed"
+        ],
+        "answer": [
+          "openresty/test/run.mjs: block: a 403 with its rule",
+          "openresty/test/run.mjs: 402: the gate as DNA sent it",
+          "openresty/test/run.mjs: a paying request never falls open",
+          "openresty/test/run.mjs: dead: a paying one is a 502"
+        ],
+        "decorate": [
+          "openresty/test/run.mjs: paid: our Set-Cookie beside the site's",
+          "openresty/test/run.mjs: paid: the page with our receipt"
+        ],
+        "bare-pass": [
+          "openresty/test/run.mjs: early pass: no verdict, so no verdict headers, and never the visitor's"
+        ],
+        "rewrite-body": [
+          "openresty/test/run.mjs: mcp: the key in _meta lifted onto the payload",
+          "openresty/test/run.mjs: mcp: the origin gets the call without it",
+          "openresty/test/run.mjs: mcp: the receipt added to the result's _meta"
+        ],
+        "set-cookies": [
+          "openresty/test/run.mjs: 302: each cookie DNA hands, a Set-Cookie of its own",
+          "openresty/test/run.mjs: paid: every cookie DNA hands beside the site's",
+          "openresty/test/run.mjs: paid: a cookie alone still keeps the page out of shared caches",
+          "openresty/test/parity.cases.ts: a redirect carries its cookie and each extra one, unsafe and past the cap dropped"
+        ],
+        "long-credentials": [
+          "openresty/test/run.mjs: pass: our cookies up to 4096 characters each",
+          "openresty/test/run.mjs: pass: neither of our cookies past 4096"
+        ],
+        "profile": [
+          "openresty/test/run.mjs: profile: sends the id of the profile it holds on the next call",
+          "openresty/test/run.mjs: profile: draws at a sample rule's rate and states it on the call",
+          "openresty/test/run.mjs: site: its own rate wins over a sample rule that would not raise it",
+          "openresty/test/run.mjs: profile: drops the profile it holds ${label}",
+          "openresty/test/unit.lua: budgets: never moves a budget the site set itself",
+          "openresty/test/run.mjs: site: keeps a priced path out of the site's own draw",
+          "openresty/test/run.mjs: profile: a request carrying a credential it names is never drawn out",
+          "openresty/test/run.mjs: profile: a request carrying a credential it names never fails open",
+          "openresty/test/run.mjs: profile: a request carrying a credential it names pays once M.access has raised",
+          "openresty/test/run.mjs: body: none goes off the paths the profile names",
+          "openresty/test/run.mjs: body: one past 1 MiB is named as kept back, and the origin gets it whole",
+          "openresty/test/run.mjs: again: sends a body only once the answer asks for it, from disk too",
+          "openresty/test/run.mjs: again: calls once more under the profile the answer carried, as the same request",
+          "openresty/test/run.mjs: again: a second again in a row is a failed call",
+          "openresty/test/run.mjs: again: that failed call is reported as fail-open",
+          "openresty/test/run.mjs: again: a credential the new profile names makes the request paying, so it never falls open"
+        ],
+        "local-rules": [
+          "openresty/test/run.mjs: profile: blocks ${path} itself, a 403 naming the rule, with no call",
+          "openresty/test/run.mjs: site: ignores block rules under DNA_LOCAL_RULES=false",
+          "openresty/test/run.mjs: profile: reads the path the way DNA does, dot segments resolved",
+          "openresty/test/unit.lua: refresh: one blocked request a minute takes the call, so a corrected profile can arrive",
+          "openresty/test/run.mjs: profile: never answers a well-known path locally",
+          "openresty/test/run.mjs: profile: a local block is never reported"
         ]
       }
     }
@@ -569,6 +889,61 @@
           "caddy/test/run.mjs: a numbered cookie header the visitor sent: no cookie planted, the origin's caching kept"
         ],
         "long-credentials": ["caddy/test/run.mjs: to DNA: our cookies up to 4096 characters each"]
+      }
+    },
+    {
+      "since": "1.5.0",
+      "sends": 2,
+      "proves": {
+        "credentials": [
+          "caddy/test/run.mjs: to DNA: our two cookies by name, never the visitor's spoofed headers",
+          "caddy/test/run.mjs: to DNA: a spoofed d3pay-session with no cookie is dropped",
+          "caddy/test/run.mjs: to origin: only the site's own cookies",
+          "caddy/test/run.mjs: to origin: no payment header, no d3pay header, no DNA key",
+          "caddy/test/run.mjs: to origin: our params gone, the site's kept"
+        ],
+        "namespace-cookies": [
+          "caddy/test/run.mjs: ours: ${name} alone reaches DNA on ${scenario}, and never the origin"
+        ],
+        "forward-all": [
+          "caddy/test/run.mjs: to DNA: the cookie jar and every header, revision 2 over the visitor's 99",
+          "caddy/test/run.mjs: to DNA: never Authorization",
+          "caddy/test/run.mjs: to DNA: the site's exclusions, never the visitor's"
+        ],
+        "answer": [
+          "caddy/test/run.mjs: block: 403 with its body, origin not reached",
+          "caddy/test/run.mjs: charge: 402 with the challenge body",
+          "caddy/test/run.mjs: payment unavailable: 502, never the page",
+          "caddy/test/run.mjs: paying: 502 payment_unavailable, never the page"
+        ],
+        "decorate": [
+          "caddy/test/run.mjs: pass: origin served, x-d3-edge: pass",
+          "caddy/test/run.mjs: DNA charge: our Set-Cookie appended, the site's kept"
+        ],
+        "set-cookies": [
+          "caddy/test/run.mjs: check: the 302 carries each cookie DNA hands, a Set-Cookie of its own",
+          "caddy/test/run.mjs: DNA charge: each cookie DNA hands appended, the site's kept",
+          "caddy/test/run.mjs: DNA charge: the origin never saw the numbered cookie header",
+          "caddy/test/run.mjs: a numbered cookie alone: appended, and the page kept out of shared caches",
+          "caddy/test/run.mjs: a numbered cookie header the visitor sent: no cookie planted, the origin's caching kept"
+        ],
+        "long-credentials": ["caddy/test/run.mjs: to DNA: our cookies up to 4096 characters each"],
+        "relay": [
+          "caddy/test/run.mjs: relay: the relay's answer is served, its status and body as sent",
+          "caddy/test/run.mjs: relay: the visitor's method and body reach it whole",
+          "caddy/test/run.mjs: relay: the key as bearer, never the visitor's Authorization or Cookie",
+          "caddy/test/run.mjs: relay: no x-d3-*, dna-relay-* or forwarding name the visitor sent",
+          "caddy/test/run.mjs: relay: no header the protocol never forwards",
+          "caddy/test/run.mjs: relay served after a paid pass: the pass's receipt and cookies on it, kept private",
+          "caddy/test/run.mjs: relay under onFail error ${kind}: 502 relay_unavailable, never the origin",
+          "caddy/test/run.mjs: relay ${kind}: 502 relay_unavailable, never the relay's answer",
+          "caddy/test/run.mjs: relay failed, GET answered 200: the origin, fail-open, with the site's own credentials",
+          "caddy/test/run.mjs: relay failed, POST answered 200: 502, the body never offered twice",
+          "caddy/test/run.mjs: a pass without X-D3-Relay-To: the origin, and no relay call",
+          "caddy/test/run.mjs: relay off, a POST with no fallback: the origin as a pass, the relay skipped",
+          "caddy/test/run.mjs: relay off, onFail error: 502 relay_unavailable as DNA sent it",
+          "caddy/test/run.mjs: relay over plain HTTP: DNA relay never called"
+        ]
       }
     }
   ],
@@ -672,6 +1047,144 @@
           "wordpress/test/run.mjs: ${label}: pass: our cookies up to 4096 characters each",
           "wordpress/test/run.mjs: ${label}: pass: neither of our cookies past 4096",
           "wordpress/test/unit.php: a session cookie up to 4096 does"
+        ]
+      }
+    },
+    {
+      "since": "1.3.0",
+      "sends": 3,
+      "proves": {
+        "credentials": [
+          "wordpress/test/run.mjs: ${label}: pass: our cookies on their own headers",
+          "wordpress/test/run.mjs: ${label}: pass: WordPress gets the verdict, not the credentials",
+          "wordpress/test/run.mjs: ${label}: strip: no payment header, mirrored key or cookie of ours at WordPress",
+          "wordpress/test/run.mjs: ${label}: strip: our params gone from the URI, the rest in order",
+          "wordpress/test/run.mjs: ${label}: ${scenario}: still no credential at WordPress"
+        ],
+        "namespace": [
+          "wordpress/test/unit.php: the id we set outlasts cookies wearing our prefix and a jar past the shared cap",
+          "wordpress/test/unit.php: strip: nor in $_COOKIE, whatever PHP made of the name",
+          "wordpress/test/run.mjs: ${label}: ours: ${name} alone reaches DNA on ${scenario}, and never WordPress",
+          "wordpress/test/run.mjs: no Runtime.php: a cookie of ours is refused, never handed to WordPress"
+        ],
+        "forward-all": [
+          "wordpress/test/run.mjs: ${label}: pass: every header but authorization and the excluded",
+          "wordpress/test/run.mjs: ${label}: pass: the site cookies but sid and ours",
+          "wordpress/test/run.mjs: ${label}: pass: the exclusions echoed"
+        ],
+        "answer": [
+          "wordpress/test/run.mjs: ${label}: block: a 403 with its rule",
+          "wordpress/test/run.mjs: ${label}: 402: the gate as DNA sent it",
+          "wordpress/test/run.mjs: ${label}: a paying request never falls open",
+          "wordpress/test/run.mjs: dead: a paying one is a 502",
+          "wordpress/test/run.mjs: ${label}: mcp: an unpaid call is answered in band with its id"
+        ],
+        "decorate": [
+          "wordpress/test/run.mjs: ${label}: paid: our Set-Cookie beside the site's",
+          "wordpress/test/run.mjs: ${label}: paid: the page with our receipt",
+          "wordpress/test/run.mjs: ${label}: mcp: the receipt added to the result's _meta",
+          "wordpress/test/run.mjs: ${label}: paid: narrowed to private, freshness kept",
+          "wordpress/test/run.mjs: ${label}: a download that closes every buffer and sets its own caching is still private"
+        ],
+        "bare-pass": [
+          "wordpress/test/run.mjs: ${label}: early pass: no verdict, so no verdict headers, and never the visitor's"
+        ],
+        "rewrite-body": [
+          "wordpress/test/run.mjs: ${label}: mcp: the key in _meta lifted onto the payload",
+          "wordpress/test/run.mjs: ${label}: mcp: WordPress gets the call without it",
+          "wordpress/test/run.mjs: ${label}: mcp: a plugin reading php://input gets the call without it too"
+        ],
+        "set-cookies": [
+          "wordpress/test/run.mjs: ${label}: 302: each cookie DNA hands, a Set-Cookie of its own",
+          "wordpress/test/run.mjs: ${label}: paid: every cookie DNA hands beside the site's",
+          "wordpress/test/run.mjs: ${label}: paid: a cookie alone still keeps the page out of shared caches"
+        ],
+        "long-credentials": [
+          "wordpress/test/run.mjs: ${label}: pass: our cookies up to 4096 characters each",
+          "wordpress/test/run.mjs: ${label}: pass: neither of our cookies past 4096",
+          "wordpress/test/unit.php: a session cookie up to 4096 does"
+        ],
+        "profile": [
+          "wordpress/test/run.mjs: profile: sends the id of the profile it holds on the next call",
+          "wordpress/test/run.mjs: profile: draws at a sample rule's rate and states it on the call",
+          "wordpress/test/run.mjs: site: its own DNA_SAMPLE_RATE wins over every sample rule that would lower it",
+          "wordpress/test/run.mjs: profile: drops the profile it holds when a decision carries one it cannot read",
+          "wordpress/test/run.mjs: again: a credential the new profile names makes the request paying, so it never falls open",
+          "wordpress/test/profile.php: budgets: never moves a budget the site set itself",
+          "wordpress/test/run.mjs: profile: a rate-1 rule keeps a priced path out of the draw, and states no rate",
+          "wordpress/test/run.mjs: again: carries the body when the answer asks for it, on a path the profile does not name",
+          "wordpress/test/run.mjs: again: WordPress still reads the body",
+          "wordpress/test/run.mjs: site: under DNA_SEND_BODY=false a call nobody asked a body of says so"
+        ],
+        "local-rules": [
+          "wordpress/test/run.mjs: profile: blocks a request a block rule matches, with no decision call",
+          "wordpress/test/run.mjs: site: ignores block rules under DNA_LOCAL_RULES=false, so the request takes the call",
+          "wordpress/test/profile.php: never matches a cookie of ours, even on a profile built without the parser",
+          "wordpress/test/run.mjs: profile: gives one blocked request a minute the call, so a corrected profile can arrive",
+          "wordpress/test/run.mjs: profile: never answers a well-known path locally"
+        ]
+      }
+    }
+  ],
+  "caddy-module": [
+    {
+      "since": "0.1.0",
+      "sends": 2,
+      "proves": {
+        "credentials": [
+          "caddy-module/handler_test.go: TestForwardsOurCookiesUnderTheirOwnHeaders",
+          "caddy-module/handler_test.go: TestKeepsOurCredentialsOffTheOrigin",
+          "caddy-module/handler_test.go: TestNeverFailsOpenOnAPayingRequest"
+        ],
+        "namespace": [
+          "caddy-module/handler_test.go: TestKeepsOurCredentialsOffTheOrigin",
+          "caddy-module/handler_test.go: TestStripsOurNamesWithDNAOff",
+          "caddy-module/handler_test.go: TestStripsOurParametersFromCaddysOriginalRequest",
+          "caddy-module/names_test.go: TestStripsEveryCookieOfOursAndKeepsTheSites",
+          "caddy-module/names_test.go: TestStripsEveryParameterOfOursAsWritten",
+          "caddy-module/forward_test.go: TestKeepsOurCookiesOutsideTheSharedCaps"
+        ],
+        "forward-all": [
+          "caddy-module/handler_test.go: TestPassesToTheOriginAndTagsIt",
+          "caddy-module/handler_test.go: TestSendsExclusionsAndWithholdsTheirValues",
+          "caddy-module/forward_test.go: TestForwardsEveryHeaderButTheNeverForwarded",
+          "caddy-module/forward_test.go: TestDropsTheLongestFirstPastTheTotal"
+        ],
+        "answer": [
+          "caddy-module/handler_test.go: TestAnswersABlockWithoutReachingTheOrigin",
+          "caddy-module/handler_test.go: TestAnswersAPaymentInstructionVerbatim",
+          "caddy-module/handler_test.go: TestAnswersARedirectWithNoBodyOrType",
+          "caddy-module/handler_test.go: TestNeverFailsOpenOnAPayingRequest"
+        ],
+        "decorate": [
+          "caddy-module/handler_test.go: TestPutsAReceiptOnTheOriginResponse",
+          "caddy-module/answers_test.go: TestAppendsToTheOriginsCookiesAndCORSListRatherThanReplacingThem"
+        ],
+        "bare-pass": [
+          "caddy-module/handler_test.go: TestPassesToTheOriginAndTagsIt",
+          "caddy-module/answers_test.go: TestAddsNothingToAPassWithoutAReceipt"
+        ],
+        "set-cookies": [
+          "caddy-module/handler_test.go: TestAnswersAPaymentInstructionVerbatim",
+          "caddy-module/handler_test.go: TestPutsAReceiptOnTheOriginResponse"
+        ],
+        "long-credentials": ["caddy-module/handler_test.go: TestForwardsOurCredentialCookiesUpToTheirCap"],
+        "profile": [
+          "caddy-module/profile_flow_test.go: TestSendsTheHeldProfileID",
+          "caddy-module/profile_flow_test.go: TestDrawsAtTheProfileRate",
+          "caddy-module/profile_flow_test.go: TestDropsTheHeldProfile",
+          "caddy-module/profile_flow_test.go: TestTakesTheProfileBudgetUnlessTheSiteSetOne",
+          "caddy-module/profile_flow_test.go: TestDropsTheProfileWhenItsLifeRunsOut",
+          "caddy-module/vectors_test.go: TestProfileParseVectors",
+          "caddy-module/sendbody_test.go: TestSendsTheBodyOfARequestTheProfileNames",
+          "caddy-module/sendbody_test.go: TestSendsTheBodyOnTheExtraCallWhenItIsAskedFor",
+          "caddy-module/sendbody_test.go: TestKeepsEveryBodyBackWhenTheSiteSwitchesItOff"
+        ],
+        "local-rules": [
+          "caddy-module/profile_flow_test.go: TestBlocksLocallyUnderAHeldProfile",
+          "caddy-module/profile_flow_test.go: TestGivesABlockedHostOneCallAMinute",
+          "caddy-module/profile_flow_test.go: TestIgnoresBlockRulesWhenTheSiteSwitchesThemOff",
+          "caddy-module/vectors_test.go: TestLocalRuleVectors"
         ]
       }
     }

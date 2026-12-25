@@ -6,8 +6,8 @@
  * Everything shared with the npm adapters comes from packages/protocol, so the
  * forwarding caps, the credential names and the payment answer have one
  * implementation rather than a copy that drifts. What stays here is what only a
- * Snippet does: the pasted CONFIG, the sampling draw, and a body cap that fits
- * 2 MB of memory.
+ * Snippet does: the pasted CONFIG, the sampling draw, a body cap that fits
+ * 2 MB of memory, and which of a plan's steps it can run.
  *
  * Imported by module path, never from the package barrel: the barrel re-exports
  * the logger, which pulls 48 KB of logtape into a 32 KB budget.
@@ -15,13 +15,14 @@
 import {
   FORWARDED_HEADER_SET,
   HEADER_LENGTH_CAPS,
-  forwardCookie,
+  ownCredentialHeaders,
   sha256ContentDigest,
 } from '../../packages/protocol/src/adapter/extract';
 import {
   NO_EXCLUSIONS,
   exclusionOverflowWarning,
   forwardAll,
+  heldField,
   parseExclusionList,
   withheldOf,
   type ForwardExclusions,
@@ -39,15 +40,34 @@ import {
   withPaymentHeaders,
 } from '../../packages/protocol/src/adapter/payment-response';
 import {
-  PAY_SESSION_COOKIE,
-  PAY_SESSION_HEADER,
-  PAY_SESSION_MAX_LENGTH,
-  PERSON_PASS_COOKIE,
-  PERSON_PASS_HEADER,
-  PERSON_PASS_MAX_LENGTH,
-} from '../../packages/protocol/src/pay-session';
+  applyHeaderStep,
+  applyRequestSteps,
+  conditionHolds,
+  hasUnreadRequiredStep,
+  isHeaderStep,
+  isRequiredStep,
+  parsePlanWith,
+  plannedRequestRelay,
+  stepUnavailableResponse,
+} from '../../packages/protocol/src/adapter/plan';
+import {
+  canFallBackToOrigin,
+  relayEndpoint,
+  relayToDna,
+  relayUnavailableResponse,
+  type RelayEndpoint,
+} from '../../packages/protocol/src/adapter/relay';
 import { SAMPLE_RATE_HEADER } from '../../packages/protocol/src/adapter/sampling';
-import type { ClientDecision, RequestPayload } from '../../packages/protocol/src/types';
+import { countableSampleRate, isSwitchedOff } from '../../packages/protocol/src/adapter/settings.utils';
+import type {
+  ClientDecision,
+  NamedValues,
+  PaymentInstruction,
+  Plan,
+  RelayTarget,
+  RequestPayload,
+  ResponseStep,
+} from '../../packages/protocol/src/types';
 import { requestPresentsPayment, stripPaymentHeaders } from '../../packages/protocol/src/x402/payment-header';
 
 export interface SnippetConfig {
@@ -71,27 +91,32 @@ export interface SnippetConfig {
   /** Comma-separated names DNA is never sent; it reads each as kept back rather than absent. */
   excludeHeaders?: string;
   excludeCookies?: string;
+  /** Comma-separated names whose value DNA always gets. A cookie, or a header that reads like a credential, otherwise goes by name alone. */
+  sendHeaders?: string;
+  sendCookies?: string;
+  /** `false` turns relay off: a relay step then goes to the origin, or answers 502 under `onFail: "error"`. */
+  relay?: boolean;
 }
 
 const DEFAULT_ENDPOINT = 'https://edge-api.d3.com/v1/decision';
 
 /**
  * What this recipe does with the endpoint's answer (ADR 0068), not a version.
- * 2 forwards every header and cookie but the site's exclusions, which is what
+ * 2 forwards every header, and names every cookie, but the site's exclusions, which is what
  * carries a visitor id back to the endpoint — read the row in README.md before
  * changing it, and bump it only with the behaviour.
  */
 const ADAPTER_SET = 2;
 
 /** Our build of this file, by its own version. A copy you change sends a type of its own (PROTOCOL.md, Naming your adapter). */
-const DNA_ADAPTER = 'snippet:2.3.0';
+const DNA_ADAPTER = 'snippet:2.4.0';
 
 /** Snippets get 2 MB of memory, so only bodies up to this size are hashed. */
 const MAX_HASHED_BODY_BYTES = 1_000_000;
 
 /** The on switch, as in the npm adapters: an endpoint, or an API key that then calls the default one. */
 export function dnaEndpoint(config: SnippetConfig): string | undefined {
-  if (String(config.enabled).trim().toLowerCase() === 'false') return undefined;
+  if (isSwitchedOff(config.enabled)) return undefined;
 
   const endpoint = config.endpoint ?? config.policyWorkerUrl;
   if (endpoint !== undefined) return endpoint || undefined;
@@ -104,9 +129,22 @@ export function createSnippet(config: SnippetConfig): { fetch(request: Request):
   const apiKey = config.apiKey || config.adapterKey;
   const endpoint = dnaEndpoint(config);
   const exclude = exclusionsOf(config);
+  const send = {
+    headers: parseExclusionList(config.sendHeaders, { lowercase: true }),
+    cookies: parseExclusionList(config.sendCookies, { lowercase: false }),
+  };
+  const relayAt = endpoint
+    ? relayEndpoint({
+        decisionUrl: endpoint,
+        bearer: apiKey,
+        binding: false,
+        exclude,
+        enabled: !isSwitchedOff(config.relay),
+      })
+    : null;
+  // Unlike the Worker adapter there is no outcome report: Snippets have no
+  // waitUntil, so the request is logged at decision time and nothing more.
   return {
-    // Unlike the Worker adapter there is no outcome report: Snippets have no
-    // waitUntil, so the request is logged at decision time and nothing more.
     async fetch(request: Request): Promise<Response> {
       if (!endpoint) return withEdgeHeader(await fetch(request), 'disabled');
 
@@ -122,6 +160,7 @@ export function createSnippet(config: SnippetConfig): { fetch(request: Request):
       if (sampleRate === null) return fetch(stripPaymentHeaders(request));
 
       let decision: ClientDecision;
+      // Absent, `x-d3-sample-rate` reads as 1 at the endpoint, so a site that doesn't sample sends nothing new.
       try {
         const res = await fetch(endpoint, {
           method: 'POST',
@@ -129,10 +168,9 @@ export function createSnippet(config: SnippetConfig): { fetch(request: Request):
             'content-type': 'application/json',
             authorization: `Bearer ${apiKey}`,
             'dna-adapter': DNA_ADAPTER,
-            // Absent reads as 1 at the endpoint, so a site that doesn't sample sends nothing new.
             ...(config.sampleRate < 1 ? { [SAMPLE_RATE_HEADER]: String(sampleRate) } : {}),
           },
-          body: JSON.stringify(await extractPayload(request, exclude)),
+          body: JSON.stringify(await extractPayload(request, exclude, send)),
           signal: AbortSignal.timeout(paying ? config.paymentTimeoutMs : config.timeoutMs),
         });
         if (!res.ok) throw new Error(`policy worker HTTP ${res.status}`);
@@ -143,16 +181,7 @@ export function createSnippet(config: SnippetConfig): { fetch(request: Request):
         }
       } catch (err) {
         console.error('d3-edge policy call failed', err);
-        // The page is priced and the charge may already have landed, so falling
-        // open here would serve a paid page free.
-        if (paying) return paymentUnavailableResponse();
-
-        // Enforcement failure must never take the site down, unless opted in.
-        if (config.failMode === 'closed') return blockResponse({ action: 'block' }, 'fail-closed');
-
-        // Stripped on the way out too: an endpoint we could not reach is no
-        // reason to hand the origin a credential or a check answer.
-        return withEdgeHeader(await fetch(stripPaymentHeaders(request)), 'fail-open');
+        return answerFailedCall(request, paying, config);
       }
 
       if (decision.action === 'block') return blockResponse(decision, 'block');
@@ -162,10 +191,97 @@ export function createSnippet(config: SnippetConfig): { fetch(request: Request):
         return buildPaymentResponse(payment, paymentEdgeMode(payment.status));
       }
 
-      const response = await fetch(stripPaymentHeaders(request));
+      const plan = parsePlanWith(decision.plan, noPageEdits);
+      if (plan === null) {
+        console.error('d3-edge plan refused');
+        return withPaymentHeaders(await answerFailedCall(request, paying, config), payment);
+      }
+
+      if (plan !== undefined && holdsRequiredStepItCannotRun(plan)) return stepUnavailableResponse(payment);
+
+      const requestSteps = plan?.request ?? [];
+      const relay = plannedRequestRelay(requestSteps);
+      if (plan && relay && relayAt) return relayInstead(request, plan, relay, relayAt, payment);
+
+      if (relay?.onFail === 'error') return relayUnavailableResponse(payment);
+
+      const toOrigin = applyRequestSteps(stripPaymentHeaders(request), requestSteps);
+      const response = withHeaderSteps(await fetch(toOrigin), plan?.response ?? []);
       return withPaymentHeaders(withEdgeHeader(response, 'pass'), payment);
     },
   };
+}
+
+async function answerFailedCall(request: Request, paying: boolean, config: SnippetConfig): Promise<Response> {
+  // The page is priced and the charge may already have landed, so falling
+  // open here would serve a paid page free.
+  if (paying) return paymentUnavailableResponse();
+
+  // Enforcement failure must never take the site down, unless opted in.
+  if (config.failMode === 'closed') return blockResponse({ action: 'block' }, 'fail-closed');
+
+  // Stripped on the way out too: an endpoint we could not reach is no
+  // reason to hand the origin a credential or a check answer.
+  return withEdgeHeader(await fetch(stripPaymentHeaders(request)), 'fail-open');
+}
+
+/** Page edits are left out to fit 32 KB, so an `html.insert` reads as a step this build does not know. */
+function noPageEdits(): null {
+  return null;
+}
+
+/** Header steps are all a Snippet runs on the origin's answer: a response relay is a third subrequest on Pro. */
+function holdsRequiredStepItCannotRun({ request, response }: Plan): boolean {
+  return (
+    hasUnreadRequiredStep(request) || response.some((step) => isRequiredStep(step) && !isHeaderStep(step))
+  );
+}
+
+/** The origin's answer with each response header step whose `when` holds on it; every other step is skipped. */
+function withHeaderSteps(response: Response, steps: readonly ResponseStep[]): Response {
+  if (!steps.some(isHeaderStep)) return response;
+
+  const edited = new Response(response.body, response);
+  for (const step of steps) {
+    if (isHeaderStep(step) && conditionHolds(step.when, edited)) applyHeaderStep(edited.headers, step);
+  }
+
+  return edited;
+}
+
+/**
+ * Sends the visitor's request, with the plan's steps and our credentials, to
+ * DNA's relay instead of the origin. On Pro that is the second and last
+ * subrequest, so falling back to the origin may be refused by the platform:
+ * that refusal answers as the failed relay it is.
+ */
+async function relayInstead(
+  request: Request,
+  plan: Plan,
+  target: RelayTarget,
+  at: RelayEndpoint,
+  payment: PaymentInstruction | undefined
+): Promise<Response> {
+  const ip = request.headers.get('cf-connecting-ip');
+  const served = await relayToDna(
+    applyRequestSteps(request, plan.request),
+    at,
+    target,
+    ip === null ? {} : { ip }
+  );
+  if (served !== null) return withPaymentHeaders(served, payment);
+
+  console.error('d3-edge relay not served');
+  if (!canFallBackToOrigin(request.method, target)) return relayUnavailableResponse(payment);
+
+  try {
+    const toOrigin = applyRequestSteps(stripPaymentHeaders(request), plan.request);
+    const response = withHeaderSteps(await fetch(toOrigin), plan.response);
+    return withPaymentHeaders(withEdgeHeader(response, 'fail-open'), payment);
+  } catch (err) {
+    console.error('d3-edge origin fallback failed', err);
+    return relayUnavailableResponse(payment);
+  }
 }
 
 /** The site's kept-back names. DNA is told which, so a rule on one is skipped rather than read as absent. */
@@ -187,9 +303,7 @@ function drawSampleRate(request: Request, config: SnippetConfig, paying: boolean
 
   if (config.alwaysSampleSigned && isSigned(request)) return 1;
 
-  // 1/n, at most 1/1000: the endpoint counts a call a whole number of times and reads a rate below 0.001 as 1.
-  const rate =
-    config.sampleRate > 0 ? 1 / Math.min(Math.round(1 / config.sampleRate), 1000) : config.sampleRate;
+  const rate = config.sampleRate > 0 ? countableSampleRate(config.sampleRate) : config.sampleRate;
   return Math.random() < rate ? rate : null;
 }
 
@@ -203,14 +317,16 @@ function isSigned(request: Request): boolean {
  * buffers whatever arrives. Everything else it does — the caps, the forwarding,
  * what the payload says it held back — is the protocol's own code.
  */
-async function extractPayload(request: Request, exclude: ForwardExclusions): Promise<RequestPayload> {
+async function extractPayload(
+  request: Request,
+  exclude: ForwardExclusions,
+  send: NamedValues
+): Promise<RequestPayload> {
   const url = new URL(request.url);
-  const forwarded = forwardAll(request.headers, exclude, HEADER_LENGTH_CAPS);
+  const forwarded = forwardAll(request.headers, exclude, HEADER_LENGTH_CAPS, send);
   const { headers, droppedHeaders, cookies, droppedCookies, droppedUnlisted } = forwarded;
 
-  const cookie = request.headers.get('cookie');
-  forwardCookie(headers, cookie, PAY_SESSION_COOKIE, PAY_SESSION_HEADER, PAY_SESSION_MAX_LENGTH);
-  forwardCookie(headers, cookie, PERSON_PASS_COOKIE, PERSON_PASS_HEADER, PERSON_PASS_MAX_LENGTH);
+  Object.assign(headers, ownCredentialHeaders(request.headers.get('cookie')));
 
   // Overwrite content-digest with the real body's digest so a tampered body
   // fails verification downstream — never forward the client's claim. A body too
@@ -250,6 +366,7 @@ async function extractPayload(request: Request, exclude: ForwardExclusions): Pro
     cookies,
     ...(droppedHeaders.length > 0 ? { droppedHeaders } : {}),
     ...(droppedCookies.length > 0 ? { droppedCookies } : {}),
+    ...heldField(forwarded.held),
     ...withheldOf(exclude, droppedUnlisted),
   };
 }

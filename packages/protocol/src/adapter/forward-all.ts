@@ -5,8 +5,9 @@ import {
   NAMESPACE_MAX_TOTAL_LENGTH,
   NAMESPACE_NAME_MAX_LENGTH,
 } from '../namespace';
-import type { RequestPayload } from '../types';
+import type { NamedValues, RequestPayload } from '../types';
 import { FORWARDED_MAX_COOKIES, FORWARDED_MAX_NAMES, NEVER_FORWARDED_HEADERS } from './forwarding.constants';
+import { isHeldHeader, NO_VALUES } from './held-values';
 
 /** Per value, for a header or cookie without a cap of its own. */
 export const FORWARDED_VALUE_MAX_LENGTH = 2048;
@@ -27,7 +28,9 @@ export interface ForwardedRequest {
   cookies: Record<string, string>;
   droppedHeaders: string[];
   droppedCookies: string[];
-  /** A kind with more drops than a list holds: some of its names are unlisted. */
+  /** On the request, with the value kept at the site. */
+  held: NamedValues;
+  /** A kind with more drops or held names than a list holds: some of its names are unlisted. */
   droppedUnlisted: { headers: boolean; cookies: boolean };
 }
 
@@ -94,6 +97,10 @@ export function withheldOf(
   };
 }
 
+export function heldField(held: NamedValues): Pick<RequestPayload, 'held'> {
+  return held.headers.length > 0 || held.cookies.length > 0 ? { held } : {};
+}
+
 interface Candidate {
   kind: 'header' | 'cookie';
   name: string;
@@ -102,14 +109,17 @@ interface Candidate {
 
 /**
  * Every header and cookie but the never-forwarded, the excluded and our own
- * two cookies (which ride headers of their own). A value past its cap is
- * dropped and named; past the total, the longest default-capped values go
- * first. `namedCaps` keep their own limit and sit outside the total.
+ * two cookies (which ride headers of their own). A site's cookie, and a header
+ * that reads like a credential, goes by name alone unless `send` names it. A
+ * value past its cap is dropped and named; past the total, the longest
+ * default-capped values go first. `namedCaps` keep their own limit and sit
+ * outside the total.
  */
 export function forwardAll(
   headers: Headers,
   exclude: ForwardExclusions,
-  namedCaps: ReadonlyMap<string, number>
+  namedCaps: ReadonlyMap<string, number>,
+  send: NamedValues = NO_VALUES
 ): ForwardedRequest {
   const excludedHeaders = new Set(exclude.headers);
   const excludedCookies = new Set(exclude.cookies);
@@ -119,6 +129,7 @@ export function forwardAll(
     cookies: Object.create(null) as Record<string, string>,
     droppedHeaders: [],
     droppedCookies: [],
+    held: { headers: [], cookies: [] },
     droppedUnlisted: { headers: false, cookies: false },
   };
   const pooled: Candidate[] = [];
@@ -134,7 +145,8 @@ export function forwardAll(
       return;
     }
 
-    pooled.push({ kind: 'header', name, value });
+    if (isHeldHeader(name) && !send.headers.includes(name)) out.held.headers.push(name);
+    else pooled.push({ kind: 'header', name, value });
   });
 
   // The first of a repeated name, as `readCookie` and most servers read it.
@@ -147,6 +159,11 @@ export function forwardAll(
     seen.add(name);
     if (isNamespaceCookie(name)) {
       keepOurs(out, name, value, budget);
+      continue;
+    }
+
+    if (!send.cookies.includes(name)) {
+      out.held.cookies.push(name);
       continue;
     }
 
@@ -198,15 +215,25 @@ function keepOurs(
 
 /** Past a list's length the rest go unnamed, and the payload says some did. */
 function withListedDrops(out: ForwardedRequest): ForwardedRequest {
+  const held = { headers: listable(out.held.headers), cookies: listable(out.held.cookies) };
   return {
     ...out,
+    held: {
+      headers: held.headers.slice(0, FORWARDED_MAX_NAMES),
+      cookies: held.cookies.slice(0, FORWARDED_MAX_NAMES),
+    },
     droppedHeaders: out.droppedHeaders.slice(0, FORWARDED_MAX_NAMES),
     droppedCookies: out.droppedCookies.slice(0, FORWARDED_MAX_NAMES),
     droppedUnlisted: {
-      headers: out.droppedHeaders.length > FORWARDED_MAX_NAMES,
-      cookies: out.droppedCookies.length > FORWARDED_MAX_NAMES,
+      headers: out.droppedHeaders.length > FORWARDED_MAX_NAMES || held.headers.length > FORWARDED_MAX_NAMES,
+      cookies: out.droppedCookies.length > FORWARDED_MAX_NAMES || held.cookies.length > FORWARDED_MAX_NAMES,
     },
   };
+}
+
+/** The endpoint reads no longer name, and no rule can hold one, so it goes unnamed without a flag. */
+function listable(names: string[]): string[] {
+  return names.filter((name) => name.length <= NAMESPACE_NAME_MAX_LENGTH);
 }
 
 /** Drops each over-long value, then the longest until the rest fit the total; every drop is named on `out`. */
