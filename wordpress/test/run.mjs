@@ -1265,6 +1265,26 @@ async function payLink() {
   check("pay link: an order already paid for is DNA's answer", res.status === 409, res.status);
   res = await ask(link, 'block');
   check("pay link: a rule's block stands", res.status === 403 && res.json?.blocked, res.text);
+  const real = { 'x-test-real-page': '1', 'user-agent': 'Mozilla/5.0' };
+  for (const [path, scenario] of [
+    [link, 'noprice'],
+    [link, 'unproved'],
+    ['/llms.txt', 'unproved'],
+  ]) {
+    const status = scenario === 'noprice' ? 503 : 403;
+    res = await send(port, `${path}?t=${tag()}&scenario=${scenario}&rest_route=/`, { headers: real });
+    check(
+      `pay link: ${path} ${scenario}: no way to the REST API`,
+      res.status === status && !res.json?.routes,
+      res.status
+    );
+    res = await send(port, `${path}?t=${tag()}&scenario=${scenario}&key=k`, { headers: real });
+    check(
+      `pay link: ${path} ${scenario}: a plain one is WordPress's`,
+      res.status === 404 && !res.json,
+      res.status
+    );
+  }
   res = await ask('/shop', 'noprice');
   check("pay link: DNA's answer stands on every other page", res.status === 503, res.status);
 
@@ -1282,7 +1302,6 @@ async function payLink() {
   check('pay link: off, its headers too', res.headers['x-agent-checkout'] !== undefined, res.headers);
 }
 
-/** Sends a path many times at once: how many calls DNA got, and what the visitors saw. */
 async function sendMany(path, times, options) {
   const id = tag();
   const edges = {};
@@ -1312,8 +1331,8 @@ async function linksAlwaysAsk(by) {
   check(`sampled ${by}: a request that pays is never left out`, paying.calls === 40, paying);
   const seller = await sendMany('/wp-json/d3-dna/v1/ucp/checkout-sessions', 40);
   check(
-    `sampled ${by}: DNA's own calls to the shop are answered`,
-    Object.keys(seller.edges).every((edge) => edge === 'unsampled' || edge === 'pass'),
+    `sampled ${by}: DNA's own calls to the shop are answered, and DNA hears of each`,
+    seller.edges.pass === 40 && seller.calls === 40,
     seller
   );
 }
@@ -1336,6 +1355,14 @@ async function payLinkProfile() {
   check('local block: one on another path leaves the link alone', calls.length === 1, res.status);
   ({ res } = await sendSeen('/wp-json/wp/v2/posts'));
   check('local block: the REST API is blocked', res.headers['x-d3-edge'] === 'local-block', res.status);
+  ({ res } = await sendSeen('/wp-json/d3-dna/v1/ucp/x?rest_route=/wp/v2/posts'));
+  check('local block: nor a way round it', res.headers['x-d3-edge'] === 'local-block', res.status);
+  ({ res } = await sendSeen('/wp-json/d3-dna/v1/ucp/x', {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: 'rest_route=/wp/v2/posts',
+  }));
+  check('local block: nor in a form', res.headers['x-d3-edge'] === 'local-block', res.status);
   ({ res } = await sendSeen('/wp-json/d3-dna/v1/ucp/checkout-sessions'));
   check(
     "local block: but not DNA's own calls to the shop",

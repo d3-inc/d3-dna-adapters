@@ -44,7 +44,6 @@ function agent_order(WC_Product $product)
     return ucp('POST', '/checkout-sessions/' . ($created['json']['id'] ?? 'none') . '/complete', new stdClass());
 }
 
-/** What WooCommerce puts in /llms.txt. */
 function llms_section()
 {
     return wc_get_container()->get(Automattic\WooCommerce\Internal\LlmsTxt\LlmsTxt::class)->get_status()['section'];
@@ -70,7 +69,6 @@ function printed_request($section)
     return $request;
 }
 
-/** Sends it to this shop. */
 function send_printed(array $printed)
 {
     $request = WP_REST_Request::from_url($printed['url']);

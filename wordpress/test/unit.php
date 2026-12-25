@@ -797,9 +797,15 @@ check('the feature off leaves the pay path to DNA', Runtime::siteAnswers("$pay/1
 
 $block = ['kind' => 'block', 'ruleId' => 'r'];
 $seller = '/wp-json/d3-dna/v1/ucp';
-check('a local block does not stop DNA\'s calls to the shop', Runtime::shopOutcome($block, "$seller/checkout-sessions", $pay)['kind'] === 'none');
+check('a local block does not stop DNA\'s calls to the shop, and DNA is always asked', (Runtime::shopOutcome($block, "$seller/checkout-sessions", $pay)['rate'] ?? null) === 1.0);
+check('a local sample does not leave one out either', (Runtime::shopOutcome(['kind' => 'none'], "$seller/checkout-sessions", $pay)['rate'] ?? null) === 1.0);
+check('a block stands where the visitor may name another route', Runtime::shopOutcome($block, "$seller/checkout-sessions", $pay, true) === $block);
+$vars = ['rest_route', 'pagename', 'p', 'lang'];
+check('a plain payment link is the page its path names', Runtime::namesAnotherPage(['key' => 'k', 'pay_for_order' => 'true', 'utm_source' => 'x', 'lang' => 'fr'], $vars) === false);
+check('one with a route in its query is not', Runtime::namesAnotherPage(['key' => 'k', 'rest_route' => '/wp/v2/posts'], $vars) === true);
+check('nor with an empty page name', Runtime::namesAnotherPage(['pagename' => ''], $vars) === true);
 check('it does with the feature off', Runtime::shopOutcome($block, "$seller/checkout-sessions", null) === $block);
-foreach (['/../../../../wp-login.php', '/%2e%2e/%2E%2E/%2e%2e/%2e%2e/wp-login.php', '/%2e./x/..', '/..'] as $way) {
+foreach (['/..%2f..%2fwp-login.php', '/x%2f..%2F..%5c..', '/..\\..\\wp-login.php', '/../../../../wp-login.php', '/%2e%2e/%2E%2E/%2e%2e/%2e%2e/wp-login.php', '/%2e./x/..', '/..'] as $way) {
     check("no way round a block through $way", Runtime::shopOutcome($block, $seller . $way, $pay) === $block);
     check("nor to a free page through $way", Runtime::siteAnswers($pay . $way, 503, false, $pay) === false);
 }

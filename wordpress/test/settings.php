@@ -97,6 +97,11 @@ foreach ([
 
 check('can keep a key only with salts of its own', site([['Settings::canSave']])['said'] === [true] && site([['Settings::canSave']], false, [])['said'] === [false]);
 
+foreach (['nothing' => [[], ''], 'a key' => [['DNA_API_KEY' => 'k'], 'wp-config'], 'only an endpoint' => [['DNA_ENDPOINT' => 'https://dna.example/v1/decision'], 'wp-config']] as $name => $case) {
+    $code = 'foreach (' . var_export($case[0], true) . ' as $n => $v) define($n, $v); include ' . var_export(__DIR__ . '/../d3-dna/boot.php', true) . '; echo defined("D3_DNA_ENTRY") ? D3_DNA_ENTRY : "";';
+    check("wp-config.php with $name", trim((string) shell_exec(escapeshellarg(PHP_BINARY) . ' -r ' . escapeshellarg($code))) === $case[1]);
+}
+
 $early = site([$get, $setting], false, SALTS, [], false);
 check('before WordPress loads: none, and no error', $early['said'] === [null, null], $early);
 

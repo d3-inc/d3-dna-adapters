@@ -8,7 +8,8 @@
 if (defined('D3_DNA_ENTRY')) return;
 
 // A key saved in the database can't be read before WordPress loads: the must-use loader runs DNA with it a moment later.
-if (!function_exists('did_action') && !defined('DNA_API_KEY') && (string) getenv('DNA_API_KEY') === '' && ($_SERVER['DNA_API_KEY'] ?? '') === '') return;
+if (!function_exists('did_action') && !defined('DNA_API_KEY') && (string) getenv('DNA_API_KEY') === '' && ($_SERVER['DNA_API_KEY'] ?? '') === ''
+    && !defined('DNA_ENDPOINT') && (string) getenv('DNA_ENDPOINT') === '' && ($_SERVER['DNA_ENDPOINT'] ?? '') === '') return;
 
 define('D3_DNA_ENTRY', !function_exists('did_action') ? 'wp-config' : (did_action('muplugins_loaded') ? 'plugin' : 'mu-plugin'));
 if (PHP_SAPI === 'cli' || PHP_SAPI === 'phpdbg') return;

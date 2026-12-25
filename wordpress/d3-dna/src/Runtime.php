@@ -109,7 +109,7 @@ final class Runtime
             'blocks' => $settings['local_rules'],
             'site_sample_rate' => $settings['chosen_by_site']['sample_rate'] ? $settings['sample_rate'] : null,
         ]);
-        $local = self::shopOutcome($local, Protocol::pathOf($target), $settings['pay_link_path']);
+        $local = self::shopOutcome($local, Protocol::pathOf($target), $settings['pay_link_path'], isset($_GET['rest_route']) || isset($_POST['rest_route']));
         // Not reported: the endpoint never hears of a local block.
         $rate = Protocol::sampleRateFor($local, $settings['sample_rate']);
         $refresh = $local['kind'] === 'block'
@@ -154,6 +154,7 @@ final class Runtime
             'mode' => null,
             'answer' => null,
             'no_report' => false,
+            'withheld' => null,
             'payment_headers' => [],
             'payment_cookies' => [],
             'mcp_edits' => null,
@@ -242,9 +243,12 @@ final class Runtime
         if ($payment !== null && property_exists($payment, 'status')) {
             $status = is_int($payment->status) ? $payment->status : 502;
             $late = isset(array_change_key_case(Protocol::headerSafePaymentHeaders($payment->headers ?? null))['retry-after']);
+            $answer = Protocol::buildPaymentAnswer($payment, Protocol::paymentEdgeMode($status), $mcp['rpc'] ?? null);
             if (!self::siteAnswers(self::$state['path'], $status, $paying, $settings['pay_link_path'], self::wantsPage($byName), $late)) {
-                self::send(Protocol::buildPaymentAnswer($payment, Protocol::paymentEdgeMode($status), $mcp['rpc'] ?? null));
+                self::send($answer);
             }
+            self::$state['withheld'] = $answer;
+            self::addFilter('parse_request', [self::class, 'sendWithheld'], PHP_INT_MIN, 1);
             $payment = null;
         }
 
@@ -273,28 +277,30 @@ final class Runtime
     /**
      * A local outcome on a shop whose payment links agents pay. A link left to
      * sampling shows no price, and a rule that blocks bots would block DNA's
-     * own calls to the shop, so there DNA is asked instead.
+     * own calls to the shop, so there DNA is asked instead. `$namesRoute`: a
+     * rest_route in the query or a form, which WordPress takes over the path.
      */
-    public static function shopOutcome(array $local, $path, $payPath)
+    public static function shopOutcome(array $local, $path, $payPath, $namesRoute = false)
     {
         if ($payPath === null) return $local;
 
-        if ($local['kind'] === 'block') return self::isUnder($path, self::SELLER_PATH) ? Protocol::NO_LOCAL_OUTCOME : $local;
+        $ask = ['kind' => 'sample', 'ruleId' => null, 'rate' => 1.0];
+        if (self::isUnder($path, self::SELLER_PATH)) return $namesRoute ? $local : $ask;
 
-        return self::isUnder($path, $payPath) ? ['kind' => 'sample', 'ruleId' => null, 'rate' => 1.0] : $local;
+        return $local['kind'] !== 'block' && self::isUnder($path, $payPath) ? $ask : $local;
     }
 
     /**
      * `/checkout//order-pay/1` is the same link. A path no rule can read, as one
      * in another alphabet, is taken as it came unless it climbs: a web server
-     * would serve `<parent>/%2e%2e/x` as another page.
+     * would serve `<parent>/..%2fx` as another page.
      */
     private static function isUnder($path, $parent)
     {
         $read = Protocol::canonicalLocalPath($path) ?? (string) $path;
         if (strncmp($read, $parent . '/', strlen($parent) + 1) !== 0) return false;
 
-        return preg_match('~/(?:\.|%2e){2}(?:/|$)~i', $read) !== 1;
+        return preg_match('~(?:/|\\\\|%2f|%5c)(?:\.|%2e){2}(?:/|\\\\|%2f|%5c|$)~i', $read) !== 1;
     }
 
     /**
@@ -312,6 +318,23 @@ final class Runtime
         if ($status === 503 && $late && !$wantsPage) return false;
 
         return self::isUnder($path, $payPath) && in_array($status, self::NOT_FOR_SALE, true);
+    }
+
+    /**
+     * WordPress lets a query or a form name the page over the path, so
+     * `<payment link>?rest_route=/wp/v2/posts` would get what DNA refused.
+     * Asked once WordPress knows which names do that.
+     */
+    public static function sendWithheld($wp)
+    {
+        $answer = self::$state['withheld'] ?? null;
+        if ($answer !== null && self::namesAnotherPage($_GET + $_POST, (array) $wp->public_query_vars)) self::send($answer);
+    }
+
+    /** `lang` only picks the language of the same page. */
+    public static function namesAnotherPage(array $given, array $publicVars)
+    {
+        return array_diff(array_intersect(array_map('strval', array_keys($given)), $publicVars), ['lang']) !== [];
     }
 
     /** Whether a browser is asking. One that takes anything is not: most agents send the same. */

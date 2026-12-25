@@ -9,7 +9,7 @@ use Automattic\WooCommerce\StoreApi\Utilities\Ucp\Utils as WooUcp;
 final class Connect
 {
     const RETURN_ACTION = 'd3_dna_connected';
-    const PENDING = 'd3_dna_connect_';
+    const PENDING = 'd3_dna_connect';
     // Long enough to make an account on the way.
     const PENDING_SECONDS = 3600;
     const ERRORS = ['code_invalid', 'site_mismatch', 'not_allowed', 'rate_limited'];
@@ -27,6 +27,8 @@ final class Connect
             'no_salts' => !Settings::canSave(),
             // DNA sends the owner back to <site>/wp-admin/.
             'admin_elsewhere' => admin_url('admin-post.php') !== self::site() . '/wp-admin/admin-post.php',
+            // It wins, so DNA would wait for a key this shop never sends.
+            'key_elsewhere' => in_array('DNA_API_KEY', self::overridden(), true),
             'dna_address' => self::dashboard() === null || self::api() === null,
         ];
         $problems = array_keys($found, true, true);
@@ -38,7 +40,9 @@ final class Connect
     public static function overridden(): array
     {
         return array_values(array_filter(Settings::NAMES, function ($name) {
-            return Runtime::setting($name) !== Settings::get($name);
+            $used = Runtime::setting($name);
+            // An empty endpoint is a setting of its own: it turns DNA off.
+            return $used !== null && $used !== Settings::get($name) && ($used !== '' || $name === 'DNA_ENDPOINT');
         }));
     }
 
@@ -47,8 +51,8 @@ final class Connect
     {
         if (!current_user_can('manage_options') || self::problems() !== []) return '';
 
-        $pending = ['verifier' => self::secret(), 'state' => self::secret(), 'site' => self::site(), 'pay_path' => self::payPath()];
-        set_transient(self::pendingName(), $pending, self::PENDING_SECONDS);
+        $pending = ['user' => get_current_user_id(), 'verifier' => self::secret(), 'state' => self::secret(), 'site' => self::site(), 'pay_path' => self::payPath()];
+        set_transient(self::PENDING, $pending, self::PENDING_SECONDS);
 
         return self::dashboard() . '/connect/wordpress?' . http_build_query([
             'site' => $pending['site'],
@@ -84,22 +88,21 @@ final class Connect
     {
         if (!current_user_can('manage_options')) return false;
 
-        delete_transient(self::pendingName());
+        delete_transient(self::PENDING);
         Settings::forget();
-        return Runtime::setting('DNA_API_KEY') === null;
+        return !in_array('DNA_API_KEY', self::overridden(), true);
     }
 
-    /** What went wrong, or null once the settings are saved. */
     private static function exchange(array $query): ?string
     {
         if (!current_user_can('manage_options')) return 'not_allowed';
 
-        $pending = get_transient(self::pendingName());
+        $pending = get_transient(self::PENDING);
         $state = $query['state'] ?? null;
         $code = $query['code'] ?? null;
-        if (!is_array($pending) || !is_string($state) || !is_string($code) || $code === '' || !hash_equals($pending['state'], $state)) return 'state_invalid';
+        if (!is_array($pending) || $pending['user'] !== get_current_user_id() || !is_string($state) || !is_string($code) || $code === '' || !hash_equals($pending['state'], $state)) return 'state_invalid';
         // Deleting is the claim: of two requests with one state, one goes on.
-        if (!delete_transient(self::pendingName())) return 'state_invalid';
+        if (!delete_transient(self::PENDING)) return 'state_invalid';
 
         $api = self::api();
         if ($api === null) return 'dna_address';
@@ -194,12 +197,6 @@ final class Connect
 
         return ($parts['scheme'] ?? '') === 'https'
             || (($parts['scheme'] ?? '') === 'http' && preg_match('/^(?:.+\.)?localhost$/Di', $host) === 1);
-    }
-
-    /** One per user: only whoever started a connection finishes it. */
-    private static function pendingName(): string
-    {
-        return self::PENDING . get_current_user_id();
     }
 
     private static function secret(): string

@@ -83,28 +83,30 @@ TEXT;
     /** On woocommerce_llms_txt_agentic_section. The same text each time: WooCommerce looks for it in the file it serves. */
     public static function howToBuy($section)
     {
-        if (!is_string($section) || !self::sellsToAgents()) return $section;
+        $product = is_string($section) && self::sellsToAgents() ? self::somethingToBuy() : null;
+        if ($product === null) return $section;
 
         $address = [
             'first_name' => 'Ada', 'last_name' => 'Reader', 'street_address' => '1 Main St', 'address_locality' => 'San Francisco',
             'address_region' => 'CA', 'postal_code' => '94105', 'address_country' => 'US',
         ];
-        $product = self::somethingToBuy();
         $body = [
-            'line_items' => [['item' => ['id' => $product ? (string) $product->get_id() : 'PRODUCT_ID'], 'quantity' => 1]],
+            'line_items' => [['item' => ['id' => (string) $product->get_id()], 'quantity' => 1]],
             'buyer' => ['email' => 'ada@example.com', 'first_name' => 'Ada', 'last_name' => 'Reader'],
             'billing_address' => $address,
         ];
-        if ($product && $product->needs_shipping()) $body['shipping_address'] = $address;
+        if ($product->needs_shipping()) $body['shipping_address'] = $address;
 
         $example = sprintf(self::HOW_TO_BUY, rest_url('wc/ucp/v1/checkout-sessions'), Protocol::jsonEncode($body));
         return rtrim($section) . "\n\n" . $example . "\n";
     }
 
+    /** One an agent can put in a cart by its id alone: a variation that leaves an option open can't be. */
     private static function somethingToBuy()
     {
-        $products = wc_get_products(['type' => 'simple', 'status' => 'publish', 'stock_status' => 'instock', 'orderby' => 'ID', 'order' => 'ASC', 'limit' => 10]);
+        $products = wc_get_products(['type' => ['simple', 'variation'], 'status' => 'publish', 'stock_status' => 'instock', 'orderby' => 'ID', 'order' => 'ASC', 'limit' => 20]);
         foreach ($products as $product) {
+            if (in_array('', $product->get_attributes(), true)) continue;
             if ($product->is_purchasable() && $product->is_visible() && (float) $product->get_price() > 0) return $product;
         }
 
@@ -114,7 +116,7 @@ TEXT;
     /** An order placed now could be priced: PayLink::price()'s conditions on the shop, and WooCommerce's agent checkout on. */
     private static function sellsToAgents()
     {
-        return get_woocommerce_currency() === 'USD' && wc_get_price_decimals() === 2
+        return Stamp::issuer() !== null && get_woocommerce_currency() === 'USD' && wc_get_price_decimals() === 2
             && WooUcp::is_enabled() && WooUcp::is_checkout_enabled();
     }
 

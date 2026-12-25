@@ -26,6 +26,17 @@ $start = function () {
 };
 $dna['answer'] = $goodAnswer;
 
+wp_set_current_user($owner);
+same('with a key set in wp-config.php or the server, ours would never be used', [Connect::problems(), Connect::start(), Connect::overridden()], [['key_elsewhere'], '', ['DNA_API_KEY', 'DNA_PAY_LINK_PATH', 'DNA_ENDPOINT']]);
+$elsewhere = [];
+foreach (Settings::NAMES as $name) {
+    $elsewhere[$name] = [getenv($name), $_SERVER[$name] ?? null];
+    putenv($name);
+    unset($_SERVER[$name]);
+}
+putenv('DNA_API_KEY=');
+same('an empty one is none', [Connect::problems(), Connect::overridden()], [[], []]);
+
 wp_set_current_user(0);
 same('a visitor cannot start', Connect::start(), '');
 wp_set_current_user($owner);
@@ -70,7 +81,7 @@ same('a redirect is not followed with it, and TLS is checked', [$asked['args']['
 same('the settings are kept', array_map([Settings::class, 'get'], Settings::NAMES), [SITE_KEY, 'shop.example,www.shop.example', '/checkout/order-pay', 'https://dna.example/v1/decision']);
 same('the key is not readable in the database', strpos((string) get_option(Settings::OPTION), SITE_KEY), false);
 same('coming back twice changes nothing', [Connect::finish($back), Connect::error(), count($dna['asked'])], [false, 'state_invalid', 1]);
-same('a setting made in wp-config.php or the server is named, as it wins', Connect::overridden(), ['DNA_API_KEY']);
+same('and nothing stands over them', Connect::overridden(), []);
 
 require_once ABSPATH . 'wp-admin/includes/template.php';
 ob_start();
@@ -120,8 +131,13 @@ same('and what was saved before stays', get_option(Settings::OPTION), $before);
 
 same('connecting again replaces the key', [$again(200, ['api_key' => 'dna_second_key'] + $goodAnswer), Settings::get('DNA_API_KEY')], [[true, null], 'dna_second_key']);
 $pending = $start();
-same('disconnecting forgets it all, and says a key set elsewhere is still used', [Connect::disconnect(), get_option(Settings::OPTION)], [false, false]);
-same('a connection under way ends too', Connect::finish(['code' => 'c', 'state' => $pending['state']]), false);
+wp_set_current_user($other);
+same('disconnecting forgets it all', [Connect::disconnect(), get_option(Settings::OPTION)], [true, false]);
+wp_set_current_user($owner);
+same('a connection another administrator has under way ends too', Connect::finish(['code' => 'c', 'state' => $pending['state']]), false);
+putenv('DNA_API_KEY=elsewhere');
+same('it says when a key set elsewhere is still used', Connect::disconnect(), false);
+putenv('DNA_API_KEY');
 wp_set_current_user($shopper);
 Settings::save(['DNA_API_KEY' => 'kept']);
 Connect::disconnect();
@@ -160,12 +176,18 @@ same('another dashboard', strpos(Connect::start(), 'https://dashboard.test.examp
 $dna['asked'] = [];
 $again(200, $goodAnswer);
 same('and its API', $dna['asked'][0]['url'], 'https://api.test.example/v1/site-connect/exchange');
-putenv('DNA_API_URL=http://api.test.example');
-same('never in the clear', [Connect::problems(), Connect::start()], [['dna_address'], '']);
+foreach (['http://api.test.example', 'http://localhost.test.example', 'http://evillocalhost', 'https://api.d3.com@test.example', 'api.test.example'] as $bad) {
+    putenv("DNA_API_URL=$bad");
+    same("never to $bad", [Connect::problems(), Connect::start()], [['dna_address'], '']);
+}
 putenv('DNA_API_URL=http://api.localhost:8787');
 same('but on this machine', Connect::problems(), []);
 putenv('DNA_CONNECT_URL');
 putenv('DNA_API_URL');
 Settings::forget();
+foreach ($elsewhere as $name => $was) {
+    if ($was[0] !== false) putenv("$name=$was[0]");
+    if ($was[1] !== null) $_SERVER[$name] = $was[1];
+}
 wp_set_current_user(0);
 remove_filter('pre_http_request', $standIn, 5);
