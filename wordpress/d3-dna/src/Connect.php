@@ -43,8 +43,16 @@ final class Connect
     /** By a renamed checkout page, or a copy of the site at another address. */
     public static function checkoutMoved(): bool
     {
+        return self::movedSettings() !== [];
+    }
+
+    public static function movedSettings(): array
+    {
         $hosts = Runtime::siteHosts();
-        return Runtime::settings()['pay_link_path'] !== self::payPath() || ($hosts !== [] && !in_array(Runtime::hostOf(home_url()), $hosts, true));
+        return array_keys([
+            'DNA_PAY_LINK_PATH' => Runtime::settings()['pay_link_path'] !== self::payPath(),
+            'DNA_HOSTS' => $hosts !== [] && !in_array(Runtime::hostOf(home_url()), $hosts, true),
+        ], true, true);
     }
 
     /** Whether this side is ready to be paid; the other side is SiteStatus. */

@@ -21,7 +21,7 @@ final class AgentPaymentsPage
         'rate_limited' => ['Too many tests', 'DNA allows a few tests an hour for each shop. Try again later.'],
         'invalid_pay_url' => ["DNA couldn't test this address", "The payment page must be on https, on this shop's own address. Check the site address in Settings > General."],
         'not_found' => ['The test ran out of time', 'No result came back. Nothing was paid. Try again.'],
-        'invalid_key' => ["DNA doesn't accept this shop's key", 'Connect the shop again.'],
+        'invalid_key' => ["DNA doesn't accept this shop's key", 'The test did not run. Reload this page to see what to do.'],
     ];
 
     const CONNECT_FAILURES = [
@@ -173,9 +173,16 @@ final class AgentPaymentsPage
         } elseif (Connect::checkoutMoved()) {
             $path = esc_html((string) Connect::payPath());
             $page = esc_html(Connect::site()) . $path;
-            $isElsewhere = array_intersect(['DNA_PAY_LINK_PATH', 'DNA_HOSTS'], Connect::overridden()) !== [];
-            $fix = $isElsewhere ? "Set <code>DNA_PAY_LINK_PATH</code> to <code>$path</code>, and add <code>$site</code> to <code>DNA_HOSTS</code>, in <code>wp-config.php</code> or on your server." : $again;
+            $byHand = [
+                'DNA_PAY_LINK_PATH' => "Set <code>DNA_PAY_LINK_PATH</code> to <code>$path</code>",
+                'DNA_HOSTS' => "Add <code>$site</code> to <code>DNA_HOSTS</code>",
+            ];
+            $byHand = array_intersect_key($byHand, array_flip(array_intersect(Connect::movedSettings(), Connect::overridden())));
+            $isElsewhere = $byHand !== [];
+            $fix = $isElsewhere ? implode('. ', $byHand) . ' in <code>wp-config.php</code> or on your server, and check that your payment rule in DNA covers this address.' : $again;
             self::notice('error', "DNA isn't charging on your payment page", "The page is at <code>$page</code>, and this shop was set up for another address, so agents can't pay. $fix", !$isElsewhere);
+        } elseif ($error === 'dna_address') {
+            self::problemNotice("This shop can't reach DNA", ['dna_address']);
         } elseif ($error === 'invalid_key') {
             self::notice('error', self::TEST_FAILURES['invalid_key'][0], "It may have been removed in DNA. Agents can't pay until this is fixed. $again", true);
         } elseif ($error === 'not_connected') {
@@ -188,6 +195,8 @@ final class AgentPaymentsPage
             self::notice('error', "Another DNA account already proved that $site is theirs", "Agents can't pay into this account. If that account is yours, connect the shop with it, or remove the site there first. $dashboard");
         } elseif ($rule === null) {
             self::notice('error', 'This shop has no payment rule', "It was removed or turned off in DNA, so agents can't pay. Turn it on there, or connect again. $dashboard", true);
+        } elseif ($rule['overridden']) {
+            self::notice('error', 'Another rule in DNA answers agents first', "They can't pay until you change it. " . self::link($rule['overriding_url'] ?? SiteApi::dashboard(), 'Open that rule'));
         } elseif ($rule['mode'] === 'dry-run' || $status['ownership'] === null) {
             self::notice('warning', "Agents can't pay yet", "The shop is connected, but payments aren't switched on for this DNA account. $dashboard");
         } elseif ($status['ownership'] === 'checking') {
@@ -206,7 +215,7 @@ final class AgentPaymentsPage
         }
 
         list($title, $text) = self::TEST_FAILURES[$last['reason']] ?? ["The test didn't finish", "DNA's answer was not one this shop knows. Nothing was paid. Try again."];
-        self::notice('error', $title, esc_html($text), $last['reason'] === 'invalid_key');
+        self::notice('error', $title, esc_html($text));
     }
 
     private static function problemNotice($title, array $problems)
@@ -322,7 +331,9 @@ JS;
         if ($payout === null) return ['Payout wallet', "DNA didn't give its details. Try again in a minute.", '', 'Unknown', 'warn'];
 
         $balance = $payout['balance_usd'] === null ? '' : 'Balance ' . self::dollars($payout['balance_usd']) . ' in ' . ($status['test_money'] ? 'test USDC' : 'USDC');
-        return ['Payout wallet', '<code>' . esc_html($payout['address']) . '</code>', $balance, 'Ready', 'good'];
+        // On a phone it breaks in half, not one character short.
+        $address = implode('<wbr>', str_split($payout['address'], (int) ceil(strlen($payout['address']) / 2)));
+        return ['Payout wallet', "<code>$address</code>", $balance, 'Ready', 'good'];
     }
 
     private static function limitRow(array $status): array
@@ -331,7 +342,7 @@ JS;
         if ($rule === null) return ['Order limit', 'No payment rule', '', 'Off', 'bad'];
 
         $text = 'Up to ' . self::dollars($rule['limit_usd']) . ' for one order ' . self::link($rule['url'], 'Change in DNA');
-        return $rule['mode'] === 'enforce' && $status['ownership'] === 'confirmed' && Connect::isReady() ? ['Order limit', $text, '', 'On', 'good'] : ['Order limit', $text, '', 'Not in use', 'warn'];
+        return $rule['mode'] === 'enforce' && !$rule['overridden'] && $status['ownership'] === 'confirmed' && Connect::isReady() ? ['Order limit', $text, '', 'On', 'good'] : ['Order limit', $text, '', 'Not in use', 'warn'];
     }
 
     private static function speedRow(?array $last): array

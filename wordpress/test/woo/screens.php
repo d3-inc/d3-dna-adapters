@@ -32,7 +32,7 @@ $says = function ($html) {
 };
 $status = [
     'site' => 'https://shop.example', 'organization' => 'Paper Lantern <b>', 'ownership' => 'confirmed', 'checked_at' => gmdate('c', time() - 10),
-    'rule' => ['id' => 'r1', 'mode' => 'enforce', 'limit_usd' => '50.00', 'url' => 'https://dashboard.d3.com/rules/r1'],
+    'rule' => ['overridden_by' => null, 'id' => 'r1', 'mode' => 'enforce', 'limit_usd' => '50.00', 'url' => 'https://dashboard.d3.com/rules/r1'],
     'payout' => ['address' => '0x1111111111111111111111111111111111111111', 'network' => 'eip155:84532', 'balance_usd' => '0.01'], 'test_money' => true,
 ];
 $dna['status'] = 200;
@@ -44,7 +44,7 @@ $dna['asked'] = [];
 $html = $page();
 same('a shop that works', $says($html), ['success', 'Agents can pay on shop.example']);
 foreach (['test money only', 'Paper Lantern &lt;b&gt;', '0x1111111111111111111111111111111111111111', '$0.01 in test USDC', 'Up to $50.00', 'href="https://dashboard.d3.com/rules/r1"', 'id="d3-dna-test"', 'Not tested', 'Disconnect from DNA', 'stay in DNA until you remove them there'] as $part) {
-    same("it shows $part", strpos($html, $part) !== false, true);
+    same("it shows $part", strpos(str_replace('<wbr>', '', $html), $part) !== false, true);
 }
 same('and never the key', [strpos($html, SITE_KEY), strpos($html, 'Paper Lantern <b>')], [false, false]);
 $asked = $dna['asked'][0];
@@ -57,6 +57,7 @@ foreach ([
     'checking' => [['ownership' => 'checking'], 'warning', 'Checking that this shop is yours'],
     'payments not switched on' => [['ownership' => null, 'rule' => ['mode' => 'dry-run'] + $status['rule']], 'warning', "Agents can't pay yet"],
     'taken' => [['ownership' => 'taken'], 'error', 'Another DNA account already proved that shop.example is theirs'],
+    'another rule first' => [['rule' => ['overridden_by' => ['id' => 'r2', 'url' => 'https://dashboard.d3.com/rules/r2']] + $status['rule']], 'error', 'Another rule in DNA answers agents first'],
     'no rule' => [['rule' => null], 'error', 'This shop has no payment rule'],
 ] as $name => list($change, $tone, $title)) {
     $dna['answer'] = $change + $status;
@@ -64,6 +65,9 @@ foreach ([
     same("$name: it says so", $says($html), [$tone, $title]);
     same("$name: no test yet", [strpos($html, 'id="d3-dna-test"'), CheckoutTest::start()['reason']], [false, 'not_confirmed']);
 }
+$dna['answer'] = ['rule' => ['overridden_by' => ['id' => 'r2', 'url' => 'https://dashboard.d3.com/rules/r2']] + $status['rule']] + $status;
+$html = $page();
+same('it links to the rule in the way, and calls ours not in use', [strpos($html, 'href="https://dashboard.d3.com/rules/r2"') !== false, strpos($html, 'Not in use</td>') !== false], [true, true]);
 $dna['answer'] = ['payout' => null] + $status;
 same('no wallet details is no error', $says($page())[0], 'success');
 $dna['answer'] = ['rule' => ['url' => 'javascript:alert(1)', 'mode' => 'enforce', 'limit_usd' => '1'], 'payout' => ['address' => '<script>x']] + $status;
@@ -95,6 +99,13 @@ $slug = get_post($checkout)->post_name;
 wp_update_post(['ID' => $checkout, 'post_name' => 'pay-here']);
 $html = $page();
 same('a checkout page that moved', $says($html), ['error', "DNA isn't charging on your payment page"]);
+putenv('DNA_HOSTS=shop.example,other.example');
+same('hosts set elsewhere that are right do not keep it from connecting again', strpos($page(), 'Connect again') !== false, true);
+putenv('DNA_HOSTS');
+putenv('DNA_PAY_LINK_PATH=/old/order-pay');
+$fix = $page();
+same('a path set elsewhere: it names that alone, and the rule', [strpos($fix, 'Connect again'), strpos($fix, 'to <code>DNA_HOSTS'), strpos($fix, 'Set <code>DNA_PAY_LINK_PATH</code>') !== false, strpos($fix, 'payment rule in DNA') !== false], [false, false, true, true]);
+putenv('DNA_PAY_LINK_PATH');
 same('and the limit is not called on', strpos($html, '>On</td>'), false);
 same('nor is it tested', CheckoutTest::start()['reason'], 'not_confirmed');
 wp_update_post(['ID' => $checkout, 'post_name' => $slug]);

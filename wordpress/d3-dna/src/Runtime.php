@@ -31,8 +31,6 @@ final class Runtime
     // Headers that describe WordPress's bytes, which a rewritten MCP result no longer is.
     const BYTE_HEADERS = ['Content-Length', 'Content-Digest', 'Repr-Digest', 'Content-MD5', 'ETag'];
 
-    // Where SellerRoutes.php answers DNA.
-    // What DNA calls in SellerRoutes.php.
     const SELLER_CALLS = '~^/wp-json/d3-dna/v1/ucp/(?:checkout-sessions(?:/\w+(?:/(?:complete|cancel))?)?|orders/\d+)$~D';
     const DISCOVERY_FILES = ['/.well-known/ucp', '/llms.txt', '/.well-known/x402'];
     // The host is not proved yet, the link is too long to sign, or the shop gave no price.

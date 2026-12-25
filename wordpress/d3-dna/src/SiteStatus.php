@@ -34,7 +34,7 @@ final class SiteStatus
     public static function limitToTest(array $status): ?string
     {
         $rule = $status['rule'] ?? null;
-        return ($status['ownership'] ?? null) === 'confirmed' && $rule !== null && $rule['mode'] === 'enforce' && (float) $rule['limit_usd'] >= 0.01
+        return ($status['ownership'] ?? null) === 'confirmed' && $rule !== null && $rule['mode'] === 'enforce' && !$rule['overridden'] && (float) $rule['limit_usd'] >= 0.01
             ? $rule['limit_usd']
             : null;
     }
@@ -46,7 +46,7 @@ final class SiteStatus
         $rule = $answer['rule'] ?? null;
         $payout = $answer['payout'] ?? null;
         $isRule = is_array($rule) && in_array($rule['mode'] ?? null, ['enforce', 'dry-run'], true) && self::isAmount($rule['limit_usd'] ?? null);
-        $isPayout = is_array($payout) && is_string($payout['address'] ?? null);
+        $isPayout = is_array($payout) && preg_match('/^[A-Za-z0-9]{1,128}$/D', self::text($payout['address'] ?? null)) === 1;
 
         return [
             'organization' => self::text($answer['organization'] ?? null),
@@ -55,7 +55,9 @@ final class SiteStatus
             'rule' => $isRule ? [
                 'mode' => $rule['mode'],
                 'limit_usd' => $rule['limit_usd'],
-                'url' => SiteApi::isSafeAddress($rule['url'] ?? null) ? $rule['url'] : null,
+                'url' => self::address($rule['url'] ?? null),
+                'overridden' => is_array($rule['overridden_by'] ?? null),
+                'overriding_url' => self::address($rule['overridden_by']['url'] ?? null),
             ] : null,
             'payout' => $isPayout ? [
                 'address' => $payout['address'],
@@ -64,6 +66,11 @@ final class SiteStatus
             ] : null,
             'test_money' => ($answer['test_money'] ?? null) === true,
         ];
+    }
+
+    private static function address($value): ?string
+    {
+        return SiteApi::isSafeAddress($value) ? $value : null;
     }
 
     private static function isAmount($value): bool
