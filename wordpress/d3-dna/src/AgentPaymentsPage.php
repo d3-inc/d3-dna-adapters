@@ -196,7 +196,7 @@ final class AgentPaymentsPage
         } elseif ($rule === null) {
             self::notice('error', 'This shop has no payment rule', "It was removed or turned off in DNA, so agents can't pay. Turn it on there, or connect again. $dashboard", true);
         } elseif ($rule['overridden']) {
-            self::notice('error', 'Another rule in DNA answers agents first', "They can't pay until you change it. " . self::link($rule['overriding_url'] ?? SiteApi::dashboard(), 'Open that rule'));
+            self::notice('error', 'Another rule in DNA answers agents first', "Agents that rule answers can't pay until you change it. " . self::link($rule['overriding_url'] ?? SiteApi::dashboard(), 'Open that rule'));
         } elseif ($rule['mode'] === 'dry-run' || $status['ownership'] === null) {
             self::notice('warning', "Agents can't pay yet", "The shop is connected, but payments aren't switched on for this DNA account. $dashboard");
         } elseif ($status['ownership'] === 'checking') {
