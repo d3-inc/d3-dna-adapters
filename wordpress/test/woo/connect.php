@@ -14,7 +14,7 @@ $goodAnswer = [
 $standIn = function ($early, $args, $url) use (&$dna) {
     if (strpos($url, '/v1/site-connect/') === false) return $early;
 
-    $dna['asked'][] = ['url' => $url, 'args' => $args, 'body' => json_decode($args['body'], true)];
+    $dna['asked'][] = ['url' => $url, 'args' => $args, 'body' => json_decode((string) ($args['body'] ?? ''), true)];
     if ($dna['status'] === 0) return new WP_Error('http_request_failed', 'timed out');
     return ['headers' => [], 'body' => is_string($dna['answer']) ? $dna['answer'] : json_encode($dna['answer']), 'response' => ['code' => $dna['status'], 'message' => ''], 'cookies' => [], 'filename' => null];
 };
@@ -83,11 +83,7 @@ same('the key is not readable in the database', strpos((string) get_option(Setti
 same('coming back twice changes nothing', [Connect::finish($back), Connect::error(), count($dna['asked'])], [false, 'state_invalid', 1]);
 same('and nothing stands over them', Connect::overridden(), []);
 
-require_once ABSPATH . 'wp-admin/includes/template.php';
-ob_start();
-D3\Dna\Admin::renderPage();
-$page = ob_get_clean();
-same('the key is not on the page', [strpos($page, SITE_KEY), $page !== ''], [false, true]);
+require __DIR__ . '/screens.php';
 
 // Before the exit that follows a redirect ends this run, and before wp-cli prints a trace of it.
 $leaving = function ($address) {
@@ -102,8 +98,8 @@ $returned = function (array $query) {
         return $e->getMessage();
     }
 };
-same('the return address refuses a stranger\'s code', $returned(['code' => 'theirs', 'state' => 'theirs']), admin_url('tools.php?page=d3-dna&connect=state_invalid'));
-same('and leaves with no code or key in the address', $returned(['code' => 'code_1', 'state' => $start()['state']]), admin_url('tools.php?page=d3-dna&connect=done'));
+same('the return address refuses a stranger\'s code', $returned(['code' => 'theirs', 'state' => 'theirs']), admin_url('admin.php?page=d3-dna&connect=state_invalid'));
+same('and leaves with no code or key in the address', $returned(['code' => 'code_1', 'state' => $start()['state']]), admin_url('admin.php?page=d3-dna'));
 same('for a signed-in owner only', has_action('admin_post_nopriv_' . Connect::RETURN_ACTION), false);
 remove_filter('wp_redirect', $leaving, 1);
 $_GET = [];
@@ -118,12 +114,13 @@ foreach (['code_invalid', 'site_mismatch', 'not_allowed', 'rate_limited'] as $co
     same("DNA says $code", $again(400, ['error' => ['code' => $code, 'message' => 'x']]), [false, $code]);
 }
 same('DNA cannot be reached', $again(0, []), [false, 'unreachable']);
-same('an error of another shape', $again(500, '<html>'), [false, 'bad_answer']);
+same('DNA is down', $again(500, '<html>'), [false, 'unreachable']);
+same('an error of another shape', $again(400, '<html>'), [false, 'bad_answer']);
 same('a code we do not know is not passed on', $again(400, ['error' => ['code' => '<script>']]), [false, 'bad_answer']);
 foreach ([
     'no key' => ['api_key' => ''], 'a key with a line break' => ['api_key' => "a\r\nx: y"], 'another shop\'s hosts' => ['hosts' => ['other.example']],
     'hosts that are no list' => ['hosts' => 'shop.example'], 'a host that is two' => ['hosts' => ['shop.example', 'a.example,b.example']],
-    'another path' => ['pay_path' => '/shop'], 'a plain http endpoint' => ['endpoint' => 'http://dna.example/v1/decision'], 'no endpoint' => ['endpoint' => null],
+    'another path' => ['pay_path' => '/shop'], 'a plain http endpoint' => ['endpoint' => 'http://dna.example/v1/decision'], 'one on this machine' => ['endpoint' => 'http://dna.localhost/v1/decision'], 'no endpoint' => ['endpoint' => null],
 ] as $name => $change) {
     same("an answer with $name is not saved", $again(200, $change + $goodAnswer), [false, 'bad_answer']);
 }
@@ -180,8 +177,12 @@ foreach (['http://api.test.example', 'http://localhost.test.example', 'http://ev
     putenv("DNA_API_URL=$bad");
     same("never to $bad", [Connect::problems(), Connect::start()], [['dna_address'], '']);
 }
-putenv('DNA_API_URL=http://api.localhost:8787');
-same('but on this machine', Connect::problems(), []);
+foreach (['http://api.localhost:8787', 'http://127.0.0.1:8787'] as $here) {
+    putenv("DNA_API_URL=$here");
+    same("but to this machine, $here", Connect::problems(), []);
+}
+same('a DNA here may name an endpoint here in the clear', $again(200, ['endpoint' => 'http://dna.localhost:8787/v1/decision'] + $goodAnswer), [true, null]);
+same('but no other', $again(200, ['endpoint' => 'http://dna.example/v1/decision'] + $goodAnswer), [false, 'bad_answer']);
 putenv('DNA_CONNECT_URL');
 putenv('DNA_API_URL');
 Settings::forget();

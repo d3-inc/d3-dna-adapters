@@ -7,7 +7,7 @@ final class WooCommerce
 {
     // The first with an agent checkout; its order lock came one version before.
     const OLDEST = '11.4';
-    const FILES = ['Protocol', 'Memory', 'InputStream', 'Settings', 'Runtime', 'Stamp', 'PayLink', 'SellerRoutes', 'AgentHint', 'Connect'];
+    const FILES = ['Protocol', 'Memory', 'InputStream', 'Settings', 'Runtime', 'Stamp', 'PayLink', 'SellerRoutes', 'AgentHint', 'SiteApi', 'SiteStatus', 'Connect', 'CheckoutTest', 'Admin', 'AgentPaymentsPage'];
 
     public static function register($pluginFile)
     {
@@ -29,6 +29,8 @@ final class WooCommerce
         add_action('woocommerce_order_status_changed', [PayLink::class, 'flagOtherPayment']);
         add_action('rest_api_init', [SellerRoutes::class, 'register']);
         add_action('admin_post_' . Connect::RETURN_ACTION, [Connect::class, 'handleReturn']);
+        CheckoutTest::register();
+        AgentPaymentsPage::register();
         if (!self::on()) return;
 
         add_filter('rest_request_after_callbacks', [AgentHint::class, 'apply'], 10, 3);

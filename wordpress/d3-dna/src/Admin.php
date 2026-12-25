@@ -1,7 +1,7 @@
 <?php
 // The plugin's WordPress half: the must-use loader it installs on activation,
-// and a read-only status screen under Tools. Settings come from wp-config.php,
-// the server's environment, or Settings.php.
+// and a read-only status screen under Tools, which a shop finds on
+// WooCommerce > Agent payments instead.
 
 namespace D3\Dna;
 
@@ -56,6 +56,8 @@ final class Admin
 
     public static function addPage()
     {
+        if (self::isShop()) return;
+
         add_management_page('DNA by D3', 'DNA', 'manage_options', self::PAGE, [self::class, 'renderPage']);
     }
 
@@ -68,8 +70,14 @@ final class Admin
         $response = wp_remote_get(home_url('/'), ['timeout' => 15, 'redirection' => 0, 'sslverify' => false]);
         $edge = is_wp_error($response) ? 'error' : (string) wp_remote_retrieve_header($response, 'x-d3-edge');
         set_transient('d3_dna_check_' . get_current_user_id(), ['edge' => $edge === '' ? '(none)' : $edge, 'at' => time()], 300);
-        wp_safe_redirect(admin_url('tools.php?page=' . self::PAGE));
+        wp_safe_redirect(self::isShop() ? AgentPaymentsPage::url() : admin_url('tools.php?page=' . self::PAGE));
         exit;
+    }
+
+    /** WooCommerce.php loads that page where the plugin works with the shop. */
+    private static function isShop()
+    {
+        return class_exists(AgentPaymentsPage::class, false);
     }
 
     private static function meaningOf($edge)
@@ -112,6 +120,31 @@ final class Admin
             return;
         }
 
+        echo '<div class="wrap"><h1>DNA by D3</h1>';
+        self::renderDetails();
+        echo '</div>';
+    }
+
+    public static function renderServerDetails()
+    {
+        // Open where a check was just run, so its result shows.
+        echo '<details' . (get_transient('d3_dna_check_' . get_current_user_id()) ? ' open' : '') . '><summary>Server details</summary>';
+        self::renderDetails();
+        echo '</details>';
+    }
+
+    /** The lines for wp-config.php, with a place for the key. */
+    public static function configLines()
+    {
+        $boot = var_export(dirname(__DIR__) . '/boot.php', true);
+        $hosts = implode(',', Runtime::siteHosts()) ?: (string) Runtime::hostOf(home_url());
+        return "define('DNA_API_KEY', 'your key from dashboard.d3.com/keys');\n"
+            . 'define(\'DNA_HOSTS\', ' . var_export($hosts, true) . ");\n"
+            . "if (is_file($boot)) include $boot;";
+    }
+
+    private static function renderDetails()
+    {
         $settings = Runtime::settings();
         $entry = defined('D3_DNA_ENTRY') ? D3_DNA_ENTRY : null;
         $check = get_transient('d3_dna_check_' . get_current_user_id());
@@ -136,13 +169,6 @@ final class Admin
                 ? 'sent after each response'
                 : 'not sent: needs PHP-FPM or LiteSpeed. Your rules still apply.',
         ];
-        $boot = var_export(dirname(__DIR__) . '/boot.php', true);
-        $hostsSetting = implode(',', $hosts) ?: (string) Runtime::hostOf(home_url());
-        $config = "define('DNA_API_KEY', 'your key from dashboard.d3.com/keys');\n"
-            . 'define(\'DNA_HOSTS\', ' . var_export($hostsSetting, true) . ");\n"
-            . "if (is_file($boot)) include $boot;";
-
-        echo '<div class="wrap"><h1>DNA by D3</h1>';
         echo '<p><strong>' . esc_html(self::verdict($settings, $entry)) . '</strong></p>';
         echo '<table class="widefat striped"><tbody>';
         foreach ($rows as $label => $value) {
@@ -163,8 +189,7 @@ final class Admin
 
         echo '<h2>Setup</h2><p>Add these lines to <code>wp-config.php</code>, above the line that requires <code>wp-settings.php</code>. ';
         echo 'They set your key and your domains, and run DNA before any page cache.</p>';
-        echo '<pre>' . esc_html($config) . '</pre>';
+        echo '<pre>' . esc_html(self::configLines()) . '</pre>';
         echo "<p>To turn DNA off, add <code>define('DNA_ENABLED', false);</code>. Deactivating the plugin leaves these lines running.</p>";
-        echo '</div>';
     }
 }
