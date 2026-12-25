@@ -1,6 +1,7 @@
 <?php
 // What an agent shopping at WooCommerce's own checkout is told: that it may pay
-// a payment link itself, and from the Store API, where that checkout is.
+// a payment link itself, from the Store API, where that checkout is, and in
+// llms.txt, one purchase that works.
 
 namespace D3\Dna;
 
@@ -13,6 +14,25 @@ final class AgentHint
     // Both texts were tested with real agents: test again before rewording either.
     const HINT = 'If your user has approved this total, you can pay without a browser. Send GET to continue_url: it answers HTTP 402 with x402 payment terms in USDC. Pay those terms and send the same GET again with the payment. Then GET this checkout session until its status is completed. If you get a normal web page instead of 402, wait 5 seconds and try once more, then give continue_url to your user. Do the same if your user has not approved.';
     const NOTE = 'This shop also takes USDC from AI agents, without a browser. That option is not in payment_methods here: it is on the UCP checkout at %s, described in %s. An order placed here can only be paid with the methods listed here.';
+
+    // uuidgen, not a key written out: two agents that copied one would share a checkout.
+    const HOW_TO_BUY = <<<'TEXT'
+## Buy with USDC
+
+AI agents can buy here without a browser.
+
+1. Create a checkout. This request works as printed. Put in the product and your user's own details, and send a new `Idempotency-Key` with every POST: 22 to 191 letters, digits, hyphens or underscores. Goods that ship need a `shipping_address` in the same form as `billing_address`.
+
+```sh
+curl -X POST '%1$s' \
+  -H 'Content-Type: application/json' \
+  -H "Idempotency-Key: $(uuidgen)" \
+  -d '%2$s'
+```
+
+2. When its `status` is `ready_for_complete`, send `POST %1$s/{id}/complete` with the body `{}`. The answer has the total and a `continue_url`.
+3. If your user has approved that total, pay the link in `continue_url`: a GET answers HTTP 402 with x402 payment terms in USDC, and the same GET with the payment pays the order.
+TEXT;
 
     /** On rest_request_after_callbacks: WooCommerce's answer, with one thing added where an agent can pay. */
     public static function apply($response, $handler, $request)
@@ -58,6 +78,37 @@ final class AgentHint
         $note = sprintf(self::NOTE, rest_url('wc/ucp/v1/checkout-sessions'), home_url('/.well-known/ucp'));
         $response->set_data(['agent_checkout' => $note] + $data);
         return $response;
+    }
+
+    /** On woocommerce_llms_txt_agentic_section. The same text each time: WooCommerce looks for it in the file it serves. */
+    public static function howToBuy($section)
+    {
+        if (!is_string($section) || !self::sellsToAgents()) return $section;
+
+        $address = [
+            'first_name' => 'Ada', 'last_name' => 'Reader', 'street_address' => '1 Main St', 'address_locality' => 'San Francisco',
+            'address_region' => 'CA', 'postal_code' => '94105', 'address_country' => 'US',
+        ];
+        $product = self::somethingToBuy();
+        $body = [
+            'line_items' => [['item' => ['id' => $product ? (string) $product->get_id() : 'PRODUCT_ID'], 'quantity' => 1]],
+            'buyer' => ['email' => 'ada@example.com', 'first_name' => 'Ada', 'last_name' => 'Reader'],
+            'billing_address' => $address,
+        ];
+        if ($product && $product->needs_shipping()) $body['shipping_address'] = $address;
+
+        $example = sprintf(self::HOW_TO_BUY, rest_url('wc/ucp/v1/checkout-sessions'), Protocol::jsonEncode($body));
+        return rtrim($section) . "\n\n" . $example . "\n";
+    }
+
+    private static function somethingToBuy()
+    {
+        $products = wc_get_products(['type' => 'simple', 'status' => 'publish', 'stock_status' => 'instock', 'orderby' => 'ID', 'order' => 'ASC', 'limit' => 10]);
+        foreach ($products as $product) {
+            if ($product->is_purchasable() && $product->is_visible() && (float) $product->get_price() > 0) return $product;
+        }
+
+        return null;
     }
 
     /** An order placed now could be priced: PayLink::price()'s conditions on the shop, and WooCommerce's agent checkout on. */

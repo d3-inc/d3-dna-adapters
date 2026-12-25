@@ -44,6 +44,45 @@ function agent_order(WC_Product $product)
     return ucp('POST', '/checkout-sessions/' . ($created['json']['id'] ?? 'none') . '/complete', new stdClass());
 }
 
+/** What WooCommerce puts in /llms.txt. */
+function llms_section()
+{
+    return wc_get_container()->get(Automattic\WooCommerce\Internal\LlmsTxt\LlmsTxt::class)->get_status()['section'];
+}
+
+/** Runs the command llms.txt prints in a real shell, as printed, with curl standing in: what it was given. */
+function printed_request($section)
+{
+    if (preg_match('~```sh\n(curl .+?)\n```~s', $section, $found) !== 1) return null;
+
+    $shell = "curl() { for a in \"\$@\"; do printf '%s\\0' \"\$a\"; done; }\nuuidgen() { echo " . wp_generate_uuid4() . "; }\n";
+    $given = explode("\0", rtrim((string) shell_exec($shell . $found[1]), "\0"));
+    $request = ['headers' => []];
+    foreach ($given as $i => $word) {
+        if ($word === '-X') $request['method'] = $given[$i + 1];
+        if ($word === '-d') $request['body'] = $given[$i + 1];
+        if (strpos($word, 'http') === 0) $request['url'] = $word;
+        if ($word === '-H') {
+            list($name, $value) = explode(': ', $given[$i + 1], 2);
+            $request['headers'][$name] = $value;
+        }
+    }
+    return $request;
+}
+
+/** Sends it to this shop. */
+function send_printed(array $printed)
+{
+    $request = WP_REST_Request::from_url($printed['url']);
+    if (!$request) return ['status' => 0, 'json' => null];
+
+    $request->set_method($printed['method']);
+    foreach ($printed['headers'] as $name => $value) $request->set_header($name, $value);
+    $request->set_body($printed['body']);
+    $response = rest_do_request($request);
+    return ['status' => $response->get_status(), 'json' => json_decode(wp_json_encode($response->get_data()), true)];
+}
+
 function codes(array $answer)
 {
     return array_column($answer['json']['messages'] ?? [], 'code');

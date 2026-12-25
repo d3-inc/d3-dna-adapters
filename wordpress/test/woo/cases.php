@@ -636,6 +636,45 @@ same('nor with its agent checkout off', isset(store('GET', '/cart')['json']['age
 update_option('woocommerce_feature_ucp_enabled', 'yes');
 same('and again once it is on', isset(store('GET', '/cart')['json']['agent_checkout']), true);
 
+// ── How to buy, in llms.txt ──────────────────────────────────────────────────
+
+$section = llms_section();
+$howTo = (string) strstr($section, '## Buy with USDC');
+same('llms.txt keeps what WooCommerce says, first', strpos($section, '## Agentic capabilities'), 0);
+same('and says how to buy, once', substr_count($section, '## Buy with USDC'), 1);
+same('in under 40 lines', $howTo !== '' && substr_count(trim($howTo), "\n") < 39, true);
+same('the same each time, as WooCommerce looks for it in the file it serves', llms_section(), $section);
+$printed = printed_request($howTo) ?? ['method' => null, 'url' => 'none', 'headers' => [], 'body' => ''];
+same('its example is for the checkout', [$printed['method'], $printed['url']], ['POST', rest_url('wc/ucp/v1/checkout-sessions')]);
+same('with a key of a length WooCommerce takes', preg_match('/^[A-Za-z0-9_-]{22,191}$/D', $printed['headers']['Idempotency-Key'] ?? ''), 1);
+$bought = send_printed($printed);
+same('sent as printed, it makes a checkout', [$bought['status'], $bought['json']['status'] ?? null], [201, 'ready_for_complete']);
+$handed = ucp('POST', '/checkout-sessions/' . ($bought['json']['id'] ?? 'none') . '/complete', new stdClass());
+same('and the next step it names gives a link an agent can pay', codes($handed), ['ESCALATION_REQUIRED', 'AGENT_PAYMENT_AVAILABLE']);
+
+$ids = wc_get_products(['limit' => -1, 'status' => 'publish', 'return' => 'ids']);
+foreach ($ids as $id) wp_update_post(['ID' => $id, 'post_status' => 'draft']);
+wc_delete_product_transients();
+$free = product('0');
+$gone = product('5.00', 0);
+same('with nothing to buy it still says how', strpos(llms_section(), '"id":"PRODUCT_ID"') !== false, true);
+$poster = product('5.00');
+$poster->set_virtual(false);
+$poster->set_downloadable(false);
+$poster->save();
+$printed = printed_request(llms_section()) ?? ['body' => '{}'];
+$sent = json_decode($printed['body'], true);
+same('goods that ship come with an address to ship to', [$sent['line_items'][0]['item']['id'] ?? null, isset($sent['shipping_address'])], [(string) $poster->get_id(), true]);
+foreach ([$free, $gone, $poster] as $each) $each->delete(true);
+foreach ($ids as $id) wp_update_post(['ID' => $id, 'post_status' => 'publish']);
+
+update_option('woocommerce_currency', 'EUR');
+same('no way to buy in a shop that sells in euros', strpos(llms_section(), 'USDC'), false);
+update_option('woocommerce_currency', 'USD');
+update_option('woocommerce_enable_guest_checkout', 'no');
+same('nor where guests may not', strpos(llms_section(), 'USDC'), false);
+update_option('woocommerce_enable_guest_checkout', 'yes');
+
 $keyList['answers'] = false;
 forget_keys();
 $late = order();

@@ -279,6 +279,8 @@ order as for any other payment. People see the normal payment page.
   deadline your DNA rule sets. If the shop stopped part-way, a note asks you to
   check the order's stock, downloads and emails.
 - **WooCommerce's `/.well-known/ucp` and `/llms.txt` are served**, not DNA's.
+  While agents can pay, the plugin adds one working purchase to that
+  `/llms.txt`. Another plugin's `/llms.txt`, or a file, is left as it is.
 - WooCommerce's agent checkout has to be on, with guest checkout. Leave
   `/wp-json/d3-dna/` out of rules that block unknown agents: DNA calls it. A
   block DNA sent ahead does not apply there, but one DNA answers with does.

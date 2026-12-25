@@ -31,6 +31,7 @@ final class WooCommerce
         if (!self::on()) return;
 
         add_filter('rest_request_after_callbacks', [AgentHint::class, 'apply'], 10, 3);
+        add_filter('woocommerce_llms_txt_agentic_section', [AgentHint::class, 'howToBuy']);
     }
 
     /** Whether agents may pay this shop's payment links: a pay path is set, and DNA is on. */
