@@ -1252,6 +1252,7 @@ async function payLink() {
     res = await ask(link, scenario, { 'payment-signature': 'x' });
     check(`pay link: ${scenario}: a paying request gets DNA's answer`, !res.json?.origin, res.text);
   }
+
   res = await ask(link, 'lateprice', { 'user-agent': 'agent/1.0', accept: '*/*' });
   check(
     'pay link: a late price tells an agent when to try again',
@@ -1285,6 +1286,7 @@ async function payLink() {
       res.status
     );
   }
+
   res = await ask('/shop', 'noprice');
   check("pay link: DNA's answer stands on every other page", res.status === 503, res.status);
 
@@ -1315,6 +1317,7 @@ async function sendMany(path, times, options) {
       edges[edge] = (edges[edge] ?? 0) + 1;
     }
   }
+
   return { calls: (await profileCalls(id)).length, edges };
 }
 
@@ -1364,6 +1367,7 @@ async function payLinkProfile() {
       res.status
     );
   }
+
   ({ res } = await sendSeen('/wp-json/d3-dna/v1/ucp/x', {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
@@ -1379,14 +1383,14 @@ async function payLinkProfile() {
 }
 
 /** The key each install decides with, and where DNA ran from. */
-async function savedKey(phase, entry, key) {
+async function savedKey(name, entry, key) {
   const id = tag();
   const res = await send(SITES.fpm.port, `/page?t=${id}`);
   const s = await seen(id);
-  check(`${phase}: the page is served`, res.status === 200 && res.json?.origin, res.status);
-  check(`${phase}: DNA runs from ${entry}`, res.json?.entry === entry, res.json?.entry);
+  check(`${name}: the page is served`, res.status === 200 && res.json?.origin, res.status);
+  check(`${name}: DNA runs from ${entry}`, res.json?.entry === entry, res.json?.entry);
   check(
-    `${phase}: ${key ? `decided with ${key}` : 'no key is sent'}`,
+    `${name}: ${key ? `decided with ${key}` : 'no key is sent'}`,
     s.decisions.length === 1 && (key ? s.decisions[0].auth === `Bearer ${key}` : !s.decisions[0].auth),
     { edge: res.headers['x-d3-edge'], auth: s.decisions.map((d) => d.auth) }
   );

@@ -40,6 +40,7 @@ final class AgentPaymentsPage
     {
         add_action('admin_menu', [self::class, 'addPage'], 55);
         add_filter('plugin_action_links_' . plugin_basename(dirname(__DIR__) . '/d3-dna.php'), [self::class, 'addLink']);
+        add_filter('removable_query_args', [self::class, 'dropNews']);
         add_action('admin_post_' . self::CONNECT_ACTION, [self::class, 'handleConnect']);
         add_action('admin_post_' . self::KEY_ACTION, [self::class, 'handleKey']);
         add_action('admin_post_' . self::DISCONNECT_ACTION, [self::class, 'handleDisconnect']);
@@ -56,6 +57,12 @@ final class AgentPaymentsPage
 
         $text = self::hasKey() ? 'Settings' : 'Set up';
         return array_merge(['d3-dna' => sprintf('<a href="%s">%s</a>', esc_url(self::url()), $text)], $links);
+    }
+
+    /** So a reload shows the shop as it is now, not the last result again. */
+    public static function dropNews($args)
+    {
+        return self::asked('page') === Admin::PAGE ? array_merge($args, ['tested', 'connect', 'disconnected']) : $args;
     }
 
     private static function hasKey(): bool
@@ -345,7 +352,7 @@ JS;
 
         $balance = $payout['balance_usd'] === null ? '' : 'Balance ' . self::dollars($payout['balance_usd']) . ' in ' . ($status['test_money'] ? 'test USDC' : 'USDC');
         // On a phone it breaks in half, not one character short.
-        $address = implode('<wbr>', str_split($payout['address'], (int) ceil(strlen($payout['address']) / 2)));
+        $address = implode('<wbr>', array_map('esc_html', str_split($payout['address'], (int) ceil(strlen($payout['address']) / 2))));
         return ['Payout wallet', "<code>$address</code>", $balance, 'Ready', 'good'];
     }
 
@@ -355,7 +362,8 @@ JS;
         if ($rule === null) return ['Order limit', 'No payment rule', '', 'Off', 'bad'];
 
         $text = 'Up to ' . self::dollars($rule['limit_usd']) . ' for one order ' . self::link($rule['url'], 'Change in DNA');
-        return $rule['mode'] === 'enforce' && !$rule['overridden'] && $status['ownership'] === 'confirmed' && Connect::isReady() ? ['Order limit', $text, '', 'On', 'good'] : ['Order limit', $text, '', 'Not in use', 'warn'];
+        if ($rule['mode'] !== 'enforce' || $status['ownership'] !== 'confirmed' || !Connect::isReady()) return ['Order limit', $text, '', 'Not in use', 'warn'];
+        return $rule['overridden'] ? ['Order limit', $text, '', 'Not for all agents', 'warn'] : ['Order limit', $text, '', 'On', 'good'];
     }
 
     private static function speedRow(?array $last): array

@@ -145,6 +145,7 @@ final class CheckoutTest
     private static function finish(array $result): array
     {
         update_option(self::RESULT, $result + ['at' => time()], false);
+        if ($result['reason'] === 'invalid_key') SiteStatus::forget();
         return $result;
     }
 

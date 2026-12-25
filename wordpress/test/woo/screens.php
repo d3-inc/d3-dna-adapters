@@ -46,6 +46,7 @@ same('a shop that works', $says($html), ['success', 'Agents can pay on shop.exam
 foreach (['test money only', 'Paper Lantern &lt;b&gt;', '0x1111111111111111111111111111111111111111', '$0.01 in test USDC', 'Up to $50.00', 'href="https://dashboard.d3.com/rules/r1"', 'id="d3-dna-test"', 'Not tested', 'Disconnect from DNA', 'stay in DNA until you remove them there'] as $part) {
     same("it shows $part", strpos(str_replace('<wbr>', '', $html), $part) !== false, true);
 }
+same('and lets a phone break the wallet in half', strpos($html, '0x1111111111111111111<wbr>111111111111111111111') !== false, true);
 same('and never the key', [strpos($html, SITE_KEY), strpos($html, 'Paper Lantern <b>')], [false, false]);
 $asked = $dna['asked'][0];
 same('DNA is asked with the shop\'s key', [$asked['url'], $asked['args']['method'], $asked['args']['headers']['authorization']], ['https://api.d3.com/v1/site-connect/status', 'GET', 'Bearer ' . SITE_KEY]);
@@ -65,19 +66,34 @@ foreach ([
     same("$name: it says so", $says($html), [$tone, $title]);
     same("$name: no test yet", [strpos($html, 'id="d3-dna-test"'), CheckoutTest::start()['reason']], [false, 'not_confirmed']);
 }
-$dna['answer'] = ['rule' => ['overridden_by' => ['id' => 'r2', 'url' => 'https://dashboard.d3.com/rules/r2']] + $status['rule']] + $status;
-$html = $page();
 $dna['answer'] = ['ownership' => null, 'rule' => null] + $status;
 same('with no rule, it says what the ownership check waits for', strpos($page(), 'once a payment rule is on') !== false, true);
 $dna['answer'] = ['rule' => ['overridden_by' => ['id' => 'r2', 'url' => 'https://dashboard.d3.com/rules/r2']] + $status['rule']] + $status;
 $html = $page();
 same('it claims nothing about agents that rule leaves alone', strpos($html, "Agents that rule answers can't pay until you change it.") !== false, true);
-same('it links to the rule in the way, and calls ours not in use', [strpos($html, 'href="https://dashboard.d3.com/rules/r2"') !== false, strpos($html, 'Not in use</td>') !== false], [true, true]);
+same('it links to the rule in the way, and does not call ours on', [strpos($html, 'href="https://dashboard.d3.com/rules/r2"') !== false, strpos($html, 'Not for all agents</td>') !== false], [true, true]);
+$dna['answer'] = $status;
+putenv('DNA_API_URL=http://api.example');
+same('an address DNA cannot be asked at is not called an outage', $says($page()), ['error', "This shop can't reach DNA"]);
+putenv('DNA_API_URL');
+$_GET = ['page' => 'd3-dna'];
+same('a reload shows the status, not the last result', array_diff(['tested', 'connect', 'disconnected'], wp_removable_query_args()), []);
+$_GET = ['page' => 'another'];
+same('and other pages keep their addresses', in_array('tested', wp_removable_query_args(), true), false);
+$_GET = [];
+$page();
+$dna['status'] = 401;
+$dna['answer'] = ['error' => ['code' => 'invalid_key']];
+same('a key DNA refuses for a test', CheckoutTest::start(), ['state' => 'failed', 'reason' => 'invalid_key']);
+$dna['asked'] = [];
+SiteStatus::read();
+same('makes the page ask for the status again', count($dna['asked']), 1);
+$dna['status'] = 200;
 $dna['answer'] = ['payout' => null] + $status;
 same('no wallet details is no error', $says($page())[0], 'success');
 $dna['answer'] = ['rule' => ['url' => 'javascript:alert(1)', 'mode' => 'enforce', 'limit_usd' => '1'], 'payout' => ['address' => '<script>x']] + $status;
 $html = $page();
-same('nothing DNA says becomes code', [strpos($html, 'javascript:alert'), strpos($html, '<script>x')], [false, false]);
+same('nothing DNA says becomes code', [strpos($html, 'javascript:alert'), strpos($html, "DNA didn't give its details") !== false], [false, true]);
 
 foreach ([
     'DNA is down' => [0, [], 'warning', "DNA couldn't be reached"],
