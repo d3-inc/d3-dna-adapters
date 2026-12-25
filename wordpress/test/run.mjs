@@ -1252,6 +1252,15 @@ async function payLink() {
     res = await ask(link, scenario, { 'payment-signature': 'x' });
     check(`pay link: ${scenario}: a paying request gets DNA's answer`, !res.json?.origin, res.text);
   }
+  res = await ask(link, 'lateprice', { 'user-agent': 'agent/1.0', accept: '*/*' });
+  check(
+    'pay link: a late price tells an agent when to try again',
+    res.status === 503 && res.headers['retry-after'] === '2' && res.json?.error === 'price_unavailable',
+    { status: res.status, headers: res.headers }
+  );
+  res = await ask(link, 'lateprice', { 'user-agent': 'Mozilla/5.0', accept: 'text/html,*/*;q=0.8' });
+  check('pay link: a late price: a person gets the normal page', isSite(res), res.text);
+  check('pay link: and is not told to try again', res.headers['retry-after'] === undefined, res.headers);
   res = await ask(link, 'alreadypaid');
   check("pay link: an order already paid for is DNA's answer", res.status === 409, res.status);
   res = await ask(link, 'block');

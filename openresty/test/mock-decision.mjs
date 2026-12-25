@@ -127,6 +127,10 @@ const SCENARIOS = {
     }),
   unproved: () => pass({ payment: { status: 403, headers: {}, body: '{"error":"host_not_proved"}' } }),
   noprice: () => pass({ payment: { status: 503, headers: {}, body: '{"error":"price_unavailable"}' } }),
+  lateprice: () =>
+    pass({
+      payment: { status: 503, headers: { 'retry-after': '2' }, body: '{"error":"price_unavailable"}' },
+    }),
   alreadypaid: () => pass({ payment: { status: 409, headers: {}, body: '{"error":"order_already_paid"}' } }),
   keyarg: () => pass({ mcpKeyArgument: true }),
   keyargoff: () => pass({ mcpKeyArgument: false }),

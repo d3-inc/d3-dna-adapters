@@ -241,7 +241,8 @@ final class Runtime
         $payment = Protocol::isRecord($decision->payment ?? null) ? $decision->payment : null;
         if ($payment !== null && property_exists($payment, 'status')) {
             $status = is_int($payment->status) ? $payment->status : 502;
-            if (!self::siteAnswers(self::$state['path'], $status, $paying, $settings['pay_link_path'])) {
+            $late = isset(array_change_key_case(Protocol::headerSafePaymentHeaders($payment->headers ?? null))['retry-after']);
+            if (!self::siteAnswers(self::$state['path'], $status, $paying, $settings['pay_link_path'], self::wantsPage($byName), $late)) {
                 self::send(Protocol::buildPaymentAnswer($payment, Protocol::paymentEdgeMode($status), $mcp['rpc'] ?? null));
             }
             $payment = null;
@@ -300,14 +301,23 @@ final class Runtime
      * Whether WordPress answers in place of DNA, on a shop whose payment links
      * agents pay. Its own discovery files win over DNA's, which know nothing of
      * its catalog, and a link DNA cannot sell right now is the page people see.
+     * An agent is told when to ask again (`$late`) if only the price was slow.
      */
-    public static function siteAnswers($path, $status, $paying, $payPath)
+    public static function siteAnswers($path, $status, $paying, $payPath, $wantsPage = true, $late = false)
     {
         if ($payPath === null || $paying) return false;
 
         if (in_array(rtrim($path, '/'), self::DISCOVERY_FILES, true)) return $status !== 402 && ($status < 300 || $status > 399);
 
+        if ($status === 503 && $late && !$wantsPage) return false;
+
         return self::isUnder($path, $payPath) && in_array($status, self::NOT_FOR_SALE, true);
+    }
+
+    /** Whether a browser is asking. One that takes anything is not: most agents send the same. */
+    public static function wantsPage(array $byName)
+    {
+        return stripos($byName['accept'] ?? '', 'text/html') !== false || strpos($byName['user-agent'] ?? '', 'Mozilla/') !== false;
     }
 
     /** DNA names its own checkout on every page it passes; a shop with a pay path has WooCommerce's. */

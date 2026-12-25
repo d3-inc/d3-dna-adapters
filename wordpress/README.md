@@ -260,7 +260,8 @@ order as for any other payment. People see the normal payment page.
 
 - **What can be paid**: an unpaid guest order in US dollars, still in stock, at
   its own total. Any other gets the normal page, and so does every order while
-  DNA can't sell it.
+  DNA can't sell it. When only the price came late, an agent gets a `503` with
+  `Retry-After`, and a person the normal page.
 - **An order is marked paid only from a note DNA signed** for this shop, this
   order and this exact total, before the deadline in it. The same note twice
   changes nothing. `DNA_ENDPOINT` has to be `https`.

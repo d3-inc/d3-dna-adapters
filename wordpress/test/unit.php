@@ -772,6 +772,24 @@ check('so does a link too long to sign', Runtime::siteAnswers("$pay/12/", 414, f
 check('the 402 is DNA\'s', Runtime::siteAnswers("$pay/12/", 402, false, $pay) === false);
 check('the order received is DNA\'s', Runtime::siteAnswers("$pay/12/", 202, false, $pay) === false);
 check('no price: the normal page', Runtime::siteAnswers("$pay/12/", 503, false, $pay) === true);
+foreach ([403, 414, 503] as $status) {
+    check("$status with nothing to wait for: a person gets the normal page", Runtime::siteAnswers("$pay/12/", $status, false, $pay, true, false) === true);
+    check("$status with nothing to wait for: so does an agent", Runtime::siteAnswers("$pay/12/", $status, false, $pay, false, false) === true);
+}
+check('a late price: a person gets the normal page', Runtime::siteAnswers("$pay/12/", 503, false, $pay, true, true) === true);
+check('a late price: an agent is told to try again', Runtime::siteAnswers("$pay/12/", 503, false, $pay, false, true) === false);
+check('only a 503 is a late price', Runtime::siteAnswers("$pay/12/", 403, false, $pay, false, true) === true);
+check('a late price on a paying request is DNA\'s', Runtime::siteAnswers("$pay/12/", 503, true, $pay, true, true) === false);
+foreach ([
+    'a browser' => [['accept' => 'text/html,application/xhtml+xml,*/*;q=0.8', 'user-agent' => 'Mozilla/5.0 (Macintosh)'], true],
+    'a client that asks for a page' => [['accept' => 'Text/HTML'], true],
+    'a browser that takes anything' => [['accept' => '*/*', 'user-agent' => 'Mozilla/5.0 (Macintosh)'], true],
+    'curl' => [['accept' => '*/*', 'user-agent' => 'curl/8.7.1'], false],
+    'one that asks for JSON' => [['accept' => 'application/json'], false],
+    'one that names nothing' => [[], false],
+] as $name => $case) {
+    check("$name " . ($case[1] ? 'wants' : 'does not want') . ' a page', Runtime::wantsPage($case[0]) === $case[1]);
+}
 check('an order already paid for is DNA\'s to say, or its link would be paid again', Runtime::siteAnswers("$pay/12/", 409, false, $pay) === false);
 check('a paying request is always DNA\'s', Runtime::siteAnswers("$pay/12/", 503, true, $pay) === false && Runtime::siteAnswers('/llms.txt', 200, true, $pay) === false);
 check('another page is DNA\'s', Runtime::siteAnswers('/shop', 503, false, $pay) === false && Runtime::siteAnswers('/checkout/order-payments/1', 503, false, $pay) === false);
