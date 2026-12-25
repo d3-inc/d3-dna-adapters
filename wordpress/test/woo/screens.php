@@ -47,6 +47,7 @@ foreach (['test money only', 'Paper Lantern &lt;b&gt;', '0x111111111111111111111
     same("it shows $part", strpos(str_replace('<wbr>', '', $html), $part) !== false, true);
 }
 same('and lets a phone break the wallet in half', strpos($html, '0x1111111111111111111<wbr>111111111111111111111') !== false, true);
+same('and no lines to paste, whose placeholder would replace the key it saved', [strpos($html, 'your key from'), strpos($html, 'wp-config.php lines below')], [false, false]);
 same('and never the key', [strpos($html, SITE_KEY), strpos($html, 'Paper Lantern <b>')], [false, false]);
 $asked = $dna['asked'][0];
 same('DNA is asked with the shop\'s key', [$asked['url'], $asked['args']['method'], $asked['args']['headers']['authorization']], ['https://api.d3.com/v1/site-connect/status', 'GET', 'Bearer ' . SITE_KEY]);
@@ -66,6 +67,8 @@ foreach ([
     same("$name: it says so", $says($html), [$tone, $title]);
     same("$name: no test yet", [strpos($html, 'id="d3-dna-test"'), CheckoutTest::start()['reason']], [false, 'not_confirmed']);
 }
+$dna['answer'] = ['ownership' => 'taken'] + $status;
+same('a shop another account proved can be connected with that account', strpos($page(), 'Connect again') !== false, true);
 $dna['answer'] = ['ownership' => null, 'rule' => null] + $status;
 same('with no rule, it says what the ownership check waits for', strpos($page(), 'once a payment rule is on') !== false, true);
 $dna['answer'] = ['rule' => ['overridden_by' => ['id' => 'r2', 'url' => 'https://dashboard.d3.com/rules/r2']] + $status['rule']] + $status;
@@ -213,8 +216,16 @@ $reload();
 SiteStatus::read();
 $dna['status'] = 202;
 $dna['answer'] = ['id' => 'test_1'];
+$second = null;
+$click = function ($early, $args, $url) use (&$second, $orders) {
+    if ($second === null && strpos($url, '/tests') !== false) $second = [CheckoutTest::start(), CheckoutTest::read(), count($orders())];
+    return $early;
+};
+add_filter('pre_http_request', $click, 4, 3);
 
 same('it starts, and does not wait', CheckoutTest::start(), ['state' => 'running']);
+remove_filter('pre_http_request', $click, 4);
+same('another start before DNA has answered joins it, and leaves its order alone', $second, [['state' => 'running'], ['state' => 'running'], 1]);
 $sent = end($dna['asked']);
 $id = $orders()[0];
 $test = wc_get_order($id);
@@ -242,6 +253,35 @@ $dna['answer'] = $status;
 $html = $page(['tested' => '1']);
 same('the page tells the result', [$says($html), strpos($html, 'was asked for $1.00') !== false], [['success', 'Your checkout works for agents'], true]);
 same('and how fast the shop was', [strpos($html, '3.9 seconds in the last test') !== false, strpos($html, 'Close to limit') !== false], [true, true]);
+
+$dna['answer'] = $status;
+$reload();
+SiteStatus::read();
+$dna['answer'] = ['id' => 'test_lost'];
+CheckoutTest::start();
+delete_transient(CheckoutTest::RUNNING);
+$dna['answer'] = ['id' => 'test_a'];
+CheckoutTest::start();
+$newer = null;
+$tab = function ($early, $args, $url) use (&$newer, &$dna) {
+    if ($newer !== null || strpos($url, '/tests/test_a') === false) return $early;
+    $newer = 'on its way';
+    CheckoutTest::read();
+    $dna['answer'] = ['id' => 'test_b'];
+    $newer = CheckoutTest::start();
+    $dna['answer'] = ['state' => 'passed', 'price_usd' => '1.00', 'ms' => 5];
+    return $early;
+};
+add_filter('pre_http_request', $tab, 4, 3);
+$dna['answer'] = ['state' => 'passed', 'price_usd' => '1.00', 'ms' => 5];
+same('a slow tab with an ended test leaves the newer one running', [CheckoutTest::read(), get_transient(CheckoutTest::RUNNING)['id'] ?? null, count($orders())], [['state' => 'running'], 'test_b', 1]);
+remove_filter('pre_http_request', $tab, 4);
+CheckoutTest::forget();
+$dna['answer'] = ['id' => 'test_lost'];
+CheckoutTest::start();
+delete_transient(CheckoutTest::RUNNING);
+same('a test that is lost does not end with the last one\'s result', CheckoutTest::read()['reason'], 'not_found');
+CheckoutTest::forget();
 
 $run = function (array $result) use (&$dna, $status, $reload) {
     $dna['status'] = 200;
@@ -324,6 +364,7 @@ $webhook->delete(true);
 $kept = get_option(Settings::OPTION);
 Settings::forget();
 $html = $page();
+same('its server details name both ways to turn DNA on', strpos($html, 'DNA is off: connect the shop, or add DNA_API_KEY to wp-config.php') !== false, true);
 same('a shop that is not connected', [$says($html), strpos($html, 'Connect to DNA') !== false, strpos($html, ' disabled')], [null, true, false]);
 $was = get_option('woocommerce_currency');
 update_option('woocommerce_currency', 'EUR');
@@ -332,6 +373,37 @@ same('one that cannot', [$says($html), strpos($html, ' disabled') !== false], [[
 update_option('woocommerce_currency', $was);
 same('a failed connection', $says($page(['connect' => 'code_invalid'])), ['error', "The shop wasn't connected"]);
 same('and one with made-up words', strpos($page(['connect' => 'made_up']), 'made_up'), false);
+
+$stop = function () {
+    return function ($said) {
+        throw new RuntimeException('refused');
+    };
+};
+$leave = function ($to) {
+    throw new RuntimeException("sent to $to");
+};
+add_filter('wp_die_handler', $stop);
+add_filter('wp_redirect', $leave, 1);
+$_POST['key'] = 'dna_by_hand_0';
+$post = function ($action, $nonce) {
+    $_REQUEST['_wpnonce'] = $nonce;
+    try {
+        do_action('admin_post_' . $action);
+    } catch (RuntimeException $e) {
+        return $e->getMessage();
+    }
+};
+Settings::save(['DNA_HOSTS' => 'kept.example']);
+foreach ([AgentPaymentsPage::CONNECT_ACTION, AgentPaymentsPage::KEY_ACTION, AgentPaymentsPage::DISCONNECT_ACTION] as $action) {
+    same("$action needs this page's nonce", [$post($action, 'x'), Settings::get('DNA_API_KEY'), Settings::get('DNA_HOSTS')], ['refused', null, 'kept.example']);
+    wp_set_current_user($shopper);
+    same("$action is not for a shop manager", [$post($action, wp_create_nonce($action)), Settings::get('DNA_API_KEY'), Settings::get('DNA_HOSTS')], ['refused', null, 'kept.example']);
+    wp_set_current_user($owner);
+}
+same('with both, it works', [strpos($post(AgentPaymentsPage::KEY_ACTION, wp_create_nonce(AgentPaymentsPage::KEY_ACTION)), 'sent to '), Settings::get('DNA_API_KEY')], [0, 'dna_by_hand_0']);
+unset($_POST['key'], $_REQUEST['_wpnonce']);
+remove_filter('wp_die_handler', $stop);
+remove_filter('wp_redirect', $leave, 1);
 
 foreach (['', 'short', "a key\nx", ['x'], null] as $bad) same('not a key: ' . json_encode($bad), Connect::saveKey($bad), 'bad_key');
 same('a key by hand', [Connect::saveKey(' dna_by_hand_1 '), Settings::get('DNA_API_KEY'), Settings::get('DNA_HOSTS'), Settings::get('DNA_PAY_LINK_PATH')], [null, 'dna_by_hand_1', 'shop.example', '/checkout/order-pay']);

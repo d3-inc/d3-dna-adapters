@@ -3,6 +3,7 @@
 # WooCommerce's order storages, each on PHP 8.3 and 7.4. Needs docker with compose.
 # Usage: wordpress/test/woo/run.sh   (WOO_ZIP=<file> skips the download)
 set -u
+case "${WOO_ZIP:-/}" in /*) ;; *) WOO_ZIP="$PWD/$WOO_ZIP" ;; esac
 cd "$(dirname "$0")"
 
 WOO_VERSION=11.4.1
@@ -35,6 +36,7 @@ shop() {
     compose exec -T core test -f /var/www/html/wp-config.php >/dev/null 2>&1 && break
     sleep 0.5
   done
+  compose exec -T core test -f /var/www/html/wp-config.php >>"$log" 2>&1 || fail 'WordPress never came up'
   compose cp "$zip" core:/tmp/woocommerce.zip >>"$log" 2>&1 || fail 'copying WooCommerce in'
   compose exec -T core sh -c 'cd /var/www/html && php -r "\$z = new ZipArchive; \$z->open(\"/tmp/woocommerce.zip\") === true && \$z->extractTo(\"wp-content/plugins\") || exit(1);" &&
     mkdir -p wp-content/upgrade wp-content/uploads && chown -R www-data:www-data wp-content/plugins/woocommerce wp-content/upgrade wp-content/uploads && chown www-data:www-data . wp-content' >>"$log" 2>&1 || fail 'unpacking WooCommerce'

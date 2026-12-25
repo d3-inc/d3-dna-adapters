@@ -2,6 +2,7 @@
 // Connecting the shop, against a stand-in for DNA. Runs inside cases.php.
 use D3\Dna\Connect;
 use D3\Dna\Settings;
+use D3\Dna\SiteApi;
 
 const SITE_KEY = 'dna_site_key_that_nobody_may_see';
 
@@ -126,11 +127,51 @@ foreach ([
 }
 same('and what was saved before stays', get_option(Settings::OPTION), $before);
 
+$loader = D3\Dna\Admin::loaderPath();
+wp_mkdir_p(dirname($loader));
+$installed = is_file($loader) ? file_get_contents($loader) : null;
+file_put_contents($loader, "<?php\n" . D3\Dna\Admin::LOADER_MARK . "\ninclude_once 'as 1.3.1 wrote it';\n");
+$again(200, $goodAnswer);
+same('an earlier version\'s loader is brought up to date, as it would skip a saved key', file_get_contents($loader), D3\Dna\Admin::loaderSource());
+file_put_contents($loader, '<?php // mine');
+$again(200, $goodAnswer);
+same('a file someone else wrote there is not', file_get_contents($loader), '<?php // mine');
+unlink($loader);
+$again(200, $goodAnswer);
+same('and none is made where there was none', file_exists($loader), false);
+if ($installed !== null) file_put_contents($loader, $installed);
+
+putenv('DNA_API_KEY=' . SITE_KEY);
+same('a key in the environment wins, even one like the saved key', [Connect::overridden(), Connect::start()], [['DNA_API_KEY'], '']);
+putenv('DNA_API_KEY');
+
+$pending = $start();
+$cut = function ($early, $args, $url) {
+    if (strpos($url, '/exchange') !== false) Connect::disconnect();
+    return $early;
+};
+add_filter('pre_http_request', $cut, 4, 3);
+$dna['answer'] = $goodAnswer;
+same('disconnecting while DNA answers is not undone', [Connect::finish(['code' => 'c', 'state' => $pending['state']]), get_option(Settings::OPTION)], [false, false]);
+remove_filter('pre_http_request', $cut, 4);
+$again(200, $goodAnswer);
+
 same('connecting again replaces the key', [$again(200, ['api_key' => 'dna_second_key'] + $goodAnswer), Settings::get('DNA_API_KEY')], [[true, null], 'dna_second_key']);
 $pending = $start();
 wp_set_current_user($other);
 same('disconnecting forgets it all', [Connect::disconnect(), get_option(Settings::OPTION)], [true, false]);
 wp_set_current_user($owner);
+$reload();
+same('nothing is sold from here on', D3\Dna\Stamp::issuer(), null);
+$sold = order();
+$soldSession = session_for($sold);
+$foreign = ['iss' => 'https://other.example'];
+same('nor does another DNA get a say', call('POST', "/checkout-sessions/$soldSession/complete", complete_body(token(claims_for($sold, $soldSession, $foreign))))['status'], 503);
+same('but a payment DNA took just before still completes', call('POST', "/checkout-sessions/$soldSession/complete", complete_body(token(claims_for($sold, $soldSession))))['json']['status'] ?? null, 'completed');
+delete_transient(D3\Dna\Stamp::LAST);
+$tooOld = order();
+$oldSession = session_for($tooOld);
+same('for a while only', call('POST', "/checkout-sessions/$oldSession/complete", complete_body(token(claims_for($tooOld, $oldSession))))['status'], 503);
 same('a connection another administrator has under way ends too', Connect::finish(['code' => 'c', 'state' => $pending['state']]), false);
 putenv('DNA_API_KEY=elsewhere');
 same('it says when a key set elsewhere is still used', Connect::disconnect(), false);
@@ -147,6 +188,22 @@ $slug = get_post($checkout)->post_name;
 wp_update_post(['ID' => $checkout, 'post_name' => 'pay-here']);
 update_option('woocommerce_checkout_pay_endpoint', 'settle');
 WC()->query->init_query_vars();
+$plain = order();
+putenv('DNA_API_KEY=x');
+putenv('DNA_ENDPOINT=http://dna.example/v1/decision');
+putenv('DNA_PAY_LINK_PATH=/checkout/order-pay');
+$reload();
+$fetched = [];
+$listen = function ($early, $args, $url) use (&$fetched) {
+    $fetched[] = $url;
+    return $early;
+};
+add_filter('pre_http_request', $listen, 1, 3);
+same('no price where DNA\'s notes could not be checked', call('POST', '/checkout-sessions', create_body('/checkout/order-pay/' . $plain->get_id() . '/?key=' . $plain->get_order_key()))['json']['messages'][0]['code'] ?? null, 'not_payable');
+same('and no keys are asked for at an address without a host', $fetched, []);
+remove_filter('pre_http_request', $listen, 1);
+foreach (['DNA_API_KEY', 'DNA_ENDPOINT', 'DNA_PAY_LINK_PATH'] as $name) putenv($name);
+$reload();
 same('a renamed checkout page and link', $start()['pay_path'], '/pay-here/settle');
 $link = wp_parse_url(order()->get_checkout_payment_url(), PHP_URL_PATH);
 same('where the shop puts its links', strpos($link, '/pay-here/settle/'), 0);
@@ -173,6 +230,11 @@ same('another dashboard', strpos(Connect::start(), 'https://dashboard.test.examp
 $dna['asked'] = [];
 $again(200, $goodAnswer);
 same('and its API', $dna['asked'][0]['url'], 'https://api.test.example/v1/site-connect/exchange');
+$reload();
+same('which may see the key it gave', SiteApi::key(), SITE_KEY);
+putenv('DNA_API_URL');
+same('and no other DNA may, once that address is gone', SiteApi::key(), null);
+putenv('DNA_API_URL=https://api.test.example');
 foreach (['http://api.test.example', 'http://localhost.test.example', 'http://evillocalhost', 'https://api.d3.com@test.example', 'api.test.example'] as $bad) {
     putenv("DNA_API_URL=$bad");
     same("never to $bad", [Connect::problems(), Connect::start()], [['dna_address'], '']);
@@ -190,5 +252,6 @@ foreach ($elsewhere as $name => $was) {
     if ($was[0] !== false) putenv("$name=$was[0]");
     if ($was[1] !== null) $_SERVER[$name] = $was[1];
 }
+$reload();
 wp_set_current_user(0);
 remove_filter('pre_http_request', $standIn, 5);

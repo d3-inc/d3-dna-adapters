@@ -9,6 +9,8 @@ final class Settings
 {
     const OPTION = 'd3_dna_settings';
     const NAMES = ['DNA_API_KEY', 'DNA_HOSTS', 'DNA_PAY_LINK_PATH', 'DNA_ENDPOINT'];
+    // The API that gave the key, which no other one may see.
+    const KEY_FROM = 'key_from';
 
     // What wp-config-sample.php ships, which every site that kept it shares.
     const SAMPLE_SALT = 'put your unique phrase here';
@@ -20,7 +22,12 @@ final class Settings
     {
         if (!function_exists('get_option')) return null;
 
-        if (self::$values === null) self::$values = self::open(get_option(self::OPTION)) ?? [];
+        if (self::$values === null) {
+            self::$values = self::open(get_option(self::OPTION)) ?? [];
+            if (self::$values === [] && self::unreadable()) {
+                Runtime::logEvery('unreadable settings', 3600, "could not read the settings saved in WordPress, so DNA runs without them: AUTH_KEY or AUTH_SALT changed, or PHP's sodium extension is missing");
+            }
+        }
         return self::$values[$name] ?? null;
     }
 
@@ -28,7 +35,7 @@ final class Settings
     public static function save(array $values)
     {
         $kept = self::open(get_option(self::OPTION)) ?? [];
-        foreach (self::NAMES as $name) {
+        foreach (array_merge(self::NAMES, [self::KEY_FROM]) as $name) {
             if (!array_key_exists($name, $values)) continue;
 
             if (is_string($values[$name]) && $values[$name] !== '') {

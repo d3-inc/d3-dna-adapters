@@ -12,6 +12,7 @@ final class Connect
     const PENDING = 'd3_dna_connect';
     // Long enough to make an account on the way.
     const PENDING_SECONDS = 3600;
+    const EXCHANGING = 'd3_dna_exchanging';
 
     private static $error = null;
 
@@ -68,18 +69,15 @@ final class Connect
         if (!self::isKey($key)) return 'bad_key';
 
         SiteStatus::forget();
-        $saved = Settings::save(['DNA_API_KEY' => $key, 'DNA_HOSTS' => Runtime::hostOf(home_url()), 'DNA_PAY_LINK_PATH' => self::payPath(), 'DNA_ENDPOINT' => null]);
+        $saved = Settings::save(['DNA_API_KEY' => $key, 'DNA_HOSTS' => Runtime::hostOf(home_url()), 'DNA_PAY_LINK_PATH' => self::payPath(), 'DNA_ENDPOINT' => null, Settings::KEY_FROM => null]);
+        Admin::updateLoader();
         return $saved ? null : 'not_saved';
     }
 
     /** The settings made in wp-config.php or the server's environment, which win over what connecting saves. */
     public static function overridden(): array
     {
-        return array_values(array_filter(Settings::NAMES, function ($name) {
-            $used = Runtime::setting($name);
-            // An empty endpoint is a setting of its own: it turns DNA off.
-            return $used !== null && $used !== Settings::get($name) && ($used !== '' || $name === 'DNA_ENDPOINT');
-        }));
+        return array_values(array_filter(Settings::NAMES, [Runtime::class, 'isSetBySite']));
     }
 
     /** The address to open, or '' when this user or this shop cannot connect. */
@@ -125,6 +123,8 @@ final class Connect
         if (!current_user_can('manage_options')) return false;
 
         delete_transient(self::PENDING);
+        delete_transient(self::EXCHANGING);
+        Stamp::keepLast(SellerRoutes::hosts());
         CheckoutTest::forget();
         SiteStatus::forget();
         Settings::forget();
@@ -141,6 +141,7 @@ final class Connect
         if (!is_array($pending) || $pending['user'] !== get_current_user_id() || !is_string($state) || !is_string($code) || $code === '' || !hash_equals($pending['state'], $state)) return 'state_invalid';
         // Deleting is the claim: of two requests with one state, one goes on.
         if (!delete_transient(self::PENDING)) return 'state_invalid';
+        set_transient(self::EXCHANGING, 1, self::PENDING_SECONDS);
 
         $answer = SiteApi::call('POST', 'exchange', ['code' => $code, 'verifier' => $pending['verifier'], 'site' => $pending['site']]);
         if (!is_array($answer)) return $answer;
@@ -149,7 +150,15 @@ final class Connect
         if ($settings === null) return 'bad_answer';
 
         SiteStatus::forget();
-        return Settings::save($settings) ? null : 'not_saved';
+        $saved = Settings::save($settings);
+        // Checked after saving: a disconnect either took this away first, or forgets what was saved.
+        if (!delete_transient(self::EXCHANGING)) {
+            Settings::forget();
+            return 'state_invalid';
+        }
+
+        Admin::updateLoader();
+        return $saved ? null : 'not_saved';
     }
 
     /** DNA's answer as settings, or null when it is not one for this shop. */
@@ -167,7 +176,7 @@ final class Connect
         if (!is_string($path) || Protocol::payLinkPath($path) !== $pending['pay_path']) return null;
         if (!SiteApi::isSafeAddress($endpoint, SiteApi::isLocal())) return null;
 
-        return ['DNA_API_KEY' => $key, 'DNA_HOSTS' => implode(',', $hosts), 'DNA_PAY_LINK_PATH' => $pending['pay_path'], 'DNA_ENDPOINT' => $endpoint];
+        return ['DNA_API_KEY' => $key, 'DNA_HOSTS' => implode(',', $hosts), 'DNA_PAY_LINK_PATH' => $pending['pay_path'], 'DNA_ENDPOINT' => $endpoint, Settings::KEY_FROM => SiteApi::api()];
     }
 
     /** The path WooCommerce's payment links sit under, whatever the shop calls its checkout page. */

@@ -156,10 +156,10 @@ final class PayLink
         if ($order !== null && self::landed($order, $claims['order'])) return self::confirm($order, $claims, $sessionId, true);
 
         // A stamp outlives the deadline it carries, and DNA may refund from there on.
-        $late = !is_int($claims['fulfil_by'] ?? null) || $claims['fulfil_by'] <= time();
+        $late = self::isLate($claims);
         // Signed with secret keys the shop has changed since, so its price is unknown.
         if ($session === null && !$late) return 'busy';
-        if ($late || $order === null || !self::sellsAt($order, $target, $session, $claims)) return self::refuse($order, $claims);
+        if ($late || $order === null || !self::sellsAt($order, $target, $session, $claims) || self::isLate($claims)) return self::refuse($order, $claims);
 
         self::record($order, $claims, $sessionId);
         $order->payment_complete($claims['order']);
@@ -167,6 +167,11 @@ final class PayLink
         // payment_complete() answers true even when it left the order as it was.
         $order = self::fresh($id);
         return $order instanceof \WC_Order && self::landed($order, $claims['order']) ? self::confirm($order, $claims, $sessionId, false) : 'busy';
+    }
+
+    private static function isLate(array $claims)
+    {
+        return !is_int($claims['fulfil_by'] ?? null) || $claims['fulfil_by'] <= time();
     }
 
     private static function sellsAt(\WC_Order $order, $target, array $session, array $claims)
@@ -214,8 +219,8 @@ final class PayLink
 
         if (!self::hasMeta($order, self::NOTED_META, $claims['order'])) {
             $order->add_order_note(sprintf(
-                'An AI agent paid $%s in USDC through DNA (%s). The money is in your D3 wallet. To refund it, send it from there to %s.',
-                self::dollars($claims),
+                'An AI agent paid %s in USDC through DNA (%s). The money is in your D3 wallet. To refund it, send it from there to %s.',
+                self::amountText($claims),
                 Runtime::hostOf($claims['iss']),
                 self::payerOf($claims)
             ) . ($again ? ' The shop stopped part-way while it marked this order paid, so check its stock, downloads and emails.' : ''));
@@ -240,12 +245,14 @@ final class PayLink
                 $order->delete_meta_data(self::SESSION_META);
             }
             $order->save_meta_data();
+
+            $order = self::fresh($order->get_id());
+            if (!$order instanceof \WC_Order || !self::hasMeta($order, self::REFUSED_META, $claims['order'])) return 'busy';
         }
 
-        $cents = self::centsOf($claims['amount_usd'] ?? null);
         self::tellShop($order, $order === null ? 'Refund an AI agent\'s payment' : sprintf('Refund an AI agent\'s payment for order %s', $order->get_order_number()), sprintf(
             'An AI agent paid %s in USDC through DNA (%s), but %s could no longer take the payment: it was paid, cancelled, changed or deleted in the meantime, or the payment came too late. The money is in your D3 wallet, so send it back from there to %s. DNA order: %s.',
-            $cents === null ? 'an amount' : '$' . self::dollars($claims),
+            self::amountText($claims),
             Runtime::hostOf($claims['iss']),
             $order === null ? 'its order' : 'this order',
             self::payerOf($claims),
@@ -316,10 +323,10 @@ final class PayLink
         return false;
     }
 
-    private static function dollars(array $claims)
+    private static function amountText(array $claims)
     {
-        $cents = self::centsOf($claims['amount_usd']);
-        return sprintf('%d.%02d', intdiv($cents, 100), $cents % 100);
+        $cents = self::centsOf($claims['amount_usd'] ?? null);
+        return $cents === null ? 'an amount' : sprintf('$%d.%02d', intdiv($cents, 100), $cents % 100);
     }
 
     private static function payerOf(array $claims)

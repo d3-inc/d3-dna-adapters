@@ -47,11 +47,14 @@ const SALTS = ['AUTH_KEY' => 'one long phrase', 'AUTH_SALT' => 'another long phr
 
 function site(array $calls, $option = false, array $constants = SALTS, array $env = [], $wordpress = true)
 {
-    $command = escapeshellarg(PHP_BINARY) . ' -d error_reporting=-1 -d display_errors=1 ' . escapeshellarg(__FILE__) . ' child '
+    $log = tempnam(sys_get_temp_dir(), 'log');
+    $command = escapeshellarg(PHP_BINARY) . ' -d error_reporting=-1 -d display_errors=1 -d log_errors=1 -d error_log=' . escapeshellarg($log) . ' ' . escapeshellarg(__FILE__) . ' child '
         . escapeshellarg(json_encode(['calls' => $calls, 'option' => $option, 'constants' => $constants, 'wordpress' => $wordpress]));
     foreach ($env as $name => $value) $command = $name . '=' . escapeshellarg($value) . ' ' . $command;
     $out = (string) shell_exec($command . ' 2>&1');
-    return json_decode($out, true) ?? ['said' => [], 'option' => null, 'broke' => $out];
+    $logged = (string) file_get_contents($log);
+    unlink($log);
+    return ['log' => $logged] + (json_decode($out, true) ?? ['said' => [], 'option' => null, 'broke' => $out]);
 }
 
 $get = ['Settings::get', 'DNA_API_KEY'];
@@ -77,6 +80,7 @@ check('an empty variable with nothing saved reads as before', site([$setting], f
 
 $changed = site([$get, $setting, ['Settings::unreadable']], $option, ['AUTH_KEY' => 'one long phrase', 'AUTH_SALT' => 'a new phrase']);
 check('changed salts: no key, and it says so', $changed['said'] === [null, null, true], $changed);
+check('and the error log says it once, as a key that can\'t be read turns DNA off', substr_count($changed['log'], 'AUTH_KEY') === 1, $changed);
 $again = site([$save, $get, ['Settings::unreadable']], $option, ['AUTH_KEY' => 'new', 'AUTH_SALT' => 'new too']);
 check('saving again mends it', $again['said'] === [true, 'dna_secret_1', false], $again);
 check('nothing saved is not unreadable', site([$get, ['Settings::unreadable']])['said'] === [null, false]);
@@ -108,6 +112,14 @@ check('before WordPress loads: none, and no error', $early['said'] === [null, nu
 $changes = site([$save, ['Settings::save', ['DNA_HOSTS' => 'www.shop.example', 'DNA_API_KEY' => null]], $get, ['Settings::get', 'DNA_HOSTS']]);
 check('one can change or go without the rest', $changes['said'] === [true, true, null, 'www.shop.example'], $changes);
 $other = site([['Settings::save', ['DNA_FAIL_MODE' => 'closed', 'DNA_HOSTS' => ['a']]], ['Settings::get', 'DNA_FAIL_MODE'], ['Settings::get', 'DNA_HOSTS']]);
+foreach ([
+    'nothing' => [[], [], false], 'the same key' => [['DNA_API_KEY' => 'dna_secret_1'], [], true], 'an empty constant' => [['DNA_API_KEY' => ''], [], true],
+    'a variable' => [[], ['DNA_API_KEY' => 'dna_secret_1'], true], 'an empty variable' => [[], ['DNA_API_KEY' => ''], false],
+] as $name => list($constants, $env, $wins)) {
+    $said = site([['Runtime::isSetBySite', 'DNA_API_KEY']], $option, SALTS + $constants, $env);
+    check("whether the site sets the key itself: $name", $said['said'] === [$wins], $said);
+}
+check('an empty endpoint is one', site([['Runtime::isSetBySite', 'DNA_ENDPOINT']], $option, SALTS, ['DNA_ENDPOINT' => ''])['said'] === [true]);
 check('no other name, and nothing but text', $other['said'] === [true, null, null], $other);
 $gone = site([$save, ['Settings::forget'], $get], $option);
 check('forgotten is gone', $gone['said'][2] === null && $gone['option'] === false, $gone);

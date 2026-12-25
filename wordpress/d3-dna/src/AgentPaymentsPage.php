@@ -212,7 +212,7 @@ final class AgentPaymentsPage
         } elseif ($error !== null) {
             self::notice('warning', "DNA couldn't be reached", 'Your shop still works as usual. The status will be back when DNA answers.');
         } elseif ($status['ownership'] === 'taken') {
-            self::notice('error', "Another DNA account already proved that $site is theirs", "Agents can't pay into this account. If that account is yours, connect the shop with it, or remove the site there first. $dashboard");
+            self::notice('error', "Another DNA account already proved that $site is theirs", "Agents can't pay into this account. If that account is yours, connect the shop with it, or remove the site there first. $dashboard", true);
         } elseif ($rule === null) {
             self::notice('error', 'This shop has no payment rule', "It was removed or turned off in DNA, so agents can't pay. Turn it on there, or connect again. $dashboard", true);
         } elseif ($rule['overridden']) {

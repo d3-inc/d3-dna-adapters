@@ -45,13 +45,23 @@ final class Admin
         @file_put_contents(self::loaderPath(), self::loaderSource());
     }
 
+    /** One written before settings could be saved runs too little for a key saved here. */
+    public static function updateLoader()
+    {
+        if (self::isOurLoader() && file_get_contents(self::loaderPath()) !== self::loaderSource()) @file_put_contents(self::loaderPath(), self::loaderSource());
+    }
+
+    /** Whichever version wrote it: a file of that name someone else wrote is theirs. */
+    private static function isOurLoader()
+    {
+        return is_file(self::loaderPath()) && strpos((string) @file_get_contents(self::loaderPath()), self::LOADER_MARK) !== false;
+    }
+
     public static function removeLoader($networkWide = false)
     {
         if (is_multisite() && !$networkWide) return;
 
-        $path = self::loaderPath();
-        // Only ours, whichever version wrote it: a file of that name someone else wrote stays.
-        if (is_file($path) && strpos((string) @file_get_contents($path), self::LOADER_MARK) !== false) @unlink($path);
+        if (self::isOurLoader()) @unlink(self::loaderPath());
     }
 
     public static function addPage()
@@ -96,15 +106,21 @@ final class Admin
         return $meanings[$edge] ?? 'DNA is live: a rule answered your home page itself.';
     }
 
+    private static function hasSavedKey()
+    {
+        return Settings::get('DNA_API_KEY') !== null && !Runtime::isSetBySite('DNA_API_KEY');
+    }
+
     /** One line that says whether DNA protects the site, and what to do when it doesn't. */
     private static function verdict(array $settings, $entry)
     {
         if ($settings['endpoint'] === null) {
             return Runtime::setting('DNA_ENABLED') !== null && strtolower(trim(Runtime::setting('DNA_ENABLED'))) === 'false'
                 ? 'DNA is off: DNA_ENABLED is false.'
-                : 'DNA is off: add DNA_API_KEY to wp-config.php (Setup below).';
+                : 'DNA is off: ' . (self::isShop() ? 'connect the shop, or ' : '') . 'add DNA_API_KEY to wp-config.php (Setup below).';
         }
         if (!function_exists('curl_init')) return "DNA can't run: install PHP's curl extension. Until then every page is served as if DNA could not be reached.";
+        if (self::hasSavedKey()) return 'DNA is on, after any page cache.';
         if ($entry !== 'wp-config') return 'DNA is on, but cached pages skip it: add the wp-config.php lines below.';
         if (Runtime::siteHosts() === []) return 'DNA is on, but a visitor can send another host name and skip your rules: add DNA_HOSTS (Setup below).';
 
@@ -186,6 +202,12 @@ final class Admin
         wp_nonce_field(self::CHECK_ACTION);
         submit_button('Check the home page', 'secondary', 'submit', false);
         echo '</form>';
+
+        if (self::hasSavedKey()) {
+            echo "<h2>Setup</h2><p>This shop's key and settings are saved in WordPress, so <code>wp-config.php</code> needs none of them. ";
+            echo "To turn DNA off, add <code>define('DNA_ENABLED', false);</code> there.</p>";
+            return;
+        }
 
         echo '<h2>Setup</h2><p>Add these lines to <code>wp-config.php</code>, above the line that requires <code>wp-settings.php</code>. ';
         echo 'They set your key and your domains, and run DNA before any page cache.</p>';

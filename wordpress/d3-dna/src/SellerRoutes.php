@@ -43,7 +43,8 @@ final class SellerRoutes
         $item = is_array($line) && ($line['quantity'] ?? null) === 1 && is_array($line['item'] ?? null) ? $line['item']['id'] ?? null : null;
         $target = PayLink::target($item, Runtime::settings()['pay_link_path']);
         $cents = $target === null || !self::askedByOwnName() ? null : PayLink::price(wc_get_order($target['order']), $target['key']);
-        if ($cents === null || Stamp::keys(Stamp::issuer()) === []) return self::error(200, 'not_payable', 'This order cannot be paid by an agent.');
+        $issuer = Stamp::issuer();
+        if ($cents === null || $issuer === null || Stamp::keys($issuer) === []) return self::error(200, 'not_payable', 'This order cannot be paid by an agent.');
 
         $expires = time() + PayLink::PRICE_HOLDS_S;
         $id = PayLink::sessionId($target['order'], $cents, $expires);

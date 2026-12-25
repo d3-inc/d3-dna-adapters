@@ -83,7 +83,7 @@ Server details** instead, wherever this page says **Tools → DNA**.
 | You see              | It means                                                                                                                                                                        |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `pass`               | DNA is live.                                                                                                                                                                    |
-| `disabled`           | DNA is off: `DNA_ENABLED` is `false`, or `DNA_API_KEY` is not set where PHP can see it.                                                                                         |
+| `disabled`           | DNA is off: `DNA_ENABLED` is `false`, or PHP finds no key: `DNA_API_KEY` is not set, and none is saved by connecting.                                                           |
 | `fail-open`          | DNA can't be reached, or PHP has no curl. The PHP error log says which.                                                                                                         |
 | `block`, `payment-*` | DNA is live; a rule answered that page itself.                                                                                                                                  |
 | `fail-closed`        | DNA can't be reached and `DNA_FAIL_MODE` is `closed`: visitors get a `403`. The PHP error log says why.                                                                         |
@@ -99,7 +99,7 @@ PHP's environment. A constant wins.
 
 | Name                        | Default                               | What it does                                                                                                       |
 | --------------------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `DNA_API_KEY`               | unset                                 | Your org's key. **Unset means pure passthrough**: nothing is asked.                                                |
+| `DNA_API_KEY`               | unset                                 | Your org's key. Unset, and none saved by connecting, nothing is asked.                                             |
 | `DNA_ENABLED`               | unset                                 | `false` turns DNA off without removing the key.                                                                    |
 | `DNA_FAIL_MODE`             | `open`                                | `open`: serve the page when DNA can't answer. `closed`: answer `403` instead.                                      |
 | `DNA_TIMEOUT_MS`            | `5000`                                | The limit on the whole call to DNA, connecting included.                                                           |
@@ -272,7 +272,8 @@ Plugins page:
    in, or after 15 minutes. It does use up an order number.
 
 **Disconnect** makes the shop forget its key. The rule and the key stay in DNA
-until you remove them there. A WordPress in a folder (`example.com/shop`), or
+until you remove them there. A payment DNA had already taken still completes its
+order for the next 75 minutes. A WordPress in a folder (`example.com/shop`), or
 with its admin at another address, can't connect yet: enter a key by hand.
 
 WooCommerce 11.4 sells to agents over [UCP](https://ucp.dev), and hands the
@@ -299,7 +300,8 @@ order as for any other payment. People see the normal payment page.
   flags a second payment that WooCommerce records. Some gateways drop one
   without a trace, so compare their list with your orders if a buyer asks.
 - **An order your shop was down for is completed when it is back**, until the
-  deadline your DNA rule sets. If the shop stopped part-way, a note asks you to
+  deadline your DNA rule sets, and at most an hour after the price ran out
+  (about 75 minutes in all). If the shop stopped part-way, a note asks you to
   check the order's stock, downloads and emails.
 - **WooCommerce's `/.well-known/ucp` and `/llms.txt` are served**, not DNA's.
   While agents can pay, the plugin adds one working purchase to that

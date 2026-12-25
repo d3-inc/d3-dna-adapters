@@ -1279,6 +1279,16 @@ async function payLink() {
       res.status === status && !res.json?.routes,
       res.status
     );
+    res = await send(port, `${path}?t=${tag()}&scenario=${scenario}`, {
+      method: 'POST',
+      headers: { ...real, 'content-type': 'application/x-www-form-urlencoded' },
+      body: 'rest_route=/',
+    });
+    check(
+      `pay link: ${path} ${scenario}: nor by a form`,
+      res.status === status && !res.json?.routes,
+      res.status
+    );
     res = await send(port, `${path}?t=${tag()}&scenario=${scenario}&key=k`, { headers: real });
     check(
       `pay link: ${path} ${scenario}: a plain one is WordPress's`,
@@ -1360,7 +1370,7 @@ async function payLinkProfile() {
   ({ res } = await sendSeen('/wp-json/wp/v2/posts'));
   check('local block: the REST API is blocked', res.headers['x-d3-edge'] === 'local-block', res.status);
   for (const query of ['rest_route=/wp/v2/posts', 'wc-api=x', 'wc-ajax=x', 'add-to-cart=1']) {
-    ({ res } = await sendSeen(`/wp-json/d3-dna/v1/ucp/x?${query}`));
+    ({ res } = await sendSeen(`/wp-json/d3-dna/v1/ucp/checkout-sessions?${query}`));
     check(
       `local block: nor a way round it by ?${query}`,
       res.headers['x-d3-edge'] === 'local-block',
@@ -1368,7 +1378,7 @@ async function payLinkProfile() {
     );
   }
 
-  ({ res } = await sendSeen('/wp-json/d3-dna/v1/ucp/x', {
+  ({ res } = await sendSeen('/wp-json/d3-dna/v1/ucp/checkout-sessions', {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
     body: 'rest_route=/wp/v2/posts',

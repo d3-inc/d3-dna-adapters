@@ -34,6 +34,11 @@ curl -X POST '%1$s' \
 3. If your user has approved that total, pay the link in `continue_url`: a GET answers HTTP 402 with x402 payment terms in USDC, and the same GET with the payment pays the order.
 TEXT;
 
+    const ADDRESS = [
+        'first_name' => 'Ada', 'last_name' => 'Reader', 'street_address' => '1 Main St', 'address_locality' => 'San Francisco',
+        'address_region' => 'CA', 'postal_code' => '94105', 'address_country' => 'US',
+    ];
+
     /** On rest_request_after_callbacks: WooCommerce's answer, with one thing added where an agent can pay. */
     public static function apply($response, $handler, $request)
     {
@@ -86,16 +91,12 @@ TEXT;
         $product = is_string($section) && self::sellsToAgents() ? self::somethingToBuy() : null;
         if ($product === null) return $section;
 
-        $address = [
-            'first_name' => 'Ada', 'last_name' => 'Reader', 'street_address' => '1 Main St', 'address_locality' => 'San Francisco',
-            'address_region' => 'CA', 'postal_code' => '94105', 'address_country' => 'US',
-        ];
         $body = [
             'line_items' => [['item' => ['id' => (string) $product->get_id()], 'quantity' => 1]],
             'buyer' => ['email' => 'ada@example.com', 'first_name' => 'Ada', 'last_name' => 'Reader'],
-            'billing_address' => $address,
+            'billing_address' => self::ADDRESS,
         ];
-        if ($product->needs_shipping()) $body['shipping_address'] = $address;
+        if ($product->needs_shipping()) $body['shipping_address'] = self::ADDRESS;
 
         $example = sprintf(self::HOW_TO_BUY, rest_url('wc/ucp/v1/checkout-sessions'), Protocol::jsonEncode($body));
         return rtrim($section) . "\n\n" . $example . "\n";
@@ -104,13 +105,23 @@ TEXT;
     /** One an agent can put in a cart by its id alone: a variation that leaves an option open can't be. */
     private static function somethingToBuy()
     {
+        if (!isset(WC()->countries->get_allowed_countries()[self::ADDRESS['address_country']])) return null;
+
         $products = wc_get_products(['type' => ['simple', 'variation'], 'status' => 'publish', 'stock_status' => 'instock', 'orderby' => 'ID', 'order' => 'ASC', 'limit' => 20]);
         foreach ($products as $product) {
             if (in_array('', $product->get_attributes(), true)) continue;
+            if ($product->needs_shipping() && !self::shipsToExample()) continue;
             if ($product->is_purchasable() && $product->is_visible() && (float) $product->get_price() > 0) return $product;
         }
 
         return null;
+    }
+
+    private static function shipsToExample()
+    {
+        $to = ['country' => self::ADDRESS['address_country'], 'state' => self::ADDRESS['address_region'], 'postcode' => self::ADDRESS['postal_code']];
+        return isset(WC()->countries->get_shipping_countries()[$to['country']])
+            && \WC_Shipping_Zones::get_zone_matching_package(['destination' => $to])->get_shipping_methods(true) !== [];
     }
 
     /** An order placed now could be priced: PayLink::price()'s conditions on the shop, and WooCommerce's agent checkout on. */

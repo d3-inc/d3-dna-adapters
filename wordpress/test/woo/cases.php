@@ -201,6 +201,18 @@ same('zero total', price(order(['total' => 0])), null);
 same('order of a signed-in customer', price(order(['customer_id' => 1])), null);
 same('a float total rounds to its own cents', price(order(['total' => '1.15'])), 115);
 $refund = wc_create_refund(['order_id' => $paid->get_id(), 'amount' => 1]);
+$renewal = new class ($paid->get_id()) extends WC_Order {
+    public function get_type()
+    {
+        return 'shop_subscription';
+    }
+    public function get_date_paid($context = 'view')
+    {
+        return null;
+    }
+};
+$renewal->set_status('pending');
+same('nor is what another plugin keeps as one', PayLink::price($renewal, $renewal->get_order_key()), null);
 same('a refund is no order', PayLink::price(wc_get_order($refund->get_id()), ''), null);
 
 $last = product('12.49', 1);
@@ -289,6 +301,29 @@ $carded = after(function ($order) {
 });
 same('paid by card after the price', $carded['answer'], 'canceled');
 same('the card payment stands', $carded['order']->get_transaction_id(), 'card-9');
+
+$slow = order();
+$sessionS = session_for($slow);
+$wait = function ($total) {
+    usleep(2100000);
+    return $total;
+};
+add_filter('woocommerce_order_get_total', $wait);
+same('a payment whose time runs out while it is checked is refused', PayLink::complete(claims_for($slow, $sessionS, ['fulfil_by' => time() + 2]), $sessionS), 'canceled');
+remove_filter('woocommerce_order_get_total', $wait);
+same('and the order is not paid', fresh($slow)->get_date_paid(), null);
+
+$unsaved = order();
+$sessionU = session_for($unsaved);
+$claimsU = claims_for($unsaved, $sessionU, ['amount_usd' => '0.010000']);
+$lose = function ($sql) {
+    return strpos($sql, 'INSERT') === 0 && strpos($sql, PayLink::REFUSED_META) !== false ? 'DO 0' : $sql;
+};
+add_filter('query', $lose);
+same('a refusal the database lost is not given', PayLink::complete($claimsU, $sessionU), 'busy');
+remove_filter('query', $lose);
+same('nor is the shop told to refund it yet', notes_with($unsaved, 'send it back'), 0);
+same('until it is kept', [PayLink::complete($claimsU, $sessionU), notes_with($unsaved, 'send it back')], ['canceled', 1]);
 
 $a = order();
 $b = order();
@@ -394,8 +429,15 @@ add_action('woocommerce_order_status_processing', $kill, 1);
 try {
     PayLink::complete($cutClaims, $cutSession);
 } catch (Error $error) {
+    if ($error->getMessage() !== 'killed') throw $error;
 }
 remove_action('woocommerce_order_status_processing', $kill, 1);
+$noAmount = order();
+$noAmountClaims = claims_for($noAmount, session_for($noAmount));
+unset($noAmountClaims['amount_usd']);
+$noAmount->payment_complete($noAmountClaims['order']);
+same('a payment already on its order completes with no amount named', PayLink::complete($noAmountClaims, $noAmountClaims['quote_ref']), 'completed');
+same('and the note makes none up', [notes_with($noAmount, 'paid $0.00'), notes_with($noAmount, 'paid an amount in USDC')], [0, 1]);
 same('an order that was cut short completes', PayLink::complete($cutClaims, $cutSession), 'completed');
 same('and the shop is told to look at its stock and emails', notes_with($cut, 'stopped part-way'), 1);
 same('once', [PayLink::complete($cutClaims, $cutSession), notes_with($cut, 'stopped part-way')], ['completed', 1]);
@@ -408,6 +450,7 @@ add_filter('pre_wp_mail', $kill, 1);
 try {
     PayLink::complete($untoldClaims, $untoldSession);
 } catch (Error $error) {
+    if ($error->getMessage() !== 'killed') throw $error;
 }
 remove_filter('pre_wp_mail', $kill, 1);
 same('cut short while it told the shop to refund, it tells it on the next try', [PayLink::complete($untoldClaims, $untoldSession), mails_with($untoldClaims['order'])], ['canceled', 1]);
@@ -684,7 +727,27 @@ $poster->set_downloadable(false);
 $poster->save();
 $printed = printed_request(llms_section()) ?? ['body' => '{}'];
 $sent = json_decode($printed['body'], true);
+same('goods the shop ships nowhere are no example', $sent, []);
+$zone = new WC_Shipping_Zone();
+$zone->set_zone_name('Canada');
+$zone->add_location('CA', 'country');
+$zone->save();
+$zone->add_shipping_method('free_shipping');
+same('nor goods it ships to another country only', strpos(llms_section(), 'USDC'), false);
+$zone->clear_locations();
+$zone->add_location('US', 'country');
+$zone->save();
+$printed = printed_request(llms_section()) ?? ['method' => 'POST', 'url' => rest_url('none'), 'headers' => [], 'body' => '{}'];
+$sent = json_decode($printed['body'], true);
 same('goods that ship come with an address to ship to', [$sent['line_items'][0]['item']['id'] ?? null, isset($sent['shipping_address'])], [(string) $poster->get_id(), true]);
+same('and that works as printed too', send_printed($printed)['json']['status'] ?? null, 'ready_for_complete');
+$zone->delete(true);
+update_option('woocommerce_allowed_countries', 'specific');
+update_option('woocommerce_specific_allowed_countries', ['CA']);
+$poster->set_virtual(true);
+$poster->save();
+same('nor does a shop that sells to another country only', strpos(llms_section(), 'USDC'), false);
+update_option('woocommerce_allowed_countries', 'all');
 foreach ([$free, $gone, $poster] as $each) $each->delete(true);
 foreach ($ids as $id) wp_update_post(['ID' => $id, 'post_status' => 'publish']);
 

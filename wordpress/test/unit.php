@@ -681,6 +681,22 @@ check('refused: a shop with no known host', $stamp($v['good'], ['hosts' => []]) 
 foreach (['', 'x', '..', 'a.b', 'a.b.c.d', "\0.\0.\0", str_repeat('a', 9000), 'W10.W10.' . str_repeat('A', 86)] as $junk) {
     check('refused: not a token (' . substr(json_encode($junk), 0, 20) . ')', $stamp($junk) === null);
 }
+$pair = sodium_crypto_sign_keypair();
+$sign = function (array $header, array $claims) use ($pair, $v) {
+    $part = function ($bytes) {
+        return rtrim(strtr(base64_encode($bytes), '+/', '-_'), '=');
+    };
+    $signed = $part(json_encode($header + ['alg' => 'EdDSA', 'typ' => 'dna-stamp+jwt', 'kid' => 'made-here'])) . '.' . $part(json_encode($claims + [
+        'iss' => $v['iss'], 'aud' => $v['host'], 'host' => $v['host'], 'order' => 'ord_1', 'funds' => 'taken', 'iat' => $v['now'], 'exp' => $v['now'] + 300,
+    ]));
+    $token = $signed . '.' . $part(sodium_crypto_sign_detached($signed, sodium_crypto_sign_secretkey($pair)));
+    return Stamp::verify($token, ['made-here' => $part(sodium_crypto_sign_publickey($pair))], [
+        'typ' => 'dna-stamp+jwt', 'iss' => $v['iss'], 'hosts' => [$v['host']], 'now' => $v['now'],
+    ]);
+};
+check('a stamp signed here is read', ($sign([], [])['order'] ?? null) === 'ord_1');
+check('refused: a good signature under another algorithm\'s name', $sign(['alg' => 'HS256'], []) === null);
+check('refused: a good stamp longer than any DNA makes', $sign([], ['query' => str_repeat('a', 4096)]) === null);
 check('refused: a key of the wrong size', Stamp::verify($v['good'], ['test-1' => 'AAAA'], $want) === null);
 check('a status token is read as one', ($stamp($v['good_status'], ['typ' => 'dna-status+jwt'])['order'] ?? null) === $v['order']);
 check('a status token is no stamp', $stamp($v['good_status']) === null);

@@ -20,10 +20,18 @@ final class Stamp
     const ASK_AGAIN_S = 60;
     const ASK_AGAIN_EMPTY_S = 10;
 
+    // DNA may hold money for an order when its shop disconnects. A price lasts 15 minutes, and its session an hour more.
+    const LAST = 'd3_dna_last_connection';
+    const LAST_KEPT_S = 4500;
+
     /** The claims of a token addressed to this shop, checked against DNA's published keys. */
     public static function read($token, $typ, array $hosts)
     {
         $issuer = self::issuer();
+        if ($issuer === null && is_array($last = get_transient(self::LAST))) {
+            $issuer = $last['issuer'];
+            $hosts = array_merge($hosts, $last['hosts']);
+        }
         $kid = self::keyIdOf($token);
         if ($issuer === null || $kid === null) return null;
 
@@ -89,6 +97,13 @@ final class Stamp
     public static function issuer()
     {
         return self::issuerOf(Runtime::settings()['endpoint']);
+    }
+
+    /** Notes about orders sold until now still count, though nothing more is sold. */
+    public static function keepLast(array $hosts)
+    {
+        $issuer = self::issuer();
+        if ($issuer !== null) set_transient(self::LAST, ['issuer' => $issuer, 'hosts' => $hosts], self::LAST_KEPT_S);
     }
 
     public static function issuerOf($endpoint)

@@ -1,14 +1,13 @@
 <?php
 if (!defined('WP_UNINSTALL_PLUGIN')) exit;
 
-require_once __DIR__ . '/src/Settings.php';
-
+// Settings::OPTION, written out: a plugin with files missing can still be deleted.
 if (is_multisite()) {
     foreach (get_sites(['fields' => 'ids', 'number' => 0]) as $site) {
         switch_to_blog($site);
-        \D3\Dna\Settings::forget();
+        delete_option('d3_dna_settings');
         restore_current_blog();
     }
 } else {
-    \D3\Dna\Settings::forget();
+    delete_option('d3_dna_settings');
 }
