@@ -81,6 +81,10 @@ phase disabled; off=$?
 
 restart_fpm DNA_PAY_LINK_PATH=/checkout/order-pay
 phase pay-link; pay=$?
+restart_fpm DNA_PAY_LINK_PATH=/checkout/order-pay DNA_ENDPOINT=http://profilemock:9011/v1/decision DNA_SAMPLE_RATE=0.001
+phase pay-link-sampled || pay=1
+restart_fpm DNA_PAY_LINK_PATH=/checkout/order-pay DNA_ENDPOINT=http://profilemock:9011/v1/decision
+phase pay-link-profile || pay=1
 
 # A key saved in the database, which nothing can read before WordPress loads: with the
 # wp-config.php line, without it, under a key constant, and once it can't be decrypted.

@@ -777,6 +777,18 @@ check('a paying request is always DNA\'s', Runtime::siteAnswers("$pay/12/", 503,
 check('another page is DNA\'s', Runtime::siteAnswers('/shop', 503, false, $pay) === false && Runtime::siteAnswers('/checkout/order-payments/1', 503, false, $pay) === false);
 check('the feature off leaves the pay path to DNA', Runtime::siteAnswers("$pay/12/", 503, false, null) === false);
 
+$block = ['kind' => 'block', 'ruleId' => 'r'];
+$seller = '/wp-json/d3-dna/v1/ucp';
+check('a local block does not stop DNA\'s calls to the shop', Runtime::shopOutcome($block, "$seller/checkout-sessions", $pay)['kind'] === 'none');
+check('it does with the feature off', Runtime::shopOutcome($block, "$seller/checkout-sessions", null) === $block);
+foreach (['/../../../../wp-login.php', '/%2e%2e/%2E%2E/%2e%2e/%2e%2e/wp-login.php', '/%2e./x/..', '/..'] as $way) {
+    check("no way round a block through $way", Runtime::shopOutcome($block, $seller . $way, $pay) === $block);
+    check("nor to a free page through $way", Runtime::siteAnswers($pay . $way, 503, false, $pay) === false);
+}
+check('a link in another alphabet is a payment link', Runtime::siteAnswers('/%d0%ba/order-pay/1/', 503, false, '/%d0%ba/order-pay') === true);
+check('a local sample does not leave out a payment link', Runtime::shopOutcome(['kind' => 'sample', 'ruleId' => 'r', 'rate' => 0.001], "$pay/12/", $pay)['rate'] === 1.0);
+check('and a local block on one stands', Runtime::shopOutcome($block, "$pay/12/", $pay) === $block);
+
 $sent = json_decode('{"Link":"a","X-Agent-Checkout":"b","payment-receipt":"c"}');
 check('DNA\'s own checkout is not advertised beside WooCommerce\'s', Runtime::withoutDiscovery(P::headerSafePaymentHeaders($sent), $pay) === ['payment-receipt' => 'c']);
 check('and is with the feature off', count(Runtime::withoutDiscovery(P::headerSafePaymentHeaders($sent), null)) === 3);

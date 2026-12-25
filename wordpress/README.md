@@ -129,7 +129,8 @@ it. On PHP 8.5 the connection is kept between requests.
 (`0.25` sends 1 in 4; `0.3` is read as 1 in 3). The rest go to WordPress with
 DNA's credentials stripped, tagged `x-d3-edge: unsampled`, and nothing is
 reported for them. A request that pays, a signed one, `/.well-known/d3/*` and
-`/.well-known/poppy.json` are always sent. Each call states its rate in
+`/.well-known/poppy.json` are always sent, and so is a payment link under
+`DNA_PAY_LINK_PATH`. Each call states its rate in
 `x-d3-sample-rate`, so DNA scales its counts back up
 ([protocol](../PROTOCOL.md#sampling)). Once a minute per host one request takes
 the call whatever the draw says, and so does the first after a start, so a
@@ -278,7 +279,8 @@ order as for any other payment. People see the normal payment page.
   check the order's stock, downloads and emails.
 - **WooCommerce's `/.well-known/ucp` and `/llms.txt` are served**, not DNA's.
 - WooCommerce's agent checkout has to be on, with guest checkout. Leave
-  `/wp-json/d3-dna/` out of rules that block unknown agents: DNA calls it.
+  `/wp-json/d3-dna/` out of rules that block unknown agents: DNA calls it. A
+  block DNA sent ahead does not apply there, but one DNA answers with does.
 
 ## Outcome reports
 

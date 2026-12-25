@@ -1273,6 +1273,68 @@ async function payLink() {
   check('pay link: off, its headers too', res.headers['x-agent-checkout'] !== undefined, res.headers);
 }
 
+/** Sends a path many times at once: how many calls DNA got, and what the visitors saw. */
+async function sendMany(path, times, options) {
+  const id = tag();
+  const edges = {};
+  for (let sent = 0; sent < times; sent += 20) {
+    const batch = Array.from({ length: Math.min(20, times - sent) }, () =>
+      send(SITES.fpm.port, `${path}?t=${id}`, options)
+    );
+    for (const res of await Promise.all(batch)) {
+      const edge = res.headers['x-d3-edge'];
+      edges[edge] = (edges[edge] ?? 0) + 1;
+    }
+  }
+  return { calls: (await profileCalls(id)).length, edges };
+}
+
+async function linksAlwaysAsk(by) {
+  await sendMany('/page', 2);
+  const page = await sendMany('/page', 40);
+  check(`sampled ${by}: other pages are left out`, (page.edges.unsampled ?? 0) >= 30, page);
+  const link = await sendMany('/checkout/order-pay/12/', 200);
+  check(`sampled ${by}: 200 of 200 payment link requests reach DNA`, link.calls === 200, link);
+  const respelled = await sendMany('/checkout//order-pay/12/', 20);
+  check(`sampled ${by}: and one spelled another way`, respelled.calls === 20, respelled);
+  const near = await sendMany('/checkout/order-payments/12/', 40);
+  check(`sampled ${by}: a path that only starts like one is left out`, near.calls < 10, near);
+  const paying = await sendMany('/page', 40, { headers: { 'payment-signature': 'x' } });
+  check(`sampled ${by}: a request that pays is never left out`, paying.calls === 40, paying);
+  const seller = await sendMany('/wp-json/d3-dna/v1/ucp/checkout-sessions', 40);
+  check(
+    `sampled ${by}: DNA's own calls to the shop are answered`,
+    Object.keys(seller.edges).every((edge) => edge === 'unsampled' || edge === 'pass'),
+    seller
+  );
+}
+
+/** The site sends DNA the smallest share it can. */
+const payLinkSampled = () => linksAlwaysAsk('by the site');
+
+/** DNA itself asks for the smallest share, and blocks some paths ahead. */
+async function payLinkProfile() {
+  await sendSeen('/page?scenario=shopprofile');
+  await linksAlwaysAsk('by DNA');
+
+  let { res, calls } = await sendSeen('/checkout/order-pay/66/');
+  check(
+    'local block: one on a payment link stands',
+    res.status === 403 && res.headers['x-d3-edge'] === 'local-block' && calls.length === 0,
+    { status: res.status, edge: res.headers['x-d3-edge'] }
+  );
+  ({ res, calls } = await sendSeen('/checkout/order-pay/12/'));
+  check('local block: one on another path leaves the link alone', calls.length === 1, res.status);
+  ({ res } = await sendSeen('/wp-json/wp/v2/posts'));
+  check('local block: the REST API is blocked', res.headers['x-d3-edge'] === 'local-block', res.status);
+  ({ res } = await sendSeen('/wp-json/d3-dna/v1/ucp/checkout-sessions'));
+  check(
+    "local block: but not DNA's own calls to the shop",
+    res.headers['x-d3-edge'] !== 'local-block' && res.status !== 403,
+    { status: res.status, edge: res.headers['x-d3-edge'] }
+  );
+}
+
 /** The key each install decides with, and where DNA ran from. */
 async function savedKey(phase, entry, key) {
   const id = tag();
@@ -1735,6 +1797,8 @@ const PHASES = {
   closed,
   disabled,
   'pay-link': payLink,
+  'pay-link-sampled': payLinkSampled,
+  'pay-link-profile': payLinkProfile,
   'saved-line': () => savedKey('saved-line', 'mu-plugin', 'saved-key'),
   'saved-old-loader': () => savedKey('saved-old-loader', 'plugin', 'saved-key'),
   'saved-no-line': () => savedKey('saved-no-line', 'mu-plugin', 'saved-key'),

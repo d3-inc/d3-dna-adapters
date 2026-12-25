@@ -31,6 +31,8 @@ final class Runtime
     // Headers that describe WordPress's bytes, which a rewritten MCP result no longer is.
     const BYTE_HEADERS = ['Content-Length', 'Content-Digest', 'Repr-Digest', 'Content-MD5', 'ETag'];
 
+    // Where SellerRoutes.php answers DNA.
+    const SELLER_PATH = '/wp-json/d3-dna/v1/ucp';
     const DISCOVERY_FILES = ['/.well-known/ucp', '/llms.txt', '/.well-known/x402'];
     // The host is not proved yet, the link is too long to sign, or the shop gave no price.
     const NOT_FOR_SALE = [403, 414, 503];
@@ -107,6 +109,7 @@ final class Runtime
             'blocks' => $settings['local_rules'],
             'site_sample_rate' => $settings['chosen_by_site']['sample_rate'] ? $settings['sample_rate'] : null,
         ]);
+        $local = self::shopOutcome($local, Protocol::pathOf($target), $settings['pay_link_path']);
         // Not reported: the endpoint never hears of a local block.
         $rate = Protocol::sampleRateFor($local, $settings['sample_rate']);
         $refresh = $local['kind'] === 'block'
@@ -267,6 +270,33 @@ final class Runtime
     }
 
     /**
+     * A local outcome on a shop whose payment links agents pay. A link left to
+     * sampling shows no price, and a rule that blocks bots would block DNA's
+     * own calls to the shop, so there DNA is asked instead.
+     */
+    public static function shopOutcome(array $local, $path, $payPath)
+    {
+        if ($payPath === null) return $local;
+
+        if ($local['kind'] === 'block') return self::isUnder($path, self::SELLER_PATH) ? Protocol::NO_LOCAL_OUTCOME : $local;
+
+        return self::isUnder($path, $payPath) ? ['kind' => 'sample', 'ruleId' => null, 'rate' => 1.0] : $local;
+    }
+
+    /**
+     * `/checkout//order-pay/1` is the same link. A path no rule can read, as one
+     * in another alphabet, is taken as it came unless it climbs: a web server
+     * would serve `<parent>/%2e%2e/x` as another page.
+     */
+    private static function isUnder($path, $parent)
+    {
+        $read = Protocol::canonicalLocalPath($path) ?? (string) $path;
+        if (strncmp($read, $parent . '/', strlen($parent) + 1) !== 0) return false;
+
+        return preg_match('~/(?:\.|%2e){2}(?:/|$)~i', $read) !== 1;
+    }
+
+    /**
      * Whether WordPress answers in place of DNA, on a shop whose payment links
      * agents pay. Its own discovery files win over DNA's, which know nothing of
      * its catalog, and a link DNA cannot sell right now is the page people see.
@@ -277,7 +307,7 @@ final class Runtime
 
         if (in_array(rtrim($path, '/'), self::DISCOVERY_FILES, true)) return $status !== 402 && ($status < 300 || $status > 399);
 
-        return strncmp($path, $payPath . '/', strlen($payPath) + 1) === 0 && in_array($status, self::NOT_FOR_SALE, true);
+        return self::isUnder($path, $payPath) && in_array($status, self::NOT_FOR_SALE, true);
     }
 
     /** DNA names its own checkout on every page it passes; a shop with a pay path has WooCommerce's. */
@@ -1014,6 +1044,12 @@ final class Runtime
         return hexdec(substr(hash('sha256', $key), 0, 6)) % self::PROFILE_SLOTS;
     }
 
+    /** Names the key a profile came for: a site that changes keys may have changed organizations. */
+    private static function keyMark()
+    {
+        return substr(hash('sha256', (string) self::settings()['api_key']), 0, 16);
+    }
+
     /** The host's profile, read again as it arrived each time: a file in a shared temp directory is never trusted unread. */
     public static function heldProfile($host)
     {
@@ -1021,7 +1057,7 @@ final class Runtime
         if ($key === null) return null;
 
         $held = Protocol::jsonDecode(Memory::recall('profile ' . self::profileSlot($key), Protocol::PROFILE_MAX_TTL_S));
-        if (!Protocol::isRecord($held) || ($held->host ?? null) !== $key) return null;
+        if (!Protocol::isRecord($held) || ($held->host ?? null) !== $key || ($held->for ?? null) !== self::keyMark()) return null;
 
         return Protocol::parseProfile($held->profile ?? null);
     }
@@ -1042,7 +1078,7 @@ final class Runtime
             return $decision->profile === null ? 'dropped' : 'refused';
         }
 
-        $held = Protocol::jsonEncode((object) ['host' => $key, 'profile' => $decision->profile]);
+        $held = Protocol::jsonEncode((object) ['host' => $key, 'for' => self::keyMark(), 'profile' => $decision->profile]);
         Memory::remember('profile ' . self::profileSlot($key), $held, $profile['ttlSeconds']);
         self::noteProfileCall($key, true);
         // A profile that lives under a minute must not run out while this clock still counts.

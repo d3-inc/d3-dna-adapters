@@ -29,11 +29,27 @@ const valuesProfile = {
   sendValues: { headers: ['x-api-key'], cookies: ['tier'] },
 };
 
+/** A shop's: one order's link is blocked, and so is the REST API, DNA's own calls to the shop included. */
+const shopProfile = {
+  id: 'p-shop',
+  ttlSeconds: 300,
+  rules: [
+    {
+      id: 'blocked-order',
+      then: 'block',
+      match: { path: { op: 'prefix', value: '/checkout/order-pay/66' } },
+    },
+    { id: 'blocked-rest', then: 'block', match: { path: { op: 'prefix', value: '/wp-json' } } },
+    { id: 'default', then: 'sample', rate: 0.001, match: {} },
+  ],
+};
+
 const pass = (extra = {}) => [200, { action: 'pass', verdict, ...extra }];
 
 const SCENARIOS = {
   pass: () => pass(),
   profile: () => pass({ profile: profile('p1') }),
+  shopprofile: () => pass({ profile: shopProfile }),
   drop: () => pass({ profile: null }),
   unreadable: () => pass({ profile: { id: 'p-bad', rules: [{ id: 'r', then: 'later', match: {} }] } }),
   // The first call asks again under a profile that wants this path's body; the second, same requestId, decides.
