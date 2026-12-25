@@ -113,7 +113,7 @@ async function core(label, { port, reports }) {
   check(`${label}: pass: the key as a bearer`, s.decisions[0]?.auth === 'Bearer test-key');
   check(
     `${label}: pass: names this plugin, never the visitor's dna-adapter`,
-    s.decisions[0]?.adapter === 'wordpress:1.3.1',
+    s.decisions[0]?.adapter === 'wordpress:1.4.0',
     s.decisions[0]?.adapter
   );
   check(
@@ -1499,7 +1499,7 @@ async function profile() {
   );
   check(
     'profile: names the build that holds one',
-    calls[0]?.adapter === 'wordpress:1.3.1',
+    calls[0]?.adapter === 'wordpress:1.4.0',
     calls[0]?.adapter
   );
 
