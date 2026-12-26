@@ -1,4 +1,5 @@
 import type { AdapterSettings } from './adapter-settings';
+import { MCP_METHOD_HEADER, MCP_NAME_HEADER } from './forwarding.constants';
 import { readMcpRelayBody } from './mcp-response';
 import { mediaTypeOf } from './media-type';
 
@@ -46,7 +47,7 @@ function relayHeaders(
   { ip, ipHeader }: RelayOptions
 ): Headers {
   const headers = new Headers({ authorization: `Bearer ${relay.bearer}`, 'x-d3-site-host': host });
-  for (const name of [...MCP_HEADERS, 'accept', 'user-agent']) {
+  for (const name of [...MCP_HEADERS, MCP_METHOD_HEADER, MCP_NAME_HEADER, 'accept', 'user-agent']) {
     const value = request.headers.get(name);
     if (value === null || relay.excluded.includes(name)) continue;
 

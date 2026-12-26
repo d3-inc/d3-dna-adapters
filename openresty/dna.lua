@@ -2254,7 +2254,7 @@ end
 
 -- Our build of this install, by its own version. A copy you change sends a type of its own (PROTOCOL.md, Naming your adapter).
 -- Only the full install sends it: web_bot_auth_verify.lua runs revision 1, a different build.
-local DNA_ADAPTER = "openresty:1.4.1"
+local DNA_ADAPTER = "openresty:1.4.2"
 
 local function post_decision(settings, payload, budget_ms, sample_rate)
   local httpc = http.new()
@@ -2324,7 +2324,8 @@ function M.site_mcp_headers(settings, target, incoming, ip)
     ["x-d3-site-host"] = target.site,
     ["x-d3-real-ip"] = ip,
   }
-  for _, name in ipairs({ "content-type", "mcp-session-id", "mcp-protocol-version", "accept", "user-agent" }) do
+  for _, name in ipairs({ "content-type", "mcp-session-id", "mcp-protocol-version", "mcp-method", "mcp-name",
+    "accept", "user-agent" }) do
     if not contains(settings.exclude.headers, name) then headers[name] = incoming[name] end
   end
   return headers

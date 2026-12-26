@@ -78,6 +78,7 @@ If you already use both includes, replace only `dna_access.lua` and `dna.lua`
 and reload OpenResty. Keep your existing nginx configuration. The relay serves
 `/.well-known/d3/mcp` on HTTPS port 443 with a key, an HTTPS policy endpoint
 and `lua-resty-http` 0.16 or later.
+For stateless calls, use `openresty:1.4.2` or later and allow `Mcp-Method` and `Mcp-Name`.
 
 Keep DNA's access handler active for `/.well-known/d3/*` and
 `/.well-known/poppy.json`. A location with its own access handler can bypass
