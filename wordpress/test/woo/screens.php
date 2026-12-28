@@ -1,5 +1,6 @@
 <?php
 // WooCommerce > Agent payments and the checkout test, on the shop connect.php just connected.
+use D3\Dna\AgentPaymentsNotices;
 use D3\Dna\AgentPaymentsPage;
 use D3\Dna\CheckoutTest;
 use D3\Dna\Connect;
@@ -311,7 +312,7 @@ $run = function (array $result) use (&$dna, $status, $reload) {
 foreach (CheckoutTest::REASONS as $reason) {
     same("failed, $reason", $run(['state' => 'failed', 'reason' => $reason, 'price_usd' => null, 'ms' => null])['reason'], $reason);
     $dna['answer'] = $status;
-    same("$reason: it says what to do, and the order is gone", [$says($page(['tested' => '1'])), $orders()], [['error', AgentPaymentsPage::TEST_FAILURES[$reason][0]], []]);
+    same("$reason: it says what to do, and the order is gone", [$says($page(['tested' => '1'])), $orders()], [['error', AgentPaymentsNotices::TEST_FAILURES[$reason][0]], []]);
 }
 same('a reason we do not know', $run(['state' => 'failed', 'reason' => '<b>'])['reason'], 'bad_answer');
 
