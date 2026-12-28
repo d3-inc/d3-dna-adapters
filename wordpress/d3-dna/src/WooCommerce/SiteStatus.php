@@ -23,7 +23,7 @@ final class SiteStatus
 
         $key = NewKey::state();
         if ($key === NewKey::REFUSED) return ['error' => 'invalid_key', 'unfinished' => $status['unfinished']];
-        return $status + ['is_getting_ready' => $key === NewKey::WAITING];
+        return $status + ['key' => $key];
     }
 
     private static function asked(): array
@@ -50,7 +50,18 @@ final class SiteStatus
     /** Whether a new key is all that keeps agents from paying. */
     public static function isGettingReady(array $status): bool
     {
-        return ($status['is_getting_ready'] ?? false) && self::limitInUse($status) !== null && ShopSetup::isReady() && function_exists('curl_init');
+        return self::isHeldUpBy(NewKey::WAITING, $status);
+    }
+
+    /** Whether agents could pay, had DNA ever said that it knows the key. */
+    public static function isUnconfirmed(array $status): bool
+    {
+        return self::isHeldUpBy(NewKey::UNCONFIRMED, $status);
+    }
+
+    private static function isHeldUpBy($key, array $status): bool
+    {
+        return ($status['key'] ?? null) === $key && self::limitInUse($status) !== null && ShopSetup::isReady() && function_exists('curl_init');
     }
 
     public static function limitToTest(array $status): ?string

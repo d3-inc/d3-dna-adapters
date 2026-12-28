@@ -202,7 +202,7 @@ final class AgentPaymentsPage
 
         if ($canTest) self::renderTest();
         AgentPaymentsTable::render($status, $last, $canTest);
-        if ($isGettingReady || ($status['ownership'] ?? null) !== 'confirmed') self::renderCheckAgain();
+        if ($isGettingReady || SiteStatus::isUnconfirmed($status) || ($status['ownership'] ?? null) !== 'confirmed') self::renderCheckAgain();
 
         Admin::renderServerDetails();
         self::renderDisconnect($status);

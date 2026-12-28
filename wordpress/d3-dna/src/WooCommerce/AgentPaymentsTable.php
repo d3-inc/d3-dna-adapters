@@ -27,10 +27,16 @@ final class AgentPaymentsTable
         return array_merge(self::rowsWhileChecking($status), [['Agent payments', "DNA is starting to use this shop's new key", '', 'Getting ready', 'warn']]);
     }
 
+    private static function rowsWhileUnconfirmed(array $status): array
+    {
+        return array_merge(self::rowsWhileChecking($status), [['Agent payments', "DNA hasn't confirmed this shop's key", '', 'Not confirmed', 'warn']]);
+    }
+
     private static function rows(array $status, ?array $last, bool $canTest): array
     {
         $rows = [self::connectionRow($status, 'Working')];
-        if (!isset($status['error'])) array_push($rows, self::ownershipRow($status), self::payoutRow($status), self::limitRow($status));
+        if (SiteStatus::isUnconfirmed($status)) $rows = self::rowsWhileUnconfirmed($status);
+        elseif (!isset($status['error'])) array_push($rows, self::ownershipRow($status), self::payoutRow($status), self::limitRow($status));
         if ($canTest || $last !== null) $rows[] = self::speedRow($last);
         return $rows;
     }

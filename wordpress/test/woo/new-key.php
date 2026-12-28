@@ -88,6 +88,34 @@ SiteStatus::read();
 same('later, no price is a checkout that gives none', $test(['state' => 'failed', 'reason' => 'no_402']), 'no_402');
 $dna['answer'] = $status;
 
+// ── Never confirmed ──────────────────────────────────────────────────────────
+
+$unconfirmed = ['warning', "DNA hasn't confirmed this shop's key yet"];
+$connect();
+$opened('unknown');
+$timePasses();
+$html = $opened(null);
+same('a key DNA never knew does not become good because time passed and DNA did not answer', [$says($html), strpos($html, 'Agents can pay on')], [$unconfirmed, false]);
+same('nor does any row call it good', [strpos($html, 'Not confirmed') !== false, strpos($html, '>On</td>'), strpos($html, '>Working</td>')], [true, false, false]);
+same('it can be tested, and looked at again', [strpos($html, $button) !== false, strpos($html, 'Check again') !== false], [true, true]);
+same('and is waited for no longer', SetupWatch::key()['waiting'], false);
+same('no price then is not blamed on the shop', $test(['state' => 'failed', 'reason' => 'no_402']), 'not_yet');
+$dna['answer'] = $status;
+same('DNA\'s next answer settles it: refused', $says($opened('unknown')), $refused);
+same('or accepted, also this late', $says($opened('accepted')), $ready);
+same('and it stays so when DNA does not answer', $says($opened(null)), $ready);
+$connect();
+$timePasses();
+$keyAnswer->setValue(null, null);
+SiteStatus::read();
+same('a test finds out', $test(['state' => 'passed', 'price_usd' => '1.00']), null);
+$dna['answer'] = $status;
+same('a test that passed settles it too', $says($opened(null)), $ready);
+$connect();
+same('a new key starts without the last one\'s test', CheckoutTest::lastResult(), null);
+NewKey::forget();
+same('a shop that connected before this was kept is not doubted', $says($opened(null)), $ready);
+
 // ── Really wrong ─────────────────────────────────────────────────────────────
 
 $connect();
@@ -108,7 +136,10 @@ $connect();
 $opened('accepted');
 $timePasses();
 $keyAnswer->setValue(null, 'unknown');
+CheckoutTest::start();
+$hadResult = CheckoutTest::lastResult() !== null;
 Connect::saveKey('typed_in_key_2');
+same('a key typed in starts without the last one\'s test too', [$hadResult, CheckoutTest::lastResult()], [true, null]);
 $reread();
 (function () {
     self::$settings = null;

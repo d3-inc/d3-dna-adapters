@@ -85,7 +85,9 @@ final class CheckoutTest
 
         $passed = ($answer['state'] ?? null) === 'passed';
         $reason = in_array($answer['reason'] ?? null, self::REASONS, true) ? $answer['reason'] : 'bad_answer';
-        if (in_array($reason, ['no_402', 'unsteady'], true) && NewKey::isRecent()) $reason = 'not_yet';
+        if (in_array($reason, ['no_402', 'unsteady'], true) && NewKey::mayBeUnknown()) $reason = 'not_yet';
+        // A payment link always asks DNA, whatever the site samples.
+        if ($passed) NewKey::confirm();
         return self::finish($stored, [
             'state' => $passed ? 'passed' : 'failed',
             'reason' => $passed ? null : $reason,

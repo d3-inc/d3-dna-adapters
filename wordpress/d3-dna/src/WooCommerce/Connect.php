@@ -38,6 +38,7 @@ final class Connect
         if (!self::isKey($key)) return 'bad_key';
 
         SiteStatus::forget();
+        CheckoutTest::forget();
         NewKey::saved($key);
         $saved = Settings::save([
             'DNA_API_KEY' => $key,
@@ -183,6 +184,7 @@ final class Connect
         if ($newer !== null) return $newer['error'];
 
         SiteStatus::forget();
+        CheckoutTest::forget();
         NewKey::saved($settings['DNA_API_KEY']);
         $saved = Settings::save($settings);
         Admin::updateLoader();

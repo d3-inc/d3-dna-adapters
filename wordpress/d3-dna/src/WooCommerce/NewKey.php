@@ -12,6 +12,7 @@ final class NewKey
 
     const READY = 'ready';
     const WAITING = 'waiting';
+    const UNCONFIRMED = 'unconfirmed';
     const REFUSED = 'refused';
 
     public static function saved(string $key): void
@@ -24,33 +25,46 @@ final class NewKey
         delete_option(self::SAVED);
     }
 
-    /** Whether this shop got its key so recently that parts of DNA may not have it yet. */
-    public static function isRecent(): bool
+    /** Whether parts of DNA may not have this shop's key yet: it is new, or DNA never said that it knows it. */
+    public static function mayBeUnknown(): bool
     {
-        return self::recent() !== null;
+        $kept = self::kept();
+        return $kept !== null && (self::isRecent($kept) || !$kept['works']);
+    }
+
+    public static function confirm(): void
+    {
+        $kept = self::kept();
+        if ($kept !== null && !$kept['works']) update_option(self::SAVED, ['works' => true] + $kept, false);
     }
 
     /** From DNA's answer to this very request, so asking costs no call. */
     public static function state(): string
     {
-        $answer = Runtime::keyAnswer();
-        if ($answer === 'refused') return self::REFUSED;
-
-        $new = self::recent();
-        if ($new === null) return $answer === 'unknown' ? self::REFUSED : self::READY;
-        if ($answer === 'unknown') return self::WAITING;
-
-        if ($answer === 'accepted' && !$new['works']) update_option(self::SAVED, ['works' => true] + $new, false);
-        return $answer === 'accepted' || $new['works'] ? self::READY : self::WAITING;
+        $kept = self::kept();
+        switch (Runtime::keyAnswer()) {
+            case 'accepted':
+                self::confirm();
+                return self::READY;
+            case 'refused':
+                return self::REFUSED;
+            case 'unknown':
+                return $kept !== null && self::isRecent($kept) ? self::WAITING : self::REFUSED;
+            default:
+                if ($kept === null || $kept['works']) return self::READY;
+                return self::isRecent($kept) ? self::WAITING : self::UNCONFIRMED;
+        }
     }
 
-    /** What was kept of the key in use, while it is new. */
-    private static function recent(): ?array
+    /** What was kept of the key in use. Null too for a shop that connected before this was. */
+    private static function kept(): ?array
     {
         $saved = get_option(self::SAVED);
-        $isNew = is_array($saved)
-            && $saved['key'] === hash('sha256', (string) Runtime::settings()['api_key'])
-            && time() - $saved['at'] < self::SETTLES_S;
-        return $isNew ? $saved : null;
+        return is_array($saved) && $saved['key'] === hash('sha256', (string) Runtime::settings()['api_key']) ? $saved : null;
+    }
+
+    private static function isRecent(array $kept): bool
+    {
+        return time() - $kept['at'] < self::SETTLES_S;
     }
 }
