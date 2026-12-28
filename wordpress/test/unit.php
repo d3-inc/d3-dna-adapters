@@ -779,6 +779,14 @@ foreach (['12.495', '12.490001', '-1.00', '1e3', '', ' 12.49', '12.49 ', '.5', '
     check('no amount: ' . json_encode($amount), Stamp::centsOf($amount) === null);
 }
 
+$advised = ShopPolicy::withRetryAdvice(P::paymentUnavailableAnswer(), $pay);
+$advice = json_decode($advised['body'], true);
+check('a payment with no answer keeps its status and error', $advised['status'] === 502 && $advice['error'] === 'payment_unavailable', $advised);
+check('says the money may have moved, and what to send again', $advice['money_moved'] === 'unknown' && $advice['retry'] === 'same_payment', $advice);
+check('in words too', strpos($advice['detail'], 'same signed payment') !== false && strpos($advice['detail'], 'Do not sign another') !== false, $advice);
+check('and when', headers_object($advised['headers'])['retry-after'] === '15' && headers_object($advised['headers'])['cache-control'] === 'no-store', $advised);
+check('a site with no pay path keeps the answer it had', ShopPolicy::withRetryAdvice(P::paymentUnavailableAnswer(), null) === P::paymentUnavailableAnswer());
+
 foreach (['/.well-known/ucp', '/.well-known/ucp/', '/llms.txt', '/.well-known/x402'] as $path) {
     check("$path is WordPress's", ShopPolicy::siteAnswers($path, 200, false, $pay) === true);
     check("$path is DNA's when the feature is off", ShopPolicy::siteAnswers($path, 200, false, null) === false);

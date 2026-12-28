@@ -131,6 +131,14 @@ const SCENARIOS = {
     pass({
       payment: { status: 503, headers: { 'retry-after': '2' }, body: '{"error":"price_unavailable"}' },
     }),
+  paymentunavailable: () =>
+    pass({
+      payment: {
+        status: 502,
+        headers: { 'retry-after': '7' },
+        body: '{"error":"payment_unavailable","money_moved":"no","retry":"same_payment","detail":"Wait."}',
+      },
+    }),
   alreadypaid: () => pass({ payment: { status: 409, headers: {}, body: '{"error":"order_already_paid"}' } }),
   keyarg: () => pass({ mcpKeyArgument: true }),
   keyargoff: () => pass({ mcpKeyArgument: false }),

@@ -1253,6 +1253,28 @@ async function payLink() {
     check(`pay link: ${scenario}: a paying request gets DNA's answer`, !res.json?.origin, res.text);
   }
 
+  res = await ask(link, 'slowpay', { 'payment-signature': 'sig' });
+  check(
+    'pay link: no answer from DNA in time: send the same payment again, later',
+    res.status === 502 &&
+      res.json?.error === 'payment_unavailable' &&
+      res.json.money_moved === 'unknown' &&
+      res.json.retry === 'same_payment' &&
+      res.json.detail.includes('same signed payment') &&
+      Number(res.headers['retry-after']) > 0 &&
+      res.headers['x-d3-edge'] === 'fail-closed',
+    { status: res.status, headers: res.headers, text: res.text }
+  );
+  res = await ask(link, 'paymentunavailable', { 'payment-signature': 'sig' });
+  check(
+    "pay link: DNA's own answer to a payment it could not make passes as it is",
+    res.status === 502 &&
+      res.text ===
+        '{"error":"payment_unavailable","money_moved":"no","retry":"same_payment","detail":"Wait."}' &&
+      res.headers['retry-after'] === '7',
+    { status: res.status, headers: res.headers, text: res.text }
+  );
+
   res = await ask(link, 'lateprice', { 'user-agent': 'agent/1.0', accept: '*/*' });
   check(
     'pay link: a late price tells an agent when to try again',

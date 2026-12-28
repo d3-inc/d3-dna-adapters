@@ -10,6 +10,8 @@ final class ShopPolicy
     const DISCOVERY_FILES = ['/.well-known/ucp', '/llms.txt', '/.well-known/x402'];
     // The host is not proved yet, the link is too long to sign, or the shop gave no price.
     const NOT_FOR_SALE = [403, 414, 503];
+    const RETRY_AFTER_S = 15;
+    const RETRY_DETAIL = 'The payment got no answer in time, so the money may or may not have moved. Wait, then send this same request again with the same signed payment: it is charged once at most. Do not sign another payment while the answer is unknown.';
 
     /** The path WooCommerce's payment links sit under, or null: unset, or no plain path below the root. */
     public static function payPath($raw): ?string
@@ -62,6 +64,24 @@ final class ShopPolicy
         if ($status === 503 && $late && !$wantsPage) return false;
 
         return self::isUnder($path, $payPath) && in_array($status, self::NOT_FOR_SALE, true);
+    }
+
+    /**
+     * DNA did not answer an agent that pays an order, and may have taken the money by now.
+     * A site that sells its pages this way keeps the answer it always had.
+     */
+    public static function withRetryAdvice(array $answer, $payPath): array
+    {
+        if ($payPath === null) return $answer;
+
+        $answer['body'] = Protocol::jsonEncode((object) [
+            'error' => 'payment_unavailable',
+            'money_moved' => 'unknown',
+            'retry' => 'same_payment',
+            'detail' => self::RETRY_DETAIL,
+        ]);
+        $answer['headers'][] = ['retry-after', (string) self::RETRY_AFTER_S];
+        return $answer;
     }
 
     /**

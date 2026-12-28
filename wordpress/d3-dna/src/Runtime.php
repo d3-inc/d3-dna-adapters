@@ -52,7 +52,9 @@ final class Runtime
     private static function containAccessError()
     {
         $paying = true;
+        $payPath = null;
         try {
+            $payPath = self::settings()['pay_link_path'];
             $byName = Protocol::lookup(self::headerEntriesFromServer($_SERVER));
             $paying = self::mayPayAfterError($byName, self::queryOf(self::requestTarget($_SERVER)), self::readBody(
                 $_SERVER['REQUEST_METHOD'] ?? 'GET',
@@ -63,7 +65,7 @@ final class Runtime
             self::logEvery('contain error', 10, 'could not remove payment credentials from this request, so it got a 502: ' . $e->getMessage());
         }
 
-        if ($paying) self::send(Protocol::paymentUnavailableAnswer());
+        if ($paying) self::send(ShopPolicy::withRetryAdvice(Protocol::paymentUnavailableAnswer(), $payPath));
         if (!headers_sent()) header('x-d3-edge: fail-open');
     }
 
@@ -219,6 +221,7 @@ final class Runtime
             if ($res['status'] === null || $blockedRule !== null) self::$state['no_report'] = true;
             // The once-a-minute call is no failure of a request sampling would have let through uncalled.
             $answer = Protocol::failedCallAnswer($blockedRule, $paying, $refresh ? 'open' : $settings['fail_mode']);
+            if ($paying && $blockedRule === null) $answer = ShopPolicy::withRetryAdvice($answer, $settings['pay_link_path']);
             if ($answer !== null) self::send($answer);
 
             self::toOrigin($mcp);
