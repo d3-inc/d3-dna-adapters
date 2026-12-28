@@ -51,6 +51,13 @@ the recipe carry that, and each one is load-bearing:
 - **The 5 s timeouts** — a hung endpoint must degrade like a down
   one.
 
+Because it fails open, a broken connection to us is silent: your site is
+served and nothing is enforced. **Keep `proxy_ssl_name edge-api.d3.com`.**
+Without it nginx names its own `upstream` block in the TLS handshake and our
+endpoint refuses it. Versions before 1.3.1 lack the line: add it beside
+`proxy_ssl_server_name`, reload, and check that requests appear in your
+dashboard.
+
 Two failure modes stay server-side by design: a dead or revoked adapter
 key answers `200 fail-open` (never `401` — nginx couldn't tell it apart
 from a block), tagged `x-d3-reason` and worth alerting on.
@@ -82,7 +89,7 @@ Worker's request as Cloudflare's own.
 [`test/run.sh`](./test/run.sh) runs `d3-edge.conf` in stock nginx
 (Docker) against a mock decision endpoint and origin: pass, block, what
 reaches DNA, the Cloudflare headers, and DNA slow or down. It needs
-`docker` and `node` on `PATH`.
+`docker`, `node` and `openssl` on `PATH`.
 
 No request body is ever sent — `auth_request` runs before nginx reads
 the client body, so there is nothing to forward. The one consequence:
