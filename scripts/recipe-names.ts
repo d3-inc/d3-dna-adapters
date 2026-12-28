@@ -37,6 +37,9 @@ export const RECIPES = [
     files: [
       'wordpress/d3-dna/d3-dna.php',
       'wordpress/d3-dna/boot.php',
+      'wordpress/d3-dna/uninstall.php',
+      'wordpress/d3-dna/assets/agent-payments.css',
+      'wordpress/d3-dna/assets/agent-payments.js',
       'wordpress/d3-dna/src/Protocol.php',
       'wordpress/d3-dna/src/Runtime.php',
       'wordpress/d3-dna/src/ShopPolicy.php',
