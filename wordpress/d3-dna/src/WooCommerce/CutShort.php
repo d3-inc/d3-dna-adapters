@@ -36,7 +36,7 @@ final class CutShort
     /** Removes the mark, for the caller to save. A shop that sends emails later queues them as the request ends, so there it goes after that. */
     public static function end(\WC_Order $order): void
     {
-        if (has_action('woocommerce_order_status_completed', ['WC_Emails', 'queue_transactional_email']) === false) {
+        if (array_filter(self::events($order), [self::class, 'isQueued']) === []) {
             $order->delete_meta_data(self::META);
             return;
         }
@@ -100,17 +100,29 @@ final class CutShort
 
         foreach ($kept['sent'] as $emailId) add_filter("woocommerce_email_enabled_$emailId", '__return_false', PHP_INT_MAX);
         WC()->mailer();
-        $status = $order->get_status();
-        foreach (["woocommerce_order_status_$status", "woocommerce_order_status_{$kept['from']}_to_$status"] as $event) {
+        foreach (self::events($order) as $event) {
             if (self::isEmailed($event)) do_action("{$event}_notification", $order->get_id(), $order);
         }
         foreach ($kept['sent'] as $emailId) remove_filter("woocommerce_email_enabled_$emailId", '__return_false', PHP_INT_MAX);
     }
 
+    /** What WooCommerce announced as this order was paid. */
+    private static function events(\WC_Order $order): array
+    {
+        $from = self::kept($order)['from'] ?? '';
+        $status = $order->get_status();
+        return ["woocommerce_order_status_$status", "woocommerce_order_status_{$from}_to_$status"];
+    }
+
     /** A shop can take an event off the list WooCommerce emails for. */
     private static function isEmailed($event): bool
     {
-        return has_action($event, ['WC_Emails', 'send_transactional_email']) !== false || has_action($event, ['WC_Emails', 'queue_transactional_email']) !== false;
+        return has_action($event, ['WC_Emails', 'send_transactional_email']) !== false || self::isQueued($event);
+    }
+
+    private static function isQueued($event): bool
+    {
+        return has_action($event, ['WC_Emails', 'queue_transactional_email']) !== false;
     }
 
     private static function schedule($orderId, $try): void

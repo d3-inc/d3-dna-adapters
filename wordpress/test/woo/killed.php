@@ -1,5 +1,6 @@
 <?php
 // The host kills PHP while DNA's note completes an order, and nobody calls again.
+use Automattic\WooCommerce\StoreApi\Utilities\OrderController;
 use D3\Dna\CutShort;
 use D3\Dna\PayLink;
 
@@ -30,7 +31,7 @@ function killed_at($hook, $nth, $product)
     $mailFile = tempnam('/tmp', 'mails');
     $signal = ended(elsewhere($mailFile, 'pay', base64_encode(json_encode($claims)), $session, $hook, $nth));
     // A killed process leaves its lock, which lasts a minute.
-    delete_option('wc_store_api_order_lock_' . $order->get_id());
+    delete_option(OrderController::ORDER_LOCK_OPTION_PREFIX . $order->get_id());
     return ['order' => $order, 'session' => $session, 'claims' => $claims, 'mails' => $mailFile, 'signal' => $signal];
 }
 
@@ -44,7 +45,7 @@ function mailed(array $killed)
 function finish_later(array $killed)
 {
     // This run asks as DNA too, and would hold the lock until it ends.
-    delete_option('wc_store_api_order_lock_' . $killed['order']->get_id());
+    delete_option(OrderController::ORDER_LOCK_OPTION_PREFIX . $killed['order']->get_id());
     ended(elsewhere($killed['mails'], 'finish', $killed['order']->get_id()));
     return mailed($killed);
 }
@@ -119,6 +120,10 @@ same('they go out too', finish_later($deferred), subjects($deferred['order'], 'c
 // The first job stored is the plugin's own, before the payment.
 $queueing = killed_at('action_scheduler_stored_action', 2, $ebook);
 same('killed while it fills that queue, the order is still finished', [$queueing['signal'], finish_later($queueing)], [9, subjects($queueing['order'], 'completed')]);
+update_option('killed_test_no_completed_event', '1');
+$filtered = killed_at('action_scheduler_stored_action', 2, $book);
+same('also where the shop took another event off the list', [$filtered['signal'], finish_later($filtered)], [9, subjects($filtered['order'], 'processing')]);
+delete_option('killed_test_no_completed_event');
 $healthy = killed_at('never', 1, $ebook);
 same('there, an order nothing stopped is left alone once its emails are in the queue', [$healthy['signal'], fresh($healthy['order'])->get_status(), fresh($healthy['order'])->get_meta(CutShort::META)], [0, 'completed', '']);
 delete_option('woocommerce_feature_deferred_transactional_emails_enabled');

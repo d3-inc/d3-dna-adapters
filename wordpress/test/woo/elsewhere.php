@@ -30,6 +30,8 @@ if ($args[0] === 'order') {
     return;
 }
 
+if (get_option('killed_test_no_completed_event')) remove_action('woocommerce_order_status_completed', ['WC_Emails', 'queue_transactional_email']);
+
 $left = (int) $args[4];
 add_action($args[3], function () use (&$left) {
     if (--$left === 0) posix_kill(getmypid(), 9);
