@@ -84,6 +84,14 @@ $test = function (array $result, $answer = 'accepted') use (&$dna, $askedForPric
 same('no price so soon after connecting is not called a broken checkout', $test(['state' => 'failed', 'reason' => 'no_402'], 'unknown'), 'not_yet');
 $dna['answer'] = $status;
 same('it says to test again', $says($opened('accepted', ['tested' => '1'])), ['info', AgentPaymentsNotices::TEST_FAILURES['not_yet'][0]]);
+$otherRead = function () use (&$otherRead) {
+    remove_action('woocommerce_delete_order', $otherRead);
+    CheckoutTest::read();
+};
+add_action('woocommerce_delete_order', $otherRead);
+same('also when another tab reads the result as the order goes', $test(['state' => 'failed', 'reason' => 'no_402'], 'unknown'), 'not_yet');
+$dna['answer'] = $status;
+$opened('accepted');
 same('nor is a price only some of the tries got', $test(['state' => 'failed', 'reason' => 'unsteady', 'tries' => 3, 'passed_tries' => 1, 'slowest_ms' => 800], 'unknown'), 'not_yet');
 $dna['answer'] = $status;
 $html = $opened('accepted');

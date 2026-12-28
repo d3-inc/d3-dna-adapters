@@ -7,6 +7,8 @@ use D3\Dna\PayLink;
 
 $mailFile = end($args);
 add_filter('pre_wp_mail', function ($sent, $mail) use ($mailFile) {
+    if (get_option('killed_test_mail_fails')) return false;
+
     file_put_contents($mailFile, $mail['subject'] . "\n", FILE_APPEND | LOCK_EX);
     return true;
 }, 1, 2);

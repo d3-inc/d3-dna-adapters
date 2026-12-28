@@ -57,6 +57,8 @@ final class CutShort
      */
     public static function keepSent($wasSent, $emailId, $email): void
     {
+        if (!$wasSent) return;
+
         $order = $email->object ?? null;
         $kept = $order instanceof \WC_Order ? self::kept($order) : null;
         if ($kept === null) return;

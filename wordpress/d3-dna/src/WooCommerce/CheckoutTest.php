@@ -96,24 +96,29 @@ final class CheckoutTest
 
         $order = wc_get_order($test['order']);
         $isKeyUnknown = $order instanceof \WC_Order && $order->get_meta(self::UNKNOWN_KEY) === '1';
+        $result = self::finish($stored, is_array($answer) ? self::resultOf($answer, $isKeyUnknown) : ['state' => 'failed', 'reason' => $answer]);
+        // Not before the result is saved: another tab that reads it now looks at this order too.
         self::remove($test['order']);
-        if (!is_array($answer)) return self::finish($stored, ['state' => 'failed', 'reason' => $answer]);
+        // A payment link always asks DNA, whatever the site samples.
+        if ($result['state'] === 'passed') NewKey::confirm();
+        return $result;
+    }
 
+    private static function resultOf(array $answer, bool $isKeyUnknown): array
+    {
         $passed = ($answer['state'] ?? null) === 'passed';
         $reason = in_array($answer['reason'] ?? null, self::REASONS, true) ? $answer['reason'] : 'bad_answer';
         if ($isKeyUnknown && in_array($reason, ['no_402', 'unsteady'], true)) $reason = 'not_yet';
         // DNA got no answer from this shop, or a 5xx. From SiteApi the same word means that DNA gave none.
         if ($reason === 'unreachable') $reason = 'shop_error';
-        // A payment link always asks DNA, whatever the site samples.
-        if ($passed) NewKey::confirm();
-        return self::finish($stored, [
+        return [
             'state' => $passed ? 'passed' : 'failed',
             'reason' => $passed ? null : $reason,
             'price_usd' => is_numeric($answer['price_usd'] ?? null) ? (string) $answer['price_usd'] : null,
             'ms' => self::wholeNumber($answer, 'slowest_ms') ?? self::wholeNumber($answer, 'ms'),
             'tries' => self::wholeNumber($answer, 'tries'),
             'passed_tries' => self::wholeNumber($answer, 'passed_tries'),
-        ]);
+        ];
     }
 
     private static function wholeNumber(array $answer, $name): ?int

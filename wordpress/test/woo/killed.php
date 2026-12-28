@@ -92,6 +92,11 @@ $between = killed_at('woocommerce_order_status_pending_to_completed', 1, $ebook)
 same('killed between the two emails: one went out', [$between['signal'], count(mailed($between))], [9, 1]);
 same('only the other is sent later', finish_later($between), subjects($between['order'], 'completed'));
 
+update_option('killed_test_mail_fails', '1');
+$unsent = killed_at('woocommerce_order_status_pending_to_completed', 1, $ebook);
+delete_option('killed_test_mail_fails');
+same('an email the mail server refused is not taken for sent', [mailed($unsent), finish_later($unsent)], [[], subjects($unsent['order'], 'completed')]);
+
 $raced = killed_at('woocommerce_order_status_completed', 1, $ebook);
 $both = [elsewhere($raced['mails'], 'finish', $raced['order']->get_id()), elsewhere($raced['mails'], 'finish', $raced['order']->get_id())];
 array_map('ended', $both);
