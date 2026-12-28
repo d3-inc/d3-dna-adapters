@@ -31,7 +31,8 @@ final class AgentDownloads
     private static function linksOf($order): array
     {
         if (!$order instanceof \WC_Order || !$order->get_date_paid()) return [];
-        if (get_option('woocommerce_downloads_require_login') === 'yes') return [];
+        // WooCommerce asks only a customer with an account to log in.
+        if ($order->get_customer_id() && get_option('woocommerce_downloads_require_login') === 'yes') return [];
 
         $links = [];
         // None for an order refunded or cancelled since, whose session stays completed.

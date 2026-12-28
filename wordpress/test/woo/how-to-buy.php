@@ -6,7 +6,7 @@ same('llms.txt keeps what WooCommerce says, first', strpos($section, '## Agentic
 same('and says how to buy, once', substr_count($section, '## Buy with USDC'), 1);
 same('in under 40 lines', $howTo !== '' && substr_count(trim($howTo), "\n") < 39, true);
 foreach ([
-    'check that you have a wallet', 'Ask your user where the wallet is', 'Never search their computer', 'USDC', 'Base Sepolia', 'no other coin', 'If they have none', 'faucet.circle.com', 'only your user can read', 'tell them the network and the amount', 'each link of type `download`',
+    'check that you have a wallet', 'Ask your user where the wallet is', 'Never search their computer', 'USDC', 'Base Sepolia', 'no other coin', 'If they have none', 'faucet.circle.com', 'only your user can read', 'tell them the network and the amount', 'each link of type `download`', 'the same key only to repeat', 'only if the checkout asks for more',
 ] as $part) {
     same("about the wallet it says: $part", strpos($howTo, $part) !== false, true);
 }

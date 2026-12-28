@@ -17,7 +17,7 @@ Before you start, check that you have a wallet you may pay from, with enough USD
 - Ask your user where the wallet is and how you may use it. Never search their computer for a wallet or a key, and never ask for a private key in chat.
 - If they have none, ask if they want to pay the link in step 2 themselves in a browser, or have you make a new wallet. For a new one, keep its key in a file only your user can read, and show only its address. Before they send anything, follow the steps below as far as the 402, so that you can tell them the network and the amount. Then wait until the USDC is there. On a test network it is free at https://faucet.circle.com.
 
-1. Create a checkout. This request works as printed. Put in the product and your user's own details, and send a new `Idempotency-Key` with every POST: 22 to 191 letters, digits, hyphens or underscores. %3$s
+1. Create a checkout. This request works as printed. Put in the product and your user's own details, and send a new `Idempotency-Key` with each new POST, and the same key only to repeat one whose answer you did not get: 22 to 191 letters, digits, hyphens or underscores. %3$s
 
 ```sh
 curl -X POST '%1$s' \
@@ -32,7 +32,7 @@ curl -X POST '%1$s' \
 TEXT;
 
     const SHIPS = 'Goods that ship need a `shipping_address` in the same form as `billing_address`.';
-    const NAME_AND_COUNTRY = 'For a download, a name, an email and a country are enough: do not ask your user for more. Goods that ship need the full `billing_address`, and a `shipping_address` in the same form, with `street_address`, `address_locality`, `address_region` and `postal_code`.';
+    const NAME_AND_COUNTRY = 'For a download, a name, an email and a country are enough: ask your user for more only if the checkout asks for more in its `messages`. Goods that ship need the full `billing_address`, and a `shipping_address` in the same form, with `street_address`, `address_locality`, `address_region` and `postal_code`.';
 
     const ADDRESS = [
         'first_name' => 'Ada', 'last_name' => 'Reader', 'street_address' => '1 Main St', 'address_locality' => 'San Francisco',
