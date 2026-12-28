@@ -108,9 +108,3 @@ export function requestForOrigin(request: CloudFrontRequest, sent: Request, mode
   request.headers[EDGE_MODE_HEADER] = [{ key: EDGE_MODE_HEADER, value: mode }];
   return request;
 }
-
-/** The last resort, when even stripping failed: passed on as sent, minus a visitor's own outcome header. */
-export function requestUnread(request: CloudFrontRequest, mode: string): CloudFrontRequest {
-  request.headers[EDGE_MODE_HEADER] = [{ key: EDGE_MODE_HEADER, value: mode }];
-  return request;
-}

@@ -372,6 +372,43 @@ describe('an error in the adapter itself', () => {
   });
 });
 
+describe('an error while answering its own error', () => {
+  function eventWithUnreadableHeader(shape: RequestShape) {
+    const event = viewerRequestEvent(shape);
+    Reflect.set(event.Records[0]!.cf.request.headers, 'x-custom', 'not the list CloudFront sends');
+    return event;
+  }
+
+  it('still serves the site, with our credentials removed', async () => {
+    const fetchImpl = answering({ action: 'block' });
+    const handler = createViewerRequestHandler(CONFIG, { fetchImpl });
+
+    const result = await handler(
+      eventWithUnreadableHeader({
+        uri: '/page',
+        querystring: 'page=2&d3pay_browser=answer',
+        headers: { Cookie: 'session=abc; __Secure-d3visitor=v1' },
+      })
+    );
+
+    const request = passedOn(result);
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(request.headers.cookie?.[0]?.value).toBe('session=abc');
+    expect(request.querystring).toBe('page=2');
+    expect(edgeModeOf(result)).toBe('fail-open');
+  });
+
+  it('answers 502, never the page, when that request presents a payment', async () => {
+    const handler = createViewerRequestHandler(CONFIG, { fetchImpl: answering({ action: 'pass' }) });
+
+    const result = await handler(
+      eventWithUnreadableHeader({ headers: { 'Payment-Signature': 'credential' } })
+    );
+
+    expect(answered(result).status).toBe('502');
+  });
+});
+
 describe("the function's own deadline", () => {
   it('ends a payment call before Lambda ends the run, so the visitor gets our 502 and not a 503', async () => {
     const handler = createViewerRequestHandler(CONFIG, { fetchImpl: neverAnswering() });

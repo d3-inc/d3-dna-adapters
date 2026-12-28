@@ -1,13 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { cloudFrontRequest } from './cloudfront-event.fixture';
 import { requestPresentsPayment } from '@d3-inc/d3-dna-protocol';
-import {
-  credentialViewOf,
-  requestForOrigin,
-  requestUnread,
-  visitorBodyOf,
-  webRequestOf,
-} from './cloudfront-request';
+import { credentialViewOf, requestForOrigin, visitorBodyOf, webRequestOf } from './cloudfront-request';
 
 const HANDOFF = `${'a'.repeat(22)}.${'b'.repeat(43)}`;
 
@@ -193,15 +187,5 @@ describe('credentialViewOf', () => {
     expect(requestPresentsPayment(credentialViewOf(byHeader))).toBe(true);
     expect(requestPresentsPayment(credentialViewOf(byHandoff))).toBe(true);
     expect(requestPresentsPayment(credentialViewOf(cloudFrontRequest({ method: 'TRACE' })))).toBe(false);
-  });
-});
-
-describe('requestUnread', () => {
-  it("replaces a visitor's own x-d3-edge", () => {
-    const request = cloudFrontRequest({ headers: { 'X-D3-Edge': 'pass' } });
-
-    expect(requestUnread(request, 'fail-open').headers['x-d3-edge']).toEqual([
-      { key: 'x-d3-edge', value: 'fail-open' },
-    ]);
   });
 });

@@ -15,9 +15,10 @@ import type { CloudFrontRequest, CloudFrontRequestEvent, CloudFrontRequestResult
 import { LAMBDA_EDGE_ADAPTER_NAME } from './adapter-name';
 import { callBudgetMs } from './call-budget';
 import { CircuitBreaker, DEFAULT_CIRCUIT_BREAKER, type CircuitBreakerOptions } from './circuit-breaker';
-import { credentialViewOf, requestForOrigin, requestUnread, webRequestOf } from './cloudfront-request';
+import { credentialViewOf, requestForOrigin, webRequestOf } from './cloudfront-request';
 import { generatedResponseOf } from './cloudfront-response';
 import { resolveConfig, type LambdaEdgeConfig } from './config';
+import { lastResortAnswer } from './last-resort';
 
 const log = edgeLogger('lambda-edge');
 
@@ -77,7 +78,7 @@ export function createViewerRequestHandler(config?: LambdaEdgeConfig, deps: View
       return await answerFailedCall(request, view, requestPresentsPayment(view));
     } catch (err) {
       log.error('adapter failed again while answering its own error', { err });
-      return requestUnread(request, 'fail-open');
+      return lastResortAnswer(request, cfg.failMode);
     }
   }
 

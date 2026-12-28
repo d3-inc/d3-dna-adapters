@@ -63,7 +63,7 @@ export const PAYMENT_HEADERS: readonly string[] = [...PAYMENT_HEADER_CAPS.keys()
  * must never see but not payments: keeping them out of `PAYMENT_HEADER_CAPS` is
  * what stops them buying the payment timeout budget.
  */
-const ORIGIN_STRIPPED_HEADERS: readonly string[] = [
+export const ORIGIN_STRIPPED_HEADERS: readonly string[] = [
   ...PAYMENT_HEADERS,
   PERSON_PASS_HEADER,
   MCP_DNA_KEY_HEADER,
