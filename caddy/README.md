@@ -59,6 +59,7 @@ Starting with `caddy:1.4.0`, the recipe reserves `/.well-known/d3/mcp` before
 sampling or forwarding to your site. On HTTPS port 443, DNA can advertise
 that URL for paid page access. Use an HTTPS policy endpoint and leave
 `Content-Type`, `Mcp-Session-Id` and `Mcp-Protocol-Version` available.
+For stateless calls, use `caddy:1.5.1` or later and allow `Mcp-Method` and `Mcp-Name`.
 Keep `invoke dna` on the site, including `/.well-known/d3/*` and
 `/.well-known/poppy.json`. Sampled pages keep hosted discovery. The recipe
 always checks DNA's own paths so links from fully checked pages work.

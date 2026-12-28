@@ -32,7 +32,8 @@ up 127.0.0.1:8080; up 127.0.0.1:8085
 node run.mjs live; live=$?
 kill "$caddy"; wait "$caddy" 2>/dev/null
 # Spelled as a site might: the switch reads it trimmed, in any case.
-DNA_RELAY=' False' caddy run --config site.Caddyfile --adapter caddyfile >>caddy.log 2>&1 & caddy=$!; pids+=($caddy)
+DNA_RELAY=' False' DNA_EXCLUDE_HEADERS='x-internal-token, Mcp-Name, Mcp-Method' \
+  caddy run --config site.Caddyfile --adapter caddyfile >>caddy.log 2>&1 & caddy=$!; pids+=($caddy)
 up 127.0.0.1:8080
 node run.mjs relay-off; off=$?
 kill "$worker"; wait "$worker" 2>/dev/null

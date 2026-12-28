@@ -154,7 +154,9 @@ if (process.argv[2] === 'live') {
       'x-d3-site-host': 'spoof',
       'x-d3-real-ip': 'spoof',
       'content-type': 'application/json',
-      'mcp-protocol-version': '2025-06-18',
+      'mcp-protocol-version': '2026-07-28',
+      'mcp-method': 'tools/call',
+      'mcp-name': 'get_fetch_url',
     },
     '{}'
   );
@@ -169,7 +171,9 @@ if (process.argv[2] === 'live') {
       call.bodyBytes === 2 &&
       call.headers['x-d3-site-host'] === 'news.example' &&
       call.headers['x-d3-real-ip'] === '127.0.0.1' &&
-      call.headers['mcp-protocol-version'] === '2025-06-18' &&
+      call.headers['mcp-protocol-version'] === '2026-07-28' &&
+      call.headers['mcp-method'] === 'tools/call' &&
+      call.headers['mcp-name'] === 'get_fetch_url' &&
       !call.headers.cookie &&
       !call.headers['x-secret']
   );
@@ -426,7 +430,7 @@ if (process.argv[2] === 'live') {
   );
   ok(
     "to DNA: names this file's build, never the visitor's dna-adapter",
-    sub.headers['dna-adapter'] === 'caddy:1.5.0',
+    sub.headers['dna-adapter'] === 'caddy:1.5.1',
     `dna-adapter=${sub.headers['dna-adapter']}`
   );
   await visit('/a', {
@@ -1075,6 +1079,18 @@ if (process.argv[2] === 'live') {
 
 if (process.argv[2] === 'relay-off') {
   console.log('\n=== DNA_RELAY=false');
+  await reset();
+  await secureVisit(
+    mcpPath,
+    'POST',
+    { 'mcp-method': 'tools/call', 'mcp-name': 'get_fetch_url', 'mcp-session-id': 'session' },
+    '{}'
+  );
+  const { headers } = await lastSubrequest();
+  ok(
+    'MCP: excluded routing headers stay private while sessions still work',
+    headers['mcp-session-id'] === 'session' && !('mcp-method' in headers) && !('mcp-name' in headers)
+  );
   await reset();
   let r = await visit('/a', { scenario: 'relay_or_origin' });
   ok(

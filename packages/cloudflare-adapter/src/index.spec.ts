@@ -1005,7 +1005,10 @@ describe('same-site MCP', () => {
         origin: 'https://news.example',
         accept: 'application/json, text/event-stream',
         'mcp-session-id': 'session',
-        'mcp-protocol-version': '2025-06-18',
+        'mcp-protocol-version': '2026-07-28',
+        'mcp-method': 'tools/call',
+        'mcp-name': 'get_fetch_url',
+        'mcp-param-dna-key': 'private',
         'cf-connecting-ip': '203.0.113.5',
         'user-agent': 'Agent/1',
         'x-d3-site-host': 'other.example',
@@ -1036,7 +1039,9 @@ describe('same-site MCP', () => {
       'content-type': 'application/json',
       accept: 'application/json, text/event-stream',
       'mcp-session-id': 'session',
-      'mcp-protocol-version': '2025-06-18',
+      'mcp-protocol-version': '2026-07-28',
+      'mcp-method': 'tools/call',
+      'mcp-name': 'get_fetch_url',
       'user-agent': 'Agent/1',
     });
     expect(await response.json()).toEqual(result);

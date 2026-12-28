@@ -534,11 +534,13 @@ do
     endpoint = relay.endpoint, api_key = "key", exclude = { headers = { "mcp-session-id" } }
   }))
   local incoming = { ["user-agent"] = "secret", authorization = "spoof", cookie = "secret",
+    ["mcp-method"] = "tools/call", ["mcp-name"] = "get_fetch_url",
     ["x-d3-real-ip"] = "spoof", ["x-d3-site-host"] = "spoof", ["mcp-session-id"] = "session" }
   relay.exclude.headers = { "user-agent" }
   same("site MCP: credentials and address come only from the install",
     dna.site_mcp_headers(relay, site, incoming, "192.0.2.1"),
     { authorization = "Bearer key", ["x-d3-real-ip"] = "192.0.2.1", ["x-d3-site-host"] = "news.example",
+      ["mcp-method"] = "tools/call", ["mcp-name"] = "get_fetch_url",
       ["mcp-session-id"] = "session" })
   local function reply(status, kind, body)
     local res = { status = status, headers = { ["content-type"] = kind, ["set-cookie"] = "private",

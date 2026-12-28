@@ -522,11 +522,12 @@ Mcp-Session-Id: <session returned by initialize>
   `DELETE` ends a session with no body. Other methods get `405` with
   `Allow: POST, DELETE`.
 - The adapter sets the hostname from the site URL. It copies only `Accept`,
-  `Content-Type`, `Mcp-Session-Id`, `Mcp-Protocol-Version` and `User-Agent`,
+  `Content-Type`, `Mcp-Session-Id`, `Mcp-Protocol-Version`, `Mcp-Method`, `Mcp-Name` and `User-Agent`,
   and carries the platform IP (Cloudflare's `CF-Connecting-IP`, Vercel's
   `X-Real-IP` or OpenResty's `remote_addr`) as `X-D3-Real-IP`. Site header
   exclusions apply. Excluding content type, session ID or protocol version
-  disables the relay. Cookies and visitor credentials stay off this call.
+  disables the relay. Stateless calls require `Mcp-Method` and tool calls also require `Mcp-Name`.
+  Excluding either still allows session-based calls. Cookies and visitor credentials stay off this call.
 - Before reading the body, authenticate the adapter key to identify the
   organization. Validate and normalize `X-D3-Site-Host` to select the site
   within that organization. The key is organization-wide and does not prove

@@ -278,18 +278,28 @@ http://:8114 {
 				d3_type {http.request.header.Content-Type}
 				d3_session {http.request.header.Mcp-Session-Id}
 				d3_version {http.request.header.Mcp-Protocol-Version}
+				d3_mcp_method {http.request.header.Mcp-Method}
+				d3_mcp_name {http.request.header.Mcp-Name}
 				d3_accept {http.request.header.Accept}
 				d3_agent {http.request.header.User-Agent}
 			}
 			@hide_agent vars_regexp {vars.d3_excluded} "(?i)(^|,)\s*user-agent\s*(,|$)"
 			@hide_accept vars_regexp {vars.d3_excluded} "(?i)(^|,)\s*accept\s*(,|$)"
+			@hide_mcp_method vars_regexp {vars.d3_excluded} "(?i)(^|,)\s*mcp-method\s*(,|$)"
+			@hide_mcp_name vars_regexp {vars.d3_excluded} "(?i)(^|,)\s*mcp-name\s*(,|$)"
 			vars @hide_agent d3_agent ""
 			vars @hide_accept d3_accept ""
+			vars @hide_mcp_method d3_mcp_method ""
+			vars @hide_mcp_name d3_mcp_name ""
 			request_header -*
 			@session not vars {vars.d3_session} ""
 			request_header @session Mcp-Session-Id {vars.d3_session}
 			@version not vars {vars.d3_version} ""
 			request_header @version Mcp-Protocol-Version {vars.d3_version}
+			@mcp_method not vars {vars.d3_mcp_method} ""
+			request_header @mcp_method Mcp-Method {vars.d3_mcp_method}
+			@mcp_name not vars {vars.d3_mcp_name} ""
+			request_header @mcp_name Mcp-Name {vars.d3_mcp_name}
 			reverse_proxy 127.0.0.1:8114 {
 				rewrite /v1/site-mcp?
 				header_up Host 127.0.0.1
@@ -409,7 +419,7 @@ http://:8114 {
 			header_up X-Forwarded-Proto {scheme}
 			header_up x-d3-adapter-set 2
 			# Our build of this file, by its own version. A copy you change sends a type of its own (PROTOCOL.md, Naming your adapter).
-			header_up dna-adapter caddy:1.5.0
+			header_up dna-adapter caddy:1.5.1
 			header_up x-d3-adapter-key {env.DNA_API_KEY}
 			# The pinned client IP: the endpoint never trusts X-Forwarded-For.
 			# The relay bit must precede both visitor fields. Older recipes copy arbitrary headers and queries.
