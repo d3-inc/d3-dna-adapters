@@ -84,6 +84,10 @@ export default defineConfig(
     rules: { '@typescript-eslint/no-unused-vars': 'off' },
   },
   {
+    files: ['wordpress/d3-dna/assets/*.js'],
+    languageOptions: { globals: globals.browser },
+  },
+  {
     files: [
       'caddy/test/**/*.mjs',
       'nginx-auth-request/test/**/*.mjs',
