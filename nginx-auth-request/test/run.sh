@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs d3-edge.conf in stock nginx (Docker) against the mock DNA endpoint and
-# the shared echo origin. Needs docker and node on PATH.
+# the shared echo origin. Needs docker, node and openssl on PATH.
 # Usage: nginx-auth-request/test/run.sh
 set -u
 cd "$(dirname "$0")"
@@ -24,13 +24,26 @@ else
   net=(-p 8130:8130)
 fi
 node render-conf.mjs "$host" "$work/nginx.conf" || exit 1
+(cd "$work" && openssl req -x509 -newkey rsa:2048 -nodes -days 2 -config - -keyout key.pem -out cert.pem 2>/dev/null) <<'EOF' || { echo "openssl could not make the test certificate" >&2; exit 1; }
+[req]
+prompt = no
+distinguished_name = name
+x509_extensions = san
+[name]
+CN = edge-api.d3.com
+[san]
+subjectAltName = DNS:edge-api.d3.com
+EOF
 
 ORIGIN_PORT=3020 node ../../test/origin.mjs & pids+=($!)
 MOCK_PORT=9020 node ../../caddy/test/mock-worker.mjs & mock=$!; pids+=($mock)
+DNA_NAME=edge-api.d3.com TLS_PORT=9021 MOCK_PORT=9020 TLS_CERT="$work/cert.pem" TLS_KEY="$work/key.pem" \
+  node tls-front.mjs & pids+=($!)
 up 127.0.0.1:3020; up 127.0.0.1:9020/__log
 
 docker rm -f "$NAME" >/dev/null 2>&1
-docker run -d --name "$NAME" "${net[@]}" -v "$work/nginx.conf":/etc/nginx/nginx.conf:ro "$IMAGE" >/dev/null || exit 1
+docker run -d --name "$NAME" "${net[@]}" -v "$work/nginx.conf":/etc/nginx/nginx.conf:ro \
+  -v "$work/cert.pem":/etc/nginx/dna-test-ca.pem:ro "$IMAGE" >/dev/null || exit 1
 up 127.0.0.1:8130
 
 node run.mjs live; live=$?
