@@ -25,13 +25,6 @@ final class NewKey
         delete_option(self::SAVED);
     }
 
-    /** Whether parts of DNA may not have this shop's key yet: it is new, or DNA never said that it knows it. */
-    public static function mayBeUnknown(): bool
-    {
-        $kept = self::kept();
-        return $kept !== null && (self::isRecent($kept) || !$kept['works']);
-    }
-
     public static function confirm(): void
     {
         $kept = self::kept();

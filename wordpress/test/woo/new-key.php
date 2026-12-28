@@ -68,19 +68,32 @@ $html = $opened('accepted');
 same('and offers the test', [$says($html), strpos($html, $button) !== false], [$ready, true]);
 $html = $opened(null);
 same('also after a request DNA did not answer', [$says($html), strpos($html, $button) !== false], [$ready, true]);
-$test = function (array $result) use (&$dna) {
+$askedForPrice = function ($answer) use ($keyAnswer, $orders) {
+    $keyAnswer->setValue(null, $answer);
+    $order = wc_get_order($orders()[0]);
+    $_SERVER['REQUEST_URI'] = wp_make_link_relative($order->get_checkout_payment_url());
+    CheckoutTest::noteUnknownKey();
+};
+$test = function (array $result, $answer = 'accepted') use (&$dna, $askedForPrice) {
     $dna['answer'] = ['id' => 'test_n'];
     CheckoutTest::start();
+    $askedForPrice($answer);
     $dna['answer'] = $result;
     return CheckoutTest::read()['reason'];
 };
-same('no price so soon after connecting is not called a broken checkout', $test(['state' => 'failed', 'reason' => 'no_402']), 'not_yet');
+same('no price so soon after connecting is not called a broken checkout', $test(['state' => 'failed', 'reason' => 'no_402'], 'unknown'), 'not_yet');
 $dna['answer'] = $status;
 same('it says to test again', $says($opened('accepted', ['tested' => '1'])), ['info', AgentPaymentsNotices::TEST_FAILURES['not_yet'][0]]);
-same('nor is a price only some of the tries got', $test(['state' => 'failed', 'reason' => 'unsteady', 'tries' => 3, 'passed_tries' => 1, 'slowest_ms' => 800]), 'not_yet');
+same('nor is a price only some of the tries got', $test(['state' => 'failed', 'reason' => 'unsteady', 'tries' => 3, 'passed_tries' => 1, 'slowest_ms' => 800], 'unknown'), 'not_yet');
 $dna['answer'] = $status;
 $html = $opened('accepted');
 same('which says nothing yet of the shop\'s speed', [strpos($html, 'Not tested') !== false, strpos($html, '0.8 seconds')], [true, false]);
+same('but a server that failed some of the tries is, though the key is new', $test(['state' => 'failed', 'reason' => 'unsteady', 'tries' => 3, 'passed_tries' => 1]), 'unsteady');
+same('and so is a page that never asked DNA', $test(['state' => 'failed', 'reason' => 'no_402'], null), 'no_402');
+same('a server that failed them all is told apart from a DNA that cannot be reached', $test(['state' => 'failed', 'reason' => 'unreachable', 'ms' => 90], 'unknown'), 'shop_error');
+$dna['answer'] = $status;
+$html = $opened('accepted', ['tested' => '1']);
+same('it names the server, and no speed', [$says($html), strpos($html, 'ask your host') !== false, strpos($html, 'Not tested') !== false], [['error', "Your shop's server had an error"], true, true]);
 same('another failure is told as it is', $test(['state' => 'failed', 'reason' => 'too_slow']), 'too_slow');
 $timePasses();
 $dna['answer'] = $status;
@@ -99,7 +112,7 @@ same('a key DNA never knew does not become good because time passed and DNA did 
 same('nor does any row call it good', [strpos($html, 'Not confirmed') !== false, strpos($html, '>On</td>'), strpos($html, '>Working</td>')], [true, false, false]);
 same('it can be tested, and looked at again', [strpos($html, $button) !== false, strpos($html, 'Check again') !== false], [true, true]);
 same('and is waited for no longer', SetupWatch::key()['waiting'], false);
-same('no price then is not blamed on the shop', $test(['state' => 'failed', 'reason' => 'no_402']), 'not_yet');
+same('no price then is not blamed on the shop, when DNA still did not know the key', $test(['state' => 'failed', 'reason' => 'no_402'], 'unknown'), 'not_yet');
 $dna['answer'] = $status;
 same('DNA\'s next answer settles it: refused', $says($opened('unknown')), $refused);
 same('or accepted, also this late', $says($opened('accepted')), $ready);

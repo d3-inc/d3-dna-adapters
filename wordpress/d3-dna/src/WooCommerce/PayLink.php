@@ -135,6 +135,7 @@ final class PayLink
         if ($session === null && !$late) return 'busy';
         if ($late || $order === null || !self::sellsAt($order, $target, $session, $claims) || self::isLate($claims)) return self::refuse($order, $claims);
 
+        CutShort::begin($order, $claims, $sessionId);
         self::record($order, $claims, $sessionId);
         $order->payment_complete($claims['order']);
 
@@ -191,14 +192,35 @@ final class PayLink
             if (!$order instanceof \WC_Order || !$order->get_date_paid() || $order->get_meta(self::ORDER_META) !== $claims['order']) return 'busy';
         }
 
+        if ($wasCutShort) CutShort::doTheRest($order);
         if (!self::hasMeta($order, self::NOTED_META, $claims['order'])) {
             ShopMessages::paid($order, $claims, $wasCutShort);
             $order->add_meta_data(self::NOTED_META, $claims['order']);
+            if (!$wasCutShort) CutShort::end($order);
             $order->save_meta_data();
         }
         self::flagOtherPayment($order->get_id());
 
         return 'completed';
+    }
+
+    /** Once the request that began this order is over, whether it got to its end or not. */
+    public static function finish($id): void
+    {
+        if (!OrderController::lock_order($id, 0)) return;
+
+        $order = self::fresh($id);
+        $kept = $order instanceof \WC_Order ? CutShort::kept($order) : null;
+        if ($kept === null) return;
+
+        if (self::landed($order, $kept['claims']['order'])) {
+            if (self::confirm($order, $kept['claims'], $kept['session'], true) !== 'completed') return;
+
+            CutShort::sendMissing(self::fresh($id));
+            $order = self::fresh($id);
+        }
+        $order->delete_meta_data(CutShort::META);
+        $order->save_meta_data();
     }
 
     private static function refuse(?\WC_Order $order, array $claims): string

@@ -7,12 +7,13 @@ final class AgentPaymentsNotices
 {
     const TEST_FAILURES = [
         'no_402' => ['Agents get no price', "Your shop answered, but didn't ask the agent to pay. If a page cache or another plugin answers your payment page, leave that page out of it, then test again."],
-        'not_yet' => ['This shop may not be ready yet', 'After you connect, it can take a minute or two before every agent gets a price. Nothing was paid. Wait a minute, then test again. If it keeps happening, leave your payment page out of any page cache.'],
+        'not_yet' => ['This shop may not be ready yet', 'After you connect, it can take a minute or two before every agent gets a price. Nothing was paid. Wait a minute, then test again.'],
         'too_slow' => ["An agent couldn't get a price", 'Your shop took longer than 4 seconds to answer. Nothing was paid. Try again, and if it keeps happening, ask your host for more PHP workers.'],
         'blocked' => ['Something blocked the agent', 'Your shop refused the request before DNA could ask for a price. Check your security plugin, firewall and host for a rule that blocks bots on the payment page.'],
+        'shop_error' => ["Your shop's server had an error", 'It gave an error or no answer during the test. Nothing was paid. Test again, and if it keeps happening, ask your host.'],
         'unreachable' => ["DNA couldn't be reached", 'The test did not run. Nothing was paid. Try again in a minute.'],
         'price_mismatch' => ['The agent was asked for another price', "The price wasn't the total of the test order. Nothing was paid. Check for a plugin that changes order totals, then test again."],
-        'unsteady' => ['Your checkout works for agents only some of the time', 'Some agents will get no price. Nothing was paid. Ask your host for more PHP workers, then test again.'],
+        'unsteady' => ['Your checkout works for agents only some of the time', 'Some agents will get no price. The usual cause is a server that is too slow or has an error. Nothing was paid. Test again, and if it keeps happening, ask your host.'],
         'not_confirmed' => ["The test can't run yet", 'It needs a confirmed shop, a payment rule that is on, and a checkout agents can use.'],
         'rate_limited' => ['Too many tests', 'DNA allows a few tests an hour for each shop. Try again later.'],
         'invalid_pay_url' => ["DNA couldn't test this address", "The payment page must be on https, on this shop's own address. Check the site address in Settings > General."],

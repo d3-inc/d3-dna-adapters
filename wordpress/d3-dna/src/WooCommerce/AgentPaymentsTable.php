@@ -119,7 +119,7 @@ final class AgentPaymentsTable
     private static function speedRow(?array $last): array
     {
         $note = 'The limit is 4 seconds. A slower shop makes agents try again.';
-        $ms = ($last['reason'] ?? null) === 'not_yet' ? null : $last['ms'] ?? null;
+        $ms = in_array($last['reason'] ?? null, ['not_yet', 'shop_error'], true) ? null : $last['ms'] ?? null;
         if (($last['reason'] ?? null) === 'too_slow') return ['Shop speed', 'More than 4 seconds in the last test', $note, 'Too slow', 'bad'];
         $isUnsteady = ($last['reason'] ?? null) === 'unsteady';
         if ($isUnsteady && $ms === null) return ['Shop speed', 'It answered only some of the tries', $note, 'Unsteady', 'bad'];

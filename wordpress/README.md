@@ -325,8 +325,13 @@ order as for any other payment. People see the normal payment page.
   links to the order. It changes nothing: check the payment in DNA first.
 - **An order your shop was down for is completed when it is back**, until the
   deadline your DNA rule sets, and at most an hour after the price ran out
-  (about 75 minutes in all). If the shop stopped part-way, a note asks you to
-  check the order's stock, downloads and emails.
+  (about 75 minutes in all).
+- **An order whose request the host killed part-way gets what it missed**:
+  WooCommerce's own scheduled tasks come back to it after about five minutes, or
+  at the next visit after that, and send the emails that did not go out. An
+  email you turned off stays off. A kill in the moment between sending an email
+  and writing that down sends that one again. A note on the order asks you to
+  check its stock and downloads.
 - **WooCommerce's `/.well-known/ucp` and `/llms.txt` are served**, not DNA's.
   So is the site's own `/.well-known/x402`. While this shop is set up to be paid,
   whatever your rule in DNA says, the plugin adds one working purchase to that

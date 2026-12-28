@@ -57,6 +57,7 @@ export const RECIPES = [
       'wordpress/d3-dna/src/WooCommerce/AgentPaymentsTable.php',
       'wordpress/d3-dna/src/WooCommerce/CheckoutTest.php',
       'wordpress/d3-dna/src/WooCommerce/Connect.php',
+      'wordpress/d3-dna/src/WooCommerce/CutShort.php',
       'wordpress/d3-dna/src/WooCommerce/HowToBuy.php',
       'wordpress/d3-dna/src/WooCommerce/NewKey.php',
       'wordpress/d3-dna/src/WooCommerce/PayLink.php',

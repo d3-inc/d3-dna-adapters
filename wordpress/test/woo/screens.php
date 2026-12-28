@@ -347,8 +347,9 @@ $run = function (array $result) use (&$dna, $status, $reload) {
     $dna['answer'] = $result;
     return CheckoutTest::read();
 };
-foreach (CheckoutTest::REASONS as $reason) {
-    same("failed, $reason", $run(['state' => 'failed', 'reason' => $reason, 'price_usd' => null, 'ms' => null])['reason'], $reason);
+foreach (CheckoutTest::REASONS as $fromDna) {
+    $reason = $fromDna === 'unreachable' ? 'shop_error' : $fromDna;
+    same("failed, $fromDna", $run(['state' => 'failed', 'reason' => $fromDna, 'price_usd' => null, 'ms' => null])['reason'], $reason);
     $dna['answer'] = $status;
     same("$reason: it says what to do, and the order is gone", [$says($page(['tested' => '1'])), $orders()], [['error', AgentPaymentsNotices::TEST_FAILURES[$reason][0]], []]);
 }

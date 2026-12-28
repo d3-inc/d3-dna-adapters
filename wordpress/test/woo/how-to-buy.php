@@ -21,6 +21,19 @@ same('sent as printed, it makes a checkout', [$bought['status'], $bought['json']
 $handed = ucp('POST', '/checkout-sessions/' . ($bought['json']['id'] ?? 'none') . '/complete', new stdClass());
 same('and the next step it names gives a link an agent can pay', codes($handed), ['ESCALATION_REQUIRED', 'AGENT_PAYMENT_AVAILABLE']);
 
+$cutShort = printed_request($howTo) ?? $printed;
+$signal = ended(elsewhere('/dev/null', 'order', base64_encode(json_encode($cutShort))));
+$again = send_printed($cutShort);
+same('a first request the host killed holds its key, and llms.txt names that answer', [$signal, $again['status'], codes($again), strpos($howTo, 'HTTP 409 with `IDEMPOTENCY_CONFLICT`') !== false], [9, 409, ['IDEMPOTENCY_CONFLICT'], true]);
+same('a new key gets the checkout at once, as it says', send_printed(['headers' => ['Idempotency-Key' => wp_generate_uuid4()] + $cutShort['headers']] + $cutShort)['status'], 201);
+$ageKey = function ($seconds) use ($wpdb, $cutShort) {
+    $wpdb->update($wpdb->prefix . 'wc_ucp_idempotency_keys', ['created_at' => gmdate('Y-m-d H:i:s', time() - $seconds)], ['idempotency_key' => $cutShort['headers']['Idempotency-Key']]);
+};
+$ageKey(290);
+same('WooCommerce holds the old one for five minutes', send_printed($cutShort)['status'], 409);
+$ageKey(301);
+same('and no longer', send_printed($cutShort)['status'], 201);
+
 $ids = wc_get_products(['limit' => -1, 'status' => 'publish', 'return' => 'ids']);
 foreach ($ids as $id) wp_update_post(['ID' => $id, 'post_status' => 'draft']);
 wc_delete_product_transients();

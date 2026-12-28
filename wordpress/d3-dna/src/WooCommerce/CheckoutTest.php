@@ -12,6 +12,7 @@ final class CheckoutTest
     const CLEAN_UP = 'd3_dna_remove_test_order';
     const VIA = 'd3-dna-test';
     const STATE = 'd3_dna_test';
+    const UNKNOWN_KEY = '_d3_dna_unknown_key';
     const KEPT_S = 900;
     const STARTING_S = 60;
     const PRICE_USD = 1.0;
@@ -22,6 +23,19 @@ final class CheckoutTest
         add_action('wp_ajax_' . self::START_ACTION, [self::class, 'handleStart']);
         add_action('wp_ajax_' . self::READ_ACTION, [self::class, 'handleRead']);
         add_action(self::CLEAN_UP, [self::class, 'remove']);
+        add_action('wp_loaded', [self::class, 'noteUnknownKey']);
+    }
+
+    /** On the test's own requests: only this shop sees that DNA did not know its key, and not some other fault. */
+    public static function noteUnknownKey(): void
+    {
+        if (Runtime::keyAnswer() !== 'unknown') return;
+
+        $order = PayLink::orderAt(strtok(Runtime::requestTarget($_SERVER), '?'), Runtime::settings()['pay_link_path']);
+        if ($order === null || $order->get_created_via() !== self::VIA) return;
+
+        $order->update_meta_data(self::UNKNOWN_KEY, '1');
+        $order->save_meta_data();
     }
 
     public static function handleStart(): void
@@ -80,12 +94,16 @@ final class CheckoutTest
         // One lost answer is not the test's result: the browser asks again.
         if ($answer === 'unreachable' || $answer === 'rate_limited' || ($answer['state'] ?? null) === 'running') return ['state' => 'running'];
 
+        $order = wc_get_order($test['order']);
+        $isKeyUnknown = $order instanceof \WC_Order && $order->get_meta(self::UNKNOWN_KEY) === '1';
         self::remove($test['order']);
         if (!is_array($answer)) return self::finish($stored, ['state' => 'failed', 'reason' => $answer]);
 
         $passed = ($answer['state'] ?? null) === 'passed';
         $reason = in_array($answer['reason'] ?? null, self::REASONS, true) ? $answer['reason'] : 'bad_answer';
-        if (in_array($reason, ['no_402', 'unsteady'], true) && NewKey::mayBeUnknown()) $reason = 'not_yet';
+        if ($isKeyUnknown && in_array($reason, ['no_402', 'unsteady'], true)) $reason = 'not_yet';
+        // DNA got no answer from this shop, or a 5xx. From SiteApi the same word means that DNA gave none.
+        if ($reason === 'unreachable') $reason = 'shop_error';
         // A payment link always asks DNA, whatever the site samples.
         if ($passed) NewKey::confirm();
         return self::finish($stored, [

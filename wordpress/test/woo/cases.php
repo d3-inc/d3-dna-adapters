@@ -24,6 +24,7 @@ same('and that is where an order goes', $row, $args[0] === 'yes' ? 'shop_order_p
 require '/cases/price.php';
 require '/cases/payment.php';
 require '/cases/interrupted.php';
+require '/cases/killed.php';
 require '/cases/paid-twice.php';
 require '/cases/seller-routes.php';
 require '/cases/agent-hint.php';

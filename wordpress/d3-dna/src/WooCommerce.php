@@ -12,7 +12,7 @@ final class WooCommerce
     const SHARED = ['Protocol', 'Memory', 'InputStream', 'Settings', 'ShopPolicy', 'Runtime', 'Admin'];
     // In a folder of their own: only a shop loads them.
     const SHOP = [
-        'Stamp', 'PaySession', 'ShopMessages', 'PayLink', 'SellerRoutes', 'AgentHint', 'AgentAddress', 'AgentDownloads', 'HowToBuy',
+        'Stamp', 'PaySession', 'ShopMessages', 'CutShort', 'PayLink', 'SellerRoutes', 'AgentHint', 'AgentAddress', 'AgentDownloads', 'HowToBuy',
         'SiteApi', 'NewKey', 'SiteStatus', 'ShopSetup', 'Connect', 'CheckoutTest',
         'AdminHtml', 'AgentPaymentsNotices', 'AgentPaymentsTable', 'AgentPaymentsPage',
         'PaymentsEntry', 'SetupReminder', 'SetupWatch',
@@ -46,6 +46,7 @@ final class WooCommerce
         add_action('woocommerce_payment_complete', [PayLink::class, 'flagOtherPayment']);
         add_action('woocommerce_order_status_changed', [PayLink::class, 'flagOtherPayment']);
         add_action('rest_api_init', [SellerRoutes::class, 'register']);
+        CutShort::register();
         CheckoutTest::register();
         AgentPaymentsPage::register();
         SetupReminder::register();

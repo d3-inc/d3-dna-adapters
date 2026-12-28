@@ -17,7 +17,7 @@ Before you start, check that you have a wallet you may pay from, with enough USD
 - Ask your user where the wallet is and how you may use it. Never search their computer for a wallet or a key, and never ask for a private key in chat.
 - If they have none, ask if they want to pay the link in step 2 themselves in a browser, or have you make a new wallet. For a new one, keep its key in a file only your user can read, and show only its address. Before they send anything, follow the steps below as far as the 402, so that you can tell them the network and the amount. Then wait until the USDC is there. On a test network it is free at https://faucet.circle.com.
 
-1. Create a checkout. This request works as printed. Put in the product and your user's own details, and send a new `Idempotency-Key` with each new POST, and the same key only to repeat one whose answer you did not get: 22 to 191 letters, digits, hyphens or underscores. %3$s
+1. Create a checkout. This request works as printed. Put in the product and your user's own details, and send a new `Idempotency-Key` with each new POST, and the same key only to repeat one whose answer you did not get: 22 to 191 letters, digits, hyphens or underscores. If this POST answers HTTP 409 with `IDEMPOTENCY_CONFLICT` after a server error, send it again with a new key: nothing is paid before step 3. %3$s
 
 ```sh
 curl -X POST '%1$s' \
