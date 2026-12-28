@@ -15,12 +15,10 @@ final class AgentAddress extends \WC_Countries
     public static function begin($response, $handler, $request)
     {
         $isAgents = preg_match(AgentHint::CHECKOUTS, $request->get_route()) === 1;
-        // Another plugin's own class has rules of its own.
-        if ($isAgents && self::$usual === null && get_class(WC()->countries) === \WC_Countries::class) {
+        if ($isAgents && self::$usual === null && self::hasUsualRules()) {
             self::$usual = WC()->countries;
             self::$request = $request;
             WC()->countries = new self();
-            self::leaveOutRegion($request);
         }
 
         return $response;
@@ -47,33 +45,37 @@ final class AgentAddress extends \WC_Countries
     /** By the product alone: a shop with shipping turned off still sends its parcels somewhere. */
     public static function isEnoughFor(\WC_Product $product): bool
     {
-        return !wc_tax_enabled() && !$product->needs_shipping();
+        return self::hasUsualRules() && !wc_tax_enabled() && !$product->needs_shipping();
     }
 
-    /** WooCommerce fills a region nobody gave with the shop's own, and then refuses it for a buyer in another country. */
-    private static function leaveOutRegion($request): void
+    /** Another plugin's own class has rules of its own. */
+    private static function hasUsualRules(): bool
     {
-        $address = $request->get_param('billing_address');
-        if (!is_array($address) || !isset($address['address_country']) || isset($address['address_region'])) return;
-
-        $items = $request->get_param('line_items');
-        // An update may leave the products out. The shop's own region is wrong for another country whatever they are.
-        $isLeftOut = $items === null ? $address['address_country'] !== WC()->countries->get_base_country() : self::isEnoughForItems($items);
-        if (!$isLeftOut) return;
-
-        $request->set_param('billing_address', ['address_region' => ''] + $address);
+        return in_array(get_class(WC()->countries), [\WC_Countries::class, self::class], true);
     }
 
-    private static function isEnoughForItems($items): bool
+    /**
+     * On woocommerce_customer_default_location_array. WooCommerce gives a buyer without a
+     * region the shop's own, whatever their country, and puts it on the order.
+     */
+    public static function withoutRegionAbroad($location)
     {
-        if (!is_array($items) || $items === []) return false;
+        if (self::$request === null || WC()->session === null || !is_array($location)) return $location;
 
-        foreach ($items as $item) {
-            $id = $item['item']['id'] ?? null;
-            $product = is_scalar($id) ? wc_get_product((int) $id) : null;
-            if (!$product instanceof \WC_Product || !self::isEnoughFor($product)) return false;
-        }
-        return true;
+        $buyer = WC()->session->get('customer');
+        $country = is_array($buyer) ? $buyer['country'] ?? '' : '';
+        return $country === '' || $country === ($location['country'] ?? '') ? $location : ['state' => ''] + $location;
+    }
+
+    /** On woocommerce_cart_loaded_from_session: the region of one country is refused in the next. */
+    public static function leaveOutRegion(): void
+    {
+        $address = self::$request === null ? null : self::$request->get_param('billing_address');
+        $country = is_array($address) ? $address['address_country'] ?? null : null;
+        if (!is_string($country) || isset($address['address_region'])) return;
+        if (strtoupper($country) === WC()->customer->get_billing_country()) return;
+
+        self::$request->set_param('billing_address', ['address_region' => ''] + $address);
     }
 
     private static function isEnoughForCart(): bool

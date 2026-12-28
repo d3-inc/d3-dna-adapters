@@ -127,12 +127,14 @@ final class Connect
         if (!delete_transient(self::PENDING)) return self::errorOfFirst($query);
         delete_transient(self::ENDED);
 
-        $error = self::exchangeCode($query['code'], $pending);
+        $error = self::exchangeCode($query['code'], $pending, $exchange['state']);
+        if (self::newerOutcome($exchange['state']) !== null) return $error;
+
         // Before the mark goes, or the browser's second request would find neither.
         set_transient(self::ENDED, ['error' => $error] + $exchange, self::ENDED_SECONDS);
         // The owner's next connection has begun, and this mark is that one's.
         $marked = get_transient(self::EXCHANGING);
-        if ($marked !== false && $marked !== $exchange) return $error;
+        if (is_array($marked) && $marked['state'] !== $exchange['state']) return $error;
         // Checked after saving: a disconnect either took this away first, or forgets what was saved.
         if (delete_transient(self::EXCHANGING)) return $error;
 
@@ -159,13 +161,24 @@ final class Connect
         return 'state_invalid';
     }
 
-    private static function exchangeCode($code, array $pending): ?string
+    /** How the owner's next connection ended, when it began and ended while this one still ran. Null when none did. */
+    private static function newerOutcome($state): ?array
+    {
+        $ended = get_transient(self::ENDED);
+        return get_transient(self::EXCHANGING) === false && is_array($ended) && $ended['state'] !== $state ? $ended : null;
+    }
+
+    private static function exchangeCode($code, array $pending, $state): ?string
     {
         $answer = SiteApi::call('POST', 'exchange', ['code' => $code, 'verifier' => $pending['verifier'], 'site' => $pending['site']]);
         if (!is_array($answer)) return $answer;
 
         $settings = self::settingsFrom($answer, $pending);
         if ($settings === null) return 'bad_answer';
+
+        // DNA ends the older key once the newer one is in use.
+        $newer = self::newerOutcome($state);
+        if ($newer !== null) return $newer['error'];
 
         SiteStatus::forget();
         $saved = Settings::save($settings);

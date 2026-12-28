@@ -53,6 +53,8 @@ final class WooCommerce
         if (!self::payLinksAreOn()) return;
 
         add_filter('rest_request_before_callbacks', [AgentAddress::class, 'begin'], 10, 3);
+        add_filter('woocommerce_customer_default_location_array', [AgentAddress::class, 'withoutRegionAbroad']);
+        add_action('woocommerce_cart_loaded_from_session', [AgentAddress::class, 'leaveOutRegion']);
         add_filter('rest_request_after_callbacks', [AgentAddress::class, 'end'], 0, 3);
         add_filter('rest_request_after_callbacks', [AgentHint::class, 'apply'], 10, 3);
         add_filter('rest_request_after_callbacks', [AgentDownloads::class, 'addTo'], 10, 3);

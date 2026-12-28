@@ -67,8 +67,8 @@ final class ShopPolicy
     }
 
     /**
-     * DNA did not answer an agent that pays an order, and may have taken the money by now.
-     * A site that sells its pages this way keeps the answer it always had.
+     * DNA did not answer a request that pays, and may have taken the money by now.
+     * A site that is no shop keeps the answer it always had.
      */
     public static function withRetryAdvice(array $answer, $payPath): array
     {

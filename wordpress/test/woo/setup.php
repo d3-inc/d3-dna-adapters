@@ -76,6 +76,22 @@ $got = $twice(200, $goodAnswer, function () use ($start) {
 });
 same('one overtaken by the owner\'s next connection stays connected, and leaves that one its mark', [$got['first'], Settings::get('DNA_API_KEY'), get_transient(Connect::EXCHANGING)['state'] ?? null], [[true, null], SITE_KEY, 'of the next one']);
 $forget();
+$got = $twice(200, $goodAnswer, function () use ($goodAnswer) {
+    set_transient(Connect::ENDED, ['error' => null, 'state' => 'of the next one'] + get_transient(Connect::EXCHANGING), 60);
+    delete_transient(Connect::EXCHANGING);
+    Settings::save(['DNA_API_KEY' => 'dna_the_newer_key']);
+});
+same('nor does one the next connection overtook and finished before put its older key back', [$got['first'], Settings::get('DNA_API_KEY'), get_transient(Connect::ENDED)['state'] ?? null], [[true, null], 'dna_the_newer_key', 'of the next one']);
+$forget();
+$got = $twice(200, $goodAnswer, function () {
+    set_transient(Connect::EXCHANGING, ['at' => time() + 1] + get_transient(Connect::EXCHANGING), 60);
+});
+same('two returns in the same moment leave no page waiting', [$got['first'], Connect::isUnderWay()], [[true, null], false]);
+$forget();
+$got = $twice(200, $goodAnswer, function () {
+    Connect::disconnect();
+});
+same('a disconnect while the first runs wins', [$got['first'][0], Settings::get('DNA_API_KEY')], [false, null]);
 $got = $twice(200, $goodAnswer);
 Connect::disconnect();
 same('after a disconnect an old return connects nothing', [Connect::finish($got['return']), Connect::error(), Connect::lastError()], [false, 'state_invalid', 'not_finished']);
@@ -150,9 +166,10 @@ foreach ([
     'a refund' => '/checkout/order-pay/' . $refund->get_id() . '/', 'code' => '<script>alert(1)</script>', 'a list' => ['x'], 'another site' => 'https://other.example/checkout/order-pay/' . $stuck->get_id() . '/', 'nothing' => null,
 ] as $name => $path) {
     $html = $unfinished([['path' => $path] + $row]);
-    same("a path that is $name names no order", [strpos($html, 'An order this shop no longer has') !== false, strpos($html, 'Order #'), strpos($html, '<script>alert')], [true, false, false]);
+    same("a path that is $name names no order", [strpos($html, 'An order this shop can') !== false, strpos($html, 'Order #'), strpos($html, '<script>alert')], [true, false, false]);
 }
 $html = $unfinished([['amount_usd' => '<b>1', 'paid_at' => '<i>', 'transaction' => '<u>x'] + $row]);
+same('where the order\'s address changed, it says which', strpos($unfinished([['path' => '/old-checkout/order-pay/7/'] + $row]), '<code>/old-checkout/order-pay/7/</code>') !== false, true);
 same('nor does anything else in it become code', [strpos($html, '<b>1'), strpos($html, '&lt;b&gt;1'), strpos($html, '<i>'), strpos($html, '<u>')], [false, false, false, false]);
 same('an amount that is a list is left out', strpos($unfinished([['amount_usd' => ['1']] + $row]), 'Order #' . $stuck->get_order_number() . '</a>, paid 10') !== false, true);
 $quiet = 0;

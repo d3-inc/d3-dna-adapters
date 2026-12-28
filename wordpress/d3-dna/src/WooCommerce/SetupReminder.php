@@ -12,7 +12,6 @@ final class SetupReminder
         add_action('woocommerce_admin_field_payment_gateways', [PaymentsEntry::class, 'add']);
     }
 
-    /** The first screen after a single activation is the setup. */
     public static function openOnce(): void
     {
         // The browser's own next page, not a call some other screen makes meanwhile.
@@ -35,13 +34,11 @@ final class SetupReminder
         echo '<p><a class="button button-primary" href="' . esc_url(AdminHtml::pageUrl()) . '">Connect to DNA</a></p></div>';
     }
 
-    /** What stands behind "Agent payments" in the menu. */
     public static function menuMark(): string
     {
         return self::isDue() ? ' <span class="awaiting-mod" aria-hidden="true">1</span><span class="screen-reader-text">Not connected yet</span>' : '';
     }
 
-    /** Whether this user can still connect the shop, and has not. */
     public static function isDue(): bool
     {
         return current_user_can('manage_options') && !ShopSetup::hasKey();

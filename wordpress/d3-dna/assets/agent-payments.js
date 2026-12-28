@@ -74,6 +74,7 @@
       .then(function (answer) {
         // Signed out, or the page is too old to ask: asking again gets the same.
         if (answer.status >= 400 && answer.status < 500) left = 0;
+
         if (!answer.ok) throw new Error(answer.status);
 
         return answer.json();

@@ -172,7 +172,8 @@ final class AgentPaymentsNotices
     private static function unfinishedOrder(array $paid): string
     {
         $order = PayLink::orderAt($paid['path'], Runtime::settings()['pay_link_path']);
-        $name = $order === null ? 'An order this shop no longer has' : AdminHtml::link($order->get_edit_order_url(), 'Order #' . $order->get_order_number());
+        $where = $paid['path'] === '' ? '' : ' at <code>' . esc_html(substr($paid['path'], 0, 200)) . '</code>';
+        $name = $order === null ? "An order this shop can't find$where" : AdminHtml::link($order->get_edit_order_url(), 'Order #' . $order->get_order_number());
         $amount = $paid['amount_usd'] === null ? '' : ', ' . AdminHtml::dollars($paid['amount_usd']);
         $when = $paid['paid_at'] === null ? '' : ', paid ' . esc_html(human_time_diff($paid['paid_at'], time())) . ' ago';
         $status = $order === null ? '' : '. WooCommerce shows it as ' . esc_html(wc_get_order_status_name($order->get_status()));

@@ -16,6 +16,13 @@ function rest($method, $route, $body = null)
 
 function ucp($method, $path, $body = null)
 {
+    // Each request of an agent's is a PHP process of its own, which saves the session as it ends and loads it anew.
+    if (WC()->session !== null) {
+        WC()->customer->save();
+        WC()->session->save_data();
+    }
+    WC()->session = WC()->customer = WC()->cart = null;
+    unset($GLOBALS['wp_actions']['woocommerce_load_cart_from_session']);
     return rest($method, '/wc/ucp/v1' . $path, $body);
 }
 

@@ -1,5 +1,6 @@
 <?php
 // What an agent needs to give for a download, and how it gets the file once its user paid.
+use D3\Dna\AgentAddress;
 use D3\Dna\AgentDownloads;
 use D3\Dna\PayLink;
 
@@ -35,6 +36,18 @@ $later = $opened(['line_items' => $brief([$ebook])['line_items']]);
 $given = $brief([$ebook], 'DE');
 unset($given['line_items']);
 same('the address can come later, without the products', ucp('PUT', '/checkout-sessions/' . $later['id'], $given)['json']['status'] ?? null, 'ready_for_complete');
+update_option('woocommerce_calc_taxes', 'yes');
+$whole = ['street_address' => '1 King St', 'address_locality' => 'Toronto', 'address_region' => 'ON', 'postal_code' => 'M5H 1A1'];
+$canada = $opened($brief([$ebook], 'CA', $whole));
+$moved = $brief([$ebook], 'CA', ['street_address' => '2 King St'] + $whole);
+unset($moved['line_items'], $moved['billing_address']['address_region']);
+same('a region given before stays, when an update leaves it out', [$canada['status'] ?? null, ucp('PUT', '/checkout-sessions/' . $canada['id'], $moved)['json']['status'] ?? null], ['ready_for_complete', 'ready_for_complete']);
+update_option('woocommerce_calc_taxes', 'no');
+$usualRules = WC()->countries;
+WC()->countries = new class extends WC_Countries {
+};
+same('where another plugin has its own address rules, they stand, and nothing says otherwise', [$opened($brief([$ebook]))['status'] ?? null, AgentAddress::isEnoughFor($ebook)], ['incomplete', false]);
+WC()->countries = $usualRules;
 $inside = function ($response, $handler, $request) {
     if (strpos($request->get_route(), '/ucp/') !== false) rest_do_request(new WP_REST_Request('GET', '/wp/v2/types'));
     return $response;

@@ -15,7 +15,7 @@ AI agents can buy here without a browser. You pay in USDC, on the network the HT
 Before you start, check that you have a wallet you may pay from, with enough USDC in it. If you don't:
 
 - Ask your user where the wallet is and how you may use it. Never search their computer for a wallet or a key, and never ask for a private key in chat.
-- If they have none, ask if they want to pay the link in step 2 themselves in a browser, or have you make a new wallet. For a new one, keep its key in a file only your user can read, show only its address, and wait until they have sent USDC to it. Test USDC is free at https://faucet.circle.com.
+- If they have none, ask if they want to pay the link in step 2 themselves in a browser, or have you make a new wallet. For a new one, keep its key in a file only your user can read, and show only its address. Before they send anything, follow the steps below as far as the 402, so that you can tell them the network and the amount. Then wait until the USDC is there. On a test network it is free at https://faucet.circle.com.
 
 1. Create a checkout. This request works as printed. Put in the product and your user's own details, and send a new `Idempotency-Key` with every POST: 22 to 191 letters, digits, hyphens or underscores. %3$s
 
@@ -28,6 +28,7 @@ curl -X POST '%1$s' \
 
 2. When its `status` is `ready_for_complete`, send `POST %1$s/{id}/complete` with the body `{}`. The answer has the total and a `continue_url`.
 3. If your user has approved that total, pay the link in `continue_url`: a GET answers HTTP 402 with x402 payment terms in USDC, and the same GET with the payment pays the order.
+4. Send `GET %1$s/{id}` until its `status` is `completed`, then tell your user. For a download, give them each link of type `download` in `links`.
 TEXT;
 
     const SHIPS = 'Goods that ship need a `shipping_address` in the same form as `billing_address`.';
