@@ -68,6 +68,12 @@ describe('lastResortAnswer', () => {
     expect(result.headers?.['x-d3-edge']?.[0]?.value).toBe('fail-closed');
   });
 
+  it('answers 502 for a payment header whose first value is empty and whose second is not', () => {
+    const request = cloudFrontRequest({ headers: { 'Payment-Signature': ['', 'credential'] } });
+
+    expect(answered(lastResortAnswer(request, 'open')).status).toBe('502');
+  });
+
   it('answers 502 when it cannot read the request well enough to rule a payment out', () => {
     const request = cloudFrontRequest();
     Reflect.set(request.headers, 'cookie', 'not the list CloudFront sends');

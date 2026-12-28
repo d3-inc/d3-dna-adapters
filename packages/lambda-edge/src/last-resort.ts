@@ -46,8 +46,9 @@ function rawCookieOf(request: CloudFrontRequest): string | null {
 function rawPresentsPayment(request: CloudFrontRequest): boolean {
   const sent: Record<string, string> = {};
   for (const name of PAYMENT_HEADERS) {
-    const value = request.headers[name]?.[0]?.value;
-    if (value !== undefined) sent[name] = value;
+    // Every value of a repeated header, joined as a Web request joins them: a first empty one must not hide the rest.
+    const values = request.headers[name];
+    if (values !== undefined) sent[name] = values.map((entry) => entry.value).join(', ');
   }
 
   const cookie = rawCookieOf(request);
