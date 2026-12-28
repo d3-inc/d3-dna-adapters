@@ -11,6 +11,7 @@ final class AgentPaymentsNotices
         'blocked' => ['Something blocked the agent', 'Your shop refused the request before DNA could ask for a price. Check your security plugin, firewall and host for a rule that blocks bots on the payment page.'],
         'unreachable' => ["DNA couldn't be reached", 'The test did not run. Nothing was paid. Try again in a minute.'],
         'price_mismatch' => ['The agent was asked for another price', "The price wasn't the total of the test order. Nothing was paid. Check for a plugin that changes order totals, then test again."],
+        'unsteady' => ['Your checkout works for agents only some of the time', 'Some agents will get no price. Nothing was paid. Ask your host for more PHP workers, then test again.'],
         'not_confirmed' => ["The test can't run yet", 'It needs a confirmed shop, a payment rule that is on, and a checkout agents can use.'],
         'rate_limited' => ['Too many tests', 'DNA allows a few tests an hour for each shop. Try again later.'],
         'invalid_pay_url' => ["DNA couldn't test this address", "The payment page must be on https, on this shop's own address. Check the site address in Settings > General."],
@@ -20,6 +21,7 @@ final class AgentPaymentsNotices
 
     const CONNECT_FAILURES = [
         'state_invalid' => 'That connection was not started here, or it took more than an hour. Connect again.',
+        'not_finished' => 'The connection stopped before it was done. Connect again.',
         'code_invalid' => 'The approval was used already or ran out of time. Connect again.',
         'site_mismatch' => 'The approval was for another site address. Connect again from this shop.',
         'not_allowed' => 'Your account may not connect this shop. Ask an administrator of this site and of your DNA organization.',
@@ -120,7 +122,7 @@ final class AgentPaymentsNotices
         }
 
         if ($status['ownership'] === 'checking') {
-            return ['warning', 'Checking that this shop is yours', "This usually takes a minute or two. You can leave this page. Agents can't pay until it finishes."];
+            return ['warning', 'Checking that this shop is yours', "This usually takes about a minute, and this page updates by itself. You can also leave it. Agents can't pay until the check finishes."];
         }
 
         return ['success', "Agents can pay on $site", $status['test_money'] ? 'This shop takes test money only.' : 'Payments go to your DNA wallet, in USDC.'];
@@ -142,12 +144,39 @@ final class AgentPaymentsNotices
     {
         if ($last['state'] === 'passed') {
             $price = $last['price_usd'] === null ? 'the right price' : AdminHtml::dollars($last['price_usd']);
-            self::show('success', 'Your checkout works for agents', "DNA opened a test order as an agent and was asked for $price. Nothing was paid, and the test order was removed.");
+            $asked = ($last['tries'] ?? 1) > 1
+                ? "DNA opened a test order as an agent {$last['tries']} times and was asked for $price each time."
+                : "DNA opened a test order as an agent and was asked for $price.";
+            self::show('success', 'Your checkout works for agents', "$asked Nothing was paid, and the test order was removed.");
             return;
         }
 
         list($title, $text) = self::TEST_FAILURES[$last['reason']] ?? ["The test didn't finish", "DNA's answer was not one this shop knows. Nothing was paid. Try again."];
+        if ($last['reason'] === 'unsteady' && isset($last['tries'], $last['passed_tries'])) $text = "{$last['passed_tries']} of {$last['tries']} tries worked. $text";
         self::show('error', $title, esc_html($text));
+    }
+
+    /** Orders DNA was paid for that WooCommerce did not complete. Only said: what to do with one is the owner's to decide. */
+    public static function unfinished(?array $unfinished): void
+    {
+        if ($unfinished === null) return;
+
+        $items = array_map([self::class, 'unfinishedOrder'], $unfinished['orders']);
+        $more = $unfinished['count'] - count($items);
+        if ($more > 0) $items[] = ($items === [] ? '' : 'And ') . ($more === 1 ? '1 order' : "$more orders") . ($items === [] ? ', listed in DNA' : ' more, in DNA');
+        $title = $unfinished['count'] === 1 ? "Money arrived for an order that didn't finish" : "Money arrived for {$unfinished['count']} orders that didn't finish";
+        $advice = 'Check the payment in DNA before you complete or refund an order yourself: it may still finish, or be refunded. ' . self::openDna();
+        self::show('warning', $title, '<ul class="ul-disc"><li>' . implode('</li><li>', $items) . "</li></ul>$advice");
+    }
+
+    private static function unfinishedOrder(array $paid): string
+    {
+        $order = PayLink::orderAt($paid['path'], Runtime::settings()['pay_link_path']);
+        $name = $order === null ? 'An order this shop no longer has' : AdminHtml::link($order->get_edit_order_url(), 'Order #' . $order->get_order_number());
+        $amount = $paid['amount_usd'] === null ? '' : ', ' . AdminHtml::dollars($paid['amount_usd']);
+        $when = $paid['paid_at'] === null ? '' : ', paid ' . esc_html(human_time_diff($paid['paid_at'], time())) . ' ago';
+        $status = $order === null ? '' : '. WooCommerce shows it as ' . esc_html(wc_get_order_status_name($order->get_status()));
+        return "$name$amount$when$status.";
     }
 
     public static function problems($title, array $problems): void

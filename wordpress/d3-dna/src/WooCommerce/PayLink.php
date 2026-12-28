@@ -21,10 +21,22 @@ final class PayLink
     const DELETED_TOLD_S = 604800;
     const SECOND_META = '_d3_dna_second_payment';
 
+    const ORDER_ID = '/([1-9][0-9]{0,17})/?$';
+
     /** The order and key a payment link names, or null for anything else. */
     public static function target($item, $payPath): ?array
     {
         return is_string($payPath) ? self::read($item, preg_quote($payPath, '~')) : null;
+    }
+
+    /** The order whose payment page is at this path, to show to the owner: without the key, it proves nothing. */
+    public static function orderAt($path, $payPath): ?\WC_Order
+    {
+        if (!is_string($path) || !is_string($payPath)) return null;
+        if (preg_match('~^' . preg_quote($payPath, '~') . self::ORDER_ID . '~D', $path, $found) !== 1) return null;
+
+        $order = wc_get_order((int) $found[1]);
+        return $order instanceof \WC_Order ? $order : null;
     }
 
     private static function read($link, $pathPattern): ?array
@@ -32,7 +44,7 @@ final class PayLink
         if (!is_string($link)) return null;
 
         list($path, $query) = explode('?', $link, 2) + [1 => ''];
-        if (preg_match('~^' . $pathPattern . '/([1-9][0-9]{0,17})/?$~D', $path, $found) !== 1) return null;
+        if (preg_match('~^' . $pathPattern . self::ORDER_ID . '~D', $path, $found) !== 1) return null;
 
         parse_str($query, $params);
         $key = $params['key'] ?? null;

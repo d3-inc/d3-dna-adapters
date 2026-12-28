@@ -12,6 +12,10 @@ final class Connect
     // Long enough to make an account on the way.
     const PENDING_SECONDS = 3600;
     const EXCHANGING = 'd3_dna_exchanging';
+    // Past DNA's own limit on the exchange, PHP died in it.
+    const EXCHANGING_SECONDS = 30;
+    const ENDED = 'd3_dna_connect_ended';
+    const ENDED_SECONDS = 600;
 
     private static $error = null;
 
@@ -80,6 +84,20 @@ final class Connect
         return self::$error;
     }
 
+    /** Whether a return of this user's is still being exchanged for a key, by another request. */
+    public static function isUnderWay(): bool
+    {
+        $exchange = get_transient(self::EXCHANGING);
+        return is_array($exchange) && $exchange['user'] === get_current_user_id() && $exchange['at'] > time() - self::EXCHANGING_SECONDS;
+    }
+
+    /** How this user's last exchange ended: null when it connected the shop. */
+    public static function lastError(): ?string
+    {
+        $ended = get_transient(self::ENDED);
+        return is_array($ended) && $ended['user'] === get_current_user_id() ? $ended['error'] : 'not_finished';
+    }
+
     /** Forgets the key. The rule and the key stay in DNA. False when a key set elsewhere is still used. */
     public static function disconnect(): bool
     {
@@ -87,6 +105,7 @@ final class Connect
 
         delete_transient(self::PENDING);
         delete_transient(self::EXCHANGING);
+        delete_transient(self::ENDED);
         Stamp::keepLast(ShopSetup::stampHosts());
         CheckoutTest::forget();
         SiteStatus::forget();
@@ -99,13 +118,47 @@ final class Connect
         if (!current_user_can('manage_options')) return 'not_allowed';
 
         $pending = get_transient(self::PENDING);
-        if (!is_array($pending) || !self::answers($query, $pending)) return 'state_invalid';
-        // Before the claim, or a disconnect between the two would be missed.
-        set_transient(self::EXCHANGING, 1, self::PENDING_SECONDS);
-        // Deleting is the claim: of two requests with one state, one goes on.
-        if (!delete_transient(self::PENDING)) return 'state_invalid';
+        if (!is_array($pending) || !self::answers($query, $pending)) return self::errorOfFirst($query);
 
-        $answer = SiteApi::call('POST', 'exchange', ['code' => $query['code'], 'verifier' => $pending['verifier'], 'site' => $pending['site']]);
+        $exchange = ['user' => $pending['user'], 'state' => hash('sha256', $pending['state']), 'at' => time()];
+        // Before the claim, or a disconnect between the two would be missed.
+        set_transient(self::EXCHANGING, $exchange, self::PENDING_SECONDS);
+        // Deleting is the claim: of two requests with one state, one goes on.
+        if (!delete_transient(self::PENDING)) return self::errorOfFirst($query);
+        delete_transient(self::ENDED);
+
+        $error = self::exchangeCode($query['code'], $pending);
+        // Before the mark goes, or the browser's second request would find neither.
+        set_transient(self::ENDED, ['error' => $error] + $exchange, self::ENDED_SECONDS);
+        // Checked after saving: a disconnect either took this away first, or forgets what was saved.
+        if (delete_transient(self::EXCHANGING)) return $error;
+
+        delete_transient(self::ENDED);
+        // One that failed saved nothing: the key there is an earlier one.
+        if ($error === null) Settings::forget();
+        return 'state_invalid';
+    }
+
+    /**
+     * Browsers ask for the return address twice, and show the answer to the second.
+     * Null when the first connected the shop, or still may: the page then waits for it.
+     */
+    private static function errorOfFirst(array $query): ?string
+    {
+        $state = is_string($query['state'] ?? null) ? hash('sha256', $query['state']) : '';
+        foreach ([self::ENDED, self::EXCHANGING] as $name) {
+            $first = get_transient($name);
+            if (!is_array($first) || $first['user'] !== get_current_user_id() || !hash_equals($first['state'], $state)) continue;
+
+            return $name === self::ENDED ? $first['error'] : (self::isUnderWay() ? null : 'not_finished');
+        }
+
+        return 'state_invalid';
+    }
+
+    private static function exchangeCode($code, array $pending): ?string
+    {
+        $answer = SiteApi::call('POST', 'exchange', ['code' => $code, 'verifier' => $pending['verifier'], 'site' => $pending['site']]);
         if (!is_array($answer)) return $answer;
 
         $settings = self::settingsFrom($answer, $pending);
@@ -113,12 +166,6 @@ final class Connect
 
         SiteStatus::forget();
         $saved = Settings::save($settings);
-        // Checked after saving: a disconnect either took this away first, or forgets what was saved.
-        if (!delete_transient(self::EXCHANGING)) {
-            Settings::forget();
-            return 'state_invalid';
-        }
-
         Admin::updateLoader();
         return $saved ? null : 'not_saved';
     }

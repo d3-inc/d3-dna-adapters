@@ -26,7 +26,7 @@ final class AgentPaymentsPage
 
     public static function addPage(): void
     {
-        self::$screen = add_submenu_page('woocommerce', 'Agent payments', 'Agent payments', 'manage_options', Admin::PAGE, [self::class, 'render']);
+        self::$screen = add_submenu_page('woocommerce', 'Agent payments', 'Agent payments' . SetupReminder::menuMark(), 'manage_options', Admin::PAGE, [self::class, 'render']);
     }
 
     public static function addStyle($screen): void
@@ -51,8 +51,8 @@ final class AgentPaymentsPage
     {
         if (!current_user_can('manage_options')) return $links;
 
-        $text = self::hasKey() ? 'Settings' : 'Set up';
-        return array_merge(['d3-dna' => sprintf('<a href="%s">%s</a>', esc_url(self::url()), $text)], $links);
+        $text = ShopSetup::hasKey() ? 'Settings' : 'Connect to DNA';
+        return array_merge(['d3-dna' => sprintf('<a href="%s">%s</a>', esc_url(AdminHtml::pageUrl()), $text)], $links);
     }
 
     /** So a reload shows the shop as it is now, not the last result again. */
@@ -61,23 +61,13 @@ final class AgentPaymentsPage
         return self::asked('page') === Admin::PAGE ? array_merge($args, ['tested', 'connect', 'disconnected']) : $args;
     }
 
-    private static function hasKey(): bool
-    {
-        return (string) Runtime::settings()['api_key'] !== '';
-    }
-
-    public static function url(array $query = []): string
-    {
-        return add_query_arg($query, admin_url('admin.php?page=' . Admin::PAGE));
-    }
-
     public static function handleConnect(): void
     {
         self::allow(Connect::START_ACTION);
         $address = Connect::start();
         // Not wp_safe_redirect(): the dashboard is another site.
         if ($address !== '') wp_redirect($address);
-        else wp_safe_redirect(self::url());
+        else wp_safe_redirect(AdminHtml::pageUrl());
         exit;
     }
 
@@ -85,7 +75,7 @@ final class AgentPaymentsPage
     public static function handleReturn(): void
     {
         $done = Connect::finish(wp_unslash($_GET));
-        wp_safe_redirect(self::url($done ? [] : ['connect' => Connect::error()]));
+        wp_safe_redirect(AdminHtml::pageUrl($done ? [] : ['connect' => Connect::error()]));
         exit;
     }
 
@@ -93,7 +83,7 @@ final class AgentPaymentsPage
     {
         self::allow(self::KEY_ACTION);
         $problem = Connect::saveKey(wp_unslash($_POST['key'] ?? null));
-        wp_safe_redirect(self::url($problem === null ? [] : ['connect' => $problem]));
+        wp_safe_redirect(AdminHtml::pageUrl($problem === null ? [] : ['connect' => $problem]));
         exit;
     }
 
@@ -101,7 +91,7 @@ final class AgentPaymentsPage
     {
         self::allow(self::DISCONNECT_ACTION);
         Connect::disconnect();
-        wp_safe_redirect(self::url(['disconnected' => 1]));
+        wp_safe_redirect(AdminHtml::pageUrl(['disconnected' => 1]));
         exit;
     }
 
@@ -114,8 +104,42 @@ final class AgentPaymentsPage
         $failure = self::asked('connect');
         if ($failure !== '') AgentPaymentsNotices::connectFailure($failure);
 
-        self::hasKey() ? self::renderConnected() : self::renderStart();
+        if (Connect::isUnderWay()) self::renderConnecting();
+        else ShopSetup::hasKey() ? self::renderConnected() : self::renderStart();
         echo '</div>';
+    }
+
+    private static function renderConnecting(): void
+    {
+        AgentPaymentsNotices::show('info', 'Connecting this shop to DNA', 'This usually takes a few seconds. The page updates by itself.');
+        self::watch('connection');
+        self::renderCheckAgain();
+    }
+
+    private static function renderCheckAgain(): void
+    {
+        echo '<p><a class="button" href="' . esc_url(AdminHtml::pageUrl()) . '">Check again</a></p>';
+    }
+
+    /** Without the script, "Check again" does the same. */
+    private static function watch($for): void
+    {
+        self::addScript('d3DnaWatch', [
+            'url' => admin_url('admin-ajax.php'),
+            'body' => ['action' => SetupWatch::ACTION, '_ajax_nonce' => wp_create_nonce(SetupWatch::ACTION), 'for' => $for],
+            'every' => SetupWatch::EVERY_MS[$for],
+        ]);
+    }
+
+    /** False where an update half done left the script out. */
+    private static function addScript($variable, array $settings): bool
+    {
+        $script = self::asset('agent-payments.js');
+        if ($script === null) return false;
+
+        wp_enqueue_script(self::ASSETS, $script, [], self::version(), true);
+        wp_add_inline_script(self::ASSETS, "var $variable = " . wp_json_encode($settings, JSON_HEX_TAG | JSON_UNESCAPED_SLASHES) . ';', 'before');
+        return true;
     }
 
     private static function renderStart(): void
@@ -171,9 +195,12 @@ final class AgentPaymentsPage
             AgentPaymentsNotices::status($status);
         }
 
+        AgentPaymentsNotices::unfinished($status['unfinished'] ?? null);
+        if (($status['ownership'] ?? null) === 'checking') self::watch('ownership');
+
         if ($canTest) self::renderTest();
         AgentPaymentsTable::render($status, $last, $canTest);
-        if (($status['ownership'] ?? null) !== 'confirmed') echo '<p><a class="button" href="' . esc_url(self::url()) . '">Check again</a></p>';
+        if (($status['ownership'] ?? null) !== 'confirmed') self::renderCheckAgain();
 
         Admin::renderServerDetails();
         self::renderDisconnect($status);
@@ -181,25 +208,22 @@ final class AgentPaymentsPage
 
     private static function renderTest(): void
     {
-        $script = self::asset('agent-payments.js');
+        $hasScript = self::addScript('d3DnaCheckoutTest', [
+            'url' => admin_url('admin-ajax.php'),
+            'nonce' => wp_create_nonce(CheckoutTest::START_ACTION),
+            'start' => CheckoutTest::START_ACTION,
+            'read' => CheckoutTest::READ_ACTION,
+            'done' => AdminHtml::pageUrl(['tested' => 1]),
+        ]);
         echo '<div class="card"><h2 class="title">Test my checkout</h2>';
         echo '<p class="description">DNA opens a temporary order as an agent would, reads the price and stops before paying.</p>';
-        if ($script === null) {
+        if (!$hasScript) {
             echo '<p>Part of the plugin is missing: reinstall it.</p></div>';
             return;
         }
 
         echo '<p><button type="button" class="button button-primary" id="d3-dna-test">Test my checkout</button> ';
         echo '<span id="d3-dna-testing" role="status"></span></p></div>';
-        $settings = wp_json_encode([
-            'url' => admin_url('admin-ajax.php'),
-            'nonce' => wp_create_nonce(CheckoutTest::START_ACTION),
-            'start' => CheckoutTest::START_ACTION,
-            'read' => CheckoutTest::READ_ACTION,
-            'done' => self::url(['tested' => 1]),
-        ], JSON_HEX_TAG | JSON_UNESCAPED_SLASHES);
-        wp_enqueue_script(self::ASSETS, $script, [], self::version(), true);
-        wp_add_inline_script(self::ASSETS, "var d3DnaCheckoutTest = $settings;", 'before');
     }
 
     private static function renderDisconnect(array $status): void

@@ -210,7 +210,7 @@ same('nor a link to it', $links(), ['deactivate' => 'Deactivate']);
 wp_set_current_user($owner);
 $kept = get_option(Settings::OPTION);
 Settings::forget();
-same('and to the setup of one without', array_values($links()), $linked('Set up'));
+same('and to the setup of one without', array_values($links()), $linked('Connect to DNA'));
 update_option(Settings::OPTION, $kept);
 $reread();
 

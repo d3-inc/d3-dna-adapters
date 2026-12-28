@@ -7,13 +7,15 @@ final class WooCommerce
 {
     // The first with an agent checkout; its order lock came one version before.
     const OLDEST = '11.4';
+    const ACTIVATED = 'd3_dna_activated';
     // Every site has these. boot.php loads the first six on the web, and none under wp-cli.
     const SHARED = ['Protocol', 'Memory', 'InputStream', 'Settings', 'ShopPolicy', 'Runtime', 'Admin'];
     // In a folder of their own: only a shop loads them.
     const SHOP = [
-        'Stamp', 'PaySession', 'ShopMessages', 'PayLink', 'SellerRoutes', 'AgentHint', 'HowToBuy',
+        'Stamp', 'PaySession', 'ShopMessages', 'PayLink', 'SellerRoutes', 'AgentHint', 'AgentAddress', 'AgentDownloads', 'HowToBuy',
         'SiteApi', 'SiteStatus', 'ShopSetup', 'Connect', 'CheckoutTest',
         'AdminHtml', 'AgentPaymentsNotices', 'AgentPaymentsTable', 'AgentPaymentsPage',
+        'PaymentsEntry', 'SetupReminder', 'SetupWatch',
     ];
 
     public static function register($pluginFile): void
@@ -24,6 +26,15 @@ final class WooCommerce
             \Automattic\WooCommerce\Utilities\FeaturesUtil::declare_compatibility('custom_order_tables', $pluginFile, true);
         });
         add_action('woocommerce_init', [self::class, 'start']);
+    }
+
+    /** On activation. Whoever turned this plugin on, and it alone, is shown its setup next. */
+    public static function activated($networkWide = false): void
+    {
+        $isOneOfMany = isset($_REQUEST['checked']);
+        if ($networkWide || $isOneOfMany || (defined('WP_CLI') && WP_CLI)) return;
+
+        set_transient(self::ACTIVATED, get_current_user_id(), 300);
     }
 
     public static function start(): void
@@ -37,9 +48,14 @@ final class WooCommerce
         add_action('rest_api_init', [SellerRoutes::class, 'register']);
         CheckoutTest::register();
         AgentPaymentsPage::register();
+        SetupReminder::register();
+        SetupWatch::register();
         if (!self::payLinksAreOn()) return;
 
+        add_filter('rest_request_before_callbacks', [AgentAddress::class, 'begin'], 10, 3);
+        add_filter('rest_request_after_callbacks', [AgentAddress::class, 'end'], 0);
         add_filter('rest_request_after_callbacks', [AgentHint::class, 'apply'], 10, 3);
+        add_filter('rest_request_after_callbacks', [AgentDownloads::class, 'addTo'], 10, 3);
         add_filter('woocommerce_llms_txt_agentic_section', [HowToBuy::class, 'addTo']);
     }
 

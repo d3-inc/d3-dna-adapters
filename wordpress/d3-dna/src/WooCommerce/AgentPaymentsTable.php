@@ -62,18 +62,23 @@ final class AgentPaymentsTable
     private static function ownershipRow(array $status): array
     {
         $site = esc_html(Admin::siteHost());
-        $checked = $status['checked_at'];
         switch ($status['ownership']) {
             case 'confirmed':
                 return ['Shop ownership', "Confirmed for $site", '', 'Confirmed', 'good'];
             case 'taken':
                 return ['Shop ownership', 'Proved by another DNA account', '', 'Taken', 'bad'];
             case 'checking':
-                $ago = $checked === null ? '' : 'Last checked ' . esc_html(human_time_diff($checked, time())) . ' ago';
-                return ['Shop ownership', 'DNA is asking your shop to confirm its key', $ago, 'Checking', 'warn'];
+                $note = '<span id="d3-dna-checked">' . esc_html(self::lastChecked($status)) . '</span>';
+                return ['Shop ownership', 'DNA is asking your shop to confirm its key', $note, 'Checking', 'warn'];
             default:
                 return ['Shop ownership', 'DNA checks this once a payment rule is on', '', 'Not started', 'warn'];
         }
+    }
+
+    public static function lastChecked(array $status): string
+    {
+        $checked = $status['checked_at'];
+        return $checked === null ? '' : 'Last checked ' . human_time_diff($checked, time()) . ' ago';
     }
 
     private static function payoutRow(array $status): array
@@ -104,10 +109,13 @@ final class AgentPaymentsTable
         $note = 'The limit is 4 seconds. A slower shop makes agents try again.';
         $ms = $last['ms'] ?? null;
         if (($last['reason'] ?? null) === 'too_slow') return ['Shop speed', 'More than 4 seconds in the last test', $note, 'Too slow', 'bad'];
+        $isUnsteady = ($last['reason'] ?? null) === 'unsteady';
+        if ($isUnsteady && $ms === null) return ['Shop speed', 'It answered only some of the tries', $note, 'Unsteady', 'bad'];
         if ($ms === null) return ['Shop speed', 'Test your checkout to measure it', $note, 'Not tested', 'warn'];
 
-        $text = number_format($ms / 1000, 1) . ' seconds in the last test';
+        $text = number_format($ms / 1000, 1) . ' seconds' . (($last['tries'] ?? 1) > 1 ? ", the slowest of {$last['tries']} tries" : ' in the last test');
         if ($ms > self::LIMIT_MS) return ['Shop speed', $text, $note, 'Too slow', 'bad'];
+        if ($isUnsteady) return ['Shop speed', $text, $note, 'Unsteady', 'bad'];
         if ($ms > self::CLOSE_MS) return ['Shop speed', $text, $note, 'Close to limit', 'warn'];
         return ['Shop speed', $text, $note, 'Good', 'good'];
     }

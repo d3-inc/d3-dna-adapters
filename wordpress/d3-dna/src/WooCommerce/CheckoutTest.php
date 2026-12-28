@@ -15,7 +15,7 @@ final class CheckoutTest
     const KEPT_S = 900;
     const STARTING_S = 60;
     const PRICE_USD = 1.0;
-    const REASONS = ['no_402', 'too_slow', 'blocked', 'unreachable', 'price_mismatch'];
+    const REASONS = ['no_402', 'too_slow', 'blocked', 'unreachable', 'price_mismatch', 'unsteady'];
 
     public static function register(): void
     {
@@ -85,8 +85,16 @@ final class CheckoutTest
             'state' => $passed ? 'passed' : 'failed',
             'reason' => $passed ? null : $reason,
             'price_usd' => is_numeric($answer['price_usd'] ?? null) ? (string) $answer['price_usd'] : null,
-            'ms' => is_int($answer['ms'] ?? null) ? $answer['ms'] : null,
+            'ms' => self::count($answer, 'slowest_ms') ?? self::count($answer, 'ms'),
+            'tries' => self::count($answer, 'tries'),
+            'passed_tries' => self::count($answer, 'passed_tries'),
         ]);
+    }
+
+    private static function count(array $answer, $name): ?int
+    {
+        $value = $answer[$name] ?? null;
+        return is_int($value) && $value >= 0 ? $value : null;
     }
 
     public static function lastResult(): ?array

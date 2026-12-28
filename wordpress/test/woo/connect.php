@@ -82,10 +82,11 @@ same('with the secret the dashboard got a hash of', [$hash, strlen($asked['body'
 same('a redirect is not followed with it, and TLS is checked', [$asked['args']['redirection'], $asked['args']['sslverify'] ?? true], [0, true]);
 same('the settings are kept', array_map([Settings::class, 'get'], Settings::NAMES), [SITE_KEY, 'shop.example,www.shop.example', '/checkout/order-pay', 'https://dna.example/v1/decision']);
 same('the key is not readable in the database', strpos((string) get_option(Settings::OPTION), SITE_KEY), false);
-same('coming back twice changes nothing', [Connect::finish($back), Connect::error(), count($dna['asked'])], [false, 'state_invalid', 1]);
+same('coming back twice shows the connected shop, and asks nothing again', [Connect::finish($back), Connect::error(), count($dna['asked'])], [true, null, 1]);
 same('and nothing stands over them', Settings::overridden(), []);
 
 require __DIR__ . '/screens.php';
+require __DIR__ . '/setup.php';
 
 // Before the exit that follows a redirect ends this run, and before wp-cli prints a trace of it.
 $leaving = function ($address) {

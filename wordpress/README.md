@@ -259,8 +259,10 @@ when a browser is navigating, and serves the page once the visitor pays.
 
 ## WooCommerce: agents pay an order
 
-Set it up under **WooCommerce → Agent payments**, or with **Set up** on the
-Plugins page:
+Turning the plugin on opens the setup, once. After that it is under
+**WooCommerce → Agent payments**, and behind **Connect to DNA** on the Plugins
+page and **AI agents (DNA)** in **WooCommerce → Settings → Payments**. That last
+one is a way in, not a payment method: people never see it at your checkout.
 
 1. **Connect to DNA** opens the DNA dashboard. Sign in, set the most an agent
    can pay for one order, and approve. The link carries the shop's address, its
@@ -268,12 +270,13 @@ Plugins page:
    gets a key of its own, kept encrypted in the database with the secret keys
    from `wp-config.php`. A setting made in `wp-config.php` or the server's
    environment wins over it.
-2. DNA checks that the shop is yours. The page shows this, with your payout
-   wallet and the order limit.
+2. DNA checks that the shop is yours, which usually takes about a minute. The
+   page updates by itself, and shows your payout wallet and the order limit.
 3. **Test my checkout** has DNA ask for the price of a temporary order as an
    agent would, and stop before paying. The order has no product and no
    customer, sends no email and no webhook, and is deleted when the result is
-   in, or after 15 minutes. It does use up an order number.
+   in, or after 15 minutes. It does use up an order number. When DNA tries more
+   than once, the page shows how many tries worked and the slowest.
 
 **Disconnect** makes the shop forget its key. The rule and the key stay in DNA
 until you remove them there. A payment DNA had already taken still completes its
@@ -303,6 +306,19 @@ order as for any other payment. People see the normal payment page.
 - **A person can still pay on the normal page at the same moment.** The plugin
   flags a second payment that WooCommerce records. Some gateways drop one
   without a trace, so compare their list with your orders if a buyer asks.
+- **A download needs a name, an email and a country, no more**, when nothing in
+  the cart ships and the shop charges no tax. Any other cart, and every person,
+  is asked for what WooCommerce always asks for.
+- **An agent that bought a download gets it**: once the order is paid,
+  `GET /wp-json/wc/ucp/v1/checkout-sessions/{id}` lists WooCommerce's own link to
+  each file in `links`, as type `download`. There are none once the order is
+  refunded or cancelled, its downloads are used up or over, or the shop lets
+  only customers with an account download.
+- **A payment that gets no answer in time** says so: the `502` carries
+  `"money_moved": "unknown"`, `"retry": "same_payment"`, a `detail` in words and
+  a `Retry-After`. The agent waits, then sends the same signed payment again.
+- **The page warns of money that arrived for an order that didn't finish**, and
+  links to the order. It changes nothing: check the payment in DNA first.
 - **An order your shop was down for is completed when it is back**, until the
   deadline your DNA rule sets, and at most an hour after the price ran out
   (about 75 minutes in all). If the shop stopped part-way, a note asks you to
@@ -310,8 +326,9 @@ order as for any other payment. People see the normal payment page.
 - **WooCommerce's `/.well-known/ucp` and `/llms.txt` are served**, not DNA's.
   So is the site's own `/.well-known/x402`. While this shop is set up to be paid,
   whatever your rule in DNA says, the plugin adds one working purchase to that
-  `/llms.txt`, if the shop has a product it can sell to the example's address in
-  the United States. Another plugin's `/llms.txt`, or a file, is left as it is.
+  `/llms.txt`, and what an agent does first about its user's wallet, if the shop
+  has a product it can sell to the example's address in the United States.
+  Another plugin's `/llms.txt`, or a file, is left as it is.
 - WooCommerce's agent checkout has to be on, with guest checkout. Leave
   `/wp-json/d3-dna/` out of rules that block unknown agents: DNA calls it. A
   block DNA sent ahead does not apply there, but one DNA answers with does.

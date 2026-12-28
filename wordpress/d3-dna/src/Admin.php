@@ -82,7 +82,7 @@ final class Admin
         $response = wp_remote_get(home_url('/'), ['timeout' => 15, 'redirection' => 0, 'sslverify' => false]);
         $edge = is_wp_error($response) ? 'error' : (string) wp_remote_retrieve_header($response, 'x-d3-edge');
         set_transient(self::lastCheckName(), ['edge' => $edge === '' ? '(none)' : $edge, 'at' => time()], 300);
-        wp_safe_redirect(self::isShop() ? AgentPaymentsPage::url() : admin_url('tools.php?page=' . self::PAGE));
+        wp_safe_redirect(self::isShop() ? AdminHtml::pageUrl() : admin_url('tools.php?page=' . self::PAGE));
         exit;
     }
 

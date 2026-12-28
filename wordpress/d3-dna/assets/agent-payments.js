@@ -48,11 +48,48 @@
   button.addEventListener('click', function () {
     tries = 0;
     button.disabled = true;
-    said.textContent = 'Testing. This takes about 10 seconds.';
+    said.textContent = 'Testing. This can take half a minute.';
     ask(dna.start)
       .then(function (result) {
         next(result, 5000);
       })
       .catch(failed);
   });
+})();
+
+// While the shop connects, or DNA checks who owns it: shows how that ended without a reload by hand.
+(function () {
+  const watch = window.d3DnaWatch;
+  if (!watch) return;
+
+  function look() {
+    if (document.hidden) {
+      document.addEventListener('visibilitychange', look, { once: true });
+      return;
+    }
+
+    fetch(watch.url, { method: 'POST', credentials: 'same-origin', body: new URLSearchParams(watch.body) })
+      .then(function (answer) {
+        if (!answer.ok) throw new Error(answer.status);
+
+        return answer.json();
+      })
+      .then(function (news) {
+        if (!news.waiting) {
+          location.replace(news.next);
+          return;
+        }
+
+        const checked = document.getElementById('d3-dna-checked');
+        if (checked && news.checked) checked.textContent = news.checked;
+        again();
+      })
+      .catch(again);
+  }
+
+  function again() {
+    setTimeout(look, watch.every);
+  }
+
+  again();
 })();

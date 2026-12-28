@@ -27,6 +27,7 @@ require '/cases/interrupted.php';
 require '/cases/paid-twice.php';
 require '/cases/seller-routes.php';
 require '/cases/agent-hint.php';
+require '/cases/agent-checkout.php';
 require '/cases/how-to-buy.php';
 require '/cases/connect.php';
 require '/cases/keys-unreachable.php';

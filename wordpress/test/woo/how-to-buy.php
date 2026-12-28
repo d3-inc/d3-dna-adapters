@@ -5,6 +5,13 @@ $howTo = (string) strstr($section, '## Buy with USDC');
 same('llms.txt keeps what WooCommerce says, first', strpos($section, '## Agentic capabilities'), 0);
 same('and says how to buy, once', substr_count($section, '## Buy with USDC'), 1);
 same('in under 40 lines', $howTo !== '' && substr_count(trim($howTo), "\n") < 39, true);
+foreach ([
+    'check that you have a wallet', 'Ask your user where the wallet is', 'Never search their computer', 'USDC', 'Base Sepolia', 'no other coin', 'If they have none', 'faucet.circle.com', 'only your user can read',
+] as $part) {
+    same("about the wallet it says: $part", strpos($howTo, $part) !== false, true);
+}
+same('before the first request', strpos($howTo, 'wallet') < strpos($howTo, '```sh'), true);
+same('for a download, it asks for a name, an email and a country', array_keys(json_decode((printed_request($howTo) ?? ['body' => '{}'])['body'], true)['billing_address'] ?? []), ['first_name', 'last_name', 'address_country']);
 same('the same each time, as WooCommerce looks for it in the file it serves', llms_section(), $section);
 $printed = printed_request($howTo) ?? ['method' => null, 'url' => 'none', 'headers' => [], 'body' => ''];
 same('its example is for the checkout', [$printed['method'], $printed['url']], ['POST', rest_url('wc/ucp/v1/checkout-sessions')]);

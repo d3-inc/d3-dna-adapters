@@ -9,6 +9,7 @@ final class SiteStatus
     const KEPT_S = 60;
     // While DNA checks the shop, and after a call that failed.
     const CHANGING_S = 10;
+    const UNFINISHED_SHOWN = 5;
 
     public static function read(): array
     {
@@ -51,6 +52,7 @@ final class SiteStatus
             'rule' => self::knownRule($answer['rule'] ?? null),
             'payout' => self::knownPayout($answer['payout'] ?? null),
             'test_money' => ($answer['test_money'] ?? null) === true,
+            'unfinished' => self::knownUnfinished($answer['unfinished'] ?? null),
         ];
     }
 
@@ -76,6 +78,24 @@ final class SiteStatus
             'network' => self::text($payout['network'] ?? null),
             'balance_usd' => self::isAmount($payout['balance_usd'] ?? null) ? $payout['balance_usd'] : null,
         ];
+    }
+
+    /** Orders that were paid but not completed here, or null from a DNA that does not say. */
+    private static function knownUnfinished($unfinished): ?array
+    {
+        if (!is_array($unfinished) || !is_int($unfinished['count'] ?? null) || $unfinished['count'] < 1) return null;
+
+        $orders = [];
+        foreach (array_slice(is_array($unfinished['orders'] ?? null) ? $unfinished['orders'] : [], 0, self::UNFINISHED_SHOWN) as $order) {
+            if (!is_array($order)) continue;
+
+            $orders[] = [
+                'path' => self::text($order['path'] ?? null),
+                'amount_usd' => self::isAmount($order['amount_usd'] ?? null) ? $order['amount_usd'] : null,
+                'paid_at' => strtotime(self::text($order['paid_at'] ?? null)) ?: null,
+            ];
+        }
+        return ['count' => $unfinished['count'], 'orders' => $orders];
     }
 
     private static function address($value): ?string

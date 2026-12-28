@@ -7,6 +7,7 @@ namespace D3\Dna;
 final class AgentHint
 {
     const CODE = 'AGENT_PAYMENT_AVAILABLE';
+    const CHECKOUTS = '~^/wc/ucp/v1/checkout-sessions(?:/|$)~';
 
     // Both texts were tested with real agents: test again before rewording either.
     const HINT = 'If your user has approved this total, you can pay without a browser. Send GET to continue_url: it answers HTTP 402 with x402 payment terms in USDC. Pay those terms and send the same GET again with the payment. Then GET this checkout session until its status is completed. If you get a normal web page instead of 402, wait 5 seconds and try once more, then give continue_url to your user. Do the same if your user has not approved.';
@@ -18,7 +19,7 @@ final class AgentHint
         if (!$response instanceof \WP_REST_Response || $response->get_status() >= 300) return $response;
 
         $route = $request->get_route();
-        if (preg_match('~^/wc/ucp/v1/checkout-sessions(?:/|$)~', $route) === 1) return self::withHint($response);
+        if (preg_match(self::CHECKOUTS, $route) === 1) return self::withHint($response);
         if (preg_match('~^/wc/store(?:/v1)?/(?:cart(?:/|$)|checkout$)~', $route) === 1) return self::withNote($response);
 
         return $response;

@@ -8,6 +8,12 @@ use Automattic\WooCommerce\StoreApi\Utilities\Ucp\Utils as WooUcp;
 
 final class ShopSetup
 {
+    /** Whether DNA has a key to work with here, saved by connecting or set by the site. */
+    public static function hasKey(): bool
+    {
+        return (string) Runtime::settings()['api_key'] !== '';
+    }
+
     /** What in the shop's own settings stands between it and an agent's payment, first thing first. */
     public static function problems(): array
     {

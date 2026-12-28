@@ -5,6 +5,11 @@ namespace D3\Dna;
 
 final class AdminHtml
 {
+    public static function pageUrl(array $query = []): string
+    {
+        return add_query_arg($query, admin_url('admin.php?page=' . Admin::PAGE));
+    }
+
     public static function link($address, $label): string
     {
         return $address === null ? '' : '<a href="' . esc_url($address) . '">' . esc_html($label) . '</a>';

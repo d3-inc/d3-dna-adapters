@@ -8,6 +8,7 @@ $checks = [
     'WooCommerce sells to the agent' => ($order['json']['status'] ?? null) === 'requires_escalation',
     'with no hint of ours' => codes($order) === ['ESCALATION_REQUIRED'],
     'no note in the Store API' => !isset(store('GET', '/cart')['json']['agent_checkout']),
+    'nor fewer address fields' => (ucp('POST', '/checkout-sessions', ['billing_address' => ['first_name' => 'Ada', 'last_name' => 'Reader', 'address_country' => 'US']] + agent_body($product))['json']['status'] ?? null) === 'incomplete',
     'nor in llms.txt' => llms_section() !== '' && strpos(llms_section(), 'USDC') === false,
     'and no calls for DNA' => rest('POST', '/d3-dna/v1/ucp/checkout-sessions', [])['status'] === 404,
     'but a payment DNA already took is not turned away' => rest('POST', '/d3-dna/v1/ucp/checkout-sessions/wcp_1/complete', [])['status'] === 503,

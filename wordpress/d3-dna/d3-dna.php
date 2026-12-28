@@ -26,5 +26,6 @@ if (is_file(__DIR__ . '/src/Admin.php')) {
 
 if (is_file(__DIR__ . '/src/WooCommerce.php')) {
     require_once __DIR__ . '/src/WooCommerce.php';
+    register_activation_hook(__FILE__, ['D3\\Dna\\WooCommerce', 'activated']);
     \D3\Dna\WooCommerce::register(__FILE__);
 }

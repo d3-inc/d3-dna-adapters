@@ -24,8 +24,10 @@
         <exclude name="Generic.Files.LineLength.TooLong"/>
     </rule>
     <rule ref="PSR1.Methods.CamelCapsMethodName.NotCamelCaps">
-        <!-- PHP names a stream wrapper's methods, and WooCommerce an order's. -->
+        <!-- PHP names a stream wrapper's methods, and WooCommerce those of an order, a gateway and its countries. -->
         <exclude-pattern>*/src/InputStream.php</exclude-pattern>
+        <exclude-pattern>*/src/WooCommerce/AgentAddress.php</exclude-pattern>
+        <exclude-pattern>*/src/WooCommerce/PaymentsEntry.php</exclude-pattern>
         <exclude-pattern>*/test/woo/price.php</exclude-pattern>
     </rule>
     <rule ref="PSR2.Methods.FunctionCallSignature">
