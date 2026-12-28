@@ -116,6 +116,8 @@ update_option('woocommerce_feature_deferred_transactional_emails_enabled', 'yes'
 $deferred = killed_at('shutdown', 1, $ebook);
 same('a shop that sends emails later was killed before it had them in its queue', [$deferred['signal'], mailed($deferred)], [9, []]);
 same('they go out too', finish_later($deferred), subjects($deferred['order'], 'completed'));
+$healthy = killed_at('never', 1, $ebook);
+same('there, an order nothing stopped is left alone once its emails are in the queue', [$healthy['signal'], fresh($healthy['order'])->get_status(), fresh($healthy['order'])->get_meta(CutShort::META)], [0, 'completed', '']);
 delete_option('woocommerce_feature_deferred_transactional_emails_enabled');
 
 $cancelled = killed_at('woocommerce_order_status_completed', 1, $ebook);
@@ -141,5 +143,8 @@ CutShort::begin($unpaid, claims_for($unpaid, session_for($unpaid)), 'session');
 do_action(CutShort::FINISH, $unpaid->get_id(), 1);
 same('one whose payment never landed is not marked paid', [fresh($unpaid)->get_status(), $mails, fresh($unpaid)->get_meta(CutShort::META)], ['pending', [], '']);
 
-$later = as_get_scheduled_actions(['hook' => CutShort::FINISH, 'args' => [$raced['order']->get_id(), 2], 'status' => 'pending'], 'ids');
-same('a run that is killed too has another behind it', count($later) > 0, true);
+$twice = killed_at('woocommerce_order_status_completed', 1, $ebook);
+$signal = ended(elsewhere($twice['mails'], 'finish', $twice['order']->get_id(), 'woocommerce_order_status_completed_notification'));
+$next = as_get_scheduled_actions(['hook' => CutShort::FINISH, 'args' => [$twice['order']->get_id(), 2], 'status' => 'pending'], 'ids');
+same('a run that is killed too has another behind it', [$signal, mailed($twice), count($next)], [9, [], 1]);
+same('which sends the emails', finish_later($twice), subjects($twice['order'], 'completed'));

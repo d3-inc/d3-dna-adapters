@@ -1,6 +1,6 @@
 <?php
 // Another PHP process at the same shop. `wp eval-file elsewhere.php pay <claims> <session> <hook> <nth> <mail file>` pays an
-// order and is killed at that hook; `... finish <order id> <mail file>` does what WooCommerce's queue does later;
+// order and is killed at that hook; `... finish <order id> [<hook to be killed at>] <mail file>` does what WooCommerce's queue does later;
 // `... order <request> <mail file>` sends an agent's first request, and is killed inside it.
 use D3\Dna\CutShort;
 use D3\Dna\PayLink;
@@ -12,6 +12,11 @@ add_filter('pre_wp_mail', function ($sent, $mail) use ($mailFile) {
 }, 1, 2);
 
 if ($args[0] === 'finish') {
+    if (count($args) > 3) {
+        add_action($args[2], function () {
+            posix_kill(getmypid(), 9);
+        }, 1);
+    }
     do_action(CutShort::FINISH, (int) $args[1], 1);
     return;
 }

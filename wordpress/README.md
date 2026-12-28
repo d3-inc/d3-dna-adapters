@@ -330,7 +330,8 @@ order as for any other payment. People see the normal payment page.
   WooCommerce's own scheduled tasks come back to it after about five minutes, or
   at the next visit after that, and send the emails that did not go out. An
   email you turned off stays off. A kill in the moment between sending an email
-  and writing that down sends that one again. A note on the order asks you to
+  and writing that down sends that one again. If the plugin is off when its
+  turn comes, nothing more is sent. A note on the order asks you to
   check its stock and downloads.
 - **WooCommerce's `/.well-known/ucp` and `/llms.txt` are served**, not DNA's.
   So is the site's own `/.well-known/x402`. While this shop is set up to be paid,

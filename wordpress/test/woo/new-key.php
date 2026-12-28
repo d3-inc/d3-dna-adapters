@@ -72,7 +72,7 @@ $askedForPrice = function ($answer) use ($keyAnswer, $orders) {
     $keyAnswer->setValue(null, $answer);
     $order = wc_get_order($orders()[0]);
     $_SERVER['REQUEST_URI'] = wp_make_link_relative($order->get_checkout_payment_url());
-    CheckoutTest::noteUnknownKey();
+    do_action('wp_loaded');
 };
 $test = function (array $result, $answer = 'accepted') use (&$dna, $askedForPrice) {
     $dna['answer'] = ['id' => 'test_n'];

@@ -13,7 +13,15 @@ final class ShopMessages
             self::amountText($claims),
             Runtime::hostOf($claims['iss']),
             self::payerOf($claims)
-        ) . ($wasCutShort ? ' The shop stopped part-way while it marked this order paid, so check its stock and downloads. Emails that did not go out are sent within a few minutes.' : ''));
+        ) . ($wasCutShort ? self::whatToCheck($order) : ''));
+    }
+
+    private static function whatToCheck(\WC_Order $order): string
+    {
+        $stopped = ' The shop stopped part-way while it marked this order paid, so check its stock';
+        return CutShort::kept($order) !== null && $order->is_paid()
+            ? "$stopped and downloads. Emails that did not go out are sent within a few minutes."
+            : "$stopped, downloads and emails.";
     }
 
     /** `$order` is null when it was deleted before the payment came. */

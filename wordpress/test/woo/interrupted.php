@@ -75,6 +75,8 @@ same('an order that was cut short completes', PayLink::complete($cutClaims, $cut
 same('and the shop is told to look at its stock and emails', notes_with($cut, 'stopped part-way'), 1);
 same('once', [PayLink::complete($cutClaims, $cutSession), notes_with($cut, 'stopped part-way')], ['completed', 1]);
 $uncut = after('__return_true');
+same('and that the emails are on their way', notes_with($cut, 'are sent within'), 1);
+same('an order paid before this version is not promised any', [notes_with($noAmount, 'are sent within'), notes_with($noAmount, 'downloads and emails')], [0, 1]);
 same('an order that was not says no such thing', notes_with($uncut['order'], 'stopped part-way'), 0);
 
 $untold = order(['status' => 'cancelled']);

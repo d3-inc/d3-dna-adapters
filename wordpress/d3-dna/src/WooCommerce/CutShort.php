@@ -11,6 +11,8 @@ final class CutShort
     // A request that still waits for its mail server must be over by then, or both would send.
     const AFTER_S = 300;
     const TRIES = 5;
+    // WooCommerce's DeferredEmailQueue fills its queue at 100.
+    const AFTER_EMAIL_QUEUE = 101;
 
     public static function register(): void
     {
@@ -31,10 +33,22 @@ final class CutShort
         $order->save_meta_data();
     }
 
-    /** Removes the mark, for the caller to save. An email WooCommerce sends later may still be lost, so then it stays. */
+    /** Removes the mark, for the caller to save. A shop that sends emails later queues them as the request ends, so there it goes after that. */
     public static function end(\WC_Order $order): void
     {
-        if (has_action('woocommerce_order_status_completed', ['WC_Emails', 'queue_transactional_email']) === false) $order->delete_meta_data(self::META);
+        if (has_action('woocommerce_order_status_completed', ['WC_Emails', 'queue_transactional_email']) === false) {
+            $order->delete_meta_data(self::META);
+            return;
+        }
+
+        $orderId = $order->get_id();
+        add_action('shutdown', function () use ($orderId) {
+            $order = wc_get_order($orderId);
+            if (!$order instanceof \WC_Order) return;
+
+            $order->delete_meta_data(self::META);
+            $order->save_meta_data();
+        }, self::AFTER_EMAIL_QUEUE);
     }
 
     /**
