@@ -21,7 +21,7 @@ if (($argv[1] ?? null) === 'child') {
             return true;
         }
     }
-    foreach (['Protocol', 'Memory', 'InputStream', 'Settings', 'Runtime'] as $file) require __DIR__ . "/../d3-dna/src/$file.php";
+    foreach (['Protocol', 'Memory', 'InputStream', 'Settings', 'ShopPolicy', 'Runtime'] as $file) require __DIR__ . "/../d3-dna/src/$file.php";
 
     $said = [];
     foreach ($site['calls'] as $call) $said[] = call_user_func_array('D3\\Dna\\' . $call[0], array_slice($call, 1));

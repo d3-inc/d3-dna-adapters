@@ -174,7 +174,7 @@ final class Connect
         foreach ($hosts as $host) {
             if (!is_string($host) || preg_match('/^[a-z0-9.-]+(?::\d+)?$/D', $host) !== 1) return null;
         }
-        if (!is_string($path) || Protocol::payLinkPath($path) !== $pending['pay_path']) return null;
+        if (!is_string($path) || ShopPolicy::payPath($path) !== $pending['pay_path']) return null;
         if (!SiteApi::isSafeAddress($endpoint, SiteApi::isLocal())) return null;
 
         return ['DNA_API_KEY' => $key, 'DNA_HOSTS' => implode(',', $hosts), 'DNA_PAY_LINK_PATH' => $pending['pay_path'], 'DNA_ENDPOINT' => $endpoint, Settings::KEY_FROM => SiteApi::api()];
@@ -185,7 +185,7 @@ final class Connect
     {
         if (wc_get_page_id('checkout') <= 0) return null;
 
-        return Protocol::payLinkPath(wp_parse_url(wc_get_endpoint_url('order-pay', '', wc_get_checkout_url()), PHP_URL_PATH));
+        return ShopPolicy::payPath(wp_parse_url(wc_get_endpoint_url('order-pay', '', wc_get_checkout_url()), PHP_URL_PATH));
     }
 
     /** The highest published price, or '': only a suggestion for the limit the owner sets. */

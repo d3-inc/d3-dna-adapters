@@ -1406,6 +1406,21 @@ async function savedKey(name, entry, key) {
   );
 }
 
+async function unloadedPolicy() {
+  let res = await send(SITES.fpm.port, `/page?t=${tag()}`);
+  check(
+    'no ShopPolicy.php: the page, tagged fail-open',
+    res.status === 200 && res.headers['x-d3-edge'] === 'fail-open',
+    res.headers
+  );
+  res = await send(SITES.fpm.port, `/page?t=${tag()}`, { headers: { 'payment-signature': 'x' } });
+  check(
+    'no ShopPolicy.php: a paying request is refused, never handed to WordPress',
+    res.status === 502 && res.headers['x-d3-edge'] === 'fail-closed',
+    res.status
+  );
+}
+
 async function unloaded() {
   let res = await send(SITES.fpm.port, `/page?t=${tag()}`, {
     headers: { cookie: 'a=1', 'x-d3-tier': 'proven' },
@@ -1864,6 +1879,7 @@ const PHASES = {
   'mu-plugin': () => fromPlugin('mu-plugin'),
   plugin: () => fromPlugin('plugin'),
   unloaded,
+  'unloaded-policy': unloadedPolicy,
   prefix,
   profile,
   'profile-site': profileSite,

@@ -118,6 +118,9 @@ phase plugin; plugin=$?
 cp -R ../d3-dna "$work/d3-dna" && rm "$work/d3-dna/src/Runtime.php"
 restart_fpm PLUGIN_DIR="$work/d3-dna"
 phase unloaded; unloaded=$?
+cp ../d3-dna/src/Runtime.php "$work/d3-dna/src/" && rm "$work/d3-dna/src/ShopPolicy.php"
+restart_fpm PLUGIN_DIR="$work/d3-dna"
+phase unloaded-policy || unloaded=1
 
 # DNA's profile: local blocks, sample rules, credentials, request bodies, held values and one more call; then what the site set wins.
 restart_fpm DNA_ENDPOINT=http://profilemock:9011/v1/decision

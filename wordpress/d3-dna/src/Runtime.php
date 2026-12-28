@@ -31,11 +31,6 @@ final class Runtime
     // Headers that describe WordPress's bytes, which a rewritten MCP result no longer is.
     const BYTE_HEADERS = ['Content-Length', 'Content-Digest', 'Repr-Digest', 'Content-MD5', 'ETag'];
 
-    const SELLER_CALLS = '~^/wp-json/d3-dna/v1/ucp/(?:checkout-sessions(?:/\w+(?:/(?:complete|cancel))?)?|orders/\d+)$~D';
-    const DISCOVERY_FILES = ['/.well-known/ucp', '/llms.txt', '/.well-known/x402'];
-    // The host is not proved yet, the link is too long to sign, or the shop gave no price.
-    const NOT_FOR_SALE = [403, 414, 503];
-
     /** This request's state once DNA decided it; null before, and on a request DNA never asked about. */
     private static $state = null;
     private static $settings = null;
@@ -108,7 +103,7 @@ final class Runtime
             'blocks' => $settings['local_rules'],
             'site_sample_rate' => $settings['chosen_by_site']['sample_rate'] ? $settings['sample_rate'] : null,
         ]);
-        $local = self::shopOutcome($local, Protocol::pathOf($target), $settings['pay_link_path'], self::queryOf($target) !== '' || $_POST !== []);
+        $local = ShopPolicy::shopOutcome($local, Protocol::pathOf($target), $settings['pay_link_path'], self::queryOf($target) !== '' || $_POST !== []);
         // Not reported: the endpoint never hears of a local block.
         $rate = Protocol::sampleRateFor($local, $settings['sample_rate']);
         $refresh = $local['kind'] === 'block'
@@ -243,7 +238,7 @@ final class Runtime
             $status = is_int($payment->status) ? $payment->status : 502;
             $late = isset(array_change_key_case(Protocol::headerSafePaymentHeaders($payment->headers ?? null))['retry-after']);
             $answer = Protocol::buildPaymentAnswer($payment, Protocol::paymentEdgeMode($status), $mcp['rpc'] ?? null);
-            if (!self::siteAnswers(self::$state['path'], $status, $paying, $settings['pay_link_path'], self::wantsPage($byName), $late)) {
+            if (!ShopPolicy::siteAnswers(self::$state['path'], $status, $paying, $settings['pay_link_path'], ShopPolicy::wantsPage($byName), $late)) {
                 self::send($answer);
             }
             self::$state['withheld'] = $answer;
@@ -252,7 +247,7 @@ final class Runtime
         }
 
         self::toOrigin($mcp);
-        self::$state['payment_headers'] = self::withoutDiscovery(Protocol::headerSafePaymentHeaders($payment->headers ?? null), $settings['pay_link_path']);
+        self::$state['payment_headers'] = ShopPolicy::withoutDiscovery(Protocol::headerSafePaymentHeaders($payment->headers ?? null), $settings['pay_link_path']);
         self::$state['payment_cookies'] = Protocol::headerSafeSetCookies($payment->setCookies ?? null);
         if ($mcp !== null && $mcp['rpc'] !== null) {
             $keyArgument = property_exists($decision, 'mcpKeyArgument') ? $decision->mcpKeyArgument === true : self::keyArgumentOn($host);
@@ -274,52 +269,6 @@ final class Runtime
     }
 
     /**
-     * A local outcome on a shop whose payment links agents pay. A link left to
-     * sampling shows no price, and a rule that blocks bots would block DNA's
-     * own calls to the shop, so there DNA is asked instead. `$asksMore`: a
-     * query or a form, which DNA never sends there and WordPress or a plugin may act on.
-     */
-    public static function shopOutcome(array $local, $path, $payPath, $asksMore = false)
-    {
-        if ($payPath === null) return $local;
-
-        $ask = ['kind' => 'sample', 'ruleId' => null, 'rate' => 1.0];
-        if (preg_match(self::SELLER_CALLS, (string) $path) === 1) return $asksMore ? $local : $ask;
-
-        return $local['kind'] !== 'block' && self::isUnder($path, $payPath) ? $ask : $local;
-    }
-
-    /**
-     * `/checkout//order-pay/1` is the same link. One that climbs is not: a web
-     * server or WordPress, which each read the path as it was sent, would serve
-     * `<parent>/..%2fx` or `/category/x/../..<parent>` as another page.
-     */
-    private static function isUnder($path, $parent)
-    {
-        $read = Protocol::canonicalLocalPath($path) ?? (string) $path;
-        if (strncmp($read, $parent . '/', strlen($parent) + 1) !== 0) return false;
-
-        return preg_match('~(?:/|\\\\|%2f|%5c)(?:\.|%2e){2}(?:/|\\\\|%2f|%5c|$)~i', (string) $path) !== 1;
-    }
-
-    /**
-     * Whether WordPress answers in place of DNA, on a shop whose payment links
-     * agents pay. Its own discovery files win over DNA's, which know nothing of
-     * its catalog, and a link DNA cannot sell right now is the page people see.
-     * An agent is told when to ask again (`$late`) if only the price was slow.
-     */
-    public static function siteAnswers($path, $status, $paying, $payPath, $wantsPage = true, $late = false)
-    {
-        if ($payPath === null || $paying) return false;
-
-        if (in_array(rtrim($path, '/'), self::DISCOVERY_FILES, true)) return $status !== 402 && ($status < 300 || $status > 399);
-
-        if ($status === 503 && $late && !$wantsPage) return false;
-
-        return self::isUnder($path, $payPath) && in_array($status, self::NOT_FOR_SALE, true);
-    }
-
-    /**
      * WordPress lets a query or a form name the page over the path, so
      * `<payment link>?rest_route=/wp/v2/posts` would get what DNA refused.
      * Asked once WordPress knows which names do that.
@@ -327,32 +276,7 @@ final class Runtime
     public static function sendWithheld($wp)
     {
         $answer = self::$state['withheld'] ?? null;
-        if ($answer !== null && self::namesAnotherPage($_GET + $_POST, (array) $wp->public_query_vars)) self::send($answer);
-    }
-
-    /**
-     * WooCommerce acts on `wc-ajax` without telling WordPress. The names left
-     * out show the same page, and payment companies send some of them back.
-     */
-    public static function namesAnotherPage(array $given, array $publicVars)
-    {
-        return array_diff(array_intersect(array_map('strval', array_keys($given)), array_merge($publicVars, ['wc-ajax'])), ['lang', 'error', 'order', 'orderby']) !== [];
-    }
-
-    /** Whether a browser is asking. One that takes anything is not: most agents send the same. */
-    public static function wantsPage(array $byName)
-    {
-        return stripos($byName['accept'] ?? '', 'text/html') !== false || strpos($byName['user-agent'] ?? '', 'Mozilla/') !== false;
-    }
-
-    /** DNA names its own checkout on every page it passes; a shop with a pay path has WooCommerce's. */
-    public static function withoutDiscovery(array $headers, $payPath)
-    {
-        if ($payPath === null) return $headers;
-
-        return array_filter($headers, function ($name) {
-            return !in_array(strtolower($name), ['link', 'x-agent-checkout'], true);
-        }, ARRAY_FILTER_USE_KEY);
+        if ($answer !== null && ShopPolicy::namesAnotherPage($_GET + $_POST, (array) $wp->public_query_vars)) self::send($answer);
     }
 
     /** Opens the breaker once DNA has timed out BREAKER_TIMEOUTS times within the window. */
@@ -1258,6 +1182,7 @@ final class Runtime
     {
         if (self::$settings === null) {
             self::$settings = Protocol::settings([self::class, 'setting']);
+            self::$settings['pay_link_path'] = ShopPolicy::payPath(self::setting('DNA_PAY_LINK_PATH'));
             $overflow = Protocol::exclusionOverflowWarning(self::$settings['exclude']);
             if ($overflow !== null) self::logEvery('exclusion overflow', 3600, $overflow);
         }
