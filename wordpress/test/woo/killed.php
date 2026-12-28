@@ -116,6 +116,9 @@ update_option('woocommerce_feature_deferred_transactional_emails_enabled', 'yes'
 $deferred = killed_at('shutdown', 1, $ebook);
 same('a shop that sends emails later was killed before it had them in its queue', [$deferred['signal'], mailed($deferred)], [9, []]);
 same('they go out too', finish_later($deferred), subjects($deferred['order'], 'completed'));
+// The first job stored is the plugin's own, before the payment.
+$queueing = killed_at('action_scheduler_stored_action', 2, $ebook);
+same('killed while it fills that queue, the order is still finished', [$queueing['signal'], finish_later($queueing)], [9, subjects($queueing['order'], 'completed')]);
 $healthy = killed_at('never', 1, $ebook);
 same('there, an order nothing stopped is left alone once its emails are in the queue', [$healthy['signal'], fresh($healthy['order'])->get_status(), fresh($healthy['order'])->get_meta(CutShort::META)], [0, 'completed', '']);
 delete_option('woocommerce_feature_deferred_transactional_emails_enabled');
