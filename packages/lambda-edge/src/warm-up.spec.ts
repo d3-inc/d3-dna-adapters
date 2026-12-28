@@ -1,7 +1,17 @@
 import { describe, expect, it, vi } from 'vitest';
-import { warmUp } from './warm-up';
+import { rehearsalConfigOf, warmUp } from './warm-up';
 
 const CONFIG = { apiKey: 'test-key', endpoint: 'https://edge-api.example/v1/decision' };
+
+describe('rehearsalConfigOf', () => {
+  it("rehearses at full sampling, whatever the site's rate, and keeps its other settings", () => {
+    expect(rehearsalConfigOf({ ...CONFIG, sampleRate: 0.01, failMode: 'closed' })).toEqual({
+      ...CONFIG,
+      sampleRate: 1,
+      failMode: 'closed',
+    });
+  });
+});
 
 describe('warmUp', () => {
   it('connects to the endpoint host without the key and without a decision call', async () => {

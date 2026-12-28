@@ -45,6 +45,11 @@ Bundle each into one file, create the functions in US East (N. Virginia) on `nod
 each, and attach the versions to a cache behavior as the viewer-request and viewer-response triggers. The
 function's role must trust both `lambda.amazonaws.com` and `edgelambda.amazonaws.com`.
 
+Set the viewer-request function's timeout to 30 seconds. Lambda's default is 3 seconds, which is shorter than the
+budget of a request presenting a payment. On a test distribution CloudFront accepted 30 seconds on a viewer
+trigger, and a run of 10 seconds returned its own answer. Whatever the timeout, the adapter ends its call half a
+second before the run would end, so the visitor gets the adapter's answer and not CloudFront's `503`.
+
 | Setting              | Default        | Meaning                                                   |
 | -------------------- | -------------- | --------------------------------------------------------- |
 | `apiKey`             | none           | The org's adapter key. Without one DNA is off             |
@@ -71,10 +76,13 @@ It sends no `adapterSet`, so DNA reads it as revision 0:
 
 ## Failure behaviour
 
-| What fails                                                    | The visitor gets                                            |
-| ------------------------------------------------------------- | ----------------------------------------------------------- |
-| The decision call errors or passes its budget                 | The page, tagged `fail-open`                                |
-| Five calls in a row fail                                      | The page with no call for 30 s, then one trial              |
-| The same, for a request presenting a payment                  | `502 payment_unavailable`                                   |
-| An error inside the adapter                                   | The page, tagged `fail-open`                                |
-| The function cannot start, runs out of memory or is throttled | CloudFront's `503`. No code in the function can change this |
+| What fails                                                    | The visitor gets                                                                           |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| The decision call errors or passes its budget                 | The page, tagged `fail-open`, our credentials removed                                      |
+| Five calls in a row fail, in one function instance            | The page with no call for 30 s, then one trial, in that instance                           |
+| The same, for a request presenting a payment                  | `502 payment_unavailable`. It always takes the call                                        |
+| A payment answer the adapter cannot build, or one over 40 KB  | `502`, never the page                                                                      |
+| An error inside the adapter                                   | What a failed call gets: the page with our credentials removed, or the `502` for a payment |
+| The function cannot start, runs out of memory or is throttled | CloudFront's `503`. No code in the function can change this                                |
+
+With `failMode: 'closed'` the page in the rows above is a `403`.

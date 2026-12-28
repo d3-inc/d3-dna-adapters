@@ -48,23 +48,39 @@ function appendIfRepresentable(headers: Headers, name: string, value: string): v
   }
 }
 
-/**
- * The visitor's request as a Web `Request`, the shape the protocol package reads. The viewer-request event
- * does not say whether the visitor used TLS, so the URL says `https`.
- */
-export function webRequestOf(request: CloudFrontRequest): Request {
+function webHeadersOf(request: CloudFrontRequest): Headers {
   const headers = new Headers();
   for (const [name, values] of Object.entries(request.headers)) {
     const joined = values.map((entry) => entry.value).join(name === 'cookie' ? '; ' : ', ');
     appendIfRepresentable(headers, name, joined);
   }
 
+  return headers;
+}
+
+function queryOf(request: CloudFrontRequest): string {
+  return request.querystring === '' ? '' : `?${request.querystring}`;
+}
+
+/**
+ * A stand-in for a request `webRequestOf` could not build, holding only where our credentials ride: the headers
+ * and the query. For spotting a payment and stripping, never for a decision call.
+ */
+export function credentialViewOf(request: CloudFrontRequest): Request {
+  return new Request(`https://unread.invalid/${queryOf(request)}`, { headers: webHeadersOf(request) });
+}
+
+/**
+ * The visitor's request as a Web `Request`, the shape the protocol package reads. The viewer-request event
+ * does not say whether the visitor used TLS, so the URL says `https`.
+ */
+export function webRequestOf(request: CloudFrontRequest): Request {
+  const headers = webHeadersOf(request);
   const body = visitorBodyOf(request);
   // An unhashed body must not ride a digest the client only claimed (PROTOCOL.md, content-digest).
   if (body.state === 'unseen') headers.delete('content-digest');
 
-  const query = request.querystring === '' ? '' : `?${request.querystring}`;
-  return new Request(`https://${headers.get('host') ?? ''}${request.uri}${query}`, {
+  return new Request(`https://${headers.get('host') ?? ''}${request.uri}${queryOf(request)}`, {
     method: request.method,
     headers,
     ...(body.state === 'whole' ? { body: body.bytes } : {}),
@@ -93,7 +109,7 @@ export function requestForOrigin(request: CloudFrontRequest, sent: Request, mode
   return request;
 }
 
-/** For a request this adapter could not read at all: passed on as sent, minus a visitor's own outcome header. */
+/** The last resort, when even stripping failed: passed on as sent, minus a visitor's own outcome header. */
 export function requestUnread(request: CloudFrontRequest, mode: string): CloudFrontRequest {
   request.headers[EDGE_MODE_HEADER] = [{ key: EDGE_MODE_HEADER, value: mode }];
   return request;

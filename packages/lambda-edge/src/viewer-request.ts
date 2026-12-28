@@ -9,11 +9,13 @@ import {
   paymentUnavailableResponse,
   requestPresentsPayment,
   type ClientDecision,
+  type PaymentInstruction,
 } from '@d3-inc/d3-dna-protocol';
-import type { CloudFrontRequest, CloudFrontRequestEvent, CloudFrontRequestResult } from 'aws-lambda';
+import type { CloudFrontRequest, CloudFrontRequestEvent, CloudFrontRequestResult, Context } from 'aws-lambda';
 import { LAMBDA_EDGE_ADAPTER_NAME } from './adapter-name';
+import { callBudgetMs } from './call-budget';
 import { CircuitBreaker, DEFAULT_CIRCUIT_BREAKER, type CircuitBreakerOptions } from './circuit-breaker';
-import { requestForOrigin, requestUnread, webRequestOf } from './cloudfront-request';
+import { credentialViewOf, requestForOrigin, requestUnread, webRequestOf } from './cloudfront-request';
 import { generatedResponseOf } from './cloudfront-response';
 import { resolveConfig, type LambdaEdgeConfig } from './config';
 
@@ -47,20 +49,43 @@ export function createViewerRequestHandler(config?: LambdaEdgeConfig, deps: View
   const now = deps.now ?? Date.now;
   const breaker = new CircuitBreaker(deps.circuitBreaker ?? DEFAULT_CIRCUIT_BREAKER);
 
-  return async function viewerRequest(event: CloudFrontRequestEvent): Promise<CloudFrontRequestResult> {
+  return async function viewerRequest(
+    event: CloudFrontRequestEvent,
+    context?: Pick<Context, 'getRemainingTimeInMillis'>
+  ): Promise<CloudFrontRequestResult> {
     const request = event.Records[0]!.cf.request;
+    let sent: Request | undefined;
     try {
-      return await decide(request);
+      sent = webRequestOf(request);
+      return await decide(request, sent, context?.getRemainingTimeInMillis());
     } catch (err) {
-      // A throw here would be CloudFront's 503 for the visitor, so the site is served instead.
       log.error('adapter failed', { err });
-      return requestUnread(request, 'fail-open');
+      return answerAdapterError(request, sent);
     }
   };
 
-  async function decide(request: CloudFrontRequest): Promise<CloudFrontRequestResult> {
-    const sent = webRequestOf(request);
+  /**
+   * A throw would be CloudFront's 503 for the visitor, so an error of our own is answered as a failed call is:
+   * the page with our credentials removed, a block for a site that fails closed, the 502 for a payment.
+   */
+  async function answerAdapterError(
+    request: CloudFrontRequest,
+    sent: Request | undefined
+  ): Promise<CloudFrontRequestResult> {
+    try {
+      const view = sent ?? credentialViewOf(request);
+      return await answerFailedCall(request, view, requestPresentsPayment(view));
+    } catch (err) {
+      log.error('adapter failed again while answering its own error', { err });
+      return requestUnread(request, 'fail-open');
+    }
+  }
 
+  async function decide(
+    request: CloudFrontRequest,
+    sent: Request,
+    remainingMs: number | undefined
+  ): Promise<CloudFrontRequestResult> {
     // Stripped even here: a browser holding our cookies from before DNA was
     // turned off is no reason to hand them to the site's origin.
     if (!cfg.endpoint) return requestForOrigin(request, sent, 'disabled');
@@ -82,7 +107,7 @@ export function createViewerRequestHandler(config?: LambdaEdgeConfig, deps: View
       {
         url: cfg.endpoint,
         bearer: cfg.apiKey,
-        timeoutMs: paying ? cfg.paymentTimeoutMs : cfg.timeoutMs,
+        timeoutMs: callBudgetMs(paying ? cfg.paymentTimeoutMs : cfg.timeoutMs, remainingMs),
         adapterName: LAMBDA_EDGE_ADAPTER_NAME,
         sampleRate: cfg.sampleRate < 1 ? sampleRate : undefined,
       },
@@ -103,12 +128,19 @@ export function createViewerRequestHandler(config?: LambdaEdgeConfig, deps: View
 
     // Fails closed where enforcement fails open; an adapter predating the
     // field ignores it and serves the content (ADR 0032 decision 2).
-    if (decision.payment?.status !== undefined) {
-      const mode = paymentEdgeMode(decision.payment.status);
-      return answerWith(buildPaymentResponse(decision.payment, mode));
-    }
+    if (decision.payment?.status !== undefined) return answerWith(paymentAnswerOf(decision.payment));
 
     return requestForOrigin(request, sent, 'pass');
+  }
+
+  /** An instruction we cannot turn into a response is answered 502, never with the page: the route is priced. */
+  function paymentAnswerOf(payment: PaymentInstruction): Response {
+    try {
+      return buildPaymentResponse(payment, paymentEdgeMode(payment.status ?? 502));
+    } catch (err) {
+      log.error('payment answer refused', { err, status: payment.status });
+      return paymentUnavailableResponse();
+    }
   }
 
   async function answerFailedCall(

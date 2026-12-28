@@ -214,6 +214,18 @@ describe('a payment answer', () => {
     expect(edgeModeOf(result)).toBe('payment-required');
   });
 
+  it('answers 502, not the page, when the instruction carries a status no response can have', async () => {
+    const result = await run(
+      answering({ action: 'pass', payment: { status: 99, headers: {}, body: '{"price":"0.01"}' } }),
+      { headers: { Cookie: 'session=abc; __Secure-d3visitor=v1' } }
+    );
+
+    const response = answered(result);
+    expect(response.status).toBe('502');
+    expect(JSON.parse(response.body!)).toEqual({ error: 'payment_unavailable' });
+    expect(edgeModeOf(result)).toBe('fail-closed');
+  });
+
   it('answers 502, not the page, when the instruction is past the generated response limit', async () => {
     const result = await run(
       answering({
@@ -325,5 +337,50 @@ describe('an error in the adapter itself', () => {
     });
 
     expect(edgeModeOf(passedOn(result))).toBe('fail-open');
+  });
+
+  it('takes our credentials off the request it could not read', async () => {
+    const result = await run(answering({ action: 'pass' }), {
+      method: 'TRACE',
+      querystring: `page=2&d3pay_browser=answer`,
+      headers: { Cookie: 'session=abc; __Secure-d3visitor=v1' },
+    });
+
+    const request = passedOn(result);
+    expect(request.headers.cookie?.[0]?.value).toBe('session=abc');
+    expect(request.querystring).toBe('page=2');
+  });
+
+  it('answers 502, not the page, when that request presents a payment', async () => {
+    const result = await run(answering({ action: 'pass' }), {
+      method: 'TRACE',
+      headers: { 'Payment-Signature': 'credential' },
+    });
+
+    expect(answered(result).status).toBe('502');
+    expect(edgeModeOf(result)).toBe('fail-closed');
+  });
+
+  it('blocks instead when the site chose to fail closed', async () => {
+    const result = await run(
+      answering({ action: 'pass' }),
+      { method: 'TRACE' },
+      { ...CONFIG, failMode: 'closed' }
+    );
+
+    expect(answered(result).status).toBe('403');
+  });
+});
+
+describe("the function's own deadline", () => {
+  it('ends a payment call before Lambda ends the run, so the visitor gets our 502 and not a 503', async () => {
+    const handler = createViewerRequestHandler(CONFIG, { fetchImpl: neverAnswering() });
+
+    const result = await handler(viewerRequestEvent({ headers: { 'Payment-Signature': 'credential' } }), {
+      getRemainingTimeInMillis: () => 600,
+    });
+
+    expect(answered(result).status).toBe('502');
+    expect(JSON.parse(answered(result).body!)).toEqual({ error: 'payment_unavailable' });
   });
 });

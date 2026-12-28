@@ -44,6 +44,11 @@ async function connectTo(endpoint: string, fetchImpl: typeof fetch): Promise<voi
   await response.arrayBuffer();
 }
 
+/** The site's settings at full sampling: a sampled-out rehearsal would leave the decision path cold. */
+export function rehearsalConfigOf(config: LambdaEdgeConfig = {}): LambdaEdgeConfig {
+  return { ...config, sampleRate: 1 };
+}
+
 /**
  * Runs the request path once with a made-up request and a made-up answer, and connects to the endpoint.
  * Await it at module load. Lambda gives start-up more CPU than a 128 MB run: measured on a distribution, a
@@ -53,7 +58,7 @@ async function connectTo(endpoint: string, fetchImpl: typeof fetch): Promise<voi
 export async function warmUp(config?: LambdaEdgeConfig, deps: WarmUpDeps = {}): Promise<void> {
   try {
     const endpoint = resolveConfig(config).endpoint;
-    const rehearse = createViewerRequestHandler(config, {
+    const rehearse = createViewerRequestHandler(rehearsalConfigOf(config), {
       fetchImpl: async () => new Response(JSON.stringify({ action: 'pass' })),
     });
     await Promise.all([

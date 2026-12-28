@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { cloudFrontRequest } from './cloudfront-event.fixture';
-import { requestForOrigin, requestUnread, visitorBodyOf, webRequestOf } from './cloudfront-request';
+import { requestPresentsPayment } from '@d3-inc/d3-dna-protocol';
+import {
+  credentialViewOf,
+  requestForOrigin,
+  requestUnread,
+  visitorBodyOf,
+  webRequestOf,
+} from './cloudfront-request';
 
 const HANDOFF = `${'a'.repeat(22)}.${'b'.repeat(43)}`;
 
@@ -168,6 +175,24 @@ describe('requestForOrigin', () => {
       ...before,
       headers: { ...before.headers, 'x-d3-edge': [{ key: 'x-d3-edge', value: 'pass' }] },
     });
+  });
+});
+
+describe('credentialViewOf', () => {
+  it('builds for a method a Web request cannot carry', () => {
+    const request = cloudFrontRequest({ method: 'TRACE', headers: { Cookie: 'session=abc' } });
+
+    expect(() => webRequestOf(request)).toThrow();
+    expect(credentialViewOf(request).headers.get('cookie')).toBe('session=abc');
+  });
+
+  it('shows a payment on the headers or on the URL', () => {
+    const byHeader = cloudFrontRequest({ method: 'TRACE', headers: { 'Payment-Signature': 'credential' } });
+    const byHandoff = cloudFrontRequest({ method: 'TRACE', querystring: `d3pay_handoff=${HANDOFF}` });
+
+    expect(requestPresentsPayment(credentialViewOf(byHeader))).toBe(true);
+    expect(requestPresentsPayment(credentialViewOf(byHandoff))).toBe(true);
+    expect(requestPresentsPayment(credentialViewOf(cloudFrontRequest({ method: 'TRACE' })))).toBe(false);
   });
 });
 

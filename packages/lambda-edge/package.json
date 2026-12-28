@@ -2,7 +2,7 @@
   "name": "@d3-inc/d3-dna-lambda-edge",
   "version": "0.0.0",
   "private": true,
-  "description": "The DNA adapter for Amazon CloudFront, as two Lambda@Edge functions: extract → policy decision → pass/block, fail-open.",
+  "description": "The DNA adapter for Amazon CloudFront, as two Lambda@Edge functions: extract \u2192 policy decision \u2192 pass/block, fail-open.",
   "license": "Apache-2.0",
   "type": "module",
   "repository": {
@@ -29,9 +29,9 @@
   },
   "devDependencies": {
     "@types/aws-lambda": "8.10.166",
-    "@types/node": "^26.2.0",
-    "tsup": "^9.0.0",
-    "typescript": "^6.0.3",
-    "vitest": "^4.1.12"
+    "@types/node": "26.6.12",
+    "tsup": "9.0.0",
+    "typescript": "6.0.3",
+    "vitest": "4.1.12"
   }
 }
