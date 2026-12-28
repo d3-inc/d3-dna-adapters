@@ -285,6 +285,20 @@ $dna['answer'] = ['id' => 'test_lost'];
 CheckoutTest::start();
 $ended = "UPDATE {$wpdb->options} SET option_value = JSON_SET(option_value, '$.until', 1) WHERE option_name = %s";
 $wpdb->query($wpdb->prepare($ended, CheckoutTest::STATE));
+$writes = 0;
+$readOnly = function ($sql) use (&$writes) {
+    if (strpos($sql, 'UPDATE') !== 0 || strpos($sql, CheckoutTest::STATE) === false) return $sql;
+    if (++$writes > 5) throw new RuntimeException('it tries for ever');
+    return 'DO 0';
+};
+add_filter('query', $readOnly);
+try {
+    $said = CheckoutTest::read()['reason'];
+} catch (RuntimeException $e) {
+    $said = $e->getMessage();
+}
+remove_filter('query', $readOnly);
+same('a lost test ends where the database saves nothing', $said, 'not_found');
 same('a test that is lost does not end with the last one\'s result', CheckoutTest::read()['reason'], 'not_found');
 same('and the page says so', CheckoutTest::lastResult()['reason'] ?? null, 'not_found');
 $dna['answer'] = ['id' => 'test_a'];

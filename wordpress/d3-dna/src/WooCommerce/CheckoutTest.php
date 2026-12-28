@@ -111,15 +111,24 @@ final class CheckoutTest
         $stored = self::stored();
         if (self::isRunning($stored)) return ['state' => 'running'];
 
+        $result = self::resultIn($stored);
+        if ($result !== null) return $result;
+
         $lost = ['state' => 'failed', 'reason' => 'not_found'];
-        return self::resultIn($stored) ?? ($stored === null ? $lost : self::finish($stored, $lost));
+        if ($stored !== null) self::change($stored, self::ended($lost));
+        return $lost;
     }
 
     /** Saves how this test ended, unless another tab did or a newer one runs. */
     private static function finish(?string $test, array $result): array
     {
         if ($result['reason'] === 'invalid_key') SiteStatus::forget();
-        return self::change($test, json_encode(['result' => $result + ['at' => time()]])) ? $result : self::now();
+        return self::change($test, self::ended($result)) ? $result : self::now();
+    }
+
+    private static function ended(array $result): string
+    {
+        return json_encode(['result' => $result + ['at' => time()]]);
     }
 
     private static function running(?string $id, ?int $order, int $seconds): string
