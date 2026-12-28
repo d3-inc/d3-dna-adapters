@@ -39,7 +39,14 @@ for ($nth = 1; $nth < 200; $nth++) {
     wp_cache_flush();
     $answer = PayLink::complete($claims, $session);
     $after = fresh($order);
-    $state = [$answer, $after->get_status(), $after->get_transaction_id() === $claims['order'], (bool) $after->get_date_paid(), notes_with($order, PAYER) >= 1, notes_with($order, 'send it back')];
+    $state = [
+        $answer,
+        $after->get_status(),
+        $after->get_transaction_id() === $claims['order'],
+        (bool) $after->get_date_paid(),
+        notes_with($order, PAYER) >= 1,
+        notes_with($order, 'send it back'),
+    ];
     if ($state !== ['completed', 'processing', true, true, true, 0]) $wrong[$nth] = $state;
 }
 same('the shop can die at any write and the next try still completes the order', $wrong, []);

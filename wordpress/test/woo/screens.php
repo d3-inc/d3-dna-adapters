@@ -18,7 +18,9 @@ $reload = function () {
     SiteStatus::forget();
 };
 $reread = function () {
-    (function () { self::$values = null; })->bindTo(null, Settings::class)();
+    (function () {
+        self::$values = null;
+    })->bindTo(null, Settings::class)();
 };
 $page = function (array $query = []) use ($reload) {
     $reload();
@@ -52,7 +54,8 @@ same('and no lines to paste, whose placeholder would replace the key it saved', 
 same('and never the key', [strpos($html, SITE_KEY), strpos($html, 'Paper Lantern <b>')], [false, false]);
 $scripts = wp_scripts();
 $settings = implode('', (array) $scripts->get_data(AgentPaymentsPage::ASSETS, 'before'));
-same('the test button gets its script, at this version', [$scripts->registered[AgentPaymentsPage::ASSETS]->src, $scripts->registered[AgentPaymentsPage::ASSETS]->ver, in_array(AgentPaymentsPage::ASSETS, $scripts->queue, true)], [plugins_url('d3-dna/assets/agent-payments.js'), explode(':', Runtime::DNA_ADAPTER)[1], true]);
+$script = $scripts->registered[AgentPaymentsPage::ASSETS];
+same('the test button gets its script, at this version', [$script->src, $script->ver, in_array(AgentPaymentsPage::ASSETS, $scripts->queue, true)], [plugins_url('d3-dna/assets/agent-payments.js'), explode(':', Runtime::DNA_ADAPTER)[1], true]);
 same('and the address, nonce and actions it calls', array_keys((array) json_decode(preg_replace('~^.*?= |;\s*$~s', '', $settings), true)), ['url', 'nonce', 'start', 'read', 'done']);
 $screen = new ReflectionProperty(AgentPaymentsPage::class, 'screen');
 $screen->setAccessible(true);
@@ -260,7 +263,8 @@ $dna['status'] = 200;
 $dna['answer'] = ['state' => 'passed', 'reason' => null, 'price_usd' => '1.00', 'ms' => 3900];
 same('passed', CheckoutTest::read()['state'], 'passed');
 same('and the order is gone', [$orders(), wc_get_order($id)], [[], false]);
-same('no email, no webhook, no stock', [$mails, $hooks, (int) wc_get_product($stock->get_id())->get_stock_quantity(), (int) wc_get_held_stock_quantity(wc_get_product($stock->get_id()))], [[], [], 3, 0]);
+$inStock = wc_get_product($stock->get_id());
+same('no email, no webhook, no stock', [$mails, $hooks, (int) $inStock->get_stock_quantity(), (int) wc_get_held_stock_quantity($inStock)], [[], [], 3, 0]);
 if (class_exists('Automattic\WooCommerce\Internal\Admin\Schedulers\OrdersScheduler')) Automattic\WooCommerce\Internal\Admin\Schedulers\OrdersScheduler::import($id);
 same('not in the sales reports', (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$wpdb->prefix}wc_order_stats WHERE order_id = %d", $id)), 0);
 same('asking again gives the same result', CheckoutTest::read()['state'], 'passed');
@@ -421,7 +425,7 @@ $post = function ($action, $nonce) {
     }
 };
 Settings::save(['DNA_HOSTS' => 'kept.example']);
-foreach ([AgentPaymentsPage::CONNECT_ACTION, AgentPaymentsPage::KEY_ACTION, AgentPaymentsPage::DISCONNECT_ACTION] as $action) {
+foreach ([Connect::START_ACTION, AgentPaymentsPage::KEY_ACTION, AgentPaymentsPage::DISCONNECT_ACTION] as $action) {
     same("$action needs this page's nonce", [$post($action, 'x'), Settings::get('DNA_API_KEY'), Settings::get('DNA_HOSTS')], ['refused', null, 'kept.example']);
     wp_set_current_user($shopper);
     same("$action is not for a shop manager", [$post($action, wp_create_nonce($action)), Settings::get('DNA_API_KEY'), Settings::get('DNA_HOSTS')], ['refused', null, 'kept.example']);

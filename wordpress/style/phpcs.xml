@@ -1,0 +1,41 @@
+<?xml version="1.0"?>
+<ruleset name="DNA by D3 for WordPress">
+    <description>PSR-12, less what this plugin does its own way on purpose. Run by style/run.sh.</description>
+
+    <file>../d3-dna</file>
+    <file>../test</file>
+    <file>.</file>
+    <arg name="extensions" value="php"/>
+
+    <rule ref="PSR12">
+        <!-- A guard clause fits on one line here: if (...) return null; -->
+        <exclude name="Generic.ControlStructures.InlineControlStructure.NotAllowed"/>
+        <!-- Every constant here is public, which is what no keyword means. -->
+        <exclude name="PSR12.Properties.ConstantVisibility.NotFound"/>
+        <!-- A file says what it is for on the line under its opening tag. -->
+        <exclude name="PSR12.Files.FileHeader.SpacingAfterTagBlock"/>
+        <!-- WordPress includes a plugin's files, and the tests' scripts, to run them. -->
+        <exclude name="PSR1.Files.SideEffects.FoundWithSymbols"/>
+        <!-- The tests loop over cases written in place: foreach ([ ... ] as $name => $case). -->
+        <exclude name="PSR12.ControlStructures.ControlStructureSpacing.FirstExpressionLine"/>
+        <exclude name="PSR12.ControlStructures.ControlStructureSpacing.LineIndent"/>
+        <exclude name="PSR12.ControlStructures.ControlStructureSpacing.CloseParenthesisLine"/>
+        <!-- D3.Files.CodeLineLength below counts code only, not sentences. -->
+        <exclude name="Generic.Files.LineLength.TooLong"/>
+    </rule>
+    <rule ref="PSR1.Methods.CamelCapsMethodName.NotCamelCaps">
+        <!-- PHP names a stream wrapper's methods, and WooCommerce an order's. -->
+        <exclude-pattern>*/src/InputStream.php</exclude-pattern>
+        <exclude-pattern>*/test/woo/price.php</exclude-pattern>
+    </rule>
+    <rule ref="PSR2.Methods.FunctionCallSignature">
+        <!-- Written before this check: calls laid out as tables. -->
+        <exclude-pattern>*/test/unit.php</exclude-pattern>
+        <exclude-pattern>*/test/profile.php</exclude-pattern>
+    </rule>
+    <rule ref="./D3/Sniffs/Files/CodeLineLengthSniff.php">
+        <properties>
+            <property name="limit" value="160"/>
+        </properties>
+    </rule>
+</ruleset>

@@ -39,9 +39,11 @@ foreach ([
     $answer = call('POST', '/checkout-sessions', $body);
     same("create refuses $name", [$answer['status'] >= 500, isset($answer['json']['id'], $answer['json']['totals'])], [false, false]);
 }
-same('a wrong key and a missing order read the same',
+same(
+    'a wrong key and a missing order read the same',
     call('POST', '/checkout-sessions', create_body('/checkout/order-pay/' . $sold->get_id() . '/?key=wc_order_wrong'))['json'],
-    call('POST', '/checkout-sessions', create_body('/checkout/order-pay/99999999/?key=wc_order_wrong'))['json']);
+    call('POST', '/checkout-sessions', create_body('/checkout/order-pay/99999999/?key=wc_order_wrong'))['json']
+);
 
 $_SERVER['HTTP_HOST'] = 'www.shop.example';
 same('asked by a name DNA\'s stamp could not be checked for, nothing is sold', isset(call('POST', '/checkout-sessions', create_body($item))['json']['totals']), false);

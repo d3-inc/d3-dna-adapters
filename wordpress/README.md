@@ -335,6 +335,9 @@ at most 256 profiles of up to 16 KB. A file another user owns is never read.
 
 ## Testing
 
+`wordpress/style/run.sh` checks the PHP's style (PSR-12, with this plugin's
+exceptions in `style/phpcs.xml`).
+
 `wordpress/test/run.sh` runs the plugin in real WordPress (Docker), under
 PHP-FPM with nginx and under Apache on PHP 8.3 and 7.4, against a mock DNA. It
 first checks the port against the protocol package's own answers
