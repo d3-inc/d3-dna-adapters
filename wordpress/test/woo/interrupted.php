@@ -106,3 +106,4 @@ $deletedSession = session_for($deleted);
 $deletedClaims = claims_for($deleted, $deletedSession);
 $deleted->delete(true);
 same('an order deleted since is refused, and the shop gets an email', [PayLink::complete($deletedClaims, $deletedSession), mails_with($deletedClaims['order'])], ['canceled', 1]);
+same('the same note again tells nobody twice', [PayLink::complete($deletedClaims, $deletedSession), mails_with($deletedClaims['order'])], ['canceled', 1]);

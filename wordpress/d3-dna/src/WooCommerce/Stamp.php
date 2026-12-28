@@ -29,12 +29,18 @@ final class Stamp
     {
         $now = self::issuer();
         $claims = $now === null ? null : self::readFrom($now, $token, $typ, $hosts);
-        if ($claims !== null) return $claims;
+        foreach (self::lastConnections() as $last) {
+            $claims = $claims ?? self::readFrom($last['issuer'], $token, $typ, array_merge($hosts, $last['hosts']));
+        }
 
-        $last = get_option(self::LAST);
-        if (!is_array($last) || $last['until'] <= time() || $last['issuer'] === $now) return null;
+        return $claims;
+    }
 
-        return self::readFrom($last['issuer'], $token, $typ, array_merge($hosts, $last['hosts']));
+    private static function lastConnections(): array
+    {
+        return array_values(array_filter((array) get_option(self::LAST, []), function ($last) {
+            return is_array($last) && ($last['until'] ?? 0) > time();
+        }));
     }
 
     private static function readFrom($issuer, $token, $typ, array $hosts): ?array
@@ -110,7 +116,10 @@ final class Stamp
     public static function keepLast(array $hosts): void
     {
         $issuer = self::issuer();
-        if ($issuer !== null) update_option(self::LAST, ['issuer' => $issuer, 'hosts' => $hosts, 'until' => time() + self::LAST_KEPT_S], false);
+        if ($issuer === null) return;
+
+        $ended = ['issuer' => $issuer, 'hosts' => $hosts, 'until' => time() + self::LAST_KEPT_S];
+        update_option(self::LAST, array_merge(self::lastConnections(), [$ended]), false);
     }
 
     public static function issuerOf($endpoint): ?string

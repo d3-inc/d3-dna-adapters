@@ -1177,7 +1177,7 @@ final class Runtime
 
     // ── Settings and logging ─────────────────────────────────────────────────
 
-    /** Read once per request: a constant in wp-config.php, else the server's environment. */
+    /** Read once per request: a constant in wp-config.php, else the server's environment, else what connecting saved. */
     public static function settings()
     {
         if (self::$settings === null) {

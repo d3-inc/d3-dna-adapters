@@ -49,6 +49,10 @@ final class AgentPaymentsNotices
             return ['error', 'DNA is turned off', "Agents can't pay until <code>DNA_ENABLED</code> or <code>DNA_ENDPOINT</code> is changed in <code>wp-config.php</code> or on your server."];
         }
 
+        if (!function_exists('curl_init')) {
+            return ['error', "DNA can't run", "Install PHP's curl extension. Until then every page is served as if DNA could not be reached."];
+        }
+
         if ($settings['pay_link_path'] === null && Runtime::isSetBySite('DNA_API_KEY') && ShopSetup::payPath() !== null) {
             $line = esc_html("define('DNA_PAY_LINK_PATH', '" . ShopSetup::payPath() . "');");
             return ['info', "Agent payments aren't set up", "This site has a DNA key, but doesn't let agents pay orders. To turn that on, add <code>$line</code> to <code>wp-config.php</code>, and a payment rule for that path in DNA. " . self::openDna()];
@@ -171,7 +175,7 @@ final class AgentPaymentsNotices
     /** `$title` and `$html` are printed as they are: the caller escapes what comes from the shop or from DNA. */
     public static function show($type, $title, $html, $offersConnect = false): void
     {
-        echo '<div class="notice notice-' . $type . '" role="' . ($type === 'error' ? 'alert' : 'status') . "\"><p><strong>$title</strong><br>$html</p>";
+        echo '<div class="notice notice-' . esc_attr($type) . '" role="' . ($type === 'error' ? 'alert' : 'status') . "\"><p><strong>$title</strong><br>$html</p>";
         if ($offersConnect && Connect::problems() === []) AdminHtml::connectButton('Connect again');
         echo '</div>';
     }

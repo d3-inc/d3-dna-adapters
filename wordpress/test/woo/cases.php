@@ -6,6 +6,7 @@ use Automattic\WooCommerce\Utilities\OrderUtil;
 global $failed, $passed, $mails, $pair, $ebook, $wpdb;
 
 require '/cases/harness.php';
+require '/cases/without-curl.php';
 require '/cases/dna.php';
 require '/cases/orders.php';
 require '/cases/agent.php';

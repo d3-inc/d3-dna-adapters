@@ -310,7 +310,8 @@ order as for any other payment. People see the normal payment page.
 - **WooCommerce's `/.well-known/ucp` and `/llms.txt` are served**, not DNA's.
   So is the site's own `/.well-known/x402`. While this shop is set up to be paid,
   whatever your rule in DNA says, the plugin adds one working purchase to that
-  `/llms.txt`. Another plugin's `/llms.txt`, or a file, is left as it is.
+  `/llms.txt`, if the shop has a product it can sell to the example's address in
+  the United States. Another plugin's `/llms.txt`, or a file, is left as it is.
 - WooCommerce's agent checkout has to be on, with guest checkout. Leave
   `/wp-json/d3-dna/` out of rules that block unknown agents: DNA calls it. A
   block DNA sent ahead does not apply there, but one DNA answers with does.

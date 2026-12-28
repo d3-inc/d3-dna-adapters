@@ -18,6 +18,7 @@ final class PayLink
     const NOTED_META = '_d3_dna_noted';
     const REFUSED_META = '_d3_dna_refused';
     const TOLD_META = '_d3_dna_refusal_told';
+    const DELETED_TOLD_S = 604800;
     const SECOND_META = '_d3_dna_second_payment';
 
     /** The order and key a payment link names, or null for anything else. */
@@ -188,12 +189,13 @@ final class PayLink
         return 'completed';
     }
 
-    private static function refuse($order, array $claims): string
+    private static function refuse(?\WC_Order $order, array $claims): string
     {
-        if ($order !== null && self::hasMeta($order, self::TOLD_META, $claims['order'])) return 'canceled';
+        if ($order === null) return self::refuseDeleted($claims);
+        if (self::hasMeta($order, self::TOLD_META, $claims['order'])) return 'canceled';
 
         // Kept before the shop is told, so an answer already given is never taken back.
-        if ($order !== null && !self::hasMeta($order, self::REFUSED_META, $claims['order'])) {
+        if (!self::hasMeta($order, self::REFUSED_META, $claims['order'])) {
             $order->add_meta_data(self::REFUSED_META, $claims['order']);
             // A shop that died while it saved this payment may have left it here.
             if ($order->get_meta(self::ORDER_META) === $claims['order']) {
@@ -207,9 +209,19 @@ final class PayLink
         }
 
         ShopMessages::refundDue($order, $claims);
-        if ($order !== null) {
-            $order->add_meta_data(self::TOLD_META, $claims['order']);
-            $order->save_meta_data();
+        $order->add_meta_data(self::TOLD_META, $claims['order']);
+        $order->save_meta_data();
+
+        return 'canceled';
+    }
+
+    /** No order is left to keep the mark on, and DNA sends a note again when it missed the answer. */
+    private static function refuseDeleted(array $claims): string
+    {
+        $told = 'd3_dna_refusal_told_' . md5($claims['order']);
+        if (get_transient($told) === false) {
+            ShopMessages::refundDue(null, $claims);
+            set_transient($told, 1, self::DELETED_TOLD_S);
         }
 
         return 'canceled';

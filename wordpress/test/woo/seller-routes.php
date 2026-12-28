@@ -37,7 +37,7 @@ foreach ([
     'no body' => null,
 ] as $name => $body) {
     $answer = call('POST', '/checkout-sessions', $body);
-    same("create refuses $name", [$answer['status'] >= 500, isset($answer['json']['id'], $answer['json']['totals'])], [false, false]);
+    same("create refuses $name", [$answer['status'] >= 500, isset($answer['json']['id']), isset($answer['json']['totals'])], [false, false, false]);
 }
 same(
     'a wrong key and a missing order read the same',

@@ -18,7 +18,7 @@ final class AdminHtml
     public static function connectButton($label, $disabled = false, $class = ''): void
     {
         Admin::openForm(Connect::START_ACTION);
-        $attributes = 'class="button button-primary ' . $class . '"' . ($disabled ? ' disabled' : '');
+        $attributes = 'class="button button-primary ' . esc_attr($class) . '"' . ($disabled ? ' disabled' : '');
         echo "<p><button type=\"submit\" $attributes>" . esc_html($label) . '</button></p></form>';
     }
 }

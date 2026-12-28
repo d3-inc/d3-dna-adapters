@@ -70,6 +70,10 @@ SiteStatus::read();
 SiteStatus::read();
 same('once a minute at most', count($dna['asked']), 1);
 
+$GLOBALS['without_curl'] = true;
+same('without curl no agent gets a price, whatever DNA says', $says($page()), ['error', "DNA can't run"]);
+$GLOBALS['without_curl'] = false;
+
 foreach ([
     'checking' => [['ownership' => 'checking'], 'warning', 'Checking that this shop is yours'],
     'payments not switched on' => [['ownership' => null, 'rule' => ['mode' => 'dry-run'] + $status['rule']], 'warning', "Agents can't pay yet"],
@@ -282,6 +286,7 @@ CheckoutTest::start();
 $ended = "UPDATE {$wpdb->options} SET option_value = JSON_SET(option_value, '$.until', 1) WHERE option_name = %s";
 $wpdb->query($wpdb->prepare($ended, CheckoutTest::STATE));
 same('a test that is lost does not end with the last one\'s result', CheckoutTest::read()['reason'], 'not_found');
+same('and the page says so', CheckoutTest::lastResult()['reason'] ?? null, 'not_found');
 $dna['answer'] = ['id' => 'test_a'];
 CheckoutTest::start();
 $newer = null;

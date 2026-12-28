@@ -91,7 +91,12 @@ final class CheckoutTest
 
     public static function lastResult(): ?array
     {
-        return json_decode((string) self::stored(), true)['result'] ?? null;
+        return self::resultIn(self::stored());
+    }
+
+    private static function resultIn(?string $stored): ?array
+    {
+        return json_decode((string) $stored, true)['result'] ?? null;
     }
 
     public static function forget(): void
@@ -103,7 +108,11 @@ final class CheckoutTest
 
     private static function now(): array
     {
-        return self::isRunning(self::stored()) ? ['state' => 'running'] : self::lastResult() ?? ['state' => 'failed', 'reason' => 'not_found'];
+        $stored = self::stored();
+        if (self::isRunning($stored)) return ['state' => 'running'];
+
+        $lost = ['state' => 'failed', 'reason' => 'not_found'];
+        return self::resultIn($stored) ?? ($stored === null ? $lost : self::finish($stored, $lost));
     }
 
     /** Saves how this test ended, unless another tab did or a newer one runs. */
