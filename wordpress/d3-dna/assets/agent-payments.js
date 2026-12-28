@@ -50,6 +50,7 @@
       script.textContent = settings.textContent;
       document.head.append(script);
     }
+
     begin();
   }
 
