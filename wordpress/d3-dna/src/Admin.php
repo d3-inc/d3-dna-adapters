@@ -81,9 +81,20 @@ final class Admin
 
         $response = wp_remote_get(home_url('/'), ['timeout' => 15, 'redirection' => 0, 'sslverify' => false]);
         $edge = is_wp_error($response) ? 'error' : (string) wp_remote_retrieve_header($response, 'x-d3-edge');
-        set_transient('d3_dna_check_' . get_current_user_id(), ['edge' => $edge === '' ? '(none)' : $edge, 'at' => time()], 300);
+        set_transient(self::lastCheckName(), ['edge' => $edge === '' ? '(none)' : $edge, 'at' => time()], 300);
         wp_safe_redirect(self::isShop() ? AgentPaymentsPage::url() : admin_url('tools.php?page=' . self::PAGE));
         exit;
+    }
+
+    private static function lastCheckName()
+    {
+        return 'd3_dna_check_' . get_current_user_id();
+    }
+
+    /** As WordPress keeps it, to show; Connect::shopHost() is what DNA and browsers send. */
+    public static function siteHost()
+    {
+        return (string) Runtime::hostOf(home_url());
     }
 
     /** WooCommerce.php loads that page where the plugin works with the shop. */
@@ -146,7 +157,7 @@ final class Admin
     public static function renderServerDetails()
     {
         // Open where a check was just run, so its result shows.
-        echo '<details' . (get_transient('d3_dna_check_' . get_current_user_id()) ? ' open' : '') . '><summary>Server details</summary>';
+        echo '<details' . (get_transient(self::lastCheckName()) ? ' open' : '') . '><summary>Server details</summary>';
         self::renderDetails();
         echo '</details>';
     }
@@ -155,7 +166,7 @@ final class Admin
     public static function configLines()
     {
         $boot = var_export(dirname(__DIR__) . '/boot.php', true);
-        $hosts = implode(',', Runtime::siteHosts()) ?: (string) Runtime::hostOf(home_url());
+        $hosts = implode(',', Runtime::siteHosts()) ?: self::siteHost();
         return "define('DNA_API_KEY', 'your key from dashboard.d3.com/keys');\n"
             . 'define(\'DNA_HOSTS\', ' . var_export($hosts, true) . ");\n"
             . "if (is_file($boot)) include $boot;";
@@ -165,7 +176,7 @@ final class Admin
     {
         $settings = Runtime::settings();
         $entry = defined('D3_DNA_ENTRY') ? D3_DNA_ENTRY : null;
-        $check = get_transient('d3_dna_check_' . get_current_user_id());
+        $check = get_transient(self::lastCheckName());
         $key = $settings['api_key'];
         $hosts = Runtime::siteHosts();
         $named = array_merge($settings['exclude']['headers'], $settings['exclude']['cookies']);

@@ -30,13 +30,13 @@ final class AgentPaymentsNotices
         'bad_key' => "That doesn't look like a DNA key. Copy it again from your DNA dashboard.",
     ];
 
-    public static function connectFailure($code)
+    public static function connectFailure($code): void
     {
         self::show('error', "The shop wasn't connected", self::CONNECT_FAILURES[$code] ?? self::CONNECT_FAILURES['bad_answer']);
     }
 
     /** What is wrong on this site comes first: DNA can't tell, and its answer would mislead. */
-    public static function status(array $status)
+    public static function status(array $status): void
     {
         self::show(...(self::onThisSite() ?? self::fromError($status['error'] ?? null) ?? self::fromStatus($status)));
     }
@@ -66,7 +66,7 @@ final class AgentPaymentsNotices
         $page = esc_html(Connect::site()) . $path;
         $byHand = array_intersect_key([
             'DNA_PAY_LINK_PATH' => "Set <code>DNA_PAY_LINK_PATH</code> to <code>$path</code>",
-            'DNA_HOSTS' => 'Add <code>' . esc_html((string) Connect::hostOf(home_url())) . '</code> to <code>DNA_HOSTS</code>',
+            'DNA_HOSTS' => 'Add <code>' . esc_html((string) Connect::shopHost()) . '</code> to <code>DNA_HOSTS</code>',
         ], array_flip(array_intersect(Connect::movedSettings(), Connect::overridden())));
         $fix = $byHand === []
             ? self::howToReplaceKey()
@@ -96,7 +96,7 @@ final class AgentPaymentsNotices
 
     private static function fromStatus(array $status): array
     {
-        $site = esc_html((string) Runtime::hostOf(home_url()));
+        $site = esc_html(Admin::siteHost());
         $rule = $status['rule'];
         if ($status['ownership'] === 'taken') {
             return ['error', "Another DNA account already proved that $site is theirs", "Agents can't pay into this account. If that account is yours, connect the shop with it, or remove the site there first. " . self::openDna(), true];
@@ -134,7 +134,7 @@ final class AgentPaymentsNotices
         return AdminHtml::link(SiteApi::dashboard(), 'Open DNA');
     }
 
-    public static function test(array $last)
+    public static function test(array $last): void
     {
         if ($last['state'] === 'passed') {
             $price = $last['price_usd'] === null ? 'the right price' : AdminHtml::dollars($last['price_usd']);
@@ -146,7 +146,7 @@ final class AgentPaymentsNotices
         self::show('error', $title, esc_html($text));
     }
 
-    public static function problems($title, array $problems)
+    public static function problems($title, array $problems): void
     {
         self::show('error', $title, self::textOf($problems));
     }
@@ -168,7 +168,7 @@ final class AgentPaymentsNotices
         return count($shown) === 1 ? $shown[0] : '<ul class="ul-disc"><li>' . implode('</li><li>', $shown) . '</li></ul>';
     }
 
-    public static function show($type, $title, $html, $offersConnect = false)
+    public static function show($type, $title, $html, $offersConnect = false): void
     {
         echo '<div class="notice notice-' . $type . '" role="' . ($type === 'error' ? 'alert' : 'status') . "\"><p><strong>$title</strong><br>$html</p>";
         if ($offersConnect && Connect::problems() === []) AgentPaymentsPage::connectButton('Connect again');

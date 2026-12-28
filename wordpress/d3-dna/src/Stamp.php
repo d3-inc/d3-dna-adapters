@@ -25,7 +25,7 @@ final class Stamp
     const LAST_KEPT_S = 4500;
 
     /** The claims of a token addressed to this shop, checked against DNA's published keys. */
-    public static function read($token, $typ, array $hosts)
+    public static function read($token, $typ, array $hosts): ?array
     {
         $now = self::issuer();
         $claims = $now === null ? null : self::readFrom($now, $token, $typ, $hosts);
@@ -37,7 +37,7 @@ final class Stamp
         return self::readFrom($last['issuer'], $token, $typ, array_merge($hosts, $last['hosts']));
     }
 
-    private static function readFrom($issuer, $token, $typ, array $hosts)
+    private static function readFrom($issuer, $token, $typ, array $hosts): ?array
     {
         $kid = self::keyIdOf($token);
         if ($kid === null) return null;
@@ -49,7 +49,7 @@ final class Stamp
     }
 
     /** The claims, or null. `$want` is typ, iss, hosts (the names this shop answers to) and now. */
-    public static function verify($token, array $keys, array $want)
+    public static function verify($token, array $keys, array $want): ?array
     {
         $kid = self::keyIdOf($token);
         if ($kid === null) return null;
@@ -68,7 +68,7 @@ final class Stamp
         return self::fits($claims, $want) ? $claims : null;
     }
 
-    private static function fits(array $claims, array $want)
+    private static function fits(array $claims, array $want): bool
     {
         $iat = $claims['iat'] ?? null;
         $exp = $claims['exp'] ?? null;
@@ -81,7 +81,7 @@ final class Stamp
             || (($claims['funds'] ?? null) === 'taken' && in_array($claims['host'] ?? null, $want['hosts'], true));
     }
 
-    private static function keyIdOf($token)
+    private static function keyIdOf($token): ?string
     {
         if (!is_string($token) || strlen($token) > self::TOKEN_MAX_BYTES || substr_count($token, '.') !== 2) return null;
 
@@ -89,31 +89,31 @@ final class Stamp
         return is_string($kid) && $kid !== '' ? $kid : null;
     }
 
-    private static function jsonPart($part)
+    private static function jsonPart($part): array
     {
         $value = json_decode(self::unbase64($part), true, 8);
         return is_array($value) ? $value : [];
     }
 
-    private static function unbase64($text)
+    private static function unbase64($text): string
     {
         return (string) base64_decode(strtr((string) $text, '-_', '+/'), true);
     }
 
     /** The DNA this shop is set up with: a note from any other one is not for it. */
-    public static function issuer()
+    public static function issuer(): ?string
     {
         return self::issuerOf(Runtime::settings()['endpoint']);
     }
 
     /** Notes about orders sold until now still count, though nothing more is sold. */
-    public static function keepLast(array $hosts)
+    public static function keepLast(array $hosts): void
     {
         $issuer = self::issuer();
         if ($issuer !== null) update_option(self::LAST, ['issuer' => $issuer, 'hosts' => $hosts, 'until' => time() + self::LAST_KEPT_S], false);
     }
 
-    public static function issuerOf($endpoint)
+    public static function issuerOf($endpoint): ?string
     {
         $host = Runtime::hostOf($endpoint);
         // Whoever could answer for its signing keys could mark any order paid.
@@ -121,7 +121,7 @@ final class Stamp
     }
 
     /** DNA's public keys by id, kept for an hour. `$fresh` asks again for one that is not among them. */
-    public static function keys($issuer, $fresh = false)
+    public static function keys($issuer, $fresh = false): array
     {
         $name = 'd3_dna_keys_' . md5($issuer);
         $kept = get_transient($name);
@@ -142,7 +142,7 @@ final class Stamp
     }
 
     /** The Ed25519 keys in DNA's published list, by id. */
-    public static function keysIn($json)
+    public static function keysIn($json): array
     {
         $list = json_decode((string) $json, true);
         $keys = [];

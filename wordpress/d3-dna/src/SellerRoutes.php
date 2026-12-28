@@ -15,18 +15,18 @@ final class SellerRoutes
     // A stamp we cannot check is no refusal: DNA has the buyer's money by then, and asks again on a 503.
     const ASK_AGAIN = 503;
 
-    public static function register()
+    public static function register(): void
     {
         $session = '/checkout-sessions/(?P<id>[A-Za-z0-9_]{1,200})';
         // The others stay with the setting off: DNA may hold money for an order it sold before.
-        if (WooCommerce::on()) self::route('POST', '/checkout-sessions', 'create');
+        if (WooCommerce::payLinksAreOn()) self::route('POST', '/checkout-sessions', 'create');
         self::route('GET', $session, 'read');
         self::route('POST', $session . '/complete', 'complete');
         self::route('POST', $session . '/cancel', 'cancel');
         self::route('GET', '/orders/(?P<id>[0-9]{1,18})', 'order');
     }
 
-    private static function route($method, $path, $handler)
+    private static function route($method, $path, $handler): void
     {
         register_rest_route(self::SPACE, self::BASE . $path, [
             'methods' => $method,
@@ -36,7 +36,7 @@ final class SellerRoutes
         ]);
     }
 
-    public static function create(\WP_REST_Request $request)
+    public static function create(\WP_REST_Request $request): \WP_REST_Response
     {
         $lines = self::json($request)['line_items'] ?? null;
         $line = is_array($lines) && count($lines) === 1 ? reset($lines) : null;
@@ -44,28 +44,30 @@ final class SellerRoutes
         $target = PayLink::target($item, Runtime::settings()['pay_link_path']);
         $cents = $target === null || !self::askedByOwnName() ? null : PayLink::price(wc_get_order($target['order']), $target['key']);
         $issuer = Stamp::issuer();
-        if ($cents === null || $issuer === null || Stamp::keys($issuer) === []) return self::error(200, 'not_payable', 'This order cannot be paid by an agent.');
+        if ($cents === null || $issuer === null || Stamp::keys($issuer) === []) {
+            return self::error(200, 'not_payable', 'This order cannot be paid by an agent.');
+        }
 
         $expires = time() + PayLink::PRICE_HOLDS_S;
         $id = PayLink::sessionId($target['order'], $cents, $expires);
         return self::session($id, ['order' => $target['order'], 'cents' => $cents, 'expires' => $expires], 'ready_for_complete', 201);
     }
 
-    public static function read(\WP_REST_Request $request)
+    public static function read(\WP_REST_Request $request): \WP_REST_Response
     {
         return self::withSession($request, function ($id, $session, $paid) {
             return self::session($id, $session, $paid ? 'completed' : 'ready_for_complete');
         });
     }
 
-    public static function cancel(\WP_REST_Request $request)
+    public static function cancel(\WP_REST_Request $request): \WP_REST_Response
     {
         return self::withSession($request, function ($id, $session, $paid) {
             return self::session($id, $session, $paid ? 'completed' : 'canceled');
         });
     }
 
-    public static function complete(\WP_REST_Request $request)
+    public static function complete(\WP_REST_Request $request): \WP_REST_Response
     {
         $token = self::json($request)['payment']['instruments'][0]['credential']['token'] ?? null;
         $claims = Stamp::read($token, Stamp::PAID, self::hosts());
@@ -81,7 +83,7 @@ final class SellerRoutes
         return self::session($id, $session, $result);
     }
 
-    public static function order(\WP_REST_Request $request)
+    public static function order(\WP_REST_Request $request): \WP_REST_Response
     {
         $claims = Stamp::read($request->get_header(self::STATUS_AUTH), Stamp::STATUS, self::hosts());
         $order = $claims === null ? null : wc_get_order((int) $request->get_url_params()['id']);
@@ -99,19 +101,19 @@ final class SellerRoutes
     }
 
     /** The names a stamp may be addressed to: the shop's own address, and the hosts its rules are for. */
-    public static function hosts()
+    public static function hosts(): array
     {
-        return array_values(array_unique(array_filter(array_merge([Connect::hostOf(home_url())], Runtime::siteHosts()))));
+        return array_values(array_unique(array_filter(array_merge([Connect::shopHost()], Runtime::siteHosts()))));
     }
 
     /** DNA addresses the stamp to the name it called, so an order is priced only where that stamp will check out. */
-    private static function askedByOwnName()
+    private static function askedByOwnName(): bool
     {
         $asked = Runtime::decidedHost(strtolower(Runtime::requestHost($_SERVER)), Runtime::siteHosts());
         return in_array($asked, self::hosts(), true);
     }
 
-    private static function withSession(\WP_REST_Request $request, callable $answer)
+    private static function withSession(\WP_REST_Request $request, callable $answer): \WP_REST_Response
     {
         $id = $request->get_url_params()['id'];
         $paid = PayLink::paidOrder($id) !== null;
@@ -119,10 +121,11 @@ final class SellerRoutes
         return $session === null ? self::error(404, 'not_found', 'No such session.') : $answer($id, $session, $paid);
     }
 
-    private static function session($id, array $session, $status, $http = 200)
+    private static function session($id, array $session, $status, $http = 200): \WP_REST_Response
     {
         $order = wc_get_order($session['order']);
-        $handler = ['id' => 'd3_stamp', 'version' => self::UCP_VERSION] + ($order instanceof \WC_Order ? ['config' => ['pay_once' => PayLink::purchase($order)]] : []);
+        $handler = ['id' => 'd3_stamp', 'version' => self::UCP_VERSION];
+        if ($order instanceof \WC_Order) $handler['config'] = ['pay_once' => PayLink::purchase($order)];
         $body = [
             'ucp' => self::envelope('success') + ['payment_handlers' => [self::HANDLER => [$handler]]],
             'id' => $id,
@@ -143,26 +146,32 @@ final class SellerRoutes
         return self::answer($http, $body);
     }
 
-    private static function error($http, $code, $text, $status = null)
+    private static function error($http, $code, $text, $status = null): \WP_REST_Response
     {
         $body = [
             'ucp' => self::envelope('error'),
-            'messages' => [['type' => 'error', 'code' => $code, 'content' => $text, 'content_type' => 'plain', 'severity' => $http === self::ASK_AGAIN ? 'recoverable' : 'unrecoverable']],
+            'messages' => [[
+                'type' => 'error',
+                'code' => $code,
+                'content' => $text,
+                'content_type' => 'plain',
+                'severity' => $http === self::ASK_AGAIN ? 'recoverable' : 'unrecoverable',
+            ]],
         ];
         return self::answer($http, $status === null ? $body : $body + ['status' => $status]);
     }
 
-    private static function envelope($status)
+    private static function envelope($status): array
     {
         return ['version' => self::UCP_VERSION, 'status' => $status];
     }
 
-    private static function answer($http, array $body)
+    private static function answer($http, array $body): \WP_REST_Response
     {
         return new \WP_REST_Response($body, $http, ['Cache-Control' => 'no-store, private', 'X-LiteSpeed-Cache-Control' => 'no-cache']);
     }
 
-    private static function json(\WP_REST_Request $request)
+    private static function json(\WP_REST_Request $request): array
     {
         $body = json_decode((string) $request->get_body(), true, 16);
         return is_array($body) ? $body : [];

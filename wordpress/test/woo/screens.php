@@ -50,6 +50,17 @@ foreach (['test money only', 'Paper Lantern &lt;b&gt;', '0x111111111111111111111
 same('and lets a phone break the wallet in half', strpos($html, '0x1111111111111111111<wbr>111111111111111111111') !== false, true);
 same('and no lines to paste, whose placeholder would replace the key it saved', [strpos($html, 'your key from'), strpos($html, 'wp-config.php lines below')], [false, false]);
 same('and never the key', [strpos($html, SITE_KEY), strpos($html, 'Paper Lantern <b>')], [false, false]);
+$scripts = wp_scripts();
+$settings = implode('', (array) $scripts->get_data(AgentPaymentsPage::ASSETS, 'before'));
+same('the test button gets its script, at this version', [$scripts->registered[AgentPaymentsPage::ASSETS]->src, $scripts->registered[AgentPaymentsPage::ASSETS]->ver, in_array(AgentPaymentsPage::ASSETS, $scripts->queue, true)], [plugins_url('d3-dna/assets/agent-payments.js'), explode(':', Runtime::DNA_ADAPTER)[1], true]);
+same('and the address, nonce and actions it calls', array_keys((array) json_decode(preg_replace('~^.*?= |;\s*$~s', '', $settings), true)), ['url', 'nonce', 'start', 'read', 'done']);
+$screen = new ReflectionProperty(AgentPaymentsPage::class, 'screen');
+$screen->setAccessible(true);
+$screen->setValue(null, 'woocommerce_page_d3-dna');
+AgentPaymentsPage::addStyle('woocommerce_page_wc-settings');
+same('other screens get no style', wp_style_is(AgentPaymentsPage::ASSETS), false);
+AgentPaymentsPage::addStyle('woocommerce_page_d3-dna');
+same('this one does', [wp_style_is(AgentPaymentsPage::ASSETS), wp_styles()->registered[AgentPaymentsPage::ASSETS]->src], [true, plugins_url('d3-dna/assets/agent-payments.css')]);
 $asked = $dna['asked'][0];
 same('DNA is asked with the shop\'s key', [$asked['url'], $asked['args']['method'], $asked['args']['headers']['authorization']], ['https://api.d3.com/v1/site-connect/status', 'GET', 'Bearer ' . SITE_KEY]);
 SiteStatus::read();

@@ -15,7 +15,7 @@ final class AdminHtml
         return '$' . number_format((float) $amount, 2);
     }
 
-    public static function openForm($action)
+    public static function openForm($action): void
     {
         echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '"><input type="hidden" name="action" value="' . esc_attr($action) . '">';
         wp_nonce_field($action, '_wpnonce', false);

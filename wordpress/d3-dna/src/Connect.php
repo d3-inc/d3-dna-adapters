@@ -23,10 +23,16 @@ final class Connect
             'plain_permalinks' => (string) get_option('permalink_structure') === '',
             'agent_checkout_off' => !WooUcp::is_enabled(),
             'guest_checkout_off' => get_option('woocommerce_enable_guest_checkout') !== 'yes',
-            'currency' => get_woocommerce_currency() !== 'USD' || wc_get_price_decimals() !== 2,
+            'currency' => !self::pricesInDollars(),
         ], true, true);
 
         return $found === [] && self::payPath() === null ? ['no_checkout_page'] : $found;
+    }
+
+    /** The only prices DNA charges as they are. */
+    public static function pricesInDollars(): bool
+    {
+        return get_woocommerce_currency() === 'USD' && wc_get_price_decimals() === 2;
     }
 
     public static function problems(): array
@@ -34,9 +40,9 @@ final class Connect
         return array_merge(self::shopProblems(), array_keys([
             'no_salts' => !Settings::canSave(),
             // DNA sends the owner back to <site>/wp-admin/.
-            'admin_elsewhere' => admin_url('admin-post.php') !== self::scheme() . '://' . Runtime::hostOf(home_url()) . '/wp-admin/admin-post.php',
+            'admin_elsewhere' => admin_url('admin-post.php') !== self::scheme() . '://' . Admin::siteHost() . '/wp-admin/admin-post.php',
             // It wins, so DNA would wait for a key this shop never sends.
-            'key_elsewhere' => in_array('DNA_API_KEY', self::overridden(), true),
+            'key_elsewhere' => Runtime::isSetBySite('DNA_API_KEY'),
             'dna_address' => SiteApi::dashboard() === null || SiteApi::api() === null,
         ], true, true));
     }
@@ -52,7 +58,7 @@ final class Connect
         $hosts = Runtime::siteHosts();
         return array_keys([
             'DNA_PAY_LINK_PATH' => Runtime::settings()['pay_link_path'] !== self::payPath(),
-            'DNA_HOSTS' => $hosts !== [] && !in_array(self::hostOf(home_url()), $hosts, true),
+            'DNA_HOSTS' => $hosts !== [] && !in_array(self::shopHost(), $hosts, true),
         ], true, true);
     }
 
@@ -69,7 +75,13 @@ final class Connect
         if (!self::isKey($key)) return 'bad_key';
 
         SiteStatus::forget();
-        $saved = Settings::save(['DNA_API_KEY' => $key, 'DNA_HOSTS' => self::hostOf(home_url()), 'DNA_PAY_LINK_PATH' => self::payPath(), 'DNA_ENDPOINT' => null, Settings::KEY_FROM => null]);
+        $saved = Settings::save([
+            'DNA_API_KEY' => $key,
+            'DNA_HOSTS' => self::shopHost(),
+            'DNA_PAY_LINK_PATH' => self::payPath(),
+            'DNA_ENDPOINT' => null,
+            Settings::KEY_FROM => null,
+        ]);
         Admin::updateLoader();
         return $saved ? null : 'not_saved';
     }
@@ -85,7 +97,13 @@ final class Connect
     {
         if (!current_user_can('manage_options') || self::problems() !== []) return '';
 
-        $pending = ['user' => get_current_user_id(), 'verifier' => self::secret(), 'state' => self::secret(), 'site' => self::site(), 'pay_path' => self::payPath()];
+        $pending = [
+            'user' => get_current_user_id(),
+            'verifier' => self::secret(),
+            'state' => self::secret(),
+            'site' => self::site(),
+            'pay_path' => self::payPath(),
+        ];
         set_transient(self::PENDING, $pending, self::PENDING_SECONDS);
 
         return SiteApi::dashboard() . '/connect/wordpress?' . http_build_query([
@@ -110,7 +128,7 @@ final class Connect
     }
 
     /** Redirects, so the code does not stay in the address bar. */
-    public static function handleReturn()
+    public static function handleReturn(): void
     {
         $done = self::finish(wp_unslash($_GET));
         wp_safe_redirect(AgentPaymentsPage::url($done ? [] : ['connect' => self::error()]));
@@ -128,7 +146,7 @@ final class Connect
         CheckoutTest::forget();
         SiteStatus::forget();
         Settings::forget();
-        return !in_array('DNA_API_KEY', self::overridden(), true);
+        return !Runtime::isSetBySite('DNA_API_KEY');
     }
 
     private static function exchange(array $query): ?string
@@ -138,7 +156,9 @@ final class Connect
         $pending = get_transient(self::PENDING);
         $state = $query['state'] ?? null;
         $code = $query['code'] ?? null;
-        if (!is_array($pending) || $pending['user'] !== get_current_user_id() || !is_string($state) || !is_string($code) || $code === '' || !hash_equals($pending['state'], $state)) return 'state_invalid';
+        if (!is_array($pending) || $pending['user'] !== get_current_user_id()) return 'state_invalid';
+        if (!is_string($code) || $code === '') return 'state_invalid';
+        if (!is_string($state) || !hash_equals($pending['state'], $state)) return 'state_invalid';
         // Before the claim, or a disconnect between the two would be missed.
         set_transient(self::EXCHANGING, 1, self::PENDING_SECONDS);
         // Deleting is the claim: of two requests with one state, one goes on.
@@ -177,7 +197,13 @@ final class Connect
         if (!is_string($path) || ShopPolicy::payPath($path) !== $pending['pay_path']) return null;
         if (!SiteApi::isSafeAddress($endpoint, SiteApi::isLocal())) return null;
 
-        return ['DNA_API_KEY' => $key, 'DNA_HOSTS' => implode(',', $hosts), 'DNA_PAY_LINK_PATH' => $pending['pay_path'], 'DNA_ENDPOINT' => $endpoint, Settings::KEY_FROM => SiteApi::api()];
+        return [
+            'DNA_API_KEY' => $key,
+            'DNA_HOSTS' => implode(',', $hosts),
+            'DNA_PAY_LINK_PATH' => $pending['pay_path'],
+            'DNA_ENDPOINT' => $endpoint,
+            Settings::KEY_FROM => SiteApi::api(),
+        ];
     }
 
     /** The path WooCommerce's payment links sit under, whatever the shop calls its checkout page. */
@@ -202,7 +228,13 @@ final class Connect
 
     public static function site(): string
     {
-        return self::scheme() . '://' . self::hostOf(home_url());
+        return self::scheme() . '://' . self::shopHost();
+    }
+
+    /** The shop's own name, as DNA and browsers send it. */
+    public static function shopHost(): ?string
+    {
+        return self::hostOf(home_url());
     }
 
     /** As browsers and DNA write it: WordPress keeps `café.example` as it was typed. */

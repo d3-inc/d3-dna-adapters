@@ -51,7 +51,7 @@ TEXT;
         return $response;
     }
 
-    private static function withHint(\WP_REST_Response $response)
+    private static function withHint(\WP_REST_Response $response): \WP_REST_Response
     {
         $data = $response->get_data();
         if (!is_array($data) || ($data['status'] ?? null) !== 'requires_escalation' || !self::payable($data['continue_url'] ?? null)) return $response;
@@ -65,7 +65,7 @@ TEXT;
     }
 
     /** Whether DNA would be given a price at this link. */
-    private static function payable($url)
+    private static function payable($url): bool
     {
         $host = Connect::hostOf($url);
         if ($host === null || !in_array($host, SellerRoutes::hosts(), true)) return false;
@@ -75,7 +75,7 @@ TEXT;
         return $target !== null && PayLink::price(wc_get_order($target['order']), $target['key']) !== null;
     }
 
-    private static function withNote(\WP_REST_Response $response)
+    private static function withNote(\WP_REST_Response $response): \WP_REST_Response
     {
         $data = $response->get_data();
         // The cart's items and coupons are lists: a name in one makes it an object.
@@ -104,11 +104,18 @@ TEXT;
     }
 
     /** One an agent can put in a cart by its id alone: a variation that leaves an option open can't be. */
-    private static function somethingToBuy()
+    private static function somethingToBuy(): ?\WC_Product
     {
         if (!isset(WC()->countries->get_allowed_countries()[self::ADDRESS['address_country']])) return null;
 
-        $products = wc_get_products(['type' => ['simple', 'variation'], 'status' => 'publish', 'stock_status' => 'instock', 'orderby' => 'ID', 'order' => 'ASC', 'limit' => 20]);
+        $products = wc_get_products([
+            'type' => ['simple', 'variation'],
+            'status' => 'publish',
+            'stock_status' => 'instock',
+            'orderby' => 'ID',
+            'order' => 'ASC',
+            'limit' => 20,
+        ]);
         foreach ($products as $product) {
             if (in_array('', $product->get_attributes(), true)) continue;
             if ($product->needs_shipping() && !self::shipsToExample()) continue;
@@ -119,7 +126,7 @@ TEXT;
     }
 
     /** By a method of WooCommerce's own with a price for any cart: others may want a minimum, or ask a carrier. */
-    private static function shipsToExample()
+    private static function shipsToExample(): bool
     {
         $to = ['country' => self::ADDRESS['address_country'], 'state' => self::ADDRESS['address_region'], 'postcode' => self::ADDRESS['postal_code']];
         if (!isset(WC()->countries->get_shipping_countries()[$to['country']])) return false;
@@ -133,14 +140,13 @@ TEXT;
     }
 
     /** An order placed now could be priced: PayLink::price()'s conditions on the shop, and WooCommerce's agent checkout on. */
-    private static function sellsToAgents()
+    private static function sellsToAgents(): bool
     {
-        return Stamp::issuer() !== null && get_woocommerce_currency() === 'USD' && wc_get_price_decimals() === 2
-            && WooUcp::is_enabled() && WooUcp::is_checkout_enabled();
+        return Stamp::issuer() !== null && Connect::pricesInDollars() && WooUcp::is_enabled() && WooUcp::is_checkout_enabled();
     }
 
     /** A cart with nothing to pay makes no payment link. */
-    private static function isFree(array $cart)
+    private static function isFree(array $cart): bool
     {
         $total = ((array) ($cart['totals'] ?? []))['total_price'] ?? null;
         return !empty($cart['items']) && $total !== null && (int) $total === 0;

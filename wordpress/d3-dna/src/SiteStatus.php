@@ -26,7 +26,7 @@ final class SiteStatus
         return $status;
     }
 
-    public static function forget()
+    public static function forget(): void
     {
         delete_transient(self::KEPT);
     }
@@ -34,9 +34,9 @@ final class SiteStatus
     public static function limitToTest(array $status): ?string
     {
         $rule = $status['rule'] ?? null;
-        return ($status['ownership'] ?? null) === 'confirmed' && $rule !== null && $rule['mode'] === 'enforce' && !$rule['overridden'] && (float) $rule['limit_usd'] >= 0.01
-            ? $rule['limit_usd']
-            : null;
+        if (($status['ownership'] ?? null) !== 'confirmed' || $rule === null) return null;
+
+        return $rule['mode'] === 'enforce' && !$rule['overridden'] && (float) $rule['limit_usd'] >= 0.01 ? $rule['limit_usd'] : null;
     }
 
     /** Only what the screen shows, each in the shape it expects. */

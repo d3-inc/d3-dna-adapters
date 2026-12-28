@@ -5,7 +5,10 @@ namespace D3\Dna;
 
 final class SiteApi
 {
-    const ERRORS = ['code_invalid', 'site_mismatch', 'not_allowed', 'rate_limited', 'invalid_key', 'not_connected', 'not_confirmed', 'invalid_pay_url', 'not_found'];
+    const ERRORS = [
+        'code_invalid', 'site_mismatch', 'not_allowed', 'rate_limited', 'invalid_key',
+        'not_connected', 'not_confirmed', 'invalid_pay_url', 'not_found',
+    ];
 
     /** DNA's answer, or one of ERRORS, 'unreachable', 'bad_answer' or 'dna_address' as text. */
     public static function call($method, $path, $body = null, $key = null, $timeout = 20)

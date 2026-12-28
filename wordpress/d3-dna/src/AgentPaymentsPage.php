@@ -15,7 +15,7 @@ final class AgentPaymentsPage
     /** WordPress's name for this screen, or false where the user may not open it. */
     private static $screen = false;
 
-    public static function register()
+    public static function register(): void
     {
         add_action('admin_menu', [self::class, 'addPage'], 55);
         add_action('admin_enqueue_scripts', [self::class, 'addStyle']);
@@ -26,12 +26,12 @@ final class AgentPaymentsPage
         add_action('admin_post_' . self::DISCONNECT_ACTION, [self::class, 'handleDisconnect']);
     }
 
-    public static function addPage()
+    public static function addPage(): void
     {
         self::$screen = add_submenu_page('woocommerce', 'Agent payments', 'Agent payments', 'manage_options', Admin::PAGE, [self::class, 'render']);
     }
 
-    public static function addStyle($screen)
+    public static function addStyle($screen): void
     {
         $style = self::asset('agent-payments.css');
         if ($screen === self::$screen && $style !== null) wp_enqueue_style(self::ASSETS, $style, [], self::version());
@@ -73,7 +73,7 @@ final class AgentPaymentsPage
         return add_query_arg($query, admin_url('admin.php?page=' . Admin::PAGE));
     }
 
-    public static function handleConnect()
+    public static function handleConnect(): void
     {
         self::allow(self::CONNECT_ACTION);
         $address = Connect::start();
@@ -83,7 +83,7 @@ final class AgentPaymentsPage
         exit;
     }
 
-    public static function handleKey()
+    public static function handleKey(): void
     {
         self::allow(self::KEY_ACTION);
         $problem = Connect::saveKey(wp_unslash($_POST['key'] ?? null));
@@ -91,7 +91,7 @@ final class AgentPaymentsPage
         exit;
     }
 
-    public static function handleDisconnect()
+    public static function handleDisconnect(): void
     {
         self::allow(self::DISCONNECT_ACTION);
         Connect::disconnect();
@@ -99,7 +99,7 @@ final class AgentPaymentsPage
         exit;
     }
 
-    public static function render()
+    public static function render(): void
     {
         if (!current_user_can('manage_options')) return;
 
@@ -112,7 +112,7 @@ final class AgentPaymentsPage
         echo '</div>';
     }
 
-    private static function renderStart()
+    private static function renderStart(): void
     {
         if (self::asked('disconnected') !== '') {
             AgentPaymentsNotices::show('info', 'Disconnected from DNA', "Agents can't pay on this shop now. Its rule and key are still in DNA until you remove them there. " . AdminHtml::link(SiteApi::dashboard(), 'Open DNA'));
@@ -131,7 +131,7 @@ final class AgentPaymentsPage
         Admin::renderServerDetails();
     }
 
-    private static function renderKeyForm()
+    private static function renderKeyForm(): void
     {
         echo '<details><summary>Already have a key? Enter it by hand</summary>';
         if (!Settings::canSave()) {
@@ -145,14 +145,16 @@ final class AgentPaymentsPage
         }
 
         AdminHtml::openForm(self::KEY_ACTION);
-        echo '<p><label for="d3-dna-key">DNA key</label></p><p><input type="password" id="d3-dna-key" name="key" class="regular-text" required autocomplete="off" spellcheck="false" aria-describedby="d3-dna-key-help"></p>';
+        echo '<p><label for="d3-dna-key">DNA key</label></p>';
+        echo '<p><input type="password" id="d3-dna-key" name="key" class="regular-text" required autocomplete="off" spellcheck="false"';
+        echo ' aria-describedby="d3-dna-key-help"></p>';
         $path = Connect::payPath();
         $page = 'your order payment page' . ($path === null ? '' : ', <code>' . esc_html($path) . '</code>,');
         echo '<p class="description" id="d3-dna-key-help">Make one in DNA, and set up a payment rule for ' . $page . ' there too. ' . AdminHtml::link(SiteApi::dashboard(), 'Open DNA') . '</p>';
         echo '<p><button type="submit" class="button">Save key</button></p></form></details>';
     }
 
-    private static function renderConnected()
+    private static function renderConnected(): void
     {
         $status = SiteStatus::read();
         $last = CheckoutTest::lastResult();
@@ -175,16 +177,18 @@ final class AgentPaymentsPage
         self::renderDisconnect($status);
     }
 
-    private static function renderTest()
+    private static function renderTest(): void
     {
         $script = self::asset('agent-payments.js');
-        echo '<div class="card"><h2 class="title">Test my checkout</h2><p class="description">DNA opens a temporary order as an agent would, reads the price and stops before paying.</p>';
+        echo '<div class="card"><h2 class="title">Test my checkout</h2>';
+        echo '<p class="description">DNA opens a temporary order as an agent would, reads the price and stops before paying.</p>';
         if ($script === null) {
             echo '<p>Part of the plugin is missing: reinstall it.</p></div>';
             return;
         }
 
-        echo '<p><button type="button" class="button button-primary" id="d3-dna-test">Test my checkout</button> <span id="d3-dna-testing" role="status"></span></p></div>';
+        echo '<p><button type="button" class="button button-primary" id="d3-dna-test">Test my checkout</button> ';
+        echo '<span id="d3-dna-testing" role="status"></span></p></div>';
         $settings = wp_json_encode([
             'url' => admin_url('admin-ajax.php'),
             'nonce' => wp_create_nonce(CheckoutTest::START_ACTION),
@@ -196,7 +200,7 @@ final class AgentPaymentsPage
         wp_add_inline_script(self::ASSETS, "var d3DnaCheckoutTest = $settings;", 'before');
     }
 
-    private static function renderRows(array $rows)
+    private static function renderRows(array $rows): void
     {
         echo '<table class="widefat"><tbody>';
         foreach ($rows as list($label, $text, $note, $state, $tone)) {
@@ -229,7 +233,7 @@ final class AgentPaymentsPage
 
     private static function ownershipRow(array $status): array
     {
-        $site = esc_html((string) Runtime::hostOf(home_url()));
+        $site = esc_html(Admin::siteHost());
         $checked = $status['checked_at'];
         switch ($status['ownership']) {
             case 'confirmed':
@@ -249,7 +253,8 @@ final class AgentPaymentsPage
         $payout = $status['payout'];
         if ($payout === null) return ['Payout wallet', "DNA didn't give its details. Try again in a minute.", '', 'Unknown', 'warn'];
 
-        $balance = $payout['balance_usd'] === null ? '' : 'Balance ' . AdminHtml::dollars($payout['balance_usd']) . ' in ' . ($status['test_money'] ? 'test USDC' : 'USDC');
+        $token = $status['test_money'] ? 'test USDC' : 'USDC';
+        $balance = $payout['balance_usd'] === null ? '' : 'Balance ' . AdminHtml::dollars($payout['balance_usd']) . " in $token";
         // On a phone it breaks in half, not one character short.
         $address = implode('<wbr>', array_map('esc_html', str_split($payout['address'], (int) ceil(strlen($payout['address']) / 2))));
         return ['Payout wallet', "<code>$address</code>", $balance, 'Ready', 'good'];
@@ -277,7 +282,7 @@ final class AgentPaymentsPage
         return ['Shop speed', $text, $note, $ms > self::CLOSE_MS ? 'Close to limit' : 'Good', $ms > self::CLOSE_MS ? 'warn' : 'good'];
     }
 
-    private static function renderDisconnect(array $status)
+    private static function renderDisconnect(array $status): void
     {
         if (Runtime::isSetBySite('DNA_API_KEY')) {
             echo '<p class="description">The key is set in <code>wp-config.php</code> or on your server. To disconnect, remove <code>DNA_API_KEY</code> there.</p>';
@@ -290,10 +295,11 @@ final class AgentPaymentsPage
         echo '<p><button type="submit" class="button">Disconnect</button></p></form></details>';
     }
 
-    public static function connectButton($label, $disabled = false, $class = '')
+    public static function connectButton($label, $disabled = false, $class = ''): void
     {
         AdminHtml::openForm(self::CONNECT_ACTION);
-        echo '<p><button type="submit" class="button button-primary ' . $class . '"' . ($disabled ? ' disabled' : '') . '>' . esc_html($label) . '</button></p></form>';
+        $attributes = 'class="button button-primary ' . $class . '"' . ($disabled ? ' disabled' : '');
+        echo "<p><button type=\"submit\" $attributes>" . esc_html($label) . '</button></p></form>';
     }
 
     private static function asked($name): string
@@ -301,7 +307,7 @@ final class AgentPaymentsPage
         return is_string($_GET[$name] ?? null) ? sanitize_key($_GET[$name]) : '';
     }
 
-    private static function allow($action)
+    private static function allow($action): void
     {
         if (!current_user_can('manage_options')) wp_die('', 403);
         check_admin_referer($action);

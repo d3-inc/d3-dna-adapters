@@ -18,7 +18,7 @@ final class Settings
     private static $values = null;
 
     /** A saved setting, or null: none saved, not readable, or WordPress's options not loaded yet. */
-    public static function get($name)
+    public static function get($name): ?string
     {
         if (!function_exists('get_option')) return null;
 
@@ -32,7 +32,7 @@ final class Settings
     }
 
     /** Saves these over what is there; null takes one out. False when the site has no salts of its own to encrypt with. */
-    public static function save(array $values)
+    public static function save(array $values): bool
     {
         $kept = self::open(get_option(self::OPTION)) ?? [];
         foreach (array_merge(self::NAMES, [self::KEY_FROM]) as $name) {
@@ -53,26 +53,26 @@ final class Settings
         return self::open(get_option(self::OPTION)) === $kept;
     }
 
-    public static function forget()
+    public static function forget(): void
     {
         self::$values = null;
         delete_option(self::OPTION);
     }
 
     /** False when the site has no salts of its own to encrypt with. */
-    public static function canSave()
+    public static function canSave(): bool
     {
         return self::key() !== null;
     }
 
     /** Whether something is saved that these salts do not open: they changed since. */
-    public static function unreadable()
+    public static function unreadable(): bool
     {
         $sealed = get_option(self::OPTION);
         return $sealed !== false && self::open($sealed) === null;
     }
 
-    private static function seal(array $values)
+    private static function seal(array $values): ?string
     {
         $key = self::key();
         if ($key === null) return null;
@@ -81,7 +81,7 @@ final class Settings
         return base64_encode($nonce . sodium_crypto_secretbox(Protocol::jsonEncode((object) $values), $nonce, $key));
     }
 
-    private static function open($sealed)
+    private static function open($sealed): ?array
     {
         $key = self::key();
         $bytes = is_string($sealed) ? (string) base64_decode($sealed, true) : '';
@@ -94,7 +94,7 @@ final class Settings
     }
 
     /** From the constants, not wp_salt(): the must-use loader runs DNA before WordPress defines that. */
-    private static function key()
+    private static function key(): ?string
     {
         if (!function_exists('sodium_crypto_secretbox')) return null;
 

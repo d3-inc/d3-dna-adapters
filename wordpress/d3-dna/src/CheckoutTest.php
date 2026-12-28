@@ -17,21 +17,21 @@ final class CheckoutTest
     const PRICE_USD = 1.0;
     const REASONS = ['no_402', 'too_slow', 'blocked', 'unreachable', 'price_mismatch'];
 
-    public static function register()
+    public static function register(): void
     {
         add_action('wp_ajax_' . self::START_ACTION, [self::class, 'handleStart']);
         add_action('wp_ajax_' . self::READ_ACTION, [self::class, 'handleRead']);
         add_action(self::CLEAN_UP, [self::class, 'remove']);
     }
 
-    public static function handleStart()
+    public static function handleStart(): void
     {
         self::answer(function () {
             return self::start();
         });
     }
 
-    public static function handleRead()
+    public static function handleRead(): void
     {
         self::answer(function () {
             return self::read();
@@ -92,7 +92,7 @@ final class CheckoutTest
         return json_decode((string) self::stored(), true)['result'] ?? null;
     }
 
-    public static function forget()
+    public static function forget(): void
     {
         $order = json_decode((string) self::stored(), true)['order'] ?? null;
         delete_option(self::STATE);
@@ -132,13 +132,17 @@ final class CheckoutTest
     private static function change(?string $from, string $to): bool
     {
         global $wpdb;
-        return 1 === ($from === null
-            ? $wpdb->query($wpdb->prepare("INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')", self::STATE, $to))
-            : $wpdb->query($wpdb->prepare("UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND option_value = %s", $to, self::STATE, $from)));
+        if ($from === null) {
+            $insert = "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')";
+            return $wpdb->query($wpdb->prepare($insert, self::STATE, $to)) === 1;
+        }
+
+        $update = "UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND option_value = %s";
+        return $wpdb->query($wpdb->prepare($update, $to, self::STATE, $from)) === 1;
     }
 
     /** Only an order made here, and never one that was paid. */
-    public static function remove($id)
+    public static function remove($id): void
     {
         $order = wc_get_order($id);
         if (!$order instanceof \WC_Order || $order->get_created_via() !== self::VIA || $order->get_date_paid()) return;
@@ -176,12 +180,12 @@ final class CheckoutTest
         }
     }
 
-    private static function removeLeftOvers()
+    private static function removeLeftOvers(): void
     {
         foreach (wc_get_orders(['created_via' => self::VIA, 'limit' => 20, 'return' => 'ids']) as $id) self::remove($id);
     }
 
-    private static function answer(callable $do)
+    private static function answer(callable $do): void
     {
         check_ajax_referer(self::START_ACTION);
         if (!current_user_can('manage_options')) wp_send_json(['state' => 'failed', 'reason' => 'not_allowed'], 403);

@@ -25,12 +25,12 @@ final class PayLink
     const SECOND_META = '_d3_dna_second_payment';
 
     /** The order and key a payment link names, or null for anything else. */
-    public static function target($item, $payPath)
+    public static function target($item, $payPath): ?array
     {
         return is_string($payPath) ? self::read($item, preg_quote($payPath, '~')) : null;
     }
 
-    private static function read($link, $pathPattern)
+    private static function read($link, $pathPattern): ?array
     {
         if (!is_string($link)) return null;
 
@@ -43,7 +43,7 @@ final class PayLink
     }
 
     /** What an agent pays for this order, in cents, or null when it must not be sold to one. */
-    public static function price($order, $key)
+    public static function price($order, $key): ?int
     {
         if (!$order instanceof \WC_Order || $order->get_type() !== 'shop_order') return null;
         if ($order->get_order_key() === '' || !hash_equals($order->get_order_key(), (string) $key)) return null;
@@ -58,7 +58,7 @@ final class PayLink
     }
 
     /** The payment page's own stock check (WC_Shortcode_Checkout::order_pay), for a pending order too: its hold may have run out. */
-    private static function inStock(\WC_Order $order)
+    private static function inStock(\WC_Order $order): bool
     {
         if ($order->get_data_store()->get_stock_reduced($order->get_id())) return true;
 
@@ -87,26 +87,26 @@ final class PayLink
      * The name DNA takes one payment for: the same through every link to this
      * order, and unlike another shop's order with the same number.
      */
-    public static function purchase(\WC_Order $order)
+    public static function purchase(\WC_Order $order): string
     {
         return 'wco_' . substr(hash('sha256', 'd3-dna-order ' . $order->get_id() . ' ' . $order->get_order_key()), 0, 40);
     }
 
     /** A session id that carries its own order, price and expiry, signed: pricing an order writes nothing to the shop. */
-    public static function sessionId($order, $cents, $expires)
+    public static function sessionId($order, $cents, $expires): string
     {
         $body = "wcp_{$order}_{$cents}_{$expires}_" . bin2hex(random_bytes(6));
         return $body . '_' . self::sign($body);
     }
 
     /** The order, cents and expiry of a session this shop made, or null for another's or one too old. */
-    public static function readSessionId($id, $now)
+    public static function readSessionId($id, $now): ?array
     {
         $session = self::parseSessionId($id);
         return $session !== null && $session['expires'] + self::SESSION_KEPT_S >= $now ? $session : null;
     }
 
-    private static function parseSessionId($id)
+    private static function parseSessionId($id): ?array
     {
         if (!is_string($id) || preg_match('/^(wcp_([0-9]+)_([0-9]+)_([0-9]+)_[0-9a-f]{12})_([0-9a-f]{40})$/D', $id, $found) !== 1) return null;
         if (!hash_equals(self::sign($found[1]), $found[5])) return null;
@@ -114,13 +114,13 @@ final class PayLink
         return ['order' => (int) $found[2], 'cents' => (int) $found[3], 'expires' => (int) $found[4]];
     }
 
-    private static function sign($body)
+    private static function sign($body): string
     {
         return substr(hash_hmac('sha256', 'd3-dna-session ' . $body, wp_salt('auth')), 0, 40);
     }
 
     /** A dollar amount as DNA signs it, `12.490000`, in cents; null for one with a part of a cent. */
-    public static function centsOf($usd)
+    public static function centsOf($usd): ?int
     {
         if (!is_string($usd) || preg_match('/^([0-9]{1,12})(?:\.([0-9]{2})0{0,4})?$/D', $usd, $found) !== 1) return null;
 
@@ -128,7 +128,7 @@ final class PayLink
     }
 
     /** A session's order once this session paid it, however old the session is. */
-    public static function paidOrder($id)
+    public static function paidOrder($id): ?\WC_Order
     {
         $session = self::parseSessionId($id);
         $order = $session === null ? null : wc_get_order($session['order']);
@@ -140,7 +140,7 @@ final class PayLink
      * 'completed' and 'canceled' are final; 'busy' has DNA ask again. DNA has
      * the money by now, so 'canceled' tells the shop to send it back.
      */
-    public static function complete(array $claims, $sessionId)
+    public static function complete(array $claims, $sessionId): string
     {
         if (($claims['quote_ref'] ?? null) !== $sessionId) return 'busy';
 
@@ -169,12 +169,12 @@ final class PayLink
         return $order instanceof \WC_Order && self::landed($order, $claims['order']) ? self::confirm($order, $claims, $sessionId, false) : 'busy';
     }
 
-    private static function isLate(array $claims)
+    private static function isLate(array $claims): bool
     {
         return !is_int($claims['fulfil_by'] ?? null) || $claims['fulfil_by'] <= time();
     }
 
-    private static function sellsAt(\WC_Order $order, $target, array $session, array $claims)
+    private static function sellsAt(\WC_Order $order, $target, array $session, array $claims): bool
     {
         return $target !== null
             && $target['order'] === $session['order']
@@ -183,7 +183,7 @@ final class PayLink
             && self::price($order, $target['key']) === $session['cents'];
     }
 
-    private static function record(\WC_Order $order, array $claims, $sessionId)
+    private static function record(\WC_Order $order, array $claims, $sessionId): void
     {
         $order->set_payment_method(self::METHOD);
         $order->set_payment_method_title(self::METHOD_TITLE);
@@ -197,7 +197,7 @@ final class PayLink
      * One storage saves the meta first and the paid date last, the other the
      * reverse, so a shop that died between them has only one of the two.
      */
-    private static function landed(\WC_Order $order, $dnaOrder)
+    private static function landed(\WC_Order $order, $dnaOrder): bool
     {
         if ($order->get_meta(self::ORDER_META) !== $dnaOrder && $order->get_transaction_id() !== $dnaOrder) return false;
 
@@ -205,7 +205,7 @@ final class PayLink
     }
 
     /** Finishes what a shop that died left undone, and writes the payment note once. */
-    private static function confirm(\WC_Order $order, array $claims, $sessionId, $again)
+    private static function confirm(\WC_Order $order, array $claims, $sessionId, $again): string
     {
         if (!$order->get_date_paid() || $order->get_meta(self::ORDER_META) !== $claims['order']) {
             self::record($order, $claims, $sessionId);
@@ -232,7 +232,7 @@ final class PayLink
         return 'completed';
     }
 
-    private static function refuse($order, array $claims)
+    private static function refuse($order, array $claims): string
     {
         if ($order !== null && self::hasMeta($order, self::TOLD_META, $claims['order'])) return 'canceled';
 
@@ -250,7 +250,8 @@ final class PayLink
             if (!$order instanceof \WC_Order || !self::hasMeta($order, self::REFUSED_META, $claims['order'])) return 'busy';
         }
 
-        self::tellShop($order, $order === null ? 'Refund an AI agent\'s payment' : sprintf('Refund an AI agent\'s payment for order %s', $order->get_order_number()), sprintf(
+        $subject = 'Refund an AI agent\'s payment' . ($order === null ? '' : ' for order ' . $order->get_order_number());
+        self::tellShop($order, $subject, sprintf(
             'An AI agent paid %s in USDC through DNA (%s), but %s could no longer take the payment: it was paid, cancelled, changed or deleted in the meantime, or the payment came too late. The money is in your D3 wallet, so send it back from there to %s. DNA order: %s.',
             self::amountText($claims),
             Runtime::hostOf($claims['iss']),
@@ -270,20 +271,20 @@ final class PayLink
      * On woocommerce_pre_payment_complete. The normal payment page takes no
      * lock, so a person can pay an order an agent paid a moment before.
      */
-    public static function flagSecondPayment($orderId, $transaction = '')
+    public static function flagSecondPayment($orderId, $transaction = ''): void
     {
         $order = self::fresh((int) $orderId);
         if ($order instanceof \WC_Order && $order->get_date_paid()) self::flag($order, (string) $transaction);
     }
 
     /** After a payment or a new status: one that was saved over DNA's, or came with no call to payment_complete(). */
-    public static function flagOtherPayment($orderId)
+    public static function flagOtherPayment($orderId): void
     {
         $order = self::fresh((int) $orderId);
         if ($order instanceof \WC_Order && $order->get_transaction_id() !== '') self::flag($order, $order->get_transaction_id());
     }
 
-    private static function flag(\WC_Order $order, $transaction)
+    private static function flag(\WC_Order $order, $transaction): void
     {
         $dnaOrder = (string) $order->get_meta(self::ORDER_META);
         $second = $transaction === '' ? 'no transaction id' : $transaction;
@@ -302,7 +303,7 @@ final class PayLink
     }
 
     /** Money the shop has to send back: a note on its order if there still is one, and an email to whoever hears of new orders. */
-    private static function tellShop($order, $subject, $text)
+    private static function tellShop($order, $subject, $text): void
     {
         if ($order !== null) $order->add_order_note($text);
 
@@ -314,7 +315,7 @@ final class PayLink
         );
     }
 
-    private static function hasMeta(\WC_Order $order, $name, $value)
+    private static function hasMeta(\WC_Order $order, $name, $value): bool
     {
         foreach ($order->get_meta($name, false) as $meta) {
             if ($meta->value === $value) return true;
@@ -323,13 +324,13 @@ final class PayLink
         return false;
     }
 
-    private static function amountText(array $claims)
+    private static function amountText(array $claims): string
     {
         $cents = self::centsOf($claims['amount_usd'] ?? null);
         return $cents === null ? 'an amount' : sprintf('$%d.%02d', intdiv($cents, 100), $cents % 100);
     }
 
-    private static function payerOf(array $claims)
+    private static function payerOf(array $claims): string
     {
         $payer = $claims['payer'] ?? null;
         return is_string($payer) && preg_match('/^[A-Za-z0-9:._-]{1,128}$/D', $payer) === 1 ? $payer : 'the payer named on the DNA dashboard';

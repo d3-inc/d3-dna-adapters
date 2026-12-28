@@ -7,9 +7,13 @@ final class WooCommerce
 {
     // The first with an agent checkout; its order lock came one version before.
     const OLDEST = '11.4';
-    const FILES = ['Protocol', 'Memory', 'InputStream', 'Settings', 'ShopPolicy', 'Runtime', 'Stamp', 'PayLink', 'SellerRoutes', 'AgentHint', 'SiteApi', 'SiteStatus', 'Connect', 'CheckoutTest', 'Admin', 'AdminHtml', 'AgentPaymentsNotices', 'AgentPaymentsPage'];
+    const FILES = [
+        'Protocol', 'Memory', 'InputStream', 'Settings', 'ShopPolicy', 'Runtime',
+        'Stamp', 'PayLink', 'SellerRoutes', 'AgentHint', 'SiteApi', 'SiteStatus', 'Connect', 'CheckoutTest',
+        'Admin', 'AdminHtml', 'AgentPaymentsNotices', 'AgentPaymentsPage',
+    ];
 
-    public static function register($pluginFile)
+    public static function register($pluginFile): void
     {
         add_action('before_woocommerce_init', function () use ($pluginFile) {
             if (!class_exists('Automattic\WooCommerce\Utilities\FeaturesUtil')) return;
@@ -19,7 +23,7 @@ final class WooCommerce
         add_action('woocommerce_init', [self::class, 'start']);
     }
 
-    public static function start()
+    public static function start(): void
     {
         if (!defined('WC_VERSION') || version_compare(WC_VERSION, self::OLDEST, '<') || !self::load()) return;
 
@@ -31,21 +35,21 @@ final class WooCommerce
         add_action('admin_post_' . Connect::RETURN_ACTION, [Connect::class, 'handleReturn']);
         CheckoutTest::register();
         AgentPaymentsPage::register();
-        if (!self::on()) return;
+        if (!self::payLinksAreOn()) return;
 
         add_filter('rest_request_after_callbacks', [AgentHint::class, 'apply'], 10, 3);
         add_filter('woocommerce_llms_txt_agentic_section', [AgentHint::class, 'howToBuy']);
     }
 
     /** Whether agents may pay this shop's payment links: a pay path is set, and DNA is on. */
-    public static function on()
+    public static function payLinksAreOn(): bool
     {
         $settings = Runtime::settings();
         return $settings['pay_link_path'] !== null && $settings['endpoint'] !== null;
     }
 
     /** boot.php loads the first six on the web, and none under wp-cli. */
-    private static function load()
+    private static function load(): bool
     {
         foreach (self::FILES as $name) {
             if (!is_file(__DIR__ . "/$name.php")) return false;

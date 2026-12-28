@@ -21,7 +21,7 @@ mkdir -p release
 git archive --format=zip --prefix=d3-dna/ HEAD:wordpress/d3-dna > release/d3-dna.zip
 
 listed=$(unzip -Z1 release/d3-dna.zip)
-for file in d3-dna/d3-dna.php d3-dna/boot.php d3-dna/src/Runtime.php; do
+for file in d3-dna/d3-dna.php d3-dna/boot.php d3-dna/src/Runtime.php d3-dna/assets/agent-payments.js d3-dna/assets/agent-payments.css; do
   grep -qx "$file" <<<"$listed" || { echo "release/d3-dna.zip has no $file" >&2; exit 1; }
 done
 if grep -v '^d3-dna/' <<<"$listed"; then
