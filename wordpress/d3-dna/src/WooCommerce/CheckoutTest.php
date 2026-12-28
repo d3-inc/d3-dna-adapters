@@ -44,7 +44,11 @@ final class CheckoutTest
         // Another would delete the order DNA is reading.
         if (self::isRunning($before)) return ['state' => 'running'];
 
-        $limit = SiteStatus::limitToTest(SiteStatus::read());
+        $status = SiteStatus::read();
+        if (SiteStatus::isGettingReady($status)) return ['state' => 'getting_ready'];
+        if (($status['error'] ?? null) === 'invalid_key') return self::finish($before, ['state' => 'failed', 'reason' => 'invalid_key']);
+
+        $limit = SiteStatus::limitToTest($status);
         if ($limit === null || !ShopSetup::isReady()) return self::finish($before, ['state' => 'failed', 'reason' => 'not_confirmed']);
 
         $starting = self::running(null, null, self::STARTING_S);
@@ -81,6 +85,7 @@ final class CheckoutTest
 
         $passed = ($answer['state'] ?? null) === 'passed';
         $reason = in_array($answer['reason'] ?? null, self::REASONS, true) ? $answer['reason'] : 'bad_answer';
+        if (in_array($reason, ['no_402', 'unsteady'], true) && NewKey::isRecent()) $reason = 'not_yet';
         return self::finish($stored, [
             'state' => $passed ? 'passed' : 'failed',
             'reason' => $passed ? null : $reason,

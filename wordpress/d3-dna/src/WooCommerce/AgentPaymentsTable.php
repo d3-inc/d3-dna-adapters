@@ -11,12 +11,20 @@ final class AgentPaymentsTable
     /** `$last` is the last checkout test's result, `$canTest` whether another can run. */
     public static function render(array $status, ?array $last, bool $canTest): void
     {
-        self::show(($status['ownership'] ?? null) === 'checking' ? self::rowsWhileChecking($status) : self::rows($status, $last, $canTest));
+        if (($status['ownership'] ?? null) === 'checking') $rows = self::rowsWhileChecking($status);
+        elseif (SiteStatus::isGettingReady($status)) $rows = self::rowsWhileGettingReady($status);
+        else $rows = self::rows($status, $last, $canTest);
+        self::show($rows);
     }
 
     private static function rowsWhileChecking(array $status): array
     {
         return [self::connectionRow($status, 'Done'), self::ruleRow($status), self::ownershipRow($status)];
+    }
+
+    private static function rowsWhileGettingReady(array $status): array
+    {
+        return array_merge(self::rowsWhileChecking($status), [['Agent payments', "DNA is starting to use this shop's new key", '', 'Getting ready', 'warn']]);
     }
 
     private static function rows(array $status, ?array $last, bool $canTest): array
@@ -105,7 +113,7 @@ final class AgentPaymentsTable
     private static function speedRow(?array $last): array
     {
         $note = 'The limit is 4 seconds. A slower shop makes agents try again.';
-        $ms = $last['ms'] ?? null;
+        $ms = ($last['reason'] ?? null) === 'not_yet' ? null : $last['ms'] ?? null;
         if (($last['reason'] ?? null) === 'too_slow') return ['Shop speed', 'More than 4 seconds in the last test', $note, 'Too slow', 'bad'];
         $isUnsteady = ($last['reason'] ?? null) === 'unsteady';
         if ($isUnsteady && $ms === null) return ['Shop speed', 'It answered only some of the tries', $note, 'Unsteady', 'bad'];

@@ -189,7 +189,8 @@ final class AgentPaymentsPage
         $status = SiteStatus::read();
         $last = CheckoutTest::lastResult();
         $canTest = ShopSetup::isReady() && SiteStatus::limitToTest($status) !== null;
-        if (self::asked('tested') !== '' && $last !== null) {
+        $isGettingReady = SiteStatus::isGettingReady($status);
+        if (self::asked('tested') !== '' && $last !== null && !$isGettingReady) {
             AgentPaymentsNotices::testResult($last);
         } else {
             AgentPaymentsNotices::status($status);
@@ -197,10 +198,11 @@ final class AgentPaymentsPage
 
         AgentPaymentsNotices::unfinished($status['unfinished'] ?? null);
         if (($status['ownership'] ?? null) === 'checking') self::watch('ownership');
+        if ($isGettingReady) self::watch('key');
 
         if ($canTest) self::renderTest();
         AgentPaymentsTable::render($status, $last, $canTest);
-        if (($status['ownership'] ?? null) !== 'confirmed') self::renderCheckAgain();
+        if ($isGettingReady || ($status['ownership'] ?? null) !== 'confirmed') self::renderCheckAgain();
 
         Admin::renderServerDetails();
         self::renderDisconnect($status);

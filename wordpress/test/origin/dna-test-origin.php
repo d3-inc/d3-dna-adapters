@@ -104,6 +104,7 @@ add_action('init', function () {
         'entry' => defined('D3_DNA_ENTRY') ? D3_DNA_ENTRY : null,
         'pageCacheSkipped' => defined('DONOTCACHEPAGE'),
         'internalPost' => $internal,
+        'keyAnswer' => is_callable(['D3\Dna\Runtime', 'keyAnswer']) ? D3\Dna\Runtime::keyAnswer() : null,
         'url' => $_SERVER['REQUEST_URI'],
         'query' => $_SERVER['QUERY_STRING'] ?? '',
         'method' => $_SERVER['REQUEST_METHOD'],

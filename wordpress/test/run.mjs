@@ -481,6 +481,12 @@ async function core(label, { port, reports }) {
       res.headers
     );
     check(`${label}: ${scenario}: within the budget`, took < 2000, took);
+    const keyAnswer = scenario === 'unauthorized' ? 'unknown' : null;
+    check(
+      `${label}: ${scenario}: what the answer said of the key`,
+      res.json?.keyAnswer === keyAnswer,
+      res.json?.keyAnswer
+    );
     check(
       `${label}: ${scenario}: still no credential at WordPress`,
       !/__Host-d3person/.test(res.json?.headers.cookie ?? ''),
@@ -493,6 +499,13 @@ async function core(label, { port, reports }) {
       check(`${label}: ${scenario}: reported as fail-open`, s.reports[0]?.mode === 'fail-open', s.reports);
     }
   }
+
+  res = await send(port, `/page?t=${tag()}&scenario=pass`);
+  check(
+    `${label}: a decision says that DNA knows the key`,
+    res.json?.keyAnswer === 'accepted',
+    res.json?.keyAnswer
+  );
 
   res = await send(port, `/page?t=${tag()}&scenario=slow`, {
     headers: { cookie: `__Host-d3pay=${session}` },

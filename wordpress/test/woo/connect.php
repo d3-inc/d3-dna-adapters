@@ -87,6 +87,7 @@ same('and nothing stands over them', Settings::overridden(), []);
 
 require __DIR__ . '/screens.php';
 require __DIR__ . '/setup.php';
+require __DIR__ . '/new-key.php';
 
 // Before the exit that follows a redirect ends this run, and before wp-cli prints a trace of it.
 $leaving = function ($address) {

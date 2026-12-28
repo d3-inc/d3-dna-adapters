@@ -853,6 +853,24 @@ $sent = json_decode('{"Link":"a","X-Agent-Checkout":"b","payment-receipt":"c"}')
 check('DNA\'s own checkout is not advertised beside WooCommerce\'s', ShopPolicy::withoutDiscovery(P::headerSafePaymentHeaders($sent), $pay) === ['payment-receipt' => 'c']);
 check('and is with the feature off', count(ShopPolicy::withoutDiscovery(P::headerSafePaymentHeaders($sent), null)) === 3);
 
+// What an answer says of the key: a page that shows it must not blame a key DNA has yet to hear of.
+$refusals = [
+    'a key it does not know' => [401, '{"error":"unknown-key"}', 'unknown'],
+    'a revoked key' => [401, '{"error":"revoked"}', 'refused'],
+    'an expired key' => [401, '{"error":"expired"}', 'refused'],
+    'a 401 that is not JSON' => [401, '<html>', 'refused'],
+    'a 401 with a list for a reason' => [401, '{"error":["unknown-key"]}', 'refused'],
+    'a proxy that forbids the call' => [403, '<html>', null],
+    'DNA with no keys to look in' => [503, '{"error":"not-configured"}', null],
+    'no answer' => [null, null, null],
+    'an answer that decides nothing' => [200, '{}', null],
+    'a decision' => [200, '{"action":"pass"}', 'accepted'],
+    'a block' => [200, '{"action":"block"}', 'accepted'],
+];
+foreach ($refusals as $name => list($status, $body, $want)) {
+    check("what $name says of the key", Runtime::keyAnswerIn(['status' => $status, 'body' => $body]) === $want);
+}
+
 // The plugin header names the version this build sends.
 $plugin = file_get_contents(__DIR__ . '/../d3-dna/d3-dna.php');
 preg_match('/^\s*\*\s*Version:\s*(\S+)/m', $plugin, $m);

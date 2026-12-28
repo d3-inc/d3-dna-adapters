@@ -7,6 +7,7 @@ final class AgentPaymentsNotices
 {
     const TEST_FAILURES = [
         'no_402' => ['Agents get no price', "Your shop answered, but didn't ask the agent to pay. If a page cache or another plugin answers your payment page, leave that page out of it, then test again."],
+        'not_yet' => ['This shop may not be ready yet', 'After you connect, it can take a minute or two before every agent gets a price. Nothing was paid. Wait a minute, then test again.'],
         'too_slow' => ["An agent couldn't get a price", 'Your shop took longer than 4 seconds to answer. Nothing was paid. Try again, and if it keeps happening, ask your host for more PHP workers.'],
         'blocked' => ['Something blocked the agent', 'Your shop refused the request before DNA could ask for a price. Check your security plugin, firewall and host for a rule that blocks bots on the payment page.'],
         'unreachable' => ["DNA couldn't be reached", 'The test did not run. Nothing was paid. Try again in a minute.'],
@@ -125,6 +126,10 @@ final class AgentPaymentsNotices
             return ['warning', 'Checking that this shop is yours', "This usually takes about a minute, and this page updates by itself. You can also leave it. Agents can't pay until the check finishes."];
         }
 
+        if (SiteStatus::isGettingReady($status)) {
+            return ['info', 'DNA is getting this shop ready', "The shop is connected. DNA usually needs a minute or two before agents can pay, and this page updates by itself. Then you can test your checkout."];
+        }
+
         return ['success', "Agents can pay on $site", $status['test_money'] ? 'This shop takes test money only.' : 'Payments go to your DNA wallet, in USDC.'];
     }
 
@@ -153,7 +158,7 @@ final class AgentPaymentsNotices
 
         list($title, $text) = self::TEST_FAILURES[$last['reason']] ?? ["The test didn't finish", "DNA's answer was not one this shop knows. Nothing was paid. Try again."];
         if ($last['reason'] === 'unsteady' && isset($last['tries'], $last['passed_tries'])) $text = "{$last['passed_tries']} of {$last['tries']} tries worked. $text";
-        self::show('error', $title, esc_html($text));
+        self::show($last['reason'] === 'not_yet' ? 'info' : 'error', $title, esc_html($text));
     }
 
     /** Orders DNA was paid for that WooCommerce did not complete. Only said: what to do with one is the owner's to decide. */

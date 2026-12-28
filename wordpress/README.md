@@ -273,6 +273,8 @@ it at your checkout.
    environment wins over it.
 2. DNA checks that the shop is yours, which usually takes about a minute. The
    page updates by itself, and shows your payout wallet and the order limit.
+   DNA then needs a minute or two before it uses the shop's new key. The page says
+   so, and offers the test once the key works.
 3. **Test my checkout** has DNA ask for the price of a temporary order as an
    agent would, and stop before paying. The order has no product and no
    customer, sends no email and no webhook, and is deleted when the result is

@@ -13,6 +13,21 @@ final class SiteStatus
 
     public static function read(): array
     {
+        return self::withKeyState(self::asked());
+    }
+
+    /** DNA's API knows a key before the part of DNA that answers for the shop's visitors does. */
+    private static function withKeyState(array $status): array
+    {
+        if (isset($status['error'])) return $status;
+
+        $key = NewKey::state();
+        if ($key === NewKey::REFUSED) return ['error' => 'invalid_key', 'unfinished' => $status['unfinished']];
+        return $status + ['is_getting_ready' => $key === NewKey::WAITING];
+    }
+
+    private static function asked(): array
+    {
         $key = SiteApi::key();
         if ($key === null) return ['error' => 'other_dna'];
 
@@ -32,7 +47,18 @@ final class SiteStatus
         delete_transient(self::KEPT);
     }
 
+    /** Whether a new key is all that keeps agents from paying. */
+    public static function isGettingReady(array $status): bool
+    {
+        return ($status['is_getting_ready'] ?? false) && self::limitInUse($status) !== null && ShopSetup::isReady() && function_exists('curl_init');
+    }
+
     public static function limitToTest(array $status): ?string
+    {
+        return self::isGettingReady($status) ? null : self::limitInUse($status);
+    }
+
+    private static function limitInUse(array $status): ?string
     {
         $rule = $status['rule'] ?? null;
         if (($status['ownership'] ?? null) !== 'confirmed' || $rule === null) return null;

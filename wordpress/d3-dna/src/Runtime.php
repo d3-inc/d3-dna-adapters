@@ -33,6 +33,7 @@ final class Runtime
 
     /** This request's state once DNA decided it; null before, and on a request DNA never asked about. */
     private static $state = null;
+    private static $keyAnswer = null;
     private static $settings = null;
 
     // ── Entry ────────────────────────────────────────────────────────────────
@@ -222,6 +223,7 @@ final class Runtime
             }
         }
         self::$state['decided_at'] = microtime(true);
+        self::$keyAnswer = self::keyAnswerIn($res);
 
         if ($decision === null) {
             self::logDecisionFailure($res);
@@ -311,6 +313,22 @@ final class Runtime
 
         $action = $decision->action ?? null;
         return $action === 'pass' || $action === 'block' ? $decision : null;
+    }
+
+    /** What keyAnswerIn() says of this request, or null when DNA was not asked. */
+    public static function keyAnswer(): ?string
+    {
+        return self::$keyAnswer;
+    }
+
+    /** 'accepted', 'unknown', 'refused', or null when the answer is not about the key. DNA also calls a key unknown that it made a moment ago. */
+    public static function keyAnswerIn(array $res): ?string
+    {
+        if (self::validDecision($res) !== null) return 'accepted';
+        if ($res['status'] !== 401) return null;
+
+        $said = Protocol::jsonDecode($res['body']);
+        return Protocol::isRecord($said) && ($said->error ?? null) === 'unknown-key' ? 'unknown' : 'refused';
     }
 
     private static function logDecisionFailure(array $res)

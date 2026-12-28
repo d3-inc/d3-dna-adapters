@@ -13,7 +13,7 @@ final class WooCommerce
     // In a folder of their own: only a shop loads them.
     const SHOP = [
         'Stamp', 'PaySession', 'ShopMessages', 'PayLink', 'SellerRoutes', 'AgentHint', 'AgentAddress', 'AgentDownloads', 'HowToBuy',
-        'SiteApi', 'SiteStatus', 'ShopSetup', 'Connect', 'CheckoutTest',
+        'SiteApi', 'NewKey', 'SiteStatus', 'ShopSetup', 'Connect', 'CheckoutTest',
         'AdminHtml', 'AgentPaymentsNotices', 'AgentPaymentsTable', 'AgentPaymentsPage',
         'PaymentsEntry', 'SetupReminder', 'SetupWatch',
     ];

@@ -38,6 +38,7 @@ final class Connect
         if (!self::isKey($key)) return 'bad_key';
 
         SiteStatus::forget();
+        NewKey::saved($key);
         $saved = Settings::save([
             'DNA_API_KEY' => $key,
             'DNA_HOSTS' => ShopSetup::host(),
@@ -109,6 +110,7 @@ final class Connect
         Stamp::keepLast(ShopSetup::stampHosts());
         CheckoutTest::forget();
         SiteStatus::forget();
+        NewKey::forget();
         Settings::forget();
         return !Runtime::isSetBySite('DNA_API_KEY');
     }
@@ -181,6 +183,7 @@ final class Connect
         if ($newer !== null) return $newer['error'];
 
         SiteStatus::forget();
+        NewKey::saved($settings['DNA_API_KEY']);
         $saved = Settings::save($settings);
         Admin::updateLoader();
         return $saved ? null : 'not_saved';

@@ -4,6 +4,7 @@ use D3\Dna\AgentPaymentsNotices;
 use D3\Dna\AgentPaymentsPage;
 use D3\Dna\CheckoutTest;
 use D3\Dna\Connect;
+use D3\Dna\NewKey;
 use D3\Dna\PayLink;
 use D3\Dna\Runtime;
 use D3\Dna\Settings;
@@ -16,14 +17,17 @@ $reload = function () {
     $settings->setAccessible(true);
     $settings->setValue(null, null);
     SiteStatus::forget();
+    // As in a shop that connected a while ago.
+    NewKey::forget();
 };
 $reread = function () {
     (function () {
         self::$values = null;
     })->bindTo(null, Settings::class)();
 };
-$page = function (array $query = []) use ($reload) {
+$page = function (array $query = [], $before = null) use ($reload) {
     $reload();
+    if ($before !== null) $before();
     $_GET = $query;
     ob_start();
     AgentPaymentsPage::render();

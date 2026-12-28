@@ -26,6 +26,11 @@
   }
 
   function next(result, wait) {
+    if (result.state === 'getting_ready') {
+      stop('DNA is still getting this shop ready. Wait a minute, then test again.');
+      return;
+    }
+
     if (result.state !== 'running') {
       location.href = dna.done;
       return;
@@ -57,7 +62,7 @@
   });
 })();
 
-// While the shop connects, or DNA checks who owns it: shows how that ended without a reload by hand.
+// While the shop connects, or DNA checks who owns it or starts to use its key: shows how that ended without a reload by hand.
 (function () {
   const watch = window.d3DnaWatch;
   if (!watch) return;
