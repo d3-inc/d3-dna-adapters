@@ -3,6 +3,7 @@
 use Automattic\WooCommerce\StoreApi\Utilities\OrderController;
 use Automattic\WooCommerce\Utilities\OrderUtil;
 use D3\Dna\PayLink;
+use D3\Dna\PaySession;
 
 // wp-cli runs this inside a function of its own.
 global $failed, $passed, $mails, $pair, $ebook, $wpdb;
@@ -80,7 +81,7 @@ function claims_for(WC_Order $order, $session, array $over = [])
         'path' => '/checkout/order-pay/' . $order->get_id(),
         'query' => 'pay_for_order=true&key=' . $order->get_order_key(),
         'order' => 'ord_' . ++$n . bin2hex(random_bytes(4)),
-        'amount_usd' => number_format((PayLink::readSessionId($session, 0)['cents'] ?? 0) / 100, 2, '.', '') . '0000',
+        'amount_usd' => number_format((PaySession::read($session, 0)['cents'] ?? 0) / 100, 2, '.', '') . '0000',
         'rail' => 'x402', 'funds' => 'taken', 'payer' => PAYER, 'quote_ref' => $session,
         'iat' => time(), 'exp' => time() + 300, 'fulfil_by' => time() + 900,
     ];
@@ -152,7 +153,7 @@ function price(WC_Order $order, $key = null)
 
 function session_for(WC_Order $order, $cents = 1249, $expires = null)
 {
-    return PayLink::sessionId($order->get_id(), $cents, $expires ?? time() + 900);
+    return PaySession::create($order->get_id(), $cents, $expires ?? time() + 900);
 }
 
 /** Orders keep their notes as comments, whichever storage holds the order itself. */

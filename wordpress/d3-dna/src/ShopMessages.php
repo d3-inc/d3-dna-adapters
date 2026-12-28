@@ -1,0 +1,64 @@
+<?php
+// What the shop is told about an agent's money: the note on its order, and an
+// email where it has something to send back.
+
+namespace D3\Dna;
+
+final class ShopMessages
+{
+    public static function paid(\WC_Order $order, array $claims, $again): void
+    {
+        $order->add_order_note(sprintf(
+            'An AI agent paid %s in USDC through DNA (%s). The money is in your D3 wallet. To refund it, send it from there to %s.',
+            self::amountText($claims),
+            Runtime::hostOf($claims['iss']),
+            PayLink::payerOf($claims)
+        ) . ($again ? ' The shop stopped part-way while it marked this order paid, so check its stock, downloads and emails.' : ''));
+    }
+
+    /** `$order` is null when it was deleted before the payment came. */
+    public static function refundDue(?\WC_Order $order, array $claims): void
+    {
+        $subject = 'Refund an AI agent\'s payment' . ($order === null ? '' : ' for order ' . $order->get_order_number());
+        self::send($order, $subject, sprintf(
+            'An AI agent paid %s in USDC through DNA (%s), but %s could no longer take the payment: it was paid, cancelled, changed or deleted in the meantime, or the payment came too late. The money is in your D3 wallet, so send it back from there to %s. DNA order: %s.',
+            self::amountText($claims),
+            Runtime::hostOf($claims['iss']),
+            $order === null ? 'its order' : 'this order',
+            PayLink::payerOf($claims),
+            $claims['order']
+        ));
+    }
+
+    /** `$transaction` is the other payment's, or '' where it named none. */
+    public static function paidAgain(\WC_Order $order, $transaction): void
+    {
+        $agent = sprintf('An AI agent paid this order through DNA (DNA order %s). That money is in your D3 wallet, and came from %s.', $order->get_meta(PayLink::ORDER_META), $order->get_meta(PayLink::PAYER_META));
+        if ($transaction === '') {
+            self::send($order, sprintf('Check order %s for a second payment', $order->get_order_number()), $agent
+                . ' The order was then marked paid once more, with no transaction id: check whether a second payment arrived, and if it did, refund one of them.');
+        } else {
+            self::send($order, sprintf('Order %s was paid twice', $order->get_order_number()), $agent
+                . sprintf(' It was paid twice: a second payment (%s) arrived as well. Refund one of them.', $transaction));
+        }
+    }
+
+    /** Money the shop has to send back: a note on its order if there still is one, and an email to whoever hears of new orders. */
+    private static function send($order, $subject, $text): void
+    {
+        if ($order !== null) $order->add_order_note($text);
+
+        $to = get_option('woocommerce_new_order_settings', [])['recipient'] ?? '';
+        wp_mail(
+            is_string($to) && $to !== '' ? $to : get_option('admin_email'),
+            '[' . wp_specialchars_decode(get_bloginfo('name'), ENT_QUOTES) . '] ' . $subject,
+            $order === null ? $text : $text . "\n\n" . $order->get_edit_order_url()
+        );
+    }
+
+    private static function amountText(array $claims): string
+    {
+        $cents = PayLink::centsOf($claims['amount_usd'] ?? null);
+        return $cents === null ? 'an amount' : sprintf('$%d.%02d', intdiv($cents, 100), $cents % 100);
+    }
+}

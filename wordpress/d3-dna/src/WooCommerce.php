@@ -9,7 +9,7 @@ final class WooCommerce
     const OLDEST = '11.4';
     const FILES = [
         'Protocol', 'Memory', 'InputStream', 'Settings', 'ShopPolicy', 'Runtime',
-        'Stamp', 'PayLink', 'SellerRoutes', 'AgentHint', 'SiteApi', 'SiteStatus', 'Connect', 'CheckoutTest',
+        'Stamp', 'PaySession', 'ShopMessages', 'PayLink', 'SellerRoutes', 'AgentHint', 'SiteApi', 'SiteStatus', 'Connect', 'CheckoutTest',
         'Admin', 'AdminHtml', 'AgentPaymentsNotices', 'AgentPaymentsPage',
     ];
 

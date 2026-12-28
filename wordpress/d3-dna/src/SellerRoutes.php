@@ -48,8 +48,8 @@ final class SellerRoutes
             return self::error(200, 'not_payable', 'This order cannot be paid by an agent.');
         }
 
-        $expires = time() + PayLink::PRICE_HOLDS_S;
-        $id = PayLink::sessionId($target['order'], $cents, $expires);
+        $expires = time() + PaySession::PRICE_HOLDS_S;
+        $id = PaySession::create($target['order'], $cents, $expires);
         return self::session($id, ['order' => $target['order'], 'cents' => $cents, 'expires' => $expires], 'ready_for_complete', 201);
     }
 
@@ -77,7 +77,7 @@ final class SellerRoutes
         $result = PayLink::complete($claims, $id);
         if ($result === 'busy') return self::error(self::ASK_AGAIN, 'busy', 'The order is in use. Try again.');
 
-        $session = PayLink::readSessionId($id, 0);
+        $session = PaySession::read($id, 0);
         if ($session === null) return self::error(200, 'not_found', 'No such session.', $result);
 
         return self::session($id, $session, $result);
@@ -117,7 +117,7 @@ final class SellerRoutes
     {
         $id = $request->get_url_params()['id'];
         $paid = PayLink::paidOrder($id) !== null;
-        $session = PayLink::readSessionId($id, $paid ? 0 : time());
+        $session = PaySession::read($id, $paid ? 0 : time());
         return $session === null ? self::error(404, 'not_found', 'No such session.') : $answer($id, $session, $paid);
     }
 

@@ -9,10 +9,6 @@ use Automattic\WooCommerce\StoreApi\Utilities\OrderController;
 
 final class PayLink
 {
-    const PRICE_HOLDS_S = 900;
-    // DNA completes and reads a session after its price has lapsed.
-    const SESSION_KEPT_S = 3600;
-
     const METHOD = 'd3_dna';
     const METHOD_TITLE = 'AI agent payment (DNA)';
 
@@ -92,33 +88,6 @@ final class PayLink
         return 'wco_' . substr(hash('sha256', 'd3-dna-order ' . $order->get_id() . ' ' . $order->get_order_key()), 0, 40);
     }
 
-    /** A session id that carries its own order, price and expiry, signed: pricing an order writes nothing to the shop. */
-    public static function sessionId($order, $cents, $expires): string
-    {
-        $body = "wcp_{$order}_{$cents}_{$expires}_" . bin2hex(random_bytes(6));
-        return $body . '_' . self::sign($body);
-    }
-
-    /** The order, cents and expiry of a session this shop made, or null for another's or one too old. */
-    public static function readSessionId($id, $now): ?array
-    {
-        $session = self::parseSessionId($id);
-        return $session !== null && $session['expires'] + self::SESSION_KEPT_S >= $now ? $session : null;
-    }
-
-    private static function parseSessionId($id): ?array
-    {
-        if (!is_string($id) || preg_match('/^(wcp_([0-9]+)_([0-9]+)_([0-9]+)_[0-9a-f]{12})_([0-9a-f]{40})$/D', $id, $found) !== 1) return null;
-        if (!hash_equals(self::sign($found[1]), $found[5])) return null;
-
-        return ['order' => (int) $found[2], 'cents' => (int) $found[3], 'expires' => (int) $found[4]];
-    }
-
-    private static function sign($body): string
-    {
-        return substr(hash_hmac('sha256', 'd3-dna-session ' . $body, wp_salt('auth')), 0, 40);
-    }
-
     /** A dollar amount as DNA signs it, `12.490000`, in cents; null for one with a part of a cent. */
     public static function centsOf($usd): ?int
     {
@@ -130,7 +99,7 @@ final class PayLink
     /** A session's order once this session paid it, however old the session is. */
     public static function paidOrder($id): ?\WC_Order
     {
-        $session = self::parseSessionId($id);
+        $session = PaySession::parse($id);
         $order = $session === null ? null : wc_get_order($session['order']);
         return $order instanceof \WC_Order && $order->get_date_paid() && $order->get_meta(self::SESSION_META) === $id ? $order : null;
     }
@@ -146,7 +115,7 @@ final class PayLink
 
         // The path as it was priced: the setting may have changed since.
         $target = self::read(($claims['path'] ?? '') . '?' . ($claims['query'] ?? ''), '.*');
-        $session = self::parseSessionId($sessionId);
+        $session = PaySession::parse($sessionId);
         $id = $session['order'] ?? $target['order'] ?? null;
         if ($id === null || !OrderController::lock_order($id, 0)) return 'busy';
 
@@ -179,7 +148,7 @@ final class PayLink
         return $target !== null
             && $target['order'] === $session['order']
             && self::centsOf($claims['amount_usd'] ?? null) === $session['cents']
-            && $session['expires'] + self::SESSION_KEPT_S >= time()
+            && $session['expires'] + PaySession::KEPT_S >= time()
             && self::price($order, $target['key']) === $session['cents'];
     }
 
@@ -218,12 +187,7 @@ final class PayLink
         }
 
         if (!self::hasMeta($order, self::NOTED_META, $claims['order'])) {
-            $order->add_order_note(sprintf(
-                'An AI agent paid %s in USDC through DNA (%s). The money is in your D3 wallet. To refund it, send it from there to %s.',
-                self::amountText($claims),
-                Runtime::hostOf($claims['iss']),
-                self::payerOf($claims)
-            ) . ($again ? ' The shop stopped part-way while it marked this order paid, so check its stock, downloads and emails.' : ''));
+            ShopMessages::paid($order, $claims, $again);
             $order->add_meta_data(self::NOTED_META, $claims['order']);
             $order->save_meta_data();
         }
@@ -250,15 +214,7 @@ final class PayLink
             if (!$order instanceof \WC_Order || !self::hasMeta($order, self::REFUSED_META, $claims['order'])) return 'busy';
         }
 
-        $subject = 'Refund an AI agent\'s payment' . ($order === null ? '' : ' for order ' . $order->get_order_number());
-        self::tellShop($order, $subject, sprintf(
-            'An AI agent paid %s in USDC through DNA (%s), but %s could no longer take the payment: it was paid, cancelled, changed or deleted in the meantime, or the payment came too late. The money is in your D3 wallet, so send it back from there to %s. DNA order: %s.',
-            self::amountText($claims),
-            Runtime::hostOf($claims['iss']),
-            $order === null ? 'its order' : 'this order',
-            self::payerOf($claims),
-            $claims['order']
-        ));
+        ShopMessages::refundDue($order, $claims);
         if ($order !== null) {
             $order->add_meta_data(self::TOLD_META, $claims['order']);
             $order->save_meta_data();
@@ -290,29 +246,9 @@ final class PayLink
         $second = $transaction === '' ? 'no transaction id' : $transaction;
         if ($dnaOrder === '' || $second === $dnaOrder || self::hasMeta($order, self::SECOND_META, $second)) return;
 
-        $agent = sprintf('An AI agent paid this order through DNA (DNA order %s). That money is in your D3 wallet, and came from %s.', $dnaOrder, $order->get_meta(self::PAYER_META));
-        if ($transaction === '') {
-            self::tellShop($order, sprintf('Check order %s for a second payment', $order->get_order_number()), $agent
-                . ' The order was then marked paid once more, with no transaction id: check whether a second payment arrived, and if it did, refund one of them.');
-        } else {
-            self::tellShop($order, sprintf('Order %s was paid twice', $order->get_order_number()), $agent
-                . sprintf(' It was paid twice: a second payment (%s) arrived as well. Refund one of them.', $second));
-        }
+        ShopMessages::paidAgain($order, $transaction);
         $order->add_meta_data(self::SECOND_META, $second);
         $order->save_meta_data();
-    }
-
-    /** Money the shop has to send back: a note on its order if there still is one, and an email to whoever hears of new orders. */
-    private static function tellShop($order, $subject, $text): void
-    {
-        if ($order !== null) $order->add_order_note($text);
-
-        $to = get_option('woocommerce_new_order_settings', [])['recipient'] ?? '';
-        wp_mail(
-            is_string($to) && $to !== '' ? $to : get_option('admin_email'),
-            '[' . wp_specialchars_decode(get_bloginfo('name'), ENT_QUOTES) . '] ' . $subject,
-            $order === null ? $text : $text . "\n\n" . $order->get_edit_order_url()
-        );
     }
 
     private static function hasMeta(\WC_Order $order, $name, $value): bool
@@ -324,13 +260,7 @@ final class PayLink
         return false;
     }
 
-    private static function amountText(array $claims): string
-    {
-        $cents = self::centsOf($claims['amount_usd'] ?? null);
-        return $cents === null ? 'an amount' : sprintf('$%d.%02d', intdiv($cents, 100), $cents % 100);
-    }
-
-    private static function payerOf(array $claims): string
+    public static function payerOf(array $claims): string
     {
         $payer = $claims['payer'] ?? null;
         return is_string($payer) && preg_match('/^[A-Za-z0-9:._-]{1,128}$/D', $payer) === 1 ? $payer : 'the payer named on the DNA dashboard';

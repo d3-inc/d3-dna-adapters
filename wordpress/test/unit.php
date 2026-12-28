@@ -9,9 +9,11 @@ require __DIR__ . '/../d3-dna/src/Settings.php';
 require __DIR__ . '/../d3-dna/src/ShopPolicy.php';
 require __DIR__ . '/../d3-dna/src/Runtime.php';
 require __DIR__ . '/../d3-dna/src/Stamp.php';
+require __DIR__ . '/../d3-dna/src/PaySession.php';
 require __DIR__ . '/../d3-dna/src/PayLink.php';
 
 use D3\Dna\PayLink;
+use D3\Dna\PaySession;
 use D3\Dna\Protocol as P;
 use D3\Dna\Runtime;
 use D3\Dna\ShopPolicy;
@@ -757,20 +759,20 @@ foreach ([
 }
 check('no payment link: not a string', PayLink::target(['/checkout/order-pay/123/?key=a'], $pay) === null);
 
-$session = PayLink::sessionId(123, 1249, 1800000900);
-check('a session id reads back', PayLink::readSessionId($session, 1800000000) === ['order' => 123, 'cents' => 1249, 'expires' => 1800000900], $session);
-check('two sessions for one order differ', $session !== PayLink::sessionId(123, 1249, 1800000900));
-check('a session id is short and plain', strlen(PayLink::sessionId(PHP_INT_MAX, PHP_INT_MAX, 9999999999)) <= 200 && preg_match('/^[A-Za-z0-9_]+$/D', $session) === 1);
-check('it outlives its price', PayLink::readSessionId($session, 1800000900 + 3600) !== null);
-check('but not for ever', PayLink::readSessionId($session, 1800000900 + 3601) === null);
+$session = PaySession::create(123, 1249, 1800000900);
+check('a session id reads back', PaySession::read($session, 1800000000) === ['order' => 123, 'cents' => 1249, 'expires' => 1800000900], $session);
+check('two sessions for one order differ', $session !== PaySession::create(123, 1249, 1800000900));
+check('a session id is short and plain', strlen(PaySession::create(PHP_INT_MAX, PHP_INT_MAX, 9999999999)) <= 200 && preg_match('/^[A-Za-z0-9_]+$/D', $session) === 1);
+check('it outlives its price', PaySession::read($session, 1800000900 + 3600) !== null);
+check('but not for ever', PaySession::read($session, 1800000900 + 3601) === null);
 for ($i = 0, $forged = 0; $i < strlen($session); $i++) {
     $changed = $session;
     $changed[$i] = $changed[$i] === '1' ? '2' : '1';
-    if (PayLink::readSessionId($changed, 1800000000) !== null) $forged++;
+    if (PaySession::read($changed, 1800000000) !== null) $forged++;
 }
 check('a session id with one changed character is refused', $forged === 0, $forged);
-check('and one with anything after it', PayLink::readSessionId($session . "\n", 1800000000) === null && PayLink::readSessionId($session . '0', 1800000000) === null);
-check('and what is no session id', PayLink::readSessionId('', 1800000000) === null && PayLink::readSessionId('wcp_1_1_1_1_1', 1800000000) === null);
+check('and one with anything after it', PaySession::read($session . "\n", 1800000000) === null && PaySession::read($session . '0', 1800000000) === null);
+check('and what is no session id', PaySession::read('', 1800000000) === null && PaySession::read('wcp_1_1_1_1_1', 1800000000) === null);
 
 check('an amount is read in cents', PayLink::centsOf('12.490000') === 1249 && PayLink::centsOf('12.49') === 1249 && PayLink::centsOf('7') === 700);
 foreach (['12.495', '12.490001', '-1.00', '1e3', '', ' 12.49', '12.49 ', '.5', '12.4900000', "12.49\n", null, 12.49] as $amount) {
