@@ -1,0 +1,114 @@
+<?php
+// The table on WooCommerce > Agent payments: which rows a shop sees, and what each says.
+
+namespace D3\Dna;
+
+final class AgentPaymentsTable
+{
+    const LIMIT_MS = 4000;
+    const CLOSE_MS = 3000;
+
+    /** `$last` is the last checkout test's result, `$canTest` whether another can run. */
+    public static function render(array $status, ?array $last, bool $canTest): void
+    {
+        self::show(($status['ownership'] ?? null) === 'checking' ? self::rowsWhileChecking($status) : self::rows($status, $last, $canTest));
+    }
+
+    private static function rowsWhileChecking(array $status): array
+    {
+        return [self::connectionRow($status, 'Done'), self::ruleRow($status), self::ownershipRow($status)];
+    }
+
+    private static function rows(array $status, ?array $last, bool $canTest): array
+    {
+        $rows = [self::connectionRow($status, 'Working')];
+        if (!isset($status['error'])) array_push($rows, self::ownershipRow($status), self::payoutRow($status), self::limitRow($status));
+        if ($canTest || $last !== null) $rows[] = self::speedRow($last);
+        return $rows;
+    }
+
+    /** Each row is a label, its text, a note under it, a state and that state's tone. The text and the note are HTML. */
+    private static function show(array $rows): void
+    {
+        echo '<table class="widefat"><tbody>';
+        foreach ($rows as list($label, $text, $note, $state, $tone)) {
+            echo '<tr><th scope="row">' . esc_html($label) . '</th><td>' . $text . ($note === '' ? '' : '<p class="description">' . $note . '</p>') . '</td>';
+            echo '<td class="d3-dna-state d3-dna-' . esc_attr($tone) . '">' . esc_html($state) . '</td></tr>';
+        }
+        echo '</tbody></table>';
+    }
+
+    private static function connectionRow(array $status, $done): array
+    {
+        $error = $status['error'] ?? null;
+        if ($error !== null) {
+            $states = ['invalid_key' => ['Refused', 'bad'], 'not_connected' => ['By hand', 'good'], 'other_dna' => ['By hand', 'good']];
+            list($state, $tone) = $states[$error] ?? ['Unknown', 'warn'];
+            return ['Connection', 'This shop has a DNA key', '', $state, $tone];
+        }
+
+        $name = $status['organization'];
+        return ['Connection', $name === '' ? 'Connected to DNA' : 'Connected to your ' . esc_html($name) . ' organization', '', $done, 'good'];
+    }
+
+    private static function ruleRow(array $status): array
+    {
+        $rule = $status['rule'];
+        return $rule === null
+            ? ['Checkout rule', 'None', '', 'Missing', 'bad']
+            : ['Checkout rule', 'Orders up to ' . AdminHtml::dollars($rule['limit_usd']), '', 'Done', 'good'];
+    }
+
+    private static function ownershipRow(array $status): array
+    {
+        $site = esc_html(Admin::siteHost());
+        $checked = $status['checked_at'];
+        switch ($status['ownership']) {
+            case 'confirmed':
+                return ['Shop ownership', "Confirmed for $site", '', 'Confirmed', 'good'];
+            case 'taken':
+                return ['Shop ownership', 'Proved by another DNA account', '', 'Taken', 'bad'];
+            case 'checking':
+                $ago = $checked === null ? '' : 'Last checked ' . esc_html(human_time_diff($checked, time())) . ' ago';
+                return ['Shop ownership', 'DNA is asking your shop to confirm its key', $ago, 'Checking', 'warn'];
+            default:
+                return ['Shop ownership', 'DNA checks this once a payment rule is on', '', 'Not started', 'warn'];
+        }
+    }
+
+    private static function payoutRow(array $status): array
+    {
+        $payout = $status['payout'];
+        if ($payout === null) return ['Payout wallet', "DNA didn't give its details. Try again in a minute.", '', 'Unknown', 'warn'];
+
+        $token = $status['test_money'] ? 'test USDC' : 'USDC';
+        $balance = $payout['balance_usd'] === null ? '' : 'Balance ' . AdminHtml::dollars($payout['balance_usd']) . " in $token";
+        // On a phone it breaks in half, not one character short.
+        $address = implode('<wbr>', array_map('esc_html', str_split($payout['address'], (int) ceil(strlen($payout['address']) / 2))));
+        return ['Payout wallet', "<code>$address</code>", $balance, 'Ready', 'good'];
+    }
+
+    private static function limitRow(array $status): array
+    {
+        $rule = $status['rule'];
+        if ($rule === null) return ['Order limit', 'No payment rule', '', 'Off', 'bad'];
+
+        $text = 'Up to ' . AdminHtml::dollars($rule['limit_usd']) . ' for one order ' . AdminHtml::link($rule['url'], 'Change in DNA');
+        $isInUse = $rule['mode'] === 'enforce' && $status['ownership'] === 'confirmed' && ShopSetup::isReady();
+        if (!$isInUse) return ['Order limit', $text, '', 'Not in use', 'warn'];
+        return $rule['overridden'] ? ['Order limit', $text, '', 'Not for all agents', 'warn'] : ['Order limit', $text, '', 'On', 'good'];
+    }
+
+    private static function speedRow(?array $last): array
+    {
+        $note = 'The limit is 4 seconds. A slower shop makes agents try again.';
+        $ms = $last['ms'] ?? null;
+        if (($last['reason'] ?? null) === 'too_slow') return ['Shop speed', 'More than 4 seconds in the last test', $note, 'Too slow', 'bad'];
+        if ($ms === null) return ['Shop speed', 'Test your checkout to measure it', $note, 'Not tested', 'warn'];
+
+        $text = number_format($ms / 1000, 1) . ' seconds in the last test';
+        if ($ms > self::LIMIT_MS) return ['Shop speed', $text, $note, 'Too slow', 'bad'];
+        if ($ms > self::CLOSE_MS) return ['Shop speed', $text, $note, 'Close to limit', 'warn'];
+        return ['Shop speed', $text, $note, 'Good', 'good'];
+    }
+}

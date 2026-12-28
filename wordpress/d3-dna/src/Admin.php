@@ -91,7 +91,7 @@ final class Admin
         return 'd3_dna_check_' . get_current_user_id();
     }
 
-    /** As WordPress keeps it, to show; Connect::shopHost() is what DNA and browsers send. */
+    /** As WordPress keeps it, to show; ShopSetup::host() is what DNA and browsers send. */
     public static function siteHost()
     {
         return (string) Runtime::hostOf(home_url());
@@ -162,6 +162,13 @@ final class Admin
         echo '</details>';
     }
 
+    /** A form that posts to one of the plugin's own actions; the caller adds its fields and closes it. */
+    public static function openForm($action)
+    {
+        echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '"><input type="hidden" name="action" value="' . esc_attr($action) . '">';
+        wp_nonce_field($action, '_wpnonce', false);
+    }
+
     /** The lines for wp-config.php, with a place for the key. */
     public static function configLines()
     {
@@ -176,12 +183,20 @@ final class Admin
     {
         $settings = Runtime::settings();
         $entry = defined('D3_DNA_ENTRY') ? D3_DNA_ENTRY : null;
-        $check = get_transient(self::lastCheckName());
+        echo '<p><strong>' . esc_html(self::verdict($settings, $entry)) . '</strong></p>';
+        self::renderTable(self::details($settings, $entry));
+        self::renderCheck();
+        self::renderSetup();
+    }
+
+    /** What the server details table says, by label. */
+    private static function details(array $settings, $entry)
+    {
         $key = $settings['api_key'];
         $hosts = Runtime::siteHosts();
         $named = array_merge($settings['exclude']['headers'], $settings['exclude']['cookies']);
 
-        $rows = [
+        return [
             'Runs from' => [
                 'wp-config' => 'wp-config.php, before any page cache',
                 'mu-plugin' => 'the must-use loader, after a page cache',
@@ -199,24 +214,33 @@ final class Admin
                 ? 'sent after each response'
                 : 'not sent: needs PHP-FPM or LiteSpeed. Your rules still apply.',
         ];
-        echo '<p><strong>' . esc_html(self::verdict($settings, $entry)) . '</strong></p>';
+    }
+
+    private static function renderTable(array $rows)
+    {
         echo '<table class="widefat striped"><tbody>';
         foreach ($rows as $label => $value) {
             echo '<tr><th scope="row">' . esc_html($label) . '</th><td>' . esc_html($value) . '</td></tr>';
         }
         echo '</tbody></table>';
+    }
 
+    private static function renderCheck()
+    {
+        $check = get_transient(self::lastCheckName());
         echo '<h2>Check</h2><p>Fetches your home page as a visitor would and reads the <code>x-d3-edge</code> header on it.</p>';
         if (is_array($check)) {
             echo '<p>Last check, ' . esc_html(date_i18n(get_option('time_format'), $check['at'])) . ': <strong>'
                 . esc_html($check['edge']) . '</strong>. ' . esc_html(self::meaningOf($check['edge'])) . '</p>';
         }
-        echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '">';
-        echo '<input type="hidden" name="action" value="' . esc_attr(self::CHECK_ACTION) . '">';
-        wp_nonce_field(self::CHECK_ACTION);
+        self::openForm(self::CHECK_ACTION);
+        wp_referer_field();
         submit_button('Check the home page', 'secondary', 'submit', false);
         echo '</form>';
+    }
 
+    private static function renderSetup()
+    {
         if (self::hasSavedKey()) {
             echo "<h2>Setup</h2><p>This shop's key and settings are saved in WordPress, so <code>wp-config.php</code> needs none of them. ";
             echo "To turn DNA off, add <code>define('DNA_ENABLED', false);</code> there.</p>";

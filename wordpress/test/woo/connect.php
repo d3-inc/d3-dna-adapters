@@ -2,6 +2,7 @@
 // Connecting the shop, against a stand-in for DNA. Runs inside cases.php.
 use D3\Dna\Connect;
 use D3\Dna\Settings;
+use D3\Dna\ShopSetup;
 use D3\Dna\SiteApi;
 
 const SITE_KEY = 'dna_site_key_that_nobody_may_see';
@@ -28,7 +29,7 @@ $start = function () {
 $dna['answer'] = $goodAnswer;
 
 wp_set_current_user($owner);
-same('with a key set in wp-config.php or the server, ours would never be used', [Connect::problems(), Connect::start(), Connect::overridden()], [['key_elsewhere'], '', ['DNA_API_KEY', 'DNA_PAY_LINK_PATH', 'DNA_ENDPOINT']]);
+same('with a key set in wp-config.php or the server, ours would never be used', [Connect::problems(), Connect::start(), ShopSetup::overridden()], [['key_elsewhere'], '', ['DNA_API_KEY', 'DNA_PAY_LINK_PATH', 'DNA_ENDPOINT']]);
 $elsewhere = [];
 foreach (Settings::NAMES as $name) {
     $elsewhere[$name] = [getenv($name), $_SERVER[$name] ?? null];
@@ -36,7 +37,7 @@ foreach (Settings::NAMES as $name) {
     unset($_SERVER[$name]);
 }
 putenv('DNA_API_KEY=');
-same('an empty one is none', [Connect::problems(), Connect::overridden()], [[], []]);
+same('an empty one is none', [Connect::problems(), ShopSetup::overridden()], [[], []]);
 
 wp_set_current_user(0);
 same('a visitor cannot start', Connect::start(), '');
@@ -82,7 +83,7 @@ same('a redirect is not followed with it, and TLS is checked', [$asked['args']['
 same('the settings are kept', array_map([Settings::class, 'get'], Settings::NAMES), [SITE_KEY, 'shop.example,www.shop.example', '/checkout/order-pay', 'https://dna.example/v1/decision']);
 same('the key is not readable in the database', strpos((string) get_option(Settings::OPTION), SITE_KEY), false);
 same('coming back twice changes nothing', [Connect::finish($back), Connect::error(), count($dna['asked'])], [false, 'state_invalid', 1]);
-same('and nothing stands over them', Connect::overridden(), []);
+same('and nothing stands over them', ShopSetup::overridden(), []);
 
 require __DIR__ . '/screens.php';
 
@@ -143,7 +144,7 @@ same('and none is made where there was none', file_exists($loader), false);
 if ($installed !== null) file_put_contents($loader, $installed);
 
 putenv('DNA_API_KEY=' . SITE_KEY);
-same('a key in the environment wins, even one like the saved key', [Connect::overridden(), Connect::start()], [['DNA_API_KEY'], '']);
+same('a key in the environment wins, even one like the saved key', [ShopSetup::overridden(), Connect::start()], [['DNA_API_KEY'], '']);
 putenv('DNA_API_KEY');
 
 $pending = $start();

@@ -45,29 +45,29 @@ final class AgentPaymentsNotices
     private static function onThisSite(): ?array
     {
         $settings = Runtime::settings();
-        $problems = Connect::shopProblems();
+        $problems = ShopSetup::problems();
         if ($settings['endpoint'] === null) {
             return ['error', 'DNA is turned off', "Agents can't pay until <code>DNA_ENABLED</code> or <code>DNA_ENDPOINT</code> is changed in <code>wp-config.php</code> or on your server."];
         }
 
-        if ($settings['pay_link_path'] === null && Runtime::isSetBySite('DNA_API_KEY') && Connect::payPath() !== null) {
-            $line = esc_html("define('DNA_PAY_LINK_PATH', '" . Connect::payPath() . "');");
+        if ($settings['pay_link_path'] === null && Runtime::isSetBySite('DNA_API_KEY') && ShopSetup::payPath() !== null) {
+            $line = esc_html("define('DNA_PAY_LINK_PATH', '" . ShopSetup::payPath() . "');");
             return ['info', "Agent payments aren't set up", "This site has a DNA key, but doesn't let agents pay orders. To turn that on, add <code>$line</code> to <code>wp-config.php</code>, and a payment rule for that path in DNA. " . self::openDna()];
         }
 
         if ($problems !== []) return ['error', "Agents can't pay on this shop now", self::textOf($problems)];
 
-        return Connect::checkoutMoved() ? self::checkoutMoved() : null;
+        return ShopSetup::checkoutMoved() ? self::checkoutMoved() : null;
     }
 
     private static function checkoutMoved(): array
     {
-        $path = esc_html((string) Connect::payPath());
-        $page = esc_html(Connect::site()) . $path;
+        $path = esc_html((string) ShopSetup::payPath());
+        $page = esc_html(ShopSetup::site()) . $path;
         $byHand = array_intersect_key([
             'DNA_PAY_LINK_PATH' => "Set <code>DNA_PAY_LINK_PATH</code> to <code>$path</code>",
-            'DNA_HOSTS' => 'Add <code>' . esc_html((string) Connect::shopHost()) . '</code> to <code>DNA_HOSTS</code>',
-        ], array_flip(array_intersect(Connect::movedSettings(), Connect::overridden())));
+            'DNA_HOSTS' => 'Add <code>' . esc_html((string) ShopSetup::host()) . '</code> to <code>DNA_HOSTS</code>',
+        ], array_flip(array_intersect(ShopSetup::movedSettings(), ShopSetup::overridden())));
         $fix = $byHand === []
             ? self::howToReplaceKey()
             : implode('. ', $byHand) . ' in <code>wp-config.php</code> or on your server, and check that your payment rule in DNA covers this address.';

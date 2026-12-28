@@ -8,8 +8,6 @@ final class AgentPaymentsPage
     const CONNECT_ACTION = 'd3_dna_connect';
     const KEY_ACTION = 'd3_dna_save_key';
     const DISCONNECT_ACTION = 'd3_dna_disconnect';
-    const LIMIT_MS = 4000;
-    const CLOSE_MS = 3000;
     const ASSETS = 'd3-dna-agent-payments';
 
     /** WordPress's name for this screen, or false where the user may not open it. */
@@ -144,11 +142,11 @@ final class AgentPaymentsPage
             return;
         }
 
-        AdminHtml::openForm(self::KEY_ACTION);
+        Admin::openForm(self::KEY_ACTION);
         echo '<p><label for="d3-dna-key">DNA key</label></p>';
         echo '<p><input type="password" id="d3-dna-key" name="key" class="regular-text" required autocomplete="off" spellcheck="false"';
         echo ' aria-describedby="d3-dna-key-help"></p>';
-        $path = Connect::payPath();
+        $path = ShopSetup::payPath();
         $page = 'your order payment page' . ($path === null ? '' : ', <code>' . esc_html($path) . '</code>,');
         echo '<p class="description" id="d3-dna-key-help">Make one in DNA, and set up a payment rule for ' . $page . ' there too. ' . AdminHtml::link(SiteApi::dashboard(), 'Open DNA') . '</p>';
         echo '<p><button type="submit" class="button">Save key</button></p></form></details>';
@@ -158,19 +156,15 @@ final class AgentPaymentsPage
     {
         $status = SiteStatus::read();
         $last = CheckoutTest::lastResult();
-        $limit = Connect::isReady() ? SiteStatus::limitToTest($status) : null;
-        if (self::asked('tested') !== '' && $last !== null) AgentPaymentsNotices::test($last);
-        else AgentPaymentsNotices::status($status);
-
-        if (($status['ownership'] ?? null) === 'checking') {
-            self::renderRows([self::connectionRow($status, 'Done'), self::ruleRow($status), self::ownershipRow($status)]);
+        $canTest = ShopSetup::isReady() && SiteStatus::limitToTest($status) !== null;
+        if (self::asked('tested') !== '' && $last !== null) {
+            AgentPaymentsNotices::test($last);
         } else {
-            if ($limit !== null) self::renderTest();
-            $rows = [self::connectionRow($status, 'Working')];
-            if (!isset($status['error'])) array_push($rows, self::ownershipRow($status), self::payoutRow($status), self::limitRow($status));
-            if ($limit !== null || $last !== null) $rows[] = self::speedRow($last);
-            self::renderRows($rows);
+            AgentPaymentsNotices::status($status);
         }
+
+        if ($canTest) self::renderTest();
+        AgentPaymentsTable::render($status, $last, $canTest);
         if (($status['ownership'] ?? null) !== 'confirmed') echo '<p><a class="button" href="' . esc_url(self::url()) . '">Check again</a></p>';
 
         Admin::renderServerDetails();
@@ -200,88 +194,6 @@ final class AgentPaymentsPage
         wp_add_inline_script(self::ASSETS, "var d3DnaCheckoutTest = $settings;", 'before');
     }
 
-    private static function renderRows(array $rows): void
-    {
-        echo '<table class="widefat"><tbody>';
-        foreach ($rows as list($label, $text, $note, $state, $tone)) {
-            echo '<tr><th scope="row">' . esc_html($label) . '</th><td>' . $text . ($note === '' ? '' : '<p class="description">' . $note . '</p>') . '</td>';
-            echo '<td class="d3-dna-state d3-dna-' . esc_attr($tone) . '">' . esc_html($state) . '</td></tr>';
-        }
-        echo '</tbody></table>';
-    }
-
-    private static function connectionRow(array $status, $done): array
-    {
-        $error = $status['error'] ?? null;
-        if ($error !== null) {
-            $states = ['invalid_key' => ['Refused', 'bad'], 'not_connected' => ['By hand', 'good'], 'other_dna' => ['By hand', 'good']];
-            list($state, $tone) = $states[$error] ?? ['Unknown', 'warn'];
-            return ['Connection', 'This shop has a DNA key', '', $state, $tone];
-        }
-
-        $name = $status['organization'];
-        return ['Connection', $name === '' ? 'Connected to DNA' : 'Connected to your ' . esc_html($name) . ' organization', '', $done, 'good'];
-    }
-
-    private static function ruleRow(array $status): array
-    {
-        $rule = $status['rule'];
-        return $rule === null
-            ? ['Checkout rule', 'None', '', 'Missing', 'bad']
-            : ['Checkout rule', 'Orders up to ' . AdminHtml::dollars($rule['limit_usd']), '', 'Done', 'good'];
-    }
-
-    private static function ownershipRow(array $status): array
-    {
-        $site = esc_html(Admin::siteHost());
-        $checked = $status['checked_at'];
-        switch ($status['ownership']) {
-            case 'confirmed':
-                return ['Shop ownership', "Confirmed for $site", '', 'Confirmed', 'good'];
-            case 'taken':
-                return ['Shop ownership', 'Proved by another DNA account', '', 'Taken', 'bad'];
-            case 'checking':
-                $ago = $checked === null ? '' : 'Last checked ' . esc_html(human_time_diff($checked, time())) . ' ago';
-                return ['Shop ownership', 'DNA is asking your shop to confirm its key', $ago, 'Checking', 'warn'];
-            default:
-                return ['Shop ownership', 'DNA checks this once a payment rule is on', '', 'Not started', 'warn'];
-        }
-    }
-
-    private static function payoutRow(array $status): array
-    {
-        $payout = $status['payout'];
-        if ($payout === null) return ['Payout wallet', "DNA didn't give its details. Try again in a minute.", '', 'Unknown', 'warn'];
-
-        $token = $status['test_money'] ? 'test USDC' : 'USDC';
-        $balance = $payout['balance_usd'] === null ? '' : 'Balance ' . AdminHtml::dollars($payout['balance_usd']) . " in $token";
-        // On a phone it breaks in half, not one character short.
-        $address = implode('<wbr>', array_map('esc_html', str_split($payout['address'], (int) ceil(strlen($payout['address']) / 2))));
-        return ['Payout wallet', "<code>$address</code>", $balance, 'Ready', 'good'];
-    }
-
-    private static function limitRow(array $status): array
-    {
-        $rule = $status['rule'];
-        if ($rule === null) return ['Order limit', 'No payment rule', '', 'Off', 'bad'];
-
-        $text = 'Up to ' . AdminHtml::dollars($rule['limit_usd']) . ' for one order ' . AdminHtml::link($rule['url'], 'Change in DNA');
-        if ($rule['mode'] !== 'enforce' || $status['ownership'] !== 'confirmed' || !Connect::isReady()) return ['Order limit', $text, '', 'Not in use', 'warn'];
-        return $rule['overridden'] ? ['Order limit', $text, '', 'Not for all agents', 'warn'] : ['Order limit', $text, '', 'On', 'good'];
-    }
-
-    private static function speedRow(?array $last): array
-    {
-        $note = 'The limit is 4 seconds. A slower shop makes agents try again.';
-        $ms = $last['ms'] ?? null;
-        if (($last['reason'] ?? null) === 'too_slow') return ['Shop speed', 'More than 4 seconds in the last test', $note, 'Too slow', 'bad'];
-        if ($ms === null) return ['Shop speed', 'Test your checkout to measure it', $note, 'Not tested', 'warn'];
-
-        $text = number_format($ms / 1000, 1) . ' seconds in the last test';
-        if ($ms > self::LIMIT_MS) return ['Shop speed', $text, $note, 'Too slow', 'bad'];
-        return ['Shop speed', $text, $note, $ms > self::CLOSE_MS ? 'Close to limit' : 'Good', $ms > self::CLOSE_MS ? 'warn' : 'good'];
-    }
-
     private static function renderDisconnect(array $status): void
     {
         if (Runtime::isSetBySite('DNA_API_KEY')) {
@@ -291,13 +203,13 @@ final class AgentPaymentsPage
 
         echo '<details><summary>Disconnect from DNA</summary><p>This shop forgets its key, and agents can no longer pay. ';
         echo 'The rule and the key stay in DNA until you remove them there. ' . AdminHtml::link($status['rule']['url'] ?? SiteApi::dashboard(), 'Open DNA') . '</p>';
-        AdminHtml::openForm(self::DISCONNECT_ACTION);
+        Admin::openForm(self::DISCONNECT_ACTION);
         echo '<p><button type="submit" class="button">Disconnect</button></p></form></details>';
     }
 
     public static function connectButton($label, $disabled = false, $class = ''): void
     {
-        AdminHtml::openForm(self::CONNECT_ACTION);
+        Admin::openForm(self::CONNECT_ACTION);
         $attributes = 'class="button button-primary ' . $class . '"' . ($disabled ? ' disabled' : '');
         echo "<p><button type=\"submit\" $attributes>" . esc_html($label) . '</button></p></form>';
     }

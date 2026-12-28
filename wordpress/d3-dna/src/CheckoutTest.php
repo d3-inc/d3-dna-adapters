@@ -45,7 +45,7 @@ final class CheckoutTest
         if (self::isRunning($before)) return ['state' => 'running'];
 
         $limit = SiteStatus::limitToTest(SiteStatus::read());
-        if ($limit === null || !Connect::isReady()) return self::finish($before, ['state' => 'failed', 'reason' => 'not_confirmed']);
+        if ($limit === null || !ShopSetup::isReady()) return self::finish($before, ['state' => 'failed', 'reason' => 'not_confirmed']);
 
         $starting = self::running(null, null, self::STARTING_S);
         if (!self::change($before, $starting)) return ['state' => 'running'];

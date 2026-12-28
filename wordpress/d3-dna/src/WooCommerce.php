@@ -9,8 +9,9 @@ final class WooCommerce
     const OLDEST = '11.4';
     const FILES = [
         'Protocol', 'Memory', 'InputStream', 'Settings', 'ShopPolicy', 'Runtime',
-        'Stamp', 'PaySession', 'ShopMessages', 'PayLink', 'SellerRoutes', 'AgentHint', 'SiteApi', 'SiteStatus', 'Connect', 'CheckoutTest',
-        'Admin', 'AdminHtml', 'AgentPaymentsNotices', 'AgentPaymentsPage',
+        'Stamp', 'PaySession', 'ShopMessages', 'PayLink', 'SellerRoutes', 'AgentHint', 'HowToBuy',
+        'SiteApi', 'SiteStatus', 'ShopSetup', 'Connect', 'CheckoutTest',
+        'Admin', 'AdminHtml', 'AgentPaymentsNotices', 'AgentPaymentsTable', 'AgentPaymentsPage',
     ];
 
     public static function register($pluginFile): void
@@ -38,7 +39,7 @@ final class WooCommerce
         if (!self::payLinksAreOn()) return;
 
         add_filter('rest_request_after_callbacks', [AgentHint::class, 'apply'], 10, 3);
-        add_filter('woocommerce_llms_txt_agentic_section', [AgentHint::class, 'howToBuy']);
+        add_filter('woocommerce_llms_txt_agentic_section', [HowToBuy::class, 'addTo']);
     }
 
     /** Whether agents may pay this shop's payment links: a pay path is set, and DNA is on. */
