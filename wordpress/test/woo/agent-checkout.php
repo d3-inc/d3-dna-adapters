@@ -43,6 +43,11 @@ $moved = $brief([$ebook], 'CA', ['street_address' => '2 King St'] + $whole);
 unset($moved['line_items'], $moved['billing_address']['address_region']);
 same('a region given before stays, when an update leaves it out', [$canada['status'] ?? null, ucp('PUT', '/checkout-sessions/' . $canada['id'], $moved)['json']['status'] ?? null], ['ready_for_complete', 'ready_for_complete']);
 update_option('woocommerce_calc_taxes', 'no');
+$france = ['street_address' => '1 Rue de Rivoli', 'address_locality' => 'Paris', 'postal_code' => '75001'];
+$parcel = $brief([$ebook], 'FR', $france);
+$parcel['shipping_address'] = $parcel['billing_address'];
+$opened($parcel);
+same('nor does a parcel abroad go to the shop\'s own region', [WC()->customer->get_shipping_country(), WC()->customer->get_shipping_state()], ['FR', '']);
 $usualRules = WC()->countries;
 WC()->countries = new class extends WC_Countries {
 };

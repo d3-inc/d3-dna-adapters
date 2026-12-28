@@ -70,12 +70,16 @@ final class AgentAddress extends \WC_Countries
     /** On woocommerce_cart_loaded_from_session: the region of one country is refused in the next. */
     public static function leaveOutRegion(): void
     {
-        $address = self::$request === null ? null : self::$request->get_param('billing_address');
-        $country = is_array($address) ? $address['address_country'] ?? null : null;
-        if (!is_string($country) || isset($address['address_region'])) return;
-        if (strtoupper($country) === WC()->customer->get_billing_country()) return;
+        if (self::$request === null) return;
 
-        self::$request->set_param('billing_address', ['address_region' => ''] + $address);
+        $before = ['billing_address' => WC()->customer->get_billing_country(), 'shipping_address' => WC()->customer->get_shipping_country()];
+        foreach ($before as $name => $countryBefore) {
+            $address = self::$request->get_param($name);
+            $country = is_array($address) ? $address['address_country'] ?? null : null;
+            if (!is_string($country) || isset($address['address_region']) || strtoupper($country) === $countryBefore) continue;
+
+            self::$request->set_param($name, ['address_region' => ''] + $address);
+        }
     }
 
     private static function isEnoughForCart(): bool
