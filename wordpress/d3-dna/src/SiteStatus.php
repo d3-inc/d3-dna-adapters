@@ -36,35 +36,45 @@ final class SiteStatus
         $rule = $status['rule'] ?? null;
         if (($status['ownership'] ?? null) !== 'confirmed' || $rule === null) return null;
 
-        return $rule['mode'] === 'enforce' && !$rule['overridden'] && (float) $rule['limit_usd'] >= 0.01 ? $rule['limit_usd'] : null;
+        $isInUse = $rule['mode'] === 'enforce' && !$rule['overridden'];
+        return $isInUse && (float) $rule['limit_usd'] >= 0.01 ? $rule['limit_usd'] : null;
     }
 
     /** Only what the screen shows, each in the shape it expects. */
     private static function known(array $answer): array
     {
         $ownership = $answer['ownership'] ?? null;
-        $rule = $answer['rule'] ?? null;
-        $payout = $answer['payout'] ?? null;
-        $isRule = is_array($rule) && in_array($rule['mode'] ?? null, ['enforce', 'dry-run'], true) && self::isAmount($rule['limit_usd'] ?? null);
-        $isPayout = is_array($payout) && preg_match('/^[A-Za-z0-9]{1,128}$/D', self::text($payout['address'] ?? null)) === 1;
-
         return [
             'organization' => self::text($answer['organization'] ?? null),
             'ownership' => in_array($ownership, ['checking', 'confirmed', 'taken'], true) ? $ownership : null,
             'checked_at' => strtotime(self::text($answer['checked_at'] ?? null)) ?: null,
-            'rule' => $isRule ? [
-                'mode' => $rule['mode'],
-                'limit_usd' => $rule['limit_usd'],
-                'url' => self::address($rule['url'] ?? null),
-                'overridden' => is_array($rule['overridden_by'] ?? null),
-                'overriding_url' => self::address($rule['overridden_by']['url'] ?? null),
-            ] : null,
-            'payout' => $isPayout ? [
-                'address' => $payout['address'],
-                'network' => self::text($payout['network'] ?? null),
-                'balance_usd' => self::isAmount($payout['balance_usd'] ?? null) ? $payout['balance_usd'] : null,
-            ] : null,
+            'rule' => self::knownRule($answer['rule'] ?? null),
+            'payout' => self::knownPayout($answer['payout'] ?? null),
             'test_money' => ($answer['test_money'] ?? null) === true,
+        ];
+    }
+
+    private static function knownRule($rule): ?array
+    {
+        if (!is_array($rule) || !in_array($rule['mode'] ?? null, ['enforce', 'dry-run'], true) || !self::isAmount($rule['limit_usd'] ?? null)) return null;
+
+        return [
+            'mode' => $rule['mode'],
+            'limit_usd' => $rule['limit_usd'],
+            'url' => self::address($rule['url'] ?? null),
+            'overridden' => is_array($rule['overridden_by'] ?? null),
+            'overriding_url' => self::address($rule['overridden_by']['url'] ?? null),
+        ];
+    }
+
+    private static function knownPayout($payout): ?array
+    {
+        if (!is_array($payout) || preg_match('/^[A-Za-z0-9]{1,128}$/D', self::text($payout['address'] ?? null)) !== 1) return null;
+
+        return [
+            'address' => $payout['address'],
+            'network' => self::text($payout['network'] ?? null),
+            'balance_usd' => self::isAmount($payout['balance_usd'] ?? null) ? $payout['balance_usd'] : null,
         ];
     }
 

@@ -52,7 +52,8 @@ final class AgentHint
     {
         $data = $response->get_data();
         // The cart's items and coupons are lists: a name in one makes it an object.
-        if (!is_array($data) || $data === [] || isset($data[0]) || !ShopSetup::sellsToAgents() || self::isFree($data)) return $response;
+        $isObject = is_array($data) && $data !== [] && !isset($data[0]);
+        if (!$isObject || !ShopSetup::sellsToAgents() || self::isFree($data)) return $response;
 
         $note = sprintf(self::NOTE, rest_url('wc/ucp/v1/checkout-sessions'), home_url('/.well-known/ucp'));
         $response->set_data(['agent_checkout' => $note] + $data);

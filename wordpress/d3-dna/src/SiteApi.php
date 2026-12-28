@@ -47,7 +47,8 @@ final class SiteApi
 
         $isSaved = !Runtime::isSetBySite('DNA_API_KEY');
         $from = Settings::get(Settings::KEY_FROM);
-        if ($isSaved && $from !== null && self::api() !== null && $from !== self::api()) return null;
+        $isOfAnotherDna = $from !== null && self::api() !== null && $from !== self::api();
+        if ($isSaved && $isOfAnotherDna) return null;
 
         $isConnected = $isSaved && Runtime::setting('DNA_ENDPOINT') === Settings::get('DNA_ENDPOINT');
         $ours = $isConnected
@@ -80,8 +81,8 @@ final class SiteApi
         if ($host === '' || isset($parts['user'])) return false;
 
         $scheme = $parts['scheme'] ?? '';
-        return $scheme === 'https'
-            || ($local && $scheme === 'http' && preg_match('/^(?:(?:.+\.)?localhost|127\.0\.0\.1|\[::1\])$/Di', $host) === 1);
+        $isThisMachine = preg_match('/^(?:(?:.+\.)?localhost|127\.0\.0\.1|\[::1\])$/Di', $host) === 1;
+        return $scheme === 'https' || ($local && $scheme === 'http' && $isThisMachine);
     }
 
     private static function address($name, $default): ?string

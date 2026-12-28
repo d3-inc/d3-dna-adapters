@@ -38,10 +38,7 @@ final class SellerRoutes
 
     public static function create(\WP_REST_Request $request): \WP_REST_Response
     {
-        $lines = self::json($request)['line_items'] ?? null;
-        $line = is_array($lines) && count($lines) === 1 ? reset($lines) : null;
-        $item = is_array($line) && ($line['quantity'] ?? null) === 1 && is_array($line['item'] ?? null) ? $line['item']['id'] ?? null : null;
-        $target = PayLink::target($item, Runtime::settings()['pay_link_path']);
+        $target = PayLink::target(self::onlyItem($request), Runtime::settings()['pay_link_path']);
         $cents = $target === null || !self::askedByOwnName() ? null : PayLink::price(wc_get_order($target['order']), $target['key']);
         $issuer = Stamp::issuer();
         if ($cents === null || $issuer === null || Stamp::keys($issuer) === []) {
@@ -51,6 +48,16 @@ final class SellerRoutes
         $expires = time() + PaySession::PRICE_HOLDS_S;
         $id = PaySession::create($target['order'], $cents, $expires);
         return self::session($id, ['order' => $target['order'], 'cents' => $cents, 'expires' => $expires], 'ready_for_complete', 201);
+    }
+
+    /** The payment link asked for, or null unless it is the one thing asked for, once. */
+    private static function onlyItem(\WP_REST_Request $request)
+    {
+        $lines = self::json($request)['line_items'] ?? null;
+        $line = is_array($lines) && count($lines) === 1 ? reset($lines) : null;
+        if (!is_array($line) || ($line['quantity'] ?? null) !== 1 || !is_array($line['item'] ?? null)) return null;
+
+        return $line['item']['id'] ?? null;
     }
 
     public static function read(\WP_REST_Request $request): \WP_REST_Response

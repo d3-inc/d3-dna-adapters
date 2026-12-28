@@ -106,17 +106,13 @@ final class Connect
         if (!current_user_can('manage_options')) return 'not_allowed';
 
         $pending = get_transient(self::PENDING);
-        $state = $query['state'] ?? null;
-        $code = $query['code'] ?? null;
-        if (!is_array($pending) || $pending['user'] !== get_current_user_id()) return 'state_invalid';
-        if (!is_string($code) || $code === '') return 'state_invalid';
-        if (!is_string($state) || !hash_equals($pending['state'], $state)) return 'state_invalid';
+        if (!is_array($pending) || !self::answers($query, $pending)) return 'state_invalid';
         // Before the claim, or a disconnect between the two would be missed.
         set_transient(self::EXCHANGING, 1, self::PENDING_SECONDS);
         // Deleting is the claim: of two requests with one state, one goes on.
         if (!delete_transient(self::PENDING)) return 'state_invalid';
 
-        $answer = SiteApi::call('POST', 'exchange', ['code' => $code, 'verifier' => $pending['verifier'], 'site' => $pending['site']]);
+        $answer = SiteApi::call('POST', 'exchange', ['code' => $query['code'], 'verifier' => $pending['verifier'], 'site' => $pending['site']]);
         if (!is_array($answer)) return $answer;
 
         $settings = self::settingsFrom($answer, $pending);
@@ -132,6 +128,16 @@ final class Connect
 
         Admin::updateLoader();
         return $saved ? null : 'not_saved';
+    }
+
+    /** Whether the browser came back from the connection this user started. */
+    private static function answers(array $query, array $pending): bool
+    {
+        $state = $query['state'] ?? null;
+        $code = $query['code'] ?? null;
+        return $pending['user'] === get_current_user_id()
+            && is_string($code) && $code !== ''
+            && is_string($state) && hash_equals($pending['state'], $state);
     }
 
     /** DNA's answer as settings, or null when it is not one for this shop. */

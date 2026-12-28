@@ -61,7 +61,9 @@ final class CheckoutTest
         if ($isAnId && self::change($starting, self::running($id, $order->get_id(), self::KEPT_S))) return ['state' => 'running'];
 
         self::remove($order->get_id());
-        return $isAnId ? self::now() : self::finish($starting, ['state' => 'failed', 'reason' => is_string($answer) ? $answer : 'bad_answer']);
+        if ($isAnId) return self::now();
+
+        return self::finish($starting, ['state' => 'failed', 'reason' => is_string($answer) ? $answer : 'bad_answer']);
     }
 
     public static function read(): array
