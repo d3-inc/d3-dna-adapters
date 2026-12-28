@@ -7,11 +7,13 @@ final class WooCommerce
 {
     // The first with an agent checkout; its order lock came one version before.
     const OLDEST = '11.4';
-    const FILES = [
-        'Protocol', 'Memory', 'InputStream', 'Settings', 'ShopPolicy', 'Runtime',
+    // Every site has these. boot.php loads the first six on the web, and none under wp-cli.
+    const SHARED = ['Protocol', 'Memory', 'InputStream', 'Settings', 'ShopPolicy', 'Runtime', 'Admin'];
+    // In a folder of their own: only a shop loads them.
+    const SHOP = [
         'Stamp', 'PaySession', 'ShopMessages', 'PayLink', 'SellerRoutes', 'AgentHint', 'HowToBuy',
         'SiteApi', 'SiteStatus', 'ShopSetup', 'Connect', 'CheckoutTest',
-        'Admin', 'AdminHtml', 'AgentPaymentsNotices', 'AgentPaymentsTable', 'AgentPaymentsPage',
+        'AdminHtml', 'AgentPaymentsNotices', 'AgentPaymentsTable', 'AgentPaymentsPage',
     ];
 
     public static function register($pluginFile): void
@@ -49,14 +51,17 @@ final class WooCommerce
         return $settings['pay_link_path'] !== null && $settings['endpoint'] !== null;
     }
 
-    /** boot.php loads the first six on the web, and none under wp-cli. */
+    /** All of them or none: an update half done must not leave half a shop. */
     private static function load(): bool
     {
-        foreach (self::FILES as $name) {
-            if (!is_file(__DIR__ . "/$name.php")) return false;
+        $files = [];
+        foreach (self::SHARED as $name) $files[$name] = __DIR__ . "/$name.php";
+        foreach (self::SHOP as $name) $files[$name] = __DIR__ . "/WooCommerce/$name.php";
+        foreach ($files as $file) {
+            if (!is_file($file)) return false;
         }
-        foreach (self::FILES as $name) {
-            if (!class_exists(__NAMESPACE__ . '\\' . $name, false)) require_once __DIR__ . "/$name.php";
+        foreach ($files as $name => $file) {
+            if (!class_exists(__NAMESPACE__ . '\\' . $name, false)) require_once $file;
         }
 
         return true;

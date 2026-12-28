@@ -17,7 +17,7 @@ final class AgentPaymentsPage
     {
         add_action('admin_menu', [self::class, 'addPage'], 55);
         add_action('admin_enqueue_scripts', [self::class, 'addStyle']);
-        add_filter('plugin_action_links_' . plugin_basename(dirname(__DIR__) . '/d3-dna.php'), [self::class, 'addLink']);
+        add_filter('plugin_action_links_' . plugin_basename(dirname(__DIR__, 2) . '/d3-dna.php'), [self::class, 'addLink']);
         add_filter('removable_query_args', [self::class, 'dropNews']);
         add_action('admin_post_' . self::CONNECT_ACTION, [self::class, 'handleConnect']);
         add_action('admin_post_' . self::KEY_ACTION, [self::class, 'handleKey']);
@@ -38,7 +38,7 @@ final class AgentPaymentsPage
     /** An asset's address, or null where an update half done left the file out. */
     private static function asset($file): ?string
     {
-        $plugin = dirname(__DIR__);
+        $plugin = dirname(__DIR__, 2);
         return is_file("$plugin/assets/$file") ? plugins_url("assets/$file", "$plugin/d3-dna.php") : null;
     }
 

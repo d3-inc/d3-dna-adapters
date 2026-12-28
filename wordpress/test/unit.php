@@ -8,9 +8,9 @@ require __DIR__ . '/../d3-dna/src/InputStream.php';
 require __DIR__ . '/../d3-dna/src/Settings.php';
 require __DIR__ . '/../d3-dna/src/ShopPolicy.php';
 require __DIR__ . '/../d3-dna/src/Runtime.php';
-require __DIR__ . '/../d3-dna/src/Stamp.php';
-require __DIR__ . '/../d3-dna/src/PaySession.php';
-require __DIR__ . '/../d3-dna/src/PayLink.php';
+require __DIR__ . '/../d3-dna/src/WooCommerce/Stamp.php';
+require __DIR__ . '/../d3-dna/src/WooCommerce/PaySession.php';
+require __DIR__ . '/../d3-dna/src/WooCommerce/PayLink.php';
 
 use D3\Dna\PayLink;
 use D3\Dna\PaySession;
