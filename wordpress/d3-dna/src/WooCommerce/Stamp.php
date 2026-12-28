@@ -153,4 +153,12 @@ final class Stamp
 
         return $keys;
     }
+
+    /** A dollar amount as DNA signs it, `12.490000`, in cents; null for one with a part of a cent. */
+    public static function centsOf($usd): ?int
+    {
+        if (!is_string($usd) || preg_match('/^([0-9]{1,12})(?:\.([0-9]{2})0{0,4})?$/D', $usd, $found) !== 1) return null;
+
+        return (int) $found[1] * 100 + (int) ($found[2] ?? 0);
+    }
 }

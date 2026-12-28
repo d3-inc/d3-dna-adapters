@@ -35,7 +35,6 @@ final class WooCommerce
         add_action('woocommerce_payment_complete', [PayLink::class, 'flagOtherPayment']);
         add_action('woocommerce_order_status_changed', [PayLink::class, 'flagOtherPayment']);
         add_action('rest_api_init', [SellerRoutes::class, 'register']);
-        add_action('admin_post_' . Connect::RETURN_ACTION, [Connect::class, 'handleReturn']);
         CheckoutTest::register();
         AgentPaymentsPage::register();
         if (!self::payLinksAreOn()) return;

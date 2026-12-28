@@ -45,9 +45,8 @@ final class SellerRoutes
             return self::error(200, 'not_payable', 'This order cannot be paid by an agent.');
         }
 
-        $expires = time() + PaySession::PRICE_HOLDS_S;
-        $id = PaySession::create($target['order'], $cents, $expires);
-        return self::session($id, ['order' => $target['order'], 'cents' => $cents, 'expires' => $expires], 'ready_for_complete', 201);
+        $id = PaySession::create($target['order'], $cents, time() + PaySession::PRICE_HOLDS_S);
+        return self::session($id, PaySession::parse($id), 'ready_for_complete', 201);
     }
 
     /** The payment link asked for, or null unless it is the one thing asked for, once. */
@@ -77,7 +76,7 @@ final class SellerRoutes
     public static function complete(\WP_REST_Request $request): \WP_REST_Response
     {
         $token = self::json($request)['payment']['instruments'][0]['credential']['token'] ?? null;
-        $claims = Stamp::read($token, Stamp::PAID, self::hosts());
+        $claims = Stamp::read($token, Stamp::PAID, ShopSetup::stampHosts());
         if ($claims === null) return self::error(self::ASK_AGAIN, 'stamp_not_verified', 'The payment note could not be checked. Try again.');
 
         $id = $request->get_url_params()['id'];
@@ -92,7 +91,7 @@ final class SellerRoutes
 
     public static function order(\WP_REST_Request $request): \WP_REST_Response
     {
-        $claims = Stamp::read($request->get_header(self::STATUS_AUTH), Stamp::STATUS, self::hosts());
+        $claims = Stamp::read($request->get_header(self::STATUS_AUTH), Stamp::STATUS, ShopSetup::stampHosts());
         $order = $claims === null ? null : wc_get_order((int) $request->get_url_params()['id']);
         if (!$order instanceof \WC_Order || !$order->get_date_paid() || $order->get_meta(PayLink::ORDER_META) !== $claims['order']) {
             return self::error(404, 'not_found', 'No such order.');
@@ -107,17 +106,11 @@ final class SellerRoutes
         ]);
     }
 
-    /** The names a stamp may be addressed to: the shop's own address, and the hosts its rules are for. */
-    public static function hosts(): array
-    {
-        return array_values(array_unique(array_filter(array_merge([ShopSetup::host()], Runtime::siteHosts()))));
-    }
-
     /** DNA addresses the stamp to the name it called, so an order is priced only where that stamp will check out. */
     private static function askedByOwnName(): bool
     {
         $asked = Runtime::decidedHost(strtolower(Runtime::requestHost($_SERVER)), Runtime::siteHosts());
-        return in_array($asked, self::hosts(), true);
+        return in_array($asked, ShopSetup::stampHosts(), true);
     }
 
     private static function withSession(\WP_REST_Request $request, callable $answer): \WP_REST_Response

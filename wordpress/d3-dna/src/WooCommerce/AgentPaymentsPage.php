@@ -5,7 +5,6 @@ namespace D3\Dna;
 
 final class AgentPaymentsPage
 {
-    const CONNECT_ACTION = 'd3_dna_connect';
     const KEY_ACTION = 'd3_dna_save_key';
     const DISCONNECT_ACTION = 'd3_dna_disconnect';
     const ASSETS = 'd3-dna-agent-payments';
@@ -19,7 +18,8 @@ final class AgentPaymentsPage
         add_action('admin_enqueue_scripts', [self::class, 'addStyle']);
         add_filter('plugin_action_links_' . plugin_basename(dirname(__DIR__, 2) . '/d3-dna.php'), [self::class, 'addLink']);
         add_filter('removable_query_args', [self::class, 'dropNews']);
-        add_action('admin_post_' . self::CONNECT_ACTION, [self::class, 'handleConnect']);
+        add_action('admin_post_' . Connect::START_ACTION, [self::class, 'handleConnect']);
+        add_action('admin_post_' . Connect::RETURN_ACTION, [self::class, 'handleReturn']);
         add_action('admin_post_' . self::KEY_ACTION, [self::class, 'handleKey']);
         add_action('admin_post_' . self::DISCONNECT_ACTION, [self::class, 'handleDisconnect']);
     }
@@ -73,11 +73,19 @@ final class AgentPaymentsPage
 
     public static function handleConnect(): void
     {
-        self::allow(self::CONNECT_ACTION);
+        self::allow(Connect::START_ACTION);
         $address = Connect::start();
         // Not wp_safe_redirect(): the dashboard is another site.
         if ($address !== '') wp_redirect($address);
         else wp_safe_redirect(self::url());
+        exit;
+    }
+
+    /** Redirects, so the code does not stay in the address bar. */
+    public static function handleReturn(): void
+    {
+        $done = Connect::finish(wp_unslash($_GET));
+        wp_safe_redirect(self::url($done ? [] : ['connect' => Connect::error()]));
         exit;
     }
 
@@ -123,7 +131,7 @@ final class AgentPaymentsPage
 
         echo '<div class="card"><p><strong>Let AI agents buy from your shop. They pay in USDC, and WooCommerce completes the order.</strong></p>';
         echo '<ol><li>Sign in to DNA.</li><li>Set the most an agent can pay for one order, and approve.</li><li>DNA checks that the shop is yours.</li></ol>';
-        self::connectButton('Connect to DNA', $problems !== [], 'button-hero');
+        AdminHtml::connectButton('Connect to DNA', $problems !== [], 'button-hero');
         echo '<p class="description">No DNA account? You can create one on the next page. Shoppers keep your normal checkout.</p></div>';
         self::renderKeyForm();
         Admin::renderServerDetails();
@@ -158,7 +166,7 @@ final class AgentPaymentsPage
         $last = CheckoutTest::lastResult();
         $canTest = ShopSetup::isReady() && SiteStatus::limitToTest($status) !== null;
         if (self::asked('tested') !== '' && $last !== null) {
-            AgentPaymentsNotices::test($last);
+            AgentPaymentsNotices::testResult($last);
         } else {
             AgentPaymentsNotices::status($status);
         }
@@ -205,13 +213,6 @@ final class AgentPaymentsPage
         echo 'The rule and the key stay in DNA until you remove them there. ' . AdminHtml::link($status['rule']['url'] ?? SiteApi::dashboard(), 'Open DNA') . '</p>';
         Admin::openForm(self::DISCONNECT_ACTION);
         echo '<p><button type="submit" class="button">Disconnect</button></p></form></details>';
-    }
-
-    public static function connectButton($label, $disabled = false, $class = ''): void
-    {
-        Admin::openForm(self::CONNECT_ACTION);
-        $attributes = 'class="button button-primary ' . $class . '"' . ($disabled ? ' disabled' : '');
-        echo "<p><button type=\"submit\" $attributes>" . esc_html($label) . '</button></p></form>';
     }
 
     private static function asked($name): string

@@ -45,7 +45,6 @@ final class AgentPaymentsNotices
     private static function onThisSite(): ?array
     {
         $settings = Runtime::settings();
-        $problems = ShopSetup::problems();
         if ($settings['endpoint'] === null) {
             return ['error', 'DNA is turned off', "Agents can't pay until <code>DNA_ENABLED</code> or <code>DNA_ENDPOINT</code> is changed in <code>wp-config.php</code> or on your server."];
         }
@@ -55,19 +54,20 @@ final class AgentPaymentsNotices
             return ['info', "Agent payments aren't set up", "This site has a DNA key, but doesn't let agents pay orders. To turn that on, add <code>$line</code> to <code>wp-config.php</code>, and a payment rule for that path in DNA. " . self::openDna()];
         }
 
+        $problems = ShopSetup::problems();
         if ($problems !== []) return ['error', "Agents can't pay on this shop now", self::textOf($problems)];
 
-        return ShopSetup::checkoutMoved() ? self::checkoutMoved() : null;
+        return ShopSetup::checkoutMoved() ? self::movedNotice() : null;
     }
 
-    private static function checkoutMoved(): array
+    private static function movedNotice(): array
     {
         $path = esc_html((string) ShopSetup::payPath());
         $page = esc_html(ShopSetup::site()) . $path;
         $byHand = array_intersect_key([
             'DNA_PAY_LINK_PATH' => "Set <code>DNA_PAY_LINK_PATH</code> to <code>$path</code>",
             'DNA_HOSTS' => 'Add <code>' . esc_html((string) ShopSetup::host()) . '</code> to <code>DNA_HOSTS</code>',
-        ], array_flip(array_intersect(ShopSetup::movedSettings(), ShopSetup::overridden())));
+        ], array_flip(array_intersect(ShopSetup::movedSettings(), Settings::overridden())));
         $fix = $byHand === []
             ? self::howToReplaceKey()
             : implode('. ', $byHand) . ' in <code>wp-config.php</code> or on your server, and check that your payment rule in DNA covers this address.';
@@ -134,7 +134,7 @@ final class AgentPaymentsNotices
         return AdminHtml::link(SiteApi::dashboard(), 'Open DNA');
     }
 
-    public static function test(array $last): void
+    public static function testResult(array $last): void
     {
         if ($last['state'] === 'passed') {
             $price = $last['price_usd'] === null ? 'the right price' : AdminHtml::dollars($last['price_usd']);
@@ -168,10 +168,11 @@ final class AgentPaymentsNotices
         return count($shown) === 1 ? $shown[0] : '<ul class="ul-disc"><li>' . implode('</li><li>', $shown) . '</li></ul>';
     }
 
+    /** `$title` and `$html` are printed as they are: the caller escapes what comes from the shop or from DNA. */
     public static function show($type, $title, $html, $offersConnect = false): void
     {
         echo '<div class="notice notice-' . $type . '" role="' . ($type === 'error' ? 'alert' : 'status') . "\"><p><strong>$title</strong><br>$html</p>";
-        if ($offersConnect && Connect::problems() === []) AgentPaymentsPage::connectButton('Connect again');
+        if ($offersConnect && Connect::problems() === []) AdminHtml::connectButton('Connect again');
         echo '</div>';
     }
 }

@@ -54,30 +54,12 @@ final class ShopSetup
         return Runtime::settings()['endpoint'] !== null && self::problems() === [] && !self::checkoutMoved();
     }
 
-    /** The settings made in wp-config.php or the server's environment, which win over what connecting saves. */
-    public static function overridden(): array
-    {
-        return array_values(array_filter(Settings::NAMES, [Runtime::class, 'isSetBySite']));
-    }
-
     /** The path WooCommerce's payment links sit under, whatever the shop calls its checkout page. */
     public static function payPath(): ?string
     {
         if (wc_get_page_id('checkout') <= 0) return null;
 
         return ShopPolicy::payPath(wp_parse_url(wc_get_endpoint_url('order-pay', '', wc_get_checkout_url()), PHP_URL_PATH));
-    }
-
-    /** The highest published price, or '': only a suggestion for the limit the owner sets. */
-    public static function highestPrice(): string
-    {
-        global $wpdb;
-        $price = $wpdb->get_var(
-            "SELECT MAX(l.max_price) FROM {$wpdb->prefix}wc_product_meta_lookup l
-            JOIN {$wpdb->posts} p ON p.ID = l.product_id
-            WHERE p.post_type = 'product' AND p.post_status = 'publish'"
-        );
-        return (float) $price > 0 ? number_format((float) $price, 2, '.', '') : '';
     }
 
     public static function site(): string
@@ -105,5 +87,11 @@ final class ShopSetup
     public static function scheme(): string
     {
         return wp_parse_url(home_url(), PHP_URL_SCHEME) ?: 'https';
+    }
+
+    /** The names a stamp may be addressed to: the shop's own address, and the hosts its rules are for. */
+    public static function stampHosts(): array
+    {
+        return array_values(array_unique(array_filter(array_merge([self::host()], Runtime::siteHosts()))));
     }
 }

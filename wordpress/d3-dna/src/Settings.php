@@ -107,4 +107,10 @@ final class Settings
 
         return hash_hmac('sha256', 'd3-dna-settings', implode("\0", $salts), true);
     }
+
+    /** The settings made in wp-config.php or the server's environment, which win over what connecting saves. */
+    public static function overridden(): array
+    {
+        return array_values(array_filter(self::NAMES, [Runtime::class, 'isSetBySite']));
+    }
 }

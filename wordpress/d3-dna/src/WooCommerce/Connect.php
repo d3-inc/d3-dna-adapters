@@ -6,6 +6,7 @@ namespace D3\Dna;
 
 final class Connect
 {
+    const START_ACTION = 'd3_dna_connect';
     const RETURN_ACTION = 'd3_dna_connected';
     const PENDING = 'd3_dna_connect';
     // Long enough to make an account on the way.
@@ -63,7 +64,7 @@ final class Connect
             'challenge' => self::base64url(hash('sha256', $pending['verifier'], true)),
             'state' => $pending['state'],
             'pay_path' => $pending['pay_path'],
-            'limit' => ShopSetup::highestPrice(),
+            'limit' => self::highestPrice(),
         ]);
     }
 
@@ -79,14 +80,6 @@ final class Connect
         return self::$error;
     }
 
-    /** Redirects, so the code does not stay in the address bar. */
-    public static function handleReturn(): void
-    {
-        $done = self::finish(wp_unslash($_GET));
-        wp_safe_redirect(AgentPaymentsPage::url($done ? [] : ['connect' => self::error()]));
-        exit;
-    }
-
     /** Forgets the key. The rule and the key stay in DNA. False when a key set elsewhere is still used. */
     public static function disconnect(): bool
     {
@@ -94,7 +87,7 @@ final class Connect
 
         delete_transient(self::PENDING);
         delete_transient(self::EXCHANGING);
-        Stamp::keepLast(SellerRoutes::hosts());
+        Stamp::keepLast(ShopSetup::stampHosts());
         CheckoutTest::forget();
         SiteStatus::forget();
         Settings::forget();
@@ -177,5 +170,17 @@ final class Connect
     private static function base64url($bytes): string
     {
         return rtrim(strtr(base64_encode($bytes), '+/', '-_'), '=');
+    }
+
+    /** The highest published price, or '': only a suggestion for the limit the owner sets. */
+    private static function highestPrice(): string
+    {
+        global $wpdb;
+        $price = $wpdb->get_var(
+            "SELECT MAX(l.max_price) FROM {$wpdb->prefix}wc_product_meta_lookup l
+            JOIN {$wpdb->posts} p ON p.ID = l.product_id
+            WHERE p.post_type = 'product' AND p.post_status = 'publish'"
+        );
+        return (float) $price > 0 ? number_format((float) $price, 2, '.', '') : '';
     }
 }

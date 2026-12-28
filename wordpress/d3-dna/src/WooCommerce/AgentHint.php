@@ -41,7 +41,7 @@ final class AgentHint
     private static function payable($url): bool
     {
         $host = ShopSetup::hostOf($url);
-        if ($host === null || !in_array($host, SellerRoutes::hosts(), true)) return false;
+        if ($host === null || !in_array($host, ShopSetup::stampHosts(), true)) return false;
 
         $item = parse_url($url, PHP_URL_PATH) . '?' . parse_url($url, PHP_URL_QUERY);
         $target = PayLink::target($item, Runtime::settings()['pay_link_path']);

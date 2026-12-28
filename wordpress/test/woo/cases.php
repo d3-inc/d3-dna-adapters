@@ -19,6 +19,7 @@ $pending = order();
 $row = $wpdb->get_var($wpdb->prepare("SELECT post_type FROM {$wpdb->posts} WHERE ID = %d", $pending->get_id()));
 same('and that is where an order goes', $row, $args[0] === 'yes' ? 'shop_order_placehold' : 'shop_order');
 
+// In this order: each file sells $ebook or $pending, and connect.php leaves the shop as it found it.
 require '/cases/price.php';
 require '/cases/payment.php';
 require '/cases/interrupted.php';

@@ -774,9 +774,9 @@ check('a session id with one changed character is refused', $forged === 0, $forg
 check('and one with anything after it', PaySession::read($session . "\n", 1800000000) === null && PaySession::read($session . '0', 1800000000) === null);
 check('and what is no session id', PaySession::read('', 1800000000) === null && PaySession::read('wcp_1_1_1_1_1', 1800000000) === null);
 
-check('an amount is read in cents', PayLink::centsOf('12.490000') === 1249 && PayLink::centsOf('12.49') === 1249 && PayLink::centsOf('7') === 700);
+check('an amount is read in cents', Stamp::centsOf('12.490000') === 1249 && Stamp::centsOf('12.49') === 1249 && Stamp::centsOf('7') === 700);
 foreach (['12.495', '12.490001', '-1.00', '1e3', '', ' 12.49', '12.49 ', '.5', '12.4900000', "12.49\n", null, 12.49] as $amount) {
-    check('no amount: ' . json_encode($amount), PayLink::centsOf($amount) === null);
+    check('no amount: ' . json_encode($amount), Stamp::centsOf($amount) === null);
 }
 
 foreach (['/.well-known/ucp', '/.well-known/ucp/', '/llms.txt', '/.well-known/x402'] as $path) {

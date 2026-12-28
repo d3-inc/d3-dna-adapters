@@ -88,14 +88,6 @@ final class PayLink
         return 'wco_' . substr(hash('sha256', 'd3-dna-order ' . $order->get_id() . ' ' . $order->get_order_key()), 0, 40);
     }
 
-    /** A dollar amount as DNA signs it, `12.490000`, in cents; null for one with a part of a cent. */
-    public static function centsOf($usd): ?int
-    {
-        if (!is_string($usd) || preg_match('/^([0-9]{1,12})(?:\.([0-9]{2})0{0,4})?$/D', $usd, $found) !== 1) return null;
-
-        return (int) $found[1] * 100 + (int) ($found[2] ?? 0);
-    }
-
     /** A session's order once this session paid it, however old the session is. */
     public static function paidOrder($id): ?\WC_Order
     {
@@ -147,8 +139,8 @@ final class PayLink
     {
         return $target !== null
             && $target['order'] === $session['order']
-            && self::centsOf($claims['amount_usd'] ?? null) === $session['cents']
-            && $session['expires'] + PaySession::KEPT_S >= time()
+            && Stamp::centsOf($claims['amount_usd'] ?? null) === $session['cents']
+            && PaySession::isKept($session, time())
             && self::price($order, $target['key']) === $session['cents'];
     }
 
@@ -158,7 +150,7 @@ final class PayLink
         $order->set_payment_method_title(self::METHOD_TITLE);
         $order->update_meta_data(self::ORDER_META, $claims['order']);
         $order->update_meta_data(self::SESSION_META, $sessionId);
-        $order->update_meta_data(self::PAYER_META, self::payerOf($claims));
+        $order->update_meta_data(self::PAYER_META, ShopMessages::payerOf($claims));
     }
 
     /**
@@ -174,7 +166,7 @@ final class PayLink
     }
 
     /** Finishes what a shop that died left undone, and writes the payment note once. */
-    private static function confirm(\WC_Order $order, array $claims, $sessionId, $again): string
+    private static function confirm(\WC_Order $order, array $claims, $sessionId, $wasCutShort): string
     {
         if (!$order->get_date_paid() || $order->get_meta(self::ORDER_META) !== $claims['order']) {
             self::record($order, $claims, $sessionId);
@@ -187,7 +179,7 @@ final class PayLink
         }
 
         if (!self::hasMeta($order, self::NOTED_META, $claims['order'])) {
-            ShopMessages::paid($order, $claims, $again);
+            ShopMessages::paid($order, $claims, $wasCutShort);
             $order->add_meta_data(self::NOTED_META, $claims['order']);
             $order->save_meta_data();
         }
@@ -246,7 +238,7 @@ final class PayLink
         $second = $transaction === '' ? 'no transaction id' : $transaction;
         if ($dnaOrder === '' || $second === $dnaOrder || self::hasMeta($order, self::SECOND_META, $second)) return;
 
-        ShopMessages::paidAgain($order, $transaction);
+        ShopMessages::paidAgain($order, $dnaOrder, $transaction);
         $order->add_meta_data(self::SECOND_META, $second);
         $order->save_meta_data();
     }
@@ -258,12 +250,6 @@ final class PayLink
         }
 
         return false;
-    }
-
-    public static function payerOf(array $claims): string
-    {
-        $payer = $claims['payer'] ?? null;
-        return is_string($payer) && preg_match('/^[A-Za-z0-9:._-]{1,128}$/D', $payer) === 1 ? $payer : 'the payer named on the DNA dashboard';
     }
 
     /** The order as the database has it now, past every copy this request or an object cache holds. */

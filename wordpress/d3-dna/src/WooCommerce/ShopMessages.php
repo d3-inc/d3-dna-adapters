@@ -6,14 +6,14 @@ namespace D3\Dna;
 
 final class ShopMessages
 {
-    public static function paid(\WC_Order $order, array $claims, $again): void
+    public static function paid(\WC_Order $order, array $claims, $wasCutShort): void
     {
         $order->add_order_note(sprintf(
             'An AI agent paid %s in USDC through DNA (%s). The money is in your D3 wallet. To refund it, send it from there to %s.',
             self::amountText($claims),
             Runtime::hostOf($claims['iss']),
-            PayLink::payerOf($claims)
-        ) . ($again ? ' The shop stopped part-way while it marked this order paid, so check its stock, downloads and emails.' : ''));
+            self::payerOf($claims)
+        ) . ($wasCutShort ? ' The shop stopped part-way while it marked this order paid, so check its stock, downloads and emails.' : ''));
     }
 
     /** `$order` is null when it was deleted before the payment came. */
@@ -25,15 +25,15 @@ final class ShopMessages
             self::amountText($claims),
             Runtime::hostOf($claims['iss']),
             $order === null ? 'its order' : 'this order',
-            PayLink::payerOf($claims),
+            self::payerOf($claims),
             $claims['order']
         ));
     }
 
     /** `$transaction` is the other payment's, or '' where it named none. */
-    public static function paidAgain(\WC_Order $order, $transaction): void
+    public static function paidAgain(\WC_Order $order, $dnaOrder, $transaction): void
     {
-        $agent = sprintf('An AI agent paid this order through DNA (DNA order %s). That money is in your D3 wallet, and came from %s.', $order->get_meta(PayLink::ORDER_META), $order->get_meta(PayLink::PAYER_META));
+        $agent = sprintf('An AI agent paid this order through DNA (DNA order %s). That money is in your D3 wallet, and came from %s.', $dnaOrder, $order->get_meta(PayLink::PAYER_META));
         if ($transaction === '') {
             self::send($order, sprintf('Check order %s for a second payment', $order->get_order_number()), $agent
                 . ' The order was then marked paid once more, with no transaction id: check whether a second payment arrived, and if it did, refund one of them.');
@@ -58,7 +58,13 @@ final class ShopMessages
 
     private static function amountText(array $claims): string
     {
-        $cents = PayLink::centsOf($claims['amount_usd'] ?? null);
+        $cents = Stamp::centsOf($claims['amount_usd'] ?? null);
         return $cents === null ? 'an amount' : sprintf('$%d.%02d', intdiv($cents, 100), $cents % 100);
+    }
+
+    public static function payerOf(array $claims): string
+    {
+        $payer = $claims['payer'] ?? null;
+        return is_string($payer) && preg_match('/^[A-Za-z0-9:._-]{1,128}$/D', $payer) === 1 ? $payer : 'the payer named on the DNA dashboard';
     }
 }

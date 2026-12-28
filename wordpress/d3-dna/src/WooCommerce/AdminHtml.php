@@ -14,4 +14,11 @@ final class AdminHtml
     {
         return '$' . number_format((float) $amount, 2);
     }
+
+    public static function connectButton($label, $disabled = false, $class = ''): void
+    {
+        Admin::openForm(Connect::START_ACTION);
+        $attributes = 'class="button button-primary ' . $class . '"' . ($disabled ? ' disabled' : '');
+        echo "<p><button type=\"submit\" $attributes>" . esc_html($label) . '</button></p></form>';
+    }
 }

@@ -20,7 +20,12 @@ final class PaySession
     public static function read($id, $now): ?array
     {
         $session = self::parse($id);
-        return $session !== null && $session['expires'] + self::KEPT_S >= $now ? $session : null;
+        return $session !== null && self::isKept($session, $now) ? $session : null;
+    }
+
+    public static function isKept(array $session, $now): bool
+    {
+        return $session['expires'] + self::KEPT_S >= $now;
     }
 
     /** The same whatever its age: DNA may bring a payment for one that has run out. */
