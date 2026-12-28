@@ -96,11 +96,12 @@ final class CheckoutTest
 
         $order = wc_get_order($test['order']);
         $isKeyUnknown = $order instanceof \WC_Order && $order->get_meta(self::UNKNOWN_KEY) === '1';
-        $result = self::finish($stored, is_array($answer) ? self::resultOf($answer, $isKeyUnknown) : ['state' => 'failed', 'reason' => $answer]);
-        // Not before the result is saved: another tab that reads it now looks at this order too.
-        self::remove($test['order']);
+        $result = is_array($answer) ? self::resultOf($answer, $isKeyUnknown) : ['state' => 'failed', 'reason' => $answer];
         // A payment link always asks DNA, whatever the site samples.
         if ($result['state'] === 'passed') NewKey::confirm();
+        $result = self::finish($stored, $result);
+        // Not before the result is saved: another tab that reads it now looks at this order too.
+        self::remove($test['order']);
         return $result;
     }
 
