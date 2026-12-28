@@ -41,6 +41,7 @@ const OWN_TESTS: Readonly<Record<AdapterType, readonly string[]>> = {
   wordpress: ['wordpress/test/'],
   caddy: ['caddy/test/'],
   'caddy-module': ['caddy-module/'],
+  'lambda-edge': ['packages/lambda-edge/', 'packages/protocol/'],
   nginx: ['nginx-auth-request/'],
 };
 

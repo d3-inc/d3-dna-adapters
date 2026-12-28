@@ -1,0 +1,80 @@
+# DNA adapter for Amazon CloudFront (Lambda@Edge)
+
+Two Lambda@Edge functions that put DNA in front of a CloudFront distribution without a DNS change. The
+viewer-request function asks DNA for a decision and passes the request on or answers `403`. The optional
+viewer-response function tags a passed response with `x-d3-edge`.
+
+This package is not published. It was built to test the install on a real distribution.
+
+```mermaid
+sequenceDiagram
+    Visitor->>CloudFront: request
+    CloudFront->>Viewer request: event, before the cache is read
+    Viewer request->>DNA: POST /v1/decision (500 ms budget)
+    DNA-->>Viewer request: pass or block
+    alt block, or a payment answer
+        Viewer request-->>Visitor: 403 or the answer, up to 40 KB
+    else pass, or the call failed
+        Viewer request-->>CloudFront: the request, our credentials removed
+        CloudFront-->>Viewer response: the response, from cache or the origin
+        Viewer response-->>Visitor: the response, tagged x-d3-edge
+    end
+```
+
+## Use
+
+Lambda@Edge gives a function no environment variables, so the settings are part of the bundle.
+
+```js
+// viewer-request, an ES module so the warm-up can be awaited at load
+import { createViewerRequestHandler, warmUp } from '@d3-inc/d3-dna-lambda-edge';
+
+const config = { apiKey: '<your adapter key>' };
+export const handler = createViewerRequestHandler(config);
+await warmUp(config);
+```
+
+```js
+// viewer-response
+import { createViewerResponseHandler } from '@d3-inc/d3-dna-lambda-edge';
+
+export const handler = createViewerResponseHandler();
+```
+
+Bundle each into one file, create the functions in US East (N. Virginia) on `nodejs22.x`, publish a version of
+each, and attach the versions to a cache behavior as the viewer-request and viewer-response triggers. The
+function's role must trust both `lambda.amazonaws.com` and `edgelambda.amazonaws.com`.
+
+| Setting              | Default        | Meaning                                                   |
+| -------------------- | -------------- | --------------------------------------------------------- |
+| `apiKey`             | none           | The org's adapter key. Without one DNA is off             |
+| `endpoint`           | DNA production | The decision URL. Empty turns DNA off                     |
+| `enabled`            | `true`         | `false` turns DNA off with the key in place               |
+| `timeoutMs`          | `500`          | Budget for the decision call                              |
+| `paymentTimeoutMs`   | `15000`        | Budget for a request presenting a payment                 |
+| `failMode`           | `open`         | `closed` answers `403` when the decision call fails       |
+| `sampleRate`         | `1`            | Share of requests sent for a decision                     |
+| `debugLogRawPayload` | `false`        | Sends every header but the credentials, for DNA's own log |
+
+## What it does not do
+
+It sends no `adapterSet`, so DNA reads it as revision 0:
+
+- Rules on any header or cookie, and the browser check, need revision 1 or 2. Both require our `Set-Cookie` on a
+  passed response, and a viewer-request function cannot hand one to the viewer-response function except on the
+  request the origin also receives.
+- A payment answer over 40 KB, headers included, is answered `502`.
+- A receipt or other header DNA sends with a pass is dropped.
+- No outcome reports.
+- A request body is hashed for `content-digest` only when the trigger includes the body and it is under 40 KB.
+  Otherwise the header is not forwarded and a signed request with a body is unverified.
+
+## Failure behaviour
+
+| What fails                                                    | The visitor gets                                            |
+| ------------------------------------------------------------- | ----------------------------------------------------------- |
+| The decision call errors or passes its budget                 | The page, tagged `fail-open`                                |
+| Five calls in a row fail                                      | The page with no call for 30 s, then one trial              |
+| The same, for a request presenting a payment                  | `502 payment_unavailable`                                   |
+| An error inside the adapter                                   | The page, tagged `fail-open`                                |
+| The function cannot start, runs out of memory or is throttled | CloudFront's `503`. No code in the function can change this |

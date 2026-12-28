@@ -1,0 +1,140 @@
+import {
+  blockResponse,
+  buildPaymentResponse,
+  createHttpPolicyClient,
+  drawSampleRate,
+  edgeLogger,
+  extractPayload,
+  paymentEdgeMode,
+  paymentUnavailableResponse,
+  requestPresentsPayment,
+  type ClientDecision,
+} from '@d3-inc/d3-dna-protocol';
+import type { CloudFrontRequest, CloudFrontRequestEvent, CloudFrontRequestResult } from 'aws-lambda';
+import { LAMBDA_EDGE_ADAPTER_NAME } from './adapter-name';
+import { CircuitBreaker, DEFAULT_CIRCUIT_BREAKER, type CircuitBreakerOptions } from './circuit-breaker';
+import { requestForOrigin, requestUnread, webRequestOf } from './cloudfront-request';
+import { generatedResponseOf } from './cloudfront-response';
+import { resolveConfig, type LambdaEdgeConfig } from './config';
+
+const log = edgeLogger('lambda-edge');
+
+/** Injectable seams so the handler runs in tests without Lambda or the network. */
+export interface ViewerRequestDeps {
+  fetchImpl?: typeof fetch;
+  now?: () => number;
+  circuitBreaker?: CircuitBreakerOptions;
+}
+
+/** An answer of ours CloudFront would refuse for its size. Never the page: it may be priced. */
+function answerTooLargeResponse(): Response {
+  return new Response(JSON.stringify({ error: 'answer_too_large' }), {
+    status: 502,
+    headers: {
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-store',
+      'x-d3-edge': 'fail-closed',
+    },
+  });
+}
+
+/**
+ * The viewer-request function: extract → policy decision → the request passed on, or a 403, failing open by
+ * default. It answers before CloudFront's cache is read, so a cached page is decided like any other.
+ */
+export function createViewerRequestHandler(config?: LambdaEdgeConfig, deps: ViewerRequestDeps = {}) {
+  const cfg = resolveConfig(config);
+  const now = deps.now ?? Date.now;
+  const breaker = new CircuitBreaker(deps.circuitBreaker ?? DEFAULT_CIRCUIT_BREAKER);
+
+  return async function viewerRequest(event: CloudFrontRequestEvent): Promise<CloudFrontRequestResult> {
+    const request = event.Records[0]!.cf.request;
+    try {
+      return await decide(request);
+    } catch (err) {
+      // A throw here would be CloudFront's 503 for the visitor, so the site is served instead.
+      log.error('adapter failed', { err });
+      return requestUnread(request, 'fail-open');
+    }
+  };
+
+  async function decide(request: CloudFrontRequest): Promise<CloudFrontRequestResult> {
+    const sent = webRequestOf(request);
+
+    // Stripped even here: a browser holding our cookies from before DNA was
+    // turned off is no reason to hand them to the site's origin.
+    if (!cfg.endpoint) return requestForOrigin(request, sent, 'disabled');
+
+    const paying = requestPresentsPayment(sent);
+    const sampleRate = drawSampleRate(sent, cfg.sampleRate, paying);
+    if (sampleRate === null) return requestForOrigin(request, sent, 'unsampled');
+
+    // A paying request always takes the call: it never falls open, so skipping would refuse a payment.
+    if (!paying && !breaker.allowsCall(now())) return answerFailedCall(request, sent, paying);
+
+    const payload = await extractPayload(sent, {
+      ip: request.clientIp,
+      debugHeaders: cfg.debugLogRawPayload,
+    });
+    payload.requestId = crypto.randomUUID();
+
+    const client = createHttpPolicyClient(
+      {
+        url: cfg.endpoint,
+        bearer: cfg.apiKey,
+        timeoutMs: paying ? cfg.paymentTimeoutMs : cfg.timeoutMs,
+        adapterName: LAMBDA_EDGE_ADAPTER_NAME,
+        sampleRate: cfg.sampleRate < 1 ? sampleRate : undefined,
+      },
+      deps.fetchImpl
+    );
+
+    let decision: ClientDecision;
+    try {
+      decision = await client.getDecision(payload);
+      breaker.recordSuccess();
+    } catch (err) {
+      breaker.recordFailure(now());
+      log.error('policy call failed', { err, paying });
+      return answerFailedCall(request, sent, paying);
+    }
+
+    if (decision.action === 'block') return answerWith(blockResponse(decision, 'block'));
+
+    // Fails closed where enforcement fails open; an adapter predating the
+    // field ignores it and serves the content (ADR 0032 decision 2).
+    if (decision.payment?.status !== undefined) {
+      const mode = paymentEdgeMode(decision.payment.status);
+      return answerWith(buildPaymentResponse(decision.payment, mode));
+    }
+
+    return requestForOrigin(request, sent, 'pass');
+  }
+
+  async function answerFailedCall(
+    request: CloudFrontRequest,
+    sent: Request,
+    paying: boolean
+  ): Promise<CloudFrontRequestResult> {
+    // A paying request never falls open: the page is priced and the charge may
+    // already have landed, so the answer is the same 502 the worker gives (ADR 0044).
+    if (paying) return answerWith(paymentUnavailableResponse());
+
+    // Enforcement failure must never take the site down (§8), unless opted into fail-closed.
+    if (cfg.failMode === 'closed') {
+      return answerWith(blockResponse({ action: 'block', failOpen: false }, 'fail-closed'));
+    }
+
+    // Stripped here too: an endpoint we could not reach is no reason to hand
+    // the origin a credential.
+    return requestForOrigin(request, sent, 'fail-open');
+  }
+
+  async function answerWith(answer: Response): Promise<CloudFrontRequestResult> {
+    const generated = await generatedResponseOf(answer);
+    if (generated !== null) return generated;
+
+    log.error('answer over the generated response limit', { status: answer.status });
+    return generatedResponseOf(answerTooLargeResponse());
+  }
+}
