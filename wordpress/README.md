@@ -314,7 +314,7 @@ order as for any other payment. People see the normal payment page.
   each file in `links`, as type `download`. There are none once the order is
   refunded or cancelled, its downloads are used up or over, or the shop lets
   only customers with an account download.
-- **A payment that gets no answer in time** says so: the `502` carries
+- **A payment that could not be confirmed** says so: the `502` carries
   `"money_moved": "unknown"`, `"retry": "same_payment"`, a `detail` in words and
   a `Retry-After`. The agent waits, then sends the same signed payment again.
 - **The page warns of money that arrived for an order that didn't finish**, and

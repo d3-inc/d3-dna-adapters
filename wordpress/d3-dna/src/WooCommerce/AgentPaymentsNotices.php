@@ -176,7 +176,8 @@ final class AgentPaymentsNotices
         $amount = $paid['amount_usd'] === null ? '' : ', ' . AdminHtml::dollars($paid['amount_usd']);
         $when = $paid['paid_at'] === null ? '' : ', paid ' . esc_html(human_time_diff($paid['paid_at'], time())) . ' ago';
         $status = $order === null ? '' : '. WooCommerce shows it as ' . esc_html(wc_get_order_status_name($order->get_status()));
-        return "$name$amount$when$status.";
+        $payment = $paid['transaction'] === null ? '' : '<br>Transaction <code>' . AdminHtml::halved($paid['transaction']) . '</code>';
+        return "$name$amount$when$status.$payment";
     }
 
     public static function problems($title, array $problems): void

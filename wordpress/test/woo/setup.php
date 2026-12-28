@@ -46,7 +46,7 @@ $twice = function ($status, $answer, $while = null) use (&$dna, $start, $page, $
     $asked = count(array_filter($dna['asked'], function ($call) {
         return strpos($call['url'], '/exchange') !== false;
     }));
-    return $seen + ['first' => $first, 'asked' => $asked, 'after' => [Connect::finish($return), Connect::error()], 'then' => SetupWatch::connection()];
+    return $seen + ['return' => $return, 'first' => $first, 'asked' => $asked, 'after' => [Connect::finish($return), Connect::error()], 'then' => SetupWatch::connection()];
 };
 $plainPage = AdminHtml::pageUrl();
 $forget();
@@ -70,9 +70,15 @@ $got = $twice(200, $goodAnswer, function () {
     set_transient(Connect::EXCHANGING, ['at' => time() - Connect::EXCHANGING_SECONDS] + get_transient(Connect::EXCHANGING), 60);
 });
 same('one that PHP never finished is not waited for', [$got['said'], $got['watch']['next']], [[false, 'not_finished'], AdminHtml::pageUrl(['connect' => 'not_finished'])]);
+$got = $twice(200, $goodAnswer, function () use ($start) {
+    $start();
+    set_transient(Connect::EXCHANGING, ['state' => 'of the next one', 'at' => time()] + get_transient(Connect::EXCHANGING), 60);
+});
+same('one overtaken by the owner\'s next connection stays connected, and leaves that one its mark', [$got['first'], Settings::get('DNA_API_KEY'), get_transient(Connect::EXCHANGING)['state'] ?? null], [[true, null], SITE_KEY, 'of the next one']);
+$forget();
 $got = $twice(200, $goodAnswer);
 Connect::disconnect();
-same('after a disconnect an old return connects nothing', [Connect::finish(['code' => 'code_t', 'state' => 'x']), Connect::lastError()], [false, 'not_finished']);
+same('after a disconnect an old return connects nothing', [Connect::finish($got['return']), Connect::error(), Connect::lastError()], [false, 'state_invalid', 'not_finished']);
 $restore();
 
 // ── The ownership check ──────────────────────────────────────────────────────
@@ -127,14 +133,14 @@ remove_filter('wp_die_ajax_handler', $die);
 
 $stuck = order();
 $notes = count(wc_get_order_notes(['order_id' => $stuck->get_id()]));
-$row = ['id' => 'pay_1', 'path' => '/checkout/order-pay/' . $stuck->get_id() . '/', 'amount_usd' => '12.49', 'paid_at' => gmdate('c', time() - 600), 'transaction' => '0xabc'];
+$row = ['id' => 'pay_1', 'path' => '/checkout/order-pay/' . $stuck->get_id() . '/', 'amount_usd' => '12.49', 'paid_at' => gmdate('c', time() - 600), 'transaction' => '0x' . str_repeat('ab', 32)];
 $unfinished = function (array $orders, $count = null) use (&$dna, $status, $page) {
     $dna['answer'] = ['unfinished' => ['count' => $count ?? count($orders), 'orders' => $orders]] + $status;
     return $page();
 };
 $html = $unfinished([$row]);
-foreach (["Money arrived for an order that didn&#039;t finish", 'Order #' . $stuck->get_order_number(), esc_url($stuck->get_edit_order_url()), '$12.49', 'paid 10 minutes ago', 'Pending payment'] as $part) {
-    same("an unfinished order shows $part", strpos(str_replace("didn't", 'didn&#039;t', $html), $part) !== false, true);
+foreach (["Money arrived for an order that didn&#039;t finish", 'Order #' . $stuck->get_order_number(), esc_url($stuck->get_edit_order_url()), '$12.49', 'paid 10 minutes ago', 'Pending payment', '0x' . str_repeat('ab', 32)] as $part) {
+    same("an unfinished order shows $part", strpos(str_replace(["didn't", '<wbr>'], ['didn&#039;t', ''], $html), $part) !== false, true);
 }
 same('and is marked nothing', [fresh($stuck)->get_status(), fresh($stuck)->get_date_paid(), count(wc_get_order_notes(['order_id' => $stuck->get_id()]))], ['pending', null, $notes]);
 same('two of many: it says how many more', strpos($unfinished([$row, $row], 7), 'And 5 orders more') !== false, true);

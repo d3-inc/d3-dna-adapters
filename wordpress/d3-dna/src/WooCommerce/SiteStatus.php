@@ -92,6 +92,7 @@ final class SiteStatus
             $orders[] = [
                 'path' => self::text($order['path'] ?? null),
                 'amount_usd' => self::isAmount($order['amount_usd'] ?? null) ? $order['amount_usd'] : null,
+                'transaction' => preg_match('/^\w{1,128}$/D', self::text($order['transaction'] ?? null)) === 1 ? $order['transaction'] : null,
                 'paid_at' => strtotime(self::text($order['paid_at'] ?? null)) ?: null,
             ];
         }

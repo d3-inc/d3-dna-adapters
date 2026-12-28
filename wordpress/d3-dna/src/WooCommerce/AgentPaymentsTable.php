@@ -88,9 +88,7 @@ final class AgentPaymentsTable
 
         $token = $status['test_money'] ? 'test USDC' : 'USDC';
         $balance = $payout['balance_usd'] === null ? '' : 'Balance ' . AdminHtml::dollars($payout['balance_usd']) . " in $token";
-        // On a phone it breaks in half, not one character short.
-        $address = implode('<wbr>', array_map('esc_html', str_split($payout['address'], (int) ceil(strlen($payout['address']) / 2))));
-        return ['Payout wallet', "<code>$address</code>", $balance, 'Ready', 'good'];
+        return ['Payout wallet', '<code>' . AdminHtml::halved($payout['address']) . '</code>', $balance, 'Ready', 'good'];
     }
 
     private static function limitRow(array $status): array

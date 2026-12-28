@@ -62,6 +62,8 @@
   const watch = window.d3DnaWatch;
   if (!watch) return;
 
+  let left = 60;
+
   function look() {
     if (document.hidden) {
       document.addEventListener('visibilitychange', look, { once: true });
@@ -70,6 +72,8 @@
 
     fetch(watch.url, { method: 'POST', credentials: 'same-origin', body: new URLSearchParams(watch.body) })
       .then(function (answer) {
+        // Signed out, or the page is too old to ask: asking again gets the same.
+        if (answer.status >= 400 && answer.status < 500) left = 0;
         if (!answer.ok) throw new Error(answer.status);
 
         return answer.json();
@@ -88,7 +92,8 @@
   }
 
   function again() {
-    setTimeout(look, watch.every);
+    left -= 1;
+    if (left > 0) setTimeout(look, watch.every);
   }
 
   again();

@@ -15,6 +15,12 @@ final class AdminHtml
         return $address === null ? '' : '<a href="' . esc_url($address) . '">' . esc_html($label) . '</a>';
     }
 
+    /** A long address or hash, which on a phone breaks in half and not one character short. */
+    public static function halved(string $text): string
+    {
+        return implode('<wbr>', array_map('esc_html', str_split($text, (int) ceil(strlen($text) / 2))));
+    }
+
     public static function dollars($amount): string
     {
         return '$' . number_format((float) $amount, 2);

@@ -8,8 +8,8 @@ final class AgentDownloads
     const LINK_TYPE = 'download';
 
     /**
-     * On rest_request_after_callbacks. The session's id is what WooCommerce gives
-     * the order's own page for, order key included, so this tells its holder nothing new.
+     * On rest_request_after_callbacks. The session's id is the only credential an
+     * agent has, and WooCommerce already answers it with the order's page and key.
      * Reads only: WooCommerce keeps its answers to a POST, and these links must not be kept.
      */
     public static function addTo($response, $handler, $request)
@@ -52,6 +52,7 @@ final class AgentDownloads
         if ((string) ($file['downloads_remaining'] ?? '') === '0') return false;
 
         $expires = $file['access_expires'] ?? null;
-        return !$expires || wc_string_to_datetime($expires)->getTimestamp() > time();
+        // As WooCommerce has it: the last day counts.
+        return !$expires || wc_string_to_datetime($expires)->getTimestamp() >= strtotime('midnight');
     }
 }

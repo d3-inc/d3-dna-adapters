@@ -5,9 +5,11 @@ namespace D3\Dna;
 
 final class AgentAddress extends \WC_Countries
 {
-    const ENOUGH = ['first_name', 'last_name', 'country'];
+    // Not a field the shop asks for besides, such as a phone or a tax number.
+    const NOT_NEEDED = ['address_1', 'address_2', 'city', 'state', 'postcode'];
 
     private static $usual = null;
+    private static $request = null;
 
     /** On rest_request_before_callbacks. */
     public static function begin($response, $handler, $request)
@@ -16,6 +18,7 @@ final class AgentAddress extends \WC_Countries
         // Another plugin's own class has rules of its own.
         if ($isAgents && self::$usual === null && get_class(WC()->countries) === \WC_Countries::class) {
             self::$usual = WC()->countries;
+            self::$request = $request;
             WC()->countries = new self();
             self::leaveOutRegion($request);
         }
@@ -24,10 +27,13 @@ final class AgentAddress extends \WC_Countries
     }
 
     /** On rest_request_after_callbacks: whatever runs next in this request has WooCommerce's own rules again. */
-    public static function end($response)
+    public static function end($response, $handler, $request)
     {
-        if (self::$usual !== null) WC()->countries = self::$usual;
-        self::$usual = null;
+        // Not after one another plugin makes inside it.
+        if (self::$usual === null || $request !== self::$request) return $response;
+
+        WC()->countries = self::$usual;
+        self::$usual = self::$request = null;
         return $response;
     }
 
@@ -49,7 +55,11 @@ final class AgentAddress extends \WC_Countries
     {
         $address = $request->get_param('billing_address');
         if (!is_array($address) || !isset($address['address_country']) || isset($address['address_region'])) return;
-        if (!self::isEnoughForItems($request->get_param('line_items'))) return;
+
+        $items = $request->get_param('line_items');
+        // An update may leave the products out. The shop's own region is wrong for another country whatever they are.
+        $isLeftOut = $items === null ? $address['address_country'] !== WC()->countries->get_base_country() : self::isEnoughForItems($items);
+        if (!$isLeftOut) return;
 
         $request->set_param('billing_address', ['address_region' => ''] + $address);
     }
@@ -81,7 +91,7 @@ final class AgentAddress extends \WC_Countries
         if (!is_array($fields)) return $fields;
 
         foreach ($fields as $name => $field) {
-            if (is_array($field) && !in_array($name, self::ENOUGH, true)) $fields[$name]['required'] = false;
+            if (is_array($field) && in_array($name, self::NOT_NEEDED, true)) $fields[$name]['required'] = false;
         }
         return $fields;
     }

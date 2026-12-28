@@ -11,7 +11,7 @@ final class ShopPolicy
     // The host is not proved yet, the link is too long to sign, or the shop gave no price.
     const NOT_FOR_SALE = [403, 414, 503];
     const RETRY_AFTER_S = 15;
-    const RETRY_DETAIL = 'The payment got no answer in time, so the money may or may not have moved. Wait, then send this same request again with the same signed payment: it is charged once at most. Do not sign another payment while the answer is unknown.';
+    const RETRY_DETAIL = 'This payment could not be confirmed, so the money may or may not have moved. Wait, then send this same request again with the same signed payment: it is charged once at most. If that fails a few times, stop and tell your user. Do not sign another payment while the answer is unknown.';
 
     /** The path WooCommerce's payment links sit under, or null: unset, or no plain path below the root. */
     public static function payPath($raw): ?string

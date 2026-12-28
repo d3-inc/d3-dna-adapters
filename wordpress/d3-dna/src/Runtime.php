@@ -52,9 +52,7 @@ final class Runtime
     private static function containAccessError()
     {
         $paying = true;
-        $payPath = null;
         try {
-            $payPath = self::settings()['pay_link_path'];
             $byName = Protocol::lookup(self::headerEntriesFromServer($_SERVER));
             $paying = self::mayPayAfterError($byName, self::queryOf(self::requestTarget($_SERVER)), self::readBody(
                 $_SERVER['REQUEST_METHOD'] ?? 'GET',
@@ -65,8 +63,19 @@ final class Runtime
             self::logEvery('contain error', 10, 'could not remove payment credentials from this request, so it got a 502: ' . $e->getMessage());
         }
 
-        if ($paying) self::send(ShopPolicy::withRetryAdvice(Protocol::paymentUnavailableAnswer(), $payPath));
+        if ($paying) self::send(self::unconfirmedPayment());
         if (!headers_sent()) header('x-d3-edge: fail-open');
+    }
+
+    /** Never throws: reading the settings may be what failed. */
+    private static function unconfirmedPayment(): array
+    {
+        $answer = Protocol::paymentUnavailableAnswer();
+        try {
+            return ShopPolicy::withRetryAdvice($answer, self::settings()['pay_link_path']);
+        } catch (\Throwable $e) {
+            return $answer;
+        }
     }
 
     /** Whether a request may pay, read loosely: a key in a JSON body counts, read as a call or not. */

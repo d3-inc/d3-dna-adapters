@@ -31,6 +31,25 @@ $paidOrder = wc_get_order(PayLink::target(link_of($done), '/checkout/order-pay')
 $billing = $paidOrder->get_address('billing');
 same('the order has what was given', [$billing['first_name'], $billing['country'], $billing['address_1'], $billing['state']], ['Ada', 'AE', '', '']);
 same('after it, WooCommerce asks a person for all it did', [$required(), get_class(WC()->countries)], [$usual, 'WC_Countries']);
+$later = $opened(['line_items' => $brief([$ebook])['line_items']]);
+$given = $brief([$ebook], 'DE');
+unset($given['line_items']);
+same('the address can come later, without the products', ucp('PUT', '/checkout-sessions/' . $later['id'], $given)['json']['status'] ?? null, 'ready_for_complete');
+$inside = function ($response, $handler, $request) {
+    if (strpos($request->get_route(), '/ucp/') !== false) rest_do_request(new WP_REST_Request('GET', '/wp/v2/types'));
+    return $response;
+};
+add_filter('rest_request_before_callbacks', $inside, 20, 3);
+same('also when another plugin asks WordPress something meanwhile', $opened($brief([$ebook]))['status'] ?? null, 'ready_for_complete');
+remove_filter('rest_request_before_callbacks', $inside, 20);
+$taxId = function ($fields) {
+    return $fields + ['tax_id' => ['label' => 'Tax ID', 'required' => true]];
+};
+add_filter('woocommerce_default_address_fields', $taxId);
+WC()->countries = new WC_Countries();
+same('a field the shop added is still asked for', $opened($brief([$ebook]))['status'] ?? null, 'incomplete');
+remove_filter('woocommerce_default_address_fields', $taxId);
+WC()->countries = new WC_Countries();
 $nameless = $brief([$ebook]);
 unset($nameless['billing_address']['last_name'], $nameless['buyer']['last_name']);
 same('without a name it is not', $opened($nameless)['status'] ?? null, 'incomplete');
@@ -94,6 +113,8 @@ $wpdb->query($wpdb->prepare($allowed, '3', gmdate('Y-m-d', time() - 2 * DAY_IN_S
 same('nor once its time is over', $files(), []);
 $wpdb->query($wpdb->prepare($allowed, '3', gmdate('Y-m-d', time() + 5 * DAY_IN_SECONDS), $paidOrder->get_id()));
 same('and before that it is there', count($files()), 1);
+$wpdb->query($wpdb->prepare($allowed, '3', gmdate('Y-m-d'), $paidOrder->get_id()));
+same('its last day included', count($files()), 1);
 $writes = new WP_REST_Request('POST', '/wc/ucp/v1' . $its);
 $kept = AgentDownloads::addTo(new WP_REST_Response($read['json'] + ['links' => []]), [], $writes)->get_data();
 same('no answer to a POST gets one, whatever it says', count($kept['links']), count($read['json']['links']));

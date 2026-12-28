@@ -130,6 +130,9 @@ final class Connect
         $error = self::exchangeCode($query['code'], $pending);
         // Before the mark goes, or the browser's second request would find neither.
         set_transient(self::ENDED, ['error' => $error] + $exchange, self::ENDED_SECONDS);
+        // The owner's next connection has begun, and this mark is that one's.
+        $marked = get_transient(self::EXCHANGING);
+        if ($marked !== false && $marked !== $exchange) return $error;
         // Checked after saving: a disconnect either took this away first, or forgets what was saved.
         if (delete_transient(self::EXCHANGING)) return $error;
 
