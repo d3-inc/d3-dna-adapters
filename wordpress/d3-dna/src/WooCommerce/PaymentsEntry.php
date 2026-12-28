@@ -10,16 +10,18 @@ final class PaymentsEntry extends \WC_Payment_Gateway
         $this->id = 'd3_dna_agents';
         $this->method_title = 'AI agents (DNA)';
         $this->method_description = 'Let AI agents buy from your shop. They pay in USDC, and people keep your normal checkout.';
-        $this->enabled = ShopSetup::hasKey() ? 'yes' : 'no';
+        $this->enabled = 'no';
     }
 
     /**
      * On woocommerce_admin_field_payment_gateways, which WooCommerce fires only to list
      * them for that screen: registered as a payment method, people could be offered it.
+     * Not once connected: WooCommerce would then warn that people can't see it in the
+     * checkout, and offer to disable it, which it can't.
      */
     public static function add(): void
     {
-        if (!current_user_can('manage_options')) return;
+        if (!SetupReminder::isDue()) return;
 
         $registry = WC()->payment_gateways();
         foreach ($registry->payment_gateways as $gateway) {
@@ -35,12 +37,12 @@ final class PaymentsEntry extends \WC_Payment_Gateway
 
     public function needs_setup()
     {
-        return !ShopSetup::hasKey();
+        return true;
     }
 
     public function is_account_connected(): bool
     {
-        return ShopSetup::hasKey();
+        return false;
     }
 
     public function get_settings_url(): string

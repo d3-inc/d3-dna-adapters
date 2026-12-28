@@ -261,8 +261,9 @@ when a browser is navigating, and serves the page once the visitor pays.
 
 Turning the plugin on opens the setup, once. After that it is under
 **WooCommerce → Agent payments**, and behind **Connect to DNA** on the Plugins
-page and **AI agents (DNA)** in **WooCommerce → Settings → Payments**. That last
-one is a way in, not a payment method: people never see it at your checkout.
+page. Until the shop is connected, **WooCommerce → Settings → Payments** lists
+**AI agents (DNA)** too: a way in, not a payment method, so people never see it at
+your checkout.
 
 1. **Connect to DNA** opens the DNA dashboard. Sign in, set the most an agent
    can pay for one order, and approve. The link carries the shop's address, its

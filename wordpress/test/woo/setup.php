@@ -240,18 +240,17 @@ $entry = $listed();
 same('but Settings > Payments lists it', [count($entry), $entry[0]['title'] ?? null, $entry[0]['state']['enabled'] ?? null, $entry[0]['state']['needs_setup'] ?? null], [1, 'AI agents (DNA)', false, true]);
 same('and it opens the setup page', strpos($entry[0]['management']['_links']['settings']['href'] ?? '', $plainPage), 0);
 same('even then nobody can choose it', [isset(WC()->payment_gateways()->get_available_payment_gateways()['d3_dna_agents']), in_array('d3_dna_agents', store('GET', '/cart')['json']['payment_methods'], true)], [false, false]);
+WC()->payment_gateways()->payment_gateways = array_filter(WC()->payment_gateways()->payment_gateways, function ($gateway) {
+    return $gateway->id !== 'd3_dna_agents';
+});
+do_action('woocommerce_admin_field_payment_gateways');
+do_action('woocommerce_admin_field_payment_gateways');
+same('listed twice, it is there once', count($gateways()), count($before) + 1);
+WC()->payment_gateways()->payment_gateways = array_filter(WC()->payment_gateways()->payment_gateways, function ($gateway) {
+    return $gateway->id !== 'd3_dna_agents';
+});
 $restore();
-WC()->payment_gateways()->payment_gateways = array_filter(WC()->payment_gateways()->payment_gateways, function ($gateway) {
-    return $gateway->id !== 'd3_dna_agents';
-});
 do_action('woocommerce_admin_field_payment_gateways');
-do_action('woocommerce_admin_field_payment_gateways');
-$ours = array_values(array_filter(WC()->payment_gateways()->payment_gateways, function ($gateway) {
-    return $gateway->id === 'd3_dna_agents';
-}));
-same('connected, it is there once and needs nothing', [count($ours), $ours[0]->enabled, $ours[0]->needs_setup(), $ours[0]->is_available()], [1, 'yes', false, false]);
-WC()->payment_gateways()->payment_gateways = array_filter(WC()->payment_gateways()->payment_gateways, function ($gateway) {
-    return $gateway->id !== 'd3_dna_agents';
-});
+same('a connected shop has no such entry: WooCommerce would offer to disable it', count($gateways()), count($before));
 set_current_screen('front');
 $dna['answer'] = $goodAnswer;

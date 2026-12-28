@@ -41,7 +41,8 @@ final class SetupReminder
         return self::isDue() ? ' <span class="awaiting-mod" aria-hidden="true">1</span><span class="screen-reader-text">Not connected yet</span>' : '';
     }
 
-    private static function isDue(): bool
+    /** Whether this user can still connect the shop, and has not. */
+    public static function isDue(): bool
     {
         return current_user_can('manage_options') && !ShopSetup::hasKey();
     }
