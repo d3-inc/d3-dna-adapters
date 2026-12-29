@@ -465,6 +465,16 @@ answers:
 502  { "error": "payment_unavailable" }
 ```
 
+The body may also say what the caller does next, with a `Retry-After` header.
+An adapter passes these on as DNA sends them. One that adds them itself, after
+its own call got no answer, says `unknown`: DNA may have taken the payment.
+
+| Field         | Value                                                                 |
+| ------------- | --------------------------------------------------------------------- |
+| `money_moved` | `no`: nothing was sent to be settled. `unknown`: it may have been.    |
+| `retry`       | `same_payment`: wait, then send the same signed payment, not another. |
+| `detail`      | The same in words.                                                    |
+
 Fail-open exists so enforcement breaking cannot take a site down. It
 does not extend to a page that is priced and may already have been
 charged for: serving that free is the failure, not the `502`.

@@ -304,6 +304,15 @@ check('store: one this build cannot read is refused, and the old one goes too',
 Runtime::takeProfile($host, $decision('{"action":"pass","profile":{"id":"p3","rules":[]}}'));
 check('store: a null profile drops the one held', Runtime::takeProfile($host, $decision('{"action":"pass","profile":null}')) === 'dropped' && Runtime::heldProfile($host) === null);
 
+Runtime::takeProfile($host, $decision('{"action":"pass","profile":{"id":"p4","rules":[]}}'));
+$settings = new ReflectionProperty(Runtime::class, 'settings');
+if (PHP_VERSION_ID < 80100) $settings->setAccessible(true);
+$own = Runtime::settings();
+$settings->setValue(null, ['api_key' => 'another-key'] + $own);
+check('store: a profile sent for another key is not used', Runtime::heldProfile($host) === null);
+$settings->setValue(null, $own);
+check('store: and is by the key it was sent for', Runtime::heldProfile($host)['id'] === 'p4');
+
 $site = 'site-' . uniqid() . '.example';
 $other = 'other-' . uniqid() . '.example';
 $slotOf = function ($name) {

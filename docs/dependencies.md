@@ -17,7 +17,9 @@ change must never change what an installed site runs without a reviewer seeing i
 | esbuild                   | 0.28.2 (exact)                     | root; builds `cloudflare-snippet/snippet.js` and `cloudflare-worker-bundle/worker.js`                           |
 | miniflare                 | 5.20260801.1-alpha (exact)         | root; same build `@cloudflare/vitest-pool-workers@0.20.3` ships                                                 |
 | Caddy                     | 2.11.7 / 2.11.8 (sha512)           | `.github/workflows/test.yml` matrix + `caddy/README.md`                                                         |
-| OpenResty, nginx, WP, PHP | Docker images by digest            | `openresty/test/run.sh`, `nginx-auth-request/test/run.sh`, `wordpress/test/run.sh`                              |
+| OpenResty, nginx, WP, PHP | Docker images by digest            | `openresty/test/run.sh`, `nginx-auth-request/test/run.sh`, `wordpress/**/run.sh`                                |
+| WooCommerce               | 11.4.1 (sha256)                    | `wordpress/test/woo/run.sh`                                                                                     |
+| PHP_CodeSniffer           | 4.0.4 (sha256)                     | `wordpress/style/run.sh`                                                                                        |
 | GitHub Actions            | pinned by SHA with version comment | `.github/workflows/*.yml`                                                                                       |
 
 Layout: pnpm workspace `packages/*` (`protocol`, `cloudflare-adapter`, `vercel-middleware`, all published to npm).

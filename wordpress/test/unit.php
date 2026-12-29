@@ -5,10 +5,19 @@
 require __DIR__ . '/../d3-dna/src/Protocol.php';
 require __DIR__ . '/../d3-dna/src/Memory.php';
 require __DIR__ . '/../d3-dna/src/InputStream.php';
+require __DIR__ . '/../d3-dna/src/Settings.php';
+require __DIR__ . '/../d3-dna/src/ShopPolicy.php';
 require __DIR__ . '/../d3-dna/src/Runtime.php';
+require __DIR__ . '/../d3-dna/src/WooCommerce/Stamp.php';
+require __DIR__ . '/../d3-dna/src/WooCommerce/PaySession.php';
+require __DIR__ . '/../d3-dna/src/WooCommerce/PayLink.php';
 
+use D3\Dna\PayLink;
+use D3\Dna\PaySession;
 use D3\Dna\Protocol as P;
 use D3\Dna\Runtime;
+use D3\Dna\ShopPolicy;
+use D3\Dna\Stamp;
 
 $failed = 0;
 $passed = 0;
@@ -655,6 +664,212 @@ check('an exact header line is found, its name in any case', Runtime::hasHeaderL
 check('a value with spaces around it is found, so it is never appended twice', Runtime::hasHeaderLine(['Set-Cookie: a=1'], 'set-cookie', ' a=1 '));
 check('a CORS list WordPress replaced no longer holds ours', !Runtime::hasHeaderLine($cors, 'access-control-expose-headers', 'payment-receipt'));
 check('the origin\'s own header read back by name', Runtime::responseHeader(['Content-Type: application/json', 'content-type: x'], 'content-type') === 'application/json, x');
+
+// ── The signed notes DNA sends a shop ────────────────────────────────────────
+
+$v = json_decode(file_get_contents(__DIR__ . '/stamp-vectors.json'), true);
+$want = ['typ' => 'dna-stamp+jwt', 'iss' => $v['iss'], 'hosts' => [$v['host']], 'now' => $v['now']];
+$stamp = function ($token, array $other = []) use ($v, $want) {
+    return Stamp::verify($token, $v['keys'], $other + $want);
+};
+check('a good stamp gives its claims', ($stamp($v['good'])['order'] ?? null) === $v['order']);
+foreach (['bad_signature', 'changed_claims', 'alg_none', 'wrong_typ', 'unknown_kid', 'stolen_kid', 'wrong_aud', 'wrong_host', 'funds_not_taken', 'no_order', 'no_expiry', 'from_the_future'] as $case) {
+    check("refused: $case", $stamp($v[$case]) === null);
+}
+check('refused: another issuer', $stamp($v['good'], ['iss' => 'https://other.example']) === null);
+check('a clock 60 seconds fast still reads it', $stamp($v['good'], ['now' => $v['exp'] + 59]) !== null);
+check('a clock 60 seconds slow still reads it', $stamp($v['good'], ['now' => $v['now'] - 60]) !== null);
+check('refused: expired', $stamp($v['good'], ['now' => $v['exp'] + 61]) === null);
+check('any of the shop\'s hosts will do', $stamp($v['good'], ['hosts' => ['www.shop.example', $v['host']]]) !== null);
+check('refused: a shop with no known host', $stamp($v['good'], ['hosts' => []]) === null);
+foreach (['', 'x', '..', 'a.b', 'a.b.c.d', "\0.\0.\0", str_repeat('a', 9000), 'W10.W10.' . str_repeat('A', 86)] as $junk) {
+    check('refused: not a token (' . substr(json_encode($junk), 0, 20) . ')', $stamp($junk) === null);
+}
+$pair = sodium_crypto_sign_keypair();
+$sign = function (array $header, array $claims) use ($pair, $v) {
+    $part = function ($bytes) {
+        return rtrim(strtr(base64_encode($bytes), '+/', '-_'), '=');
+    };
+    $signed = $part(json_encode($header + ['alg' => 'EdDSA', 'typ' => 'dna-stamp+jwt', 'kid' => 'made-here'])) . '.' . $part(json_encode($claims + [
+        'iss' => $v['iss'], 'aud' => $v['host'], 'host' => $v['host'], 'order' => 'ord_1', 'funds' => 'taken', 'iat' => $v['now'], 'exp' => $v['now'] + 300,
+    ]));
+    $token = $signed . '.' . $part(sodium_crypto_sign_detached($signed, sodium_crypto_sign_secretkey($pair)));
+    return Stamp::verify($token, ['made-here' => $part(sodium_crypto_sign_publickey($pair))], [
+        'typ' => 'dna-stamp+jwt', 'iss' => $v['iss'], 'hosts' => [$v['host']], 'now' => $v['now'],
+    ]);
+};
+check('a stamp signed here is read', ($sign([], [])['order'] ?? null) === 'ord_1');
+check('refused: a good signature under another algorithm\'s name', $sign(['alg' => 'HS256'], []) === null);
+check('refused: a good stamp longer than any DNA makes', $sign([], ['query' => str_repeat('a', 4096)]) === null);
+check('refused: a key of the wrong size', Stamp::verify($v['good'], ['test-1' => 'AAAA'], $want) === null);
+check('a status token is read as one', ($stamp($v['good_status'], ['typ' => 'dna-status+jwt'])['order'] ?? null) === $v['order']);
+check('a status token is no stamp', $stamp($v['good_status']) === null);
+check('a stamp is no status token', $stamp($v['good'], ['typ' => 'dna-status+jwt']) === null);
+
+check('the published keys are read by id', Stamp::keysIn(json_encode($v['published'])) === $v['keys']);
+check('a key of another kind is left out', Stamp::keysIn('{"keys":[{"kid":"a","kty":"EC","crv":"P-256","x":"AA"},{"kid":7},"x"]}') === []);
+check('no key list is no keys', Stamp::keysIn('<html>') === [] && Stamp::keysIn('') === []);
+
+check('the issuer is the endpoint\'s origin', Stamp::issuerOf('https://edge-api.d3.com/v1/decision') === 'https://edge-api.d3.com');
+check('its port stays', Stamp::issuerOf('https://mock:9010/v1/decision') === 'https://mock:9010');
+check('keys are only read over https', Stamp::issuerOf('http://edge-api.d3.com/v1/decision') === null);
+check('no endpoint, no issuer', Stamp::issuerOf(null) === null && Stamp::issuerOf('nonsense') === null);
+
+// ── A WooCommerce payment link ───────────────────────────────────────────────
+
+/** WordPress's, for the one salt a session id is signed with. */
+function wp_salt($scheme)
+{
+    return "salt for $scheme";
+}
+
+foreach ([
+    'the usual path' => ['/checkout/order-pay', '/checkout/order-pay'],
+    'slashes at the ends' => ['checkout/order-pay/', '/checkout/order-pay'],
+    'a whole site is no pay path' => ['/', null],
+    'unset' => [null, null],
+    'empty' => ['', null],
+    'a URL' => ['https://shop.example/checkout', null],
+    'a query' => ['/checkout?x=1', null],
+    'one that climbs' => ['/checkout/../wp-admin', null],
+] as $name => $case) {
+    check("the pay path setting: $name", ShopPolicy::payPath($case[0]) === $case[1], ShopPolicy::payPath($case[0]));
+}
+
+$pay = '/checkout/order-pay';
+$link = ['order' => 123, 'key' => 'wc_order_abc'];
+check('a payment link names its order and key', PayLink::target('/checkout/order-pay/123/?pay_for_order=true&key=wc_order_abc', $pay) === $link);
+check('with no slash at the end, as DNA signs it', PayLink::target('/checkout/order-pay/123?pay_for_order=true&key=wc_order_abc', $pay) === $link);
+foreach ([
+    'another path' => '/checkout/order-received/123/?key=wc_order_abc',
+    'a path under it' => '/checkout/order-pay/123/x/?key=wc_order_abc',
+    'a path before it' => '/x/checkout/order-pay/123/?key=wc_order_abc',
+    'a path that only starts like it' => '/checkout/order-payments/123/?key=wc_order_abc',
+    'no key' => '/checkout/order-pay/123/?pay_for_order=true',
+    'an empty key' => '/checkout/order-pay/123/?key=',
+    'a key that is a list' => '/checkout/order-pay/123/?key[]=wc_order_abc',
+    'order 0' => '/checkout/order-pay/0/?key=wc_order_abc',
+    'a negative order' => '/checkout/order-pay/-1/?key=wc_order_abc',
+    'an order past what PHP counts to' => '/checkout/order-pay/99999999999999999999/?key=wc_order_abc',
+    'a line break after the order' => "/checkout/order-pay/123\n?key=wc_order_abc",
+    'another site' => 'https://other.example/checkout/order-pay/123/?key=wc_order_abc',
+    'nothing' => '',
+] as $name => $item) {
+    check("no payment link: $name", PayLink::target($item, $pay) === null, PayLink::target($item, $pay));
+}
+check('no payment link: not a string', PayLink::target(['/checkout/order-pay/123/?key=a'], $pay) === null);
+
+$session = PaySession::create(123, 1249, 1800000900);
+check('a session id reads back', PaySession::read($session, 1800000000) === ['order' => 123, 'cents' => 1249, 'expires' => 1800000900], $session);
+check('two sessions for one order differ', $session !== PaySession::create(123, 1249, 1800000900));
+check('a session id is short and plain', strlen(PaySession::create(PHP_INT_MAX, PHP_INT_MAX, 9999999999)) <= 200 && preg_match('/^[A-Za-z0-9_]+$/D', $session) === 1);
+check('it outlives its price', PaySession::read($session, 1800000900 + 3600) !== null);
+check('but not for ever', PaySession::read($session, 1800000900 + 3601) === null);
+for ($i = 0, $forged = 0; $i < strlen($session); $i++) {
+    $changed = $session;
+    $changed[$i] = $changed[$i] === '1' ? '2' : '1';
+    if (PaySession::read($changed, 1800000000) !== null) $forged++;
+}
+check('a session id with one changed character is refused', $forged === 0, $forged);
+check('and one with anything after it', PaySession::read($session . "\n", 1800000000) === null && PaySession::read($session . '0', 1800000000) === null);
+check('and what is no session id', PaySession::read('', 1800000000) === null && PaySession::read('wcp_1_1_1_1_1', 1800000000) === null);
+
+check('an amount is read in cents', Stamp::centsOf('12.490000') === 1249 && Stamp::centsOf('12.49') === 1249 && Stamp::centsOf('7') === 700);
+foreach (['12.495', '12.490001', '-1.00', '1e3', '', ' 12.49', '12.49 ', '.5', '12.4900000', "12.49\n", null, 12.49] as $amount) {
+    check('no amount: ' . json_encode($amount), Stamp::centsOf($amount) === null);
+}
+
+$advised = ShopPolicy::withRetryAdvice(P::paymentUnavailableAnswer(), $pay);
+$advice = json_decode($advised['body'], true);
+check('a payment with no answer keeps its status and error', $advised['status'] === 502 && $advice['error'] === 'payment_unavailable', $advised);
+check('says the money may have moved, and what to send again', $advice['money_moved'] === 'unknown' && $advice['retry'] === 'same_payment', $advice);
+check('in words too', strpos($advice['detail'], 'same signed payment') !== false && strpos($advice['detail'], 'Do not sign another') !== false, $advice);
+check('and when', headers_object($advised['headers'])['retry-after'] === '15' && headers_object($advised['headers'])['cache-control'] === 'no-store', $advised);
+check('a site with no pay path keeps the answer it had', ShopPolicy::withRetryAdvice(P::paymentUnavailableAnswer(), null) === P::paymentUnavailableAnswer());
+
+foreach (['/.well-known/ucp', '/.well-known/ucp/', '/llms.txt', '/.well-known/x402'] as $path) {
+    check("$path is WordPress's", ShopPolicy::siteAnswers($path, 200, false, $pay) === true);
+    check("$path is DNA's when the feature is off", ShopPolicy::siteAnswers($path, 200, false, null) === false);
+}
+check('an unproved host does not hide the UCP file', ShopPolicy::siteAnswers('/.well-known/ucp', 403, false, $pay) === true);
+check('the site proof is still DNA\'s', ShopPolicy::siteAnswers('/.well-known/d3/host-check/' . str_repeat('a', 32), 200, false, $pay) === false);
+check('a paid site keeps its 402 on /llms.txt', ShopPolicy::siteAnswers('/llms.txt', 402, false, $pay) === false);
+check('and its redirect to pay', ShopPolicy::siteAnswers('/llms.txt', 302, false, $pay) === false);
+check('an unproved shop shows the normal page', ShopPolicy::siteAnswers("$pay/12/", 403, false, $pay) === true);
+check('so does a link too long to sign', ShopPolicy::siteAnswers("$pay/12/", 414, false, $pay) === true);
+check('the 402 is DNA\'s', ShopPolicy::siteAnswers("$pay/12/", 402, false, $pay) === false);
+check('the order received is DNA\'s', ShopPolicy::siteAnswers("$pay/12/", 202, false, $pay) === false);
+check('no price: the normal page', ShopPolicy::siteAnswers("$pay/12/", 503, false, $pay) === true);
+foreach ([403, 414, 503] as $status) {
+    check("$status with nothing to wait for: a person gets the normal page", ShopPolicy::siteAnswers("$pay/12/", $status, false, $pay, true, false) === true);
+    check("$status with nothing to wait for: so does an agent", ShopPolicy::siteAnswers("$pay/12/", $status, false, $pay, false, false) === true);
+}
+check('a late price: a person gets the normal page', ShopPolicy::siteAnswers("$pay/12/", 503, false, $pay, true, true) === true);
+check('a late price: an agent is told to try again', ShopPolicy::siteAnswers("$pay/12/", 503, false, $pay, false, true) === false);
+check('only a 503 is a late price', ShopPolicy::siteAnswers("$pay/12/", 403, false, $pay, false, true) === true);
+check('a late price on a paying request is DNA\'s', ShopPolicy::siteAnswers("$pay/12/", 503, true, $pay, true, true) === false);
+foreach ([
+    'a browser' => [['accept' => 'text/html,application/xhtml+xml,*/*;q=0.8', 'user-agent' => 'Mozilla/5.0 (Macintosh)'], true],
+    'a client that asks for a page' => [['accept' => 'Text/HTML'], true],
+    'a browser that takes anything' => [['accept' => '*/*', 'user-agent' => 'Mozilla/5.0 (Macintosh)'], true],
+    'curl' => [['accept' => '*/*', 'user-agent' => 'curl/8.7.1'], false],
+    'one that asks for JSON' => [['accept' => 'application/json'], false],
+    'one that names nothing' => [[], false],
+] as $name => $case) {
+    check("$name " . ($case[1] ? 'wants' : 'does not want') . ' a page', ShopPolicy::wantsPage($case[0]) === $case[1]);
+}
+check('an order already paid for is DNA\'s to say, or its link would be paid again', ShopPolicy::siteAnswers("$pay/12/", 409, false, $pay) === false);
+check('a paying request is always DNA\'s', ShopPolicy::siteAnswers("$pay/12/", 503, true, $pay) === false && ShopPolicy::siteAnswers('/llms.txt', 200, true, $pay) === false);
+check('another page is DNA\'s', ShopPolicy::siteAnswers('/shop', 503, false, $pay) === false && ShopPolicy::siteAnswers('/checkout/order-payments/1', 503, false, $pay) === false);
+check('the feature off leaves the pay path to DNA', ShopPolicy::siteAnswers("$pay/12/", 503, false, null) === false);
+
+$block = ['kind' => 'block', 'ruleId' => 'r'];
+$seller = '/wp-json/d3-dna/v1/ucp';
+check('a local block does not stop DNA\'s calls to the shop, and DNA is always asked', (ShopPolicy::shopOutcome($block, "$seller/checkout-sessions", $pay)['rate'] ?? null) === 1.0);
+check('a local sample does not leave one out either', (ShopPolicy::shopOutcome(['kind' => 'none'], "$seller/checkout-sessions", $pay)['rate'] ?? null) === 1.0);
+check('a block stands where the visitor may name another route', ShopPolicy::shopOutcome($block, "$seller/checkout-sessions", $pay, true) === $block);
+$vars = ['rest_route', 'pagename', 'p', 'lang'];
+check('a plain payment link is the page its path names', ShopPolicy::namesAnotherPage(['key' => 'k', 'pay_for_order' => 'true', 'utm_source' => 'x', 'lang' => 'fr'], $vars) === false);
+check('one with a route in its query is not', ShopPolicy::namesAnotherPage(['key' => 'k', 'rest_route' => '/wp/v2/posts'], $vars) === true);
+check('nor one WooCommerce answers with an action', ShopPolicy::namesAnotherPage(['key' => 'k', 'wc-ajax' => 'get_refreshed_fragments'], $vars) === true);
+check('a payment company\'s own words on the way back change no page', ShopPolicy::namesAnotherPage(['key' => 'k', 'error' => 'declined', 'order' => '12'], ['error', 'order', 'orderby']) === false);
+check('nor with an empty page name', ShopPolicy::namesAnotherPage(['pagename' => ''], $vars) === true);
+check('it does with the feature off', ShopPolicy::shopOutcome($block, "$seller/checkout-sessions", null) === $block);
+foreach (['/..%2f..%2fwp-login.php', '/x%2f..%2F..%5c..', '/..\\..\\wp-login.php', '/../../../../wp-login.php', '/%2e%2e/%2E%2E/%2e%2e/%2e%2e/wp-login.php', '/%2e./x/..', '/..'] as $way) {
+    check("no way round a block through $way", ShopPolicy::shopOutcome($block, $seller . $way, $pay) === $block);
+    check("nor to a free page through $way", ShopPolicy::siteAnswers($pay . $way, 503, false, $pay) === false);
+}
+foreach (['/category/x/../..', '/category/x/%2e%2E/..', '/category/x\\..\\..', '/x/.%2e'] as $from) {
+    check("WordPress reads the path as sent, so $from leads to no exemption", ShopPolicy::shopOutcome($block, "$from$seller/news", $pay) === $block);
+    check("nor to a free page from $from", ShopPolicy::siteAnswers("$from$pay/1/", 503, false, $pay) === false);
+}
+foreach (["$seller/x.php", "$seller/checkout-sessions/a%2fb", "$seller/news;x", "$seller/other"] as $odd) check("DNA never calls $odd", ShopPolicy::shopOutcome($block, $odd, $pay) === $block);
+foreach (["$seller/checkout-sessions", "$seller/checkout-sessions/wcp_1_2_3_ab/complete", "$seller/checkout-sessions/wcp_1/cancel", "$seller/orders/12"] as $own) check("DNA does call $own", ShopPolicy::shopOutcome($block, $own, $pay)['kind'] === 'sample');
+check('a link in another alphabet is a payment link', ShopPolicy::siteAnswers('/%d0%ba/order-pay/1/', 503, false, '/%d0%ba/order-pay') === true);
+check('a local sample does not leave out a payment link', ShopPolicy::shopOutcome(['kind' => 'sample', 'ruleId' => 'r', 'rate' => 0.001], "$pay/12/", $pay)['rate'] === 1.0);
+check('and a local block on one stands', ShopPolicy::shopOutcome($block, "$pay/12/", $pay) === $block);
+
+$sent = json_decode('{"Link":"a","X-Agent-Checkout":"b","payment-receipt":"c"}');
+check('DNA\'s own checkout is not advertised beside WooCommerce\'s', ShopPolicy::withoutDiscovery(P::headerSafePaymentHeaders($sent), $pay) === ['payment-receipt' => 'c']);
+check('and is with the feature off', count(ShopPolicy::withoutDiscovery(P::headerSafePaymentHeaders($sent), null)) === 3);
+
+// What an answer says of the key: a page that shows it must not blame a key DNA has yet to hear of.
+$refusals = [
+    'a key it does not know' => [401, '{"error":"unknown-key"}', 'unknown'],
+    'a revoked key' => [401, '{"error":"revoked"}', 'refused'],
+    'an expired key' => [401, '{"error":"expired"}', 'refused'],
+    'a 401 that is not JSON' => [401, '<html>', 'refused'],
+    'a 401 with a list for a reason' => [401, '{"error":["unknown-key"]}', 'refused'],
+    'a proxy that forbids the call' => [403, '<html>', null],
+    'DNA with no keys to look in' => [503, '{"error":"not-configured"}', null],
+    'no answer' => [null, null, null],
+    'an answer that decides nothing' => [200, '{}', null],
+    'a decision' => [200, '{"action":"pass"}', 'accepted'],
+    'a block' => [200, '{"action":"block"}', 'accepted'],
+];
+foreach ($refusals as $name => list($status, $body, $want)) {
+    check("what $name says of the key", Runtime::keyAnswerIn(['status' => $status, 'body' => $body]) === $want);
+}
 
 // The plugin header names the version this build sends.
 $plugin = file_get_contents(__DIR__ . '/../d3-dna/d3-dna.php');

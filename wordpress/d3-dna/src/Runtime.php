@@ -9,7 +9,7 @@ namespace D3\Dna;
 final class Runtime
 {
     // Our build of this plugin. A copy you change sends a type of its own (PROTOCOL.md, Naming your adapter).
-    const DNA_ADAPTER = 'wordpress:1.3.1';
+    const DNA_ADAPTER = 'wordpress:1.4.0';
 
     const DECISION_MAX_BYTES = 4194304;
     const BODY_CHUNK = 65536;
@@ -33,6 +33,7 @@ final class Runtime
 
     /** This request's state once DNA decided it; null before, and on a request DNA never asked about. */
     private static $state = null;
+    private static $keyAnswer = null;
     private static $settings = null;
 
     // ── Entry ────────────────────────────────────────────────────────────────
@@ -63,8 +64,19 @@ final class Runtime
             self::logEvery('contain error', 10, 'could not remove payment credentials from this request, so it got a 502: ' . $e->getMessage());
         }
 
-        if ($paying) self::send(Protocol::paymentUnavailableAnswer());
+        if ($paying) self::send(self::unconfirmedPayment());
         if (!headers_sent()) header('x-d3-edge: fail-open');
+    }
+
+    /** Never throws: reading the settings may be what failed. */
+    private static function unconfirmedPayment(): array
+    {
+        $answer = Protocol::paymentUnavailableAnswer();
+        try {
+            return ShopPolicy::withRetryAdvice($answer, self::settings()['pay_link_path']);
+        } catch (\Throwable $e) {
+            return $answer;
+        }
     }
 
     /** Whether a request may pay, read loosely: a key in a JSON body counts, read as a call or not. */
@@ -103,6 +115,7 @@ final class Runtime
             'blocks' => $settings['local_rules'],
             'site_sample_rate' => $settings['chosen_by_site']['sample_rate'] ? $settings['sample_rate'] : null,
         ]);
+        $local = ShopPolicy::shopOutcome($local, Protocol::pathOf($target), $settings['pay_link_path'], self::queryOf($target) !== '' || $_POST !== []);
         // Not reported: the endpoint never hears of a local block.
         $rate = Protocol::sampleRateFor($local, $settings['sample_rate']);
         $refresh = $local['kind'] === 'block'
@@ -147,6 +160,7 @@ final class Runtime
             'mode' => null,
             'answer' => null,
             'no_report' => false,
+            'withheld' => null,
             'payment_headers' => [],
             'payment_cookies' => [],
             'mcp_edits' => null,
@@ -209,6 +223,7 @@ final class Runtime
             }
         }
         self::$state['decided_at'] = microtime(true);
+        self::$keyAnswer = self::keyAnswerIn($res);
 
         if ($decision === null) {
             self::logDecisionFailure($res);
@@ -217,6 +232,7 @@ final class Runtime
             if ($res['status'] === null || $blockedRule !== null) self::$state['no_report'] = true;
             // The once-a-minute call is no failure of a request sampling would have let through uncalled.
             $answer = Protocol::failedCallAnswer($blockedRule, $paying, $refresh ? 'open' : $settings['fail_mode']);
+            if ($paying && $blockedRule === null) $answer = ShopPolicy::withRetryAdvice($answer, $settings['pay_link_path']);
             if ($answer !== null) self::send($answer);
 
             self::toOrigin($mcp);
@@ -234,11 +250,18 @@ final class Runtime
         $payment = Protocol::isRecord($decision->payment ?? null) ? $decision->payment : null;
         if ($payment !== null && property_exists($payment, 'status')) {
             $status = is_int($payment->status) ? $payment->status : 502;
-            self::send(Protocol::buildPaymentAnswer($payment, Protocol::paymentEdgeMode($status), $mcp['rpc'] ?? null));
+            $late = isset(array_change_key_case(Protocol::headerSafePaymentHeaders($payment->headers ?? null))['retry-after']);
+            $answer = Protocol::buildPaymentAnswer($payment, Protocol::paymentEdgeMode($status), $mcp['rpc'] ?? null);
+            if (!ShopPolicy::siteAnswers(self::$state['path'], $status, $paying, $settings['pay_link_path'], ShopPolicy::wantsPage($byName), $late)) {
+                self::send($answer);
+            }
+            self::$state['withheld'] = $answer;
+            self::addFilter('parse_request', [self::class, 'sendWithheld'], PHP_INT_MIN, 1);
+            $payment = null;
         }
 
         self::toOrigin($mcp);
-        self::$state['payment_headers'] = Protocol::headerSafePaymentHeaders($payment->headers ?? null);
+        self::$state['payment_headers'] = ShopPolicy::withoutDiscovery(Protocol::headerSafePaymentHeaders($payment->headers ?? null), $settings['pay_link_path']);
         self::$state['payment_cookies'] = Protocol::headerSafeSetCookies($payment->setCookies ?? null);
         if ($mcp !== null && $mcp['rpc'] !== null) {
             $keyArgument = property_exists($decision, 'mcpKeyArgument') ? $decision->mcpKeyArgument === true : self::keyArgumentOn($host);
@@ -257,6 +280,17 @@ final class Runtime
         }
 
         self::passOn('pass');
+    }
+
+    /**
+     * WordPress lets a query or a form name the page over the path, so
+     * `<payment link>?rest_route=/wp/v2/posts` would get what DNA refused.
+     * Asked once WordPress knows which names do that.
+     */
+    public static function sendWithheld($wp)
+    {
+        $answer = self::$state['withheld'] ?? null;
+        if ($answer !== null && ShopPolicy::namesAnotherPage($_GET + $_POST, (array) $wp->public_query_vars)) self::send($answer);
     }
 
     /** Opens the breaker once DNA has timed out BREAKER_TIMEOUTS times within the window. */
@@ -279,6 +313,22 @@ final class Runtime
 
         $action = $decision->action ?? null;
         return $action === 'pass' || $action === 'block' ? $decision : null;
+    }
+
+    /** What keyAnswerIn() says of this request, or null when DNA was not asked. */
+    public static function keyAnswer(): ?string
+    {
+        return self::$keyAnswer;
+    }
+
+    /** 'accepted', 'unknown', 'refused', or null when the answer is not about the key. DNA also calls a key unknown that it made a moment ago. */
+    public static function keyAnswerIn(array $res): ?string
+    {
+        if (self::validDecision($res) !== null) return 'accepted';
+        if ($res['status'] !== 401) return null;
+
+        $said = Protocol::jsonDecode($res['body']);
+        return Protocol::isRecord($said) && ($said->error ?? null) === 'unknown-key' ? 'unknown' : 'refused';
     }
 
     private static function logDecisionFailure(array $res)
@@ -983,6 +1033,12 @@ final class Runtime
         return hexdec(substr(hash('sha256', $key), 0, 6)) % self::PROFILE_SLOTS;
     }
 
+    /** Names the key a profile came for: a site that changes keys may have changed organizations. */
+    private static function keyMark()
+    {
+        return substr(hash('sha256', (string) self::settings()['api_key']), 0, 16);
+    }
+
     /** The host's profile, read again as it arrived each time: a file in a shared temp directory is never trusted unread. */
     public static function heldProfile($host)
     {
@@ -990,7 +1046,7 @@ final class Runtime
         if ($key === null) return null;
 
         $held = Protocol::jsonDecode(Memory::recall('profile ' . self::profileSlot($key), Protocol::PROFILE_MAX_TTL_S));
-        if (!Protocol::isRecord($held) || ($held->host ?? null) !== $key) return null;
+        if (!Protocol::isRecord($held) || ($held->host ?? null) !== $key || ($held->for ?? null) !== self::keyMark()) return null;
 
         return Protocol::parseProfile($held->profile ?? null);
     }
@@ -1011,7 +1067,7 @@ final class Runtime
             return $decision->profile === null ? 'dropped' : 'refused';
         }
 
-        $held = Protocol::jsonEncode((object) ['host' => $key, 'profile' => $decision->profile]);
+        $held = Protocol::jsonEncode((object) ['host' => $key, 'for' => self::keyMark(), 'profile' => $decision->profile]);
         Memory::remember('profile ' . self::profileSlot($key), $held, $profile['ttlSeconds']);
         self::noteProfileCall($key, true);
         // A profile that lives under a minute must not run out while this clock still counts.
@@ -1151,11 +1207,12 @@ final class Runtime
 
     // ── Settings and logging ─────────────────────────────────────────────────
 
-    /** Read once per request: a constant in wp-config.php, else the server's environment. */
+    /** Read once per request: a constant in wp-config.php, else the server's environment, else what connecting saved. */
     public static function settings()
     {
         if (self::$settings === null) {
             self::$settings = Protocol::settings([self::class, 'setting']);
+            self::$settings['pay_link_path'] = ShopPolicy::payPath(self::setting('DNA_PAY_LINK_PATH'));
             $overflow = Protocol::exclusionOverflowWarning(self::$settings['exclude']);
             if ($overflow !== null) self::logEvery('exclusion overflow', 3600, $overflow);
         }
@@ -1177,6 +1234,26 @@ final class Runtime
             return is_scalar($value) ? (string) $value : null;
         }
 
+        $value = self::fromServer($name);
+        if (self::isSetBySite($name)) return $value;
+        // A key set by hand is not for the DNA this shop was once connected to.
+        if ($name === 'DNA_ENDPOINT' && self::isSetBySite('DNA_API_KEY')) return $value;
+
+        return Settings::get($name) ?? $value;
+    }
+
+    /** Whether wp-config.php or the server sets it, which wins over a saved setting. */
+    public static function isSetBySite($name)
+    {
+        if (defined($name)) return true;
+
+        $value = self::fromServer($name);
+        // An empty endpoint is a setting of its own: it turns DNA off.
+        return $value !== null && ($value !== '' || $name === 'DNA_ENDPOINT');
+    }
+
+    private static function fromServer($name)
+    {
         $value = getenv($name);
         if (is_string($value)) return $value;
 
