@@ -1,8 +1,8 @@
 # DNA adapter for Amazon CloudFront (Lambda@Edge)
 
 Two Lambda@Edge functions that put DNA in front of a CloudFront distribution without a DNS change. The
-viewer-request function asks DNA for a decision and passes the request on or answers `403`. The optional
-viewer-response function tags a passed response with `x-d3-edge`.
+viewer-request function asks DNA for a decision and passes the request on or answers `403`. The viewer-response
+function puts what DNA wants on a passed response: a receipt, our cookies and the `x-d3-edge` tag.
 
 This package is not published. It was built to test the install on a real distribution.
 
@@ -15,9 +15,9 @@ sequenceDiagram
     alt block, or a payment answer
         Viewer request-->>Visitor: 403 or the answer, up to 40 KB
     else pass, or the call failed
-        Viewer request-->>CloudFront: the request, our credentials removed
+        Viewer request-->>CloudFront: the request, our credentials removed, a sealed header for the response
         CloudFront-->>Viewer response: the response, from cache or the origin
-        Viewer response-->>Visitor: the response, tagged x-d3-edge
+        Viewer response-->>Visitor: the response, with DNA's headers and cookies
     end
 ```
 
@@ -29,7 +29,7 @@ Lambda@Edge gives a function no environment variables, so the settings are part 
 // viewer-request, an ES module so the warm-up can be awaited at load
 import { createViewerRequestHandler, warmUp } from '@d3-inc/d3-dna-lambda-edge';
 
-const config = { apiKey: '<your adapter key>' };
+const config = { apiKey: '<your adapter key>', viewerResponse: true };
 export const handler = createViewerRequestHandler(config);
 await warmUp(config);
 ```
@@ -38,28 +38,36 @@ await warmUp(config);
 // viewer-response
 import { createViewerResponseHandler } from '@d3-inc/d3-dna-lambda-edge';
 
-export const handler = createViewerResponseHandler();
+export const handler = createViewerResponseHandler({ apiKey: '<the same adapter key>' });
 ```
 
 Bundle each into one file, create the functions in US East (N. Virginia) on `nodejs22.x`, publish a version of
 each, and attach the versions to a cache behavior as the viewer-request and viewer-response triggers. The
 function's role must trust both `lambda.amazonaws.com` and `edgelambda.amazonaws.com`.
 
+Set `viewerResponse: true` only when the viewer-response function, with the same key, is on every cache behavior the
+viewer-request function is on. The adapter then declares a protocol revision, which promises that our cookies reach
+the visitor on a passed response. Set without the second function, a pass loses its receipt, session and visitor id.
+Without the second function leave it out: pass, block and payment answers still work.
+
 Set the viewer-request function's timeout to 30 seconds. Lambda's default is 3 seconds, which is shorter than the
 budget of a request presenting a payment. On a test distribution CloudFront accepted 30 seconds on a viewer
 trigger, and a run of 10 seconds returned its own answer. Whatever the timeout, the adapter ends its call half a
 second before the run would end, so the visitor gets the adapter's answer and not CloudFront's `503`.
 
-| Setting              | Default        | Meaning                                                   |
-| -------------------- | -------------- | --------------------------------------------------------- |
-| `apiKey`             | none           | The org's adapter key. Without one DNA is off             |
-| `endpoint`           | DNA production | The decision URL. Empty turns DNA off                     |
-| `enabled`            | `true`         | `false` turns DNA off with the key in place               |
-| `timeoutMs`          | `500`          | Budget for the decision call                              |
-| `paymentTimeoutMs`   | `15000`        | Budget for a request presenting a payment                 |
-| `failMode`           | `open`         | `closed` answers `403` when the decision call fails       |
-| `sampleRate`         | `1`            | Share of requests sent for a decision                     |
-| `debugLogRawPayload` | `false`        | Sends every header but the credentials, for DNA's own log |
+| Setting                            | Default        | Meaning                                                                                                             |
+| ---------------------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `apiKey`                           | none           | The org's adapter key. Without one DNA is off                                                                       |
+| `endpoint`                         | DNA production | The decision URL. Empty turns DNA off                                                                               |
+| `enabled`                          | `true`         | `false` turns DNA off with the key in place                                                                         |
+| `timeoutMs`                        | `500`          | Budget for the decision call                                                                                        |
+| `paymentTimeoutMs`                 | `15000`        | Budget for a request presenting a payment                                                                           |
+| `failMode`                         | `open`         | `closed` answers `403` when the decision call fails                                                                 |
+| `sampleRate`                       | `1`            | Share of requests sent for a decision                                                                               |
+| `debugLogRawPayload`               | `false`        | Sends every header but the credentials, for DNA's own log                                                           |
+| `viewerResponse`                   | `false`        | The viewer-response function is attached too, with the same key                                                     |
+| `excludeHeaders`, `excludeCookies` | none           | Names whose value never leaves the site. DNA is told the names                                                      |
+| `sendHeaders`, `sendCookies`       | none           | Names whose value DNA always gets. A cookie, or a header that reads like a credential, otherwise goes by name alone |
 
 ## The connection to DNA
 
@@ -68,16 +76,27 @@ The adapter keeps its connection to DNA between runs, for up to 50 seconds idle.
 closed, the call is sent once more on a new one. A request presenting a payment never takes that path, because its
 call may settle a payment and must be sent once.
 
+## How DNA's headers reach the response
+
+The viewer-request function leaves them on the request, in `x-dna-carry`, and the viewer-response function puts them
+on the response. The value is encrypted with a key both derive from the adapter key. CloudFront may forward the
+header to the site's origin, depending on the behavior's origin request policy, and the origin must not be able to
+read a session cookie. So the policy does not matter, and a site changes nothing about it.
+
+- **A visitor's own `x-dna-carry` is removed** before anything else runs.
+- **With different keys in the two functions** the page is served without our headers, and the second function logs it.
+- **More than 8 KB is dropped**, and logged.
+
 ## What it does not do
 
-It sends no `adapterSet`, so DNA reads it as revision 0:
+With `viewerResponse: true` it declares revision 2 of the [protocol](../../PROTOCOL.md), otherwise none.
 
-- Rules on any header or cookie, and the browser check, need revision 1 or 2. Both require our `Set-Cookie` on a
-  passed response, and a viewer-request function cannot hand one to the viewer-response function except on the
-  request the origin also receives.
+- **An origin answer of 400 or higher carries nothing of ours.** CloudFront does not run the viewer-response function
+  for it, so a paid request for a page that fails gets no receipt.
+- **Without `viewerResponse`** there are no rules on arbitrary headers or cookies, no browser check, and a receipt or
+  other header DNA sends with a pass is dropped.
 - A payment answer over 40 KB, headers included, is answered `502`.
-- A receipt or other header DNA sends with a pass is dropped.
-- No outcome reports.
+- No outcome reports and no MCP carriage.
 - A request body is hashed for `content-digest` only when the trigger includes the body and it is under 40 KB.
   Otherwise the header is not forwarded and a signed request with a body is unverified.
 

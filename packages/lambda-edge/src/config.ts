@@ -29,6 +29,20 @@ export interface LambdaEdgeConfig {
   debugLogRawPayload?: boolean;
   /** Share of requests sent for a decision, as 1/n (default 1); payments and signed requests are always sent. */
   sampleRate?: number;
+  /**
+   * True once the viewer-response function, with the same `apiKey`, is on every cache behavior this one is on.
+   * It declares revision 2, which promises our cookies on a passed response, and opens the browser check and rules
+   * on any header or cookie.
+   */
+  viewerResponse?: boolean;
+  /** Request headers kept back from DNA. Every other one but the credentials is sent when `viewerResponse` is set. */
+  excludeHeaders?: string[];
+  /** Cookies kept back from DNA, by name. */
+  excludeCookies?: string[];
+  /** Headers whose value DNA always gets. One that reads like a credential otherwise goes by name alone. */
+  sendHeaders?: string[];
+  /** Cookies whose value DNA always gets. A cookie otherwise goes by name alone. */
+  sendCookies?: string[];
 }
 
 function configLookup(config: LambdaEdgeConfig): SettingLookup {
@@ -41,6 +55,10 @@ function configLookup(config: LambdaEdgeConfig): SettingLookup {
     DNA_PAYMENT_TIMEOUT_MS: config.paymentTimeoutMs?.toString(),
     DNA_DEBUG_LOG_RAW_PAYLOAD: config.debugLogRawPayload?.toString(),
     DNA_SAMPLE_RATE: config.sampleRate?.toString(),
+    DNA_EXCLUDE_HEADERS: config.excludeHeaders?.join(','),
+    DNA_EXCLUDE_COOKIES: config.excludeCookies?.join(','),
+    DNA_SEND_HEADERS: config.sendHeaders?.join(','),
+    DNA_SEND_COOKIES: config.sendCookies?.join(','),
   };
   return (name) => byName[name];
 }
