@@ -122,7 +122,25 @@ jobs:
       # Stock nginx runs in Docker, pinned by digest in run.sh: moving it is a deliberate edit there.
       - run: bash nginx-auth-request/test/run.sh
 
+  # Only a pull request asks: a push to main runs the WordPress jobs whatever it changed.
+  wordpress-affected:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    outputs:
+      affected: ${{ steps.diff.outputs.affected }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The merge commit and its parents, the first of which is the base.
+          fetch-depth: 2
+      - id: diff
+        run: echo "affected=$(bash scripts/wordpress-affected.sh)" >> "$GITHUB_OUTPUT"
+
   wordpress:
+    needs: wordpress-affected
+    # Only a plain `false` skips: with no answer, or a failed job above, they run.
+    if: ${{ !cancelled() && needs.wordpress-affected.outputs.affected != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -134,6 +152,21 @@ jobs:
       # WordPress, PHP and MariaDB run in Docker, pinned by digest in run.sh: moving one is a deliberate edit there.
       - run: bash wordpress/style/run.sh
       - run: bash wordpress/test/run.sh
-      - run: bash wordpress/test/woo/run.sh
       # The release zip, built and checked as a wordpress-v* tag builds it.
       - run: bash wordpress/release.sh
+
+  woocommerce:
+    needs: wordpress-affected
+    if: ${{ !cancelled() && needs.wordpress-affected.outputs.affected != 'false' }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Each order storage is a shop of its own, so they run side by side.
+        orders: [tables, posts]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # WordPress, PHP, MariaDB and WooCommerce are pinned in run.sh: moving one is a deliberate edit there.
+      - run: bash wordpress/test/woo/run.sh ${{ matrix.orders }}

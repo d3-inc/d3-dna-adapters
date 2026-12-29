@@ -53,6 +53,8 @@ services:
 
   mock:
     image: ${NODE_IMAGE}
+    # Node as PID 1 ignores SIGTERM, so each stop would wait out Docker's 10 seconds.
+    init: true
     command: ['node', '/repo/openresty/test/mock-decision.mjs']
     environment:
       MOCK_HOST: 0.0.0.0
@@ -65,6 +67,7 @@ services:
   # Answers with profiles, for the profile phases.
   profilemock:
     image: ${NODE_IMAGE}
+    init: true
     command: ['node', '/repo/wordpress/test/profile-mock.mjs']
     environment:
       MOCK_HOST: 0.0.0.0

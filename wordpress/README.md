@@ -372,4 +372,8 @@ first checks the port against the protocol package's own answers
 (`openresty/test/parity.json`, and the profile cases in
 `packages/protocol/src/vectors`) on PHP 7.4, 8.3 and 8.5.
 `wordpress/test/woo/run.sh` runs the WooCommerce half in a real shop, with both
-of WooCommerce's order storages on PHP 7.4 and 8.3.
+of WooCommerce's order storages on PHP 7.4 and 8.3; `tables` or `posts` after it
+runs one storage.
+
+CI skips all three on a pull request that changes nothing they read
+(`scripts/wordpress-affected.sh`), and always runs them on `main`.

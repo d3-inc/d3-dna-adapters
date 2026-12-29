@@ -35,12 +35,17 @@ up() {
   fail "never came up: $1"
 }
 
+# Behind the unit suites. A pull that fails is tried again, and reported, by `compose up`.
+compose --profile tools pull --quiet --policy missing >/dev/null 2>&1 &
+pull=$!
+
 for image in "$PHP74_IMAGE" "$PHP83_IMAGE" "$PHP85_IMAGE"; do
   echo "--- unit, ${image%%@*}"
   docker run --rm -v "$PWD/../..":/repo:ro -w /repo "$image" php -d error_reporting=-1 wordpress/test/unit.php || exit 1
   docker run --rm -v "$PWD/../..":/repo:ro -w /repo "$image" php wordpress/test/settings.php || exit 1
 done
 
+wait "$pull"
 down
 compose up -d --quiet-pull db mock profilemock fpm web >>"$setup_log" 2>&1 || fail 'starting the FPM site'
 up 127.0.0.1:9020/__log

@@ -1,8 +1,14 @@
 #!/usr/bin/env bash
 # Runs the plugin's WooCommerce half in a real shop (Docker): both of
 # WooCommerce's order storages, each on PHP 8.3 and 7.4. Needs docker with compose.
-# Usage: wordpress/test/woo/run.sh   (WOO_ZIP=<file> skips the download)
+# Usage: wordpress/test/woo/run.sh [tables|posts]   (one storage, else both; WOO_ZIP=<file> skips the download)
 set -u
+case "${1-}" in
+  '') storages='yes no' ;;
+  tables) storages=yes ;;
+  posts) storages=no ;;
+  *) echo "usage: $0 [tables|posts]" >&2; exit 2 ;;
+esac
 case "${WOO_ZIP:-/}" in /*) ;; *) WOO_ZIP="$PWD/$WOO_ZIP" ;; esac
 cd "$(dirname "$0")"
 
@@ -52,7 +58,7 @@ shop() {
 }
 
 failed=0
-for storage in yes no; do
+for storage in $storages; do
   shop "$storage"
   for php in php83 php74; do
     wp=(); [ "$php" = php83 ] && wp=(wp)
