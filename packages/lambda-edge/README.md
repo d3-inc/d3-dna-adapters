@@ -46,7 +46,8 @@ each, and attach the versions to a cache behavior as the viewer-request and view
 function's role must trust both `lambda.amazonaws.com` and `edgelambda.amazonaws.com`.
 
 Set `viewerResponse: true` only when the viewer-response function, with the same key, is on every cache behavior the
-viewer-request function is on. It tells DNA it may start what needs a passed response, such as the browser check.
+viewer-request function is on. The adapter then declares a protocol revision, which promises that our cookies reach
+the visitor on a passed response. Set without the second function, a pass loses its receipt, session and visitor id.
 Without the second function leave it out: pass, block and payment answers still work.
 
 Set the viewer-request function's timeout to 30 seconds. Lambda's default is 3 seconds, which is shorter than the

@@ -31,7 +31,8 @@ export interface LambdaEdgeConfig {
   sampleRate?: number;
   /**
    * True once the viewer-response function, with the same `apiKey`, is on every cache behavior this one is on.
-   * DNA then sends what needs a passed response: the browser check, rules on any header or cookie, receipts.
+   * It declares revision 2, which promises our cookies on a passed response, and opens the browser check and rules
+   * on any header or cookie.
    */
   viewerResponse?: boolean;
   /** Request headers kept back from DNA. Every other one but the credentials is sent when `viewerResponse` is set. */
