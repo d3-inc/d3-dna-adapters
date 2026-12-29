@@ -1,7 +1,6 @@
 {
   "name": "@d3-inc/d3-dna-lambda-edge",
   "version": "0.0.0",
-  "private": true,
   "description": "The DNA adapter for Amazon CloudFront, as two Lambda@Edge functions: extract \u2192 policy decision \u2192 pass/block, fail-open.",
   "license": "Apache-2.0",
   "type": "module",
@@ -21,14 +20,27 @@
   ],
   "scripts": {
     "build": "tsup",
+    "prepublishOnly": "tsup",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org",
+    "access": "public",
+    "main": "./dist/index.js",
+    "types": "./dist/index.d.ts",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      }
+    }
+  },
   "dependencies": {
-    "@d3-inc/d3-dna-protocol": "workspace:*"
+    "@d3-inc/d3-dna-protocol": "workspace:*",
+    "@types/aws-lambda": "^8.10.166"
   },
   "devDependencies": {
-    "@types/aws-lambda": "8.10.166",
     "@types/node": "26.6.12",
     "tsup": "9.0.0",
     "typescript": "6.0.3",

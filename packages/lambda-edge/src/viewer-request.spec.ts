@@ -175,6 +175,30 @@ describe('a failed decision call', () => {
     expect(edgeModeOf(passedOn(result))).toBe('fail-open');
   });
 
+  it('waits one second for a decision unless told otherwise, so a new instance still gets one', async () => {
+    vi.useFakeTimers();
+    try {
+      const slow = (ms: number): FetchMock =>
+        vi.fn<typeof fetch>(
+          (_url, init) =>
+            new Promise((resolve, reject) => {
+              setTimeout(() => resolve(new Response(JSON.stringify({ action: 'pass' }))), ms);
+              init?.signal?.addEventListener('abort', () =>
+                reject(new DOMException('aborted', 'AbortError'))
+              );
+            })
+        );
+      const inTime = run(slow(900));
+      const late = run(slow(1_100));
+      await vi.advanceTimersByTimeAsync(1_100);
+
+      expect(edgeModeOf(passedOn(await inTime))).toBe('pass');
+      expect(edgeModeOf(passedOn(await late))).toBe('fail-open');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('takes our credentials off the request it fails open', async () => {
     const result = await run(failing(), { headers: { Cookie: '__Host-d3person=pass; session=abc' } });
 

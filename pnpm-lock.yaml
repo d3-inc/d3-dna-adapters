@@ -86,10 +86,10 @@ importers:
       '@d3-inc/d3-dna-protocol':
         specifier: workspace:*
         version: link:../protocol
-    devDependencies:
       '@types/aws-lambda':
-        specifier: 8.10.166
+        specifier: ^8.10.166
         version: 8.10.166
+    devDependencies:
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12

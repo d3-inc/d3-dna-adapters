@@ -1,16 +1,15 @@
-# DNA adapter for Amazon CloudFront (Lambda@Edge)
+# @d3-inc/d3-dna-lambda-edge
 
-Two Lambda@Edge functions that put DNA in front of a CloudFront distribution without a DNS change. The
-viewer-request function asks DNA for a decision and passes the request on or answers `403`. The viewer-response
-function puts what DNA wants on a passed response: a receipt, our cookies and the `x-d3-edge` tag.
-
-This package is not published. It was built to test the install on a real distribution.
+The [DNA](https://ai.d3.com) adapter for Amazon CloudFront. Two Lambda@Edge functions put DNA in front of a
+CloudFront distribution without a DNS change. The viewer-request function asks DNA for a decision and passes the
+request on or answers `403`. The viewer-response function puts what DNA wants on a passed response: a receipt, our
+cookies and the `x-d3-edge` tag.
 
 ```mermaid
 sequenceDiagram
     Visitor->>CloudFront: request
     CloudFront->>Viewer request: event, before the cache is read
-    Viewer request->>DNA: POST /v1/decision (500 ms budget)
+    Viewer request->>DNA: POST /v1/decision (1 s budget)
     DNA-->>Viewer request: pass or block
     alt block, or a payment answer
         Viewer request-->>Visitor: 403 or the answer, up to 40 KB
@@ -21,29 +20,59 @@ sequenceDiagram
     end
 ```
 
-## Use
+## Install
 
-Lambda@Edge gives a function no environment variables, so the settings are part of the bundle.
+The [CloudFront guide](https://ai.d3.com/docs/sdks/cloudfront) has every step, from the API key to the AWS commands.
+This is the code it deploys.
+
+```sh
+npm i @d3-inc/d3-dna-lambda-edge
+npm i -D esbuild
+```
 
 ```js
-// viewer-request, an ES module so the warm-up can be awaited at load
+// viewer-request.mjs
 import { createViewerRequestHandler, warmUp } from '@d3-inc/d3-dna-lambda-edge';
 
-const config = { apiKey: '<your adapter key>', viewerResponse: true };
+const config = { apiKey: process.env.DNA_API_KEY, viewerResponse: true };
 export const handler = createViewerRequestHandler(config);
 await warmUp(config);
 ```
 
 ```js
-// viewer-response
+// viewer-response.mjs
 import { createViewerResponseHandler } from '@d3-inc/d3-dna-lambda-edge';
 
-export const handler = createViewerResponseHandler({ apiKey: '<the same adapter key>' });
+export const handler = createViewerResponseHandler({ apiKey: process.env.DNA_API_KEY });
 ```
 
-Bundle each into one file, create the functions in US East (N. Virginia) on `nodejs22.x`, publish a version of
-each, and attach the versions to a cache behavior as the viewer-request and viewer-response triggers. The
-function's role must trust both `lambda.amazonaws.com` and `edgelambda.amazonaws.com`.
+Lambda@Edge gives a function no environment variables. The build puts the key in place of
+`process.env.DNA_API_KEY`, so the key is in the built files and in no source file. Keep `build/` out of git.
+
+```js
+// build.mjs, run as `node build.mjs` with DNA_API_KEY set
+import { build } from 'esbuild';
+
+const apiKey = process.env.DNA_API_KEY ?? '';
+if (apiKey === '') throw new Error('Set DNA_API_KEY to your DNA API key');
+
+for (const name of ['viewer-request', 'viewer-response']) {
+  await build({
+    entryPoints: [`${name}.mjs`],
+    outfile: `build/${name}/index.mjs`,
+    bundle: true,
+    platform: 'node',
+    target: 'node22',
+    format: 'esm',
+    define: { 'process.env.DNA_API_KEY': JSON.stringify(apiKey) },
+  });
+}
+```
+
+Each `index.mjs` is one function's whole code. Its handler is `index.handler`. Create the functions in US East
+(N. Virginia) on `nodejs22.x`, publish a version of each, and attach the versions to a cache behavior as the
+viewer-request and viewer-response triggers. The function's role must trust both `lambda.amazonaws.com` and
+`edgelambda.amazonaws.com`.
 
 Set `viewerResponse: true` only when the viewer-response function, with the same key, is on every cache behavior the
 viewer-request function is on. The adapter then declares a protocol revision, which promises that our cookies reach
@@ -51,16 +80,16 @@ the visitor on a passed response. Set without the second function, a pass loses 
 Without the second function leave it out: pass, block and payment answers still work.
 
 Set the viewer-request function's timeout to 30 seconds. Lambda's default is 3 seconds, which is shorter than the
-budget of a request presenting a payment. On a test distribution CloudFront accepted 30 seconds on a viewer
-trigger, and a run of 10 seconds returned its own answer. Whatever the timeout, the adapter ends its call half a
-second before the run would end, so the visitor gets the adapter's answer and not CloudFront's `503`.
+budget of a request presenting a payment. The adapter ends its call half a second before the run would end, so the
+visitor gets the adapter's answer and not CloudFront's `503`. Five seconds is enough for the viewer-response
+function, which calls nothing.
 
 | Setting                            | Default        | Meaning                                                                                                             |
 | ---------------------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------- |
 | `apiKey`                           | none           | The org's adapter key. Without one DNA is off                                                                       |
 | `endpoint`                         | DNA production | The decision URL. Empty turns DNA off                                                                               |
 | `enabled`                          | `true`         | `false` turns DNA off with the key in place                                                                         |
-| `timeoutMs`                        | `500`          | Budget for the decision call                                                                                        |
+| `timeoutMs`                        | `1000`         | Budget for the decision call                                                                                        |
 | `paymentTimeoutMs`                 | `15000`        | Budget for a request presenting a payment                                                                           |
 | `failMode`                         | `open`         | `closed` answers `403` when the decision call fails                                                                 |
 | `sampleRate`                       | `1`            | Share of requests sent for a decision                                                                               |
@@ -72,7 +101,7 @@ second before the run would end, so the visitor gets the adapter's answer and no
 ## The connection to DNA
 
 The adapter keeps its connection to DNA between runs, for up to 50 seconds idle. Node's own `fetch` closes one after
-4 seconds, and a new TLS handshake at 128 MB takes most of the 500 ms budget. If a kept connection turns out to be
+4 seconds, and a new TLS handshake at 128 MB can take half of the 1 s budget. If a kept connection turns out to be
 closed, the call is sent once more on a new one. A request presenting a payment never takes that path, because its
 call may settle a payment and must be sent once.
 
@@ -113,3 +142,7 @@ With `viewerResponse: true` it declares revision 2 of the [protocol](../../PROTO
 | The function cannot start, runs out of memory or is throttled | CloudFront's `503`. No code in the function can change this                                                                |
 
 With `failMode: 'closed'` the page in the rows above is a `403`.
+
+## License
+
+Apache-2.0

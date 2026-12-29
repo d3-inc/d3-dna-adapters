@@ -36,13 +36,14 @@ Cloudflare adapter it installs carries.
 
 The npm SDKs live in [`packages/`](./packages), beside the recipes:
 
-| Package                                                | npm                                                                                                    | What it is                                                |
-| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ | --------------------------------------------------------- |
-| [`cloudflare-adapter/`](./packages/cloudflare-adapter) | [`@d3-inc/d3-dna-cloudflare-adapter`](https://www.npmjs.com/package/@d3-inc/d3-dna-cloudflare-adapter) | Wrap an existing Worker, or deploy it standalone          |
-| [`vercel-middleware/`](./packages/vercel-middleware)   | [`@d3-inc/d3-dna-vercel-middleware`](https://www.npmjs.com/package/@d3-inc/d3-dna-vercel-middleware)   | Vercel Routing Middleware                                 |
-| [`protocol/`](./packages/protocol)                     | [`@d3-inc/d3-dna-protocol`](https://www.npmjs.com/package/@d3-inc/d3-dna-protocol)                     | The payload, decision and report types both SDKs build on |
+| Package                                                | npm                                                                                                    | What it is                                               |
+| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------- |
+| [`cloudflare-adapter/`](./packages/cloudflare-adapter) | [`@d3-inc/d3-dna-cloudflare-adapter`](https://www.npmjs.com/package/@d3-inc/d3-dna-cloudflare-adapter) | Wrap an existing Worker, or deploy it standalone         |
+| [`vercel-middleware/`](./packages/vercel-middleware)   | [`@d3-inc/d3-dna-vercel-middleware`](https://www.npmjs.com/package/@d3-inc/d3-dna-vercel-middleware)   | Vercel Routing Middleware                                |
+| [`lambda-edge/`](./packages/lambda-edge)               | [`@d3-inc/d3-dna-lambda-edge`](https://www.npmjs.com/package/@d3-inc/d3-dna-lambda-edge)               | Two Lambda@Edge functions for Amazon CloudFront          |
+| [`protocol/`](./packages/protocol)                     | [`@d3-inc/d3-dna-protocol`](https://www.npmjs.com/package/@d3-inc/d3-dna-protocol)                     | The payload, decision and report types the SDKs build on |
 
-The SDKs took these names at 0.10.0. Earlier versions are
+The Cloudflare and Vercel SDKs took these names at 0.10.0. Earlier versions are
 `@d3-inc/d3-edge-cloudflare-adapter` and `@d3-inc/d3-edge-vercel-middleware`, which
 get no new versions.
 
@@ -62,7 +63,7 @@ pnpm test
 
 ## Releases
 
-CI publishes all three packages at one version from a tag on `main`, with npm
+CI publishes every npm package at one version from a tag on `main`, with npm
 provenance naming this repo and `publish.yml`:
 
 - `vX.Y.Z-next.N` publishes a prerelease to `next`, which only
@@ -82,10 +83,19 @@ mechanism it does, and the tests that fail if it stops. DNA serves a build only
 what that file proves, and CI fails a cited test that is missing or skipped, a
 build proving less than the one before it, or an entry a release already holds.
 
-Each run waits for a reviewer other than the person who tagged it. Each name's
-first version, 0.10.0, is published by hand from that tag's CI tarballs, because
-npm attaches a trusted publisher only to a package that already exists.
-Provenance starts at 0.10.1.
+Each run waits for a reviewer other than the person who tagged it. The first
+three names had their first version, 0.10.0, published by hand from that tag's CI
+tarballs, because npm attaches a trusted publisher only to a package that
+already exists. Their provenance starts at 0.10.1.
+
+A new name has to exist on npm before the tag that first publishes it:
+
+1. Create the name with `npm stage publish`. npm puts up an empty `0.0.0-stage`
+   version. Reject the staged version afterwards.
+2. Add the trusted publisher: this repo, `publish.yml`, environment `npm`, with
+   `npm publish` allowed. It expires unless it publishes within 2 days.
+3. Tag the release. Then add the `0.0.0-stage` integrity to `HAND_PUBLISHED` in
+   `scripts/release.ts`, or the daily registry check reports it.
 
 ## License
 
