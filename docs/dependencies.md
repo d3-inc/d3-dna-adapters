@@ -39,7 +39,7 @@ pnpm audit
 ```
 
 All run offline-ish with no services (`pnpm test` boots workerd through miniflare). Not run by the upkeep agent:
-the `caddy`, `openresty`, `nginx` and `wordpress` CI jobs (Docker / Caddy binaries) — CI runs them on the PR.
+the `caddy`, `openresty`, `nginx`, `wordpress` and `woocommerce` CI jobs (Docker / Caddy binaries) — CI runs them on the PR.
 Baseline 2026-12-07 and 2026-12-14: everything green; 187 root + 266 protocol + 65 vercel + 96 cloudflare tests.
 
 ## Update policy
