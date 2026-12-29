@@ -9,7 +9,7 @@ import {
  * A run waits this long for a decision and no longer. Lambda counts a waiting run against the account's
  * concurrency, so the other adapters' 5 s would let a slow endpoint throttle the whole distribution.
  */
-export const DEFAULT_LAMBDA_EDGE_TIMEOUT_MS = 500;
+export const DEFAULT_LAMBDA_EDGE_TIMEOUT_MS = 1_000;
 
 /** Lambda@Edge gives a function no environment variables, so every setting is built into the bundle. */
 export interface LambdaEdgeConfig {
@@ -19,7 +19,7 @@ export interface LambdaEdgeConfig {
   endpoint?: string;
   /** `false` turns DNA off without removing the key. */
   enabled?: boolean;
-  /** Budget for the policy call, ms (default 500). */
+  /** Budget for the policy call, ms (default 1000). */
   timeoutMs?: number;
   /** Budget for a request presenting a payment, ms (default 15000). */
   paymentTimeoutMs?: number;

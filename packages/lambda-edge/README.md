@@ -9,7 +9,7 @@ cookies and the `x-d3-edge` tag.
 sequenceDiagram
     Visitor->>CloudFront: request
     CloudFront->>Viewer request: event, before the cache is read
-    Viewer request->>DNA: POST /v1/decision (500 ms budget)
+    Viewer request->>DNA: POST /v1/decision (1 s budget)
     DNA-->>Viewer request: pass or block
     alt block, or a payment answer
         Viewer request-->>Visitor: 403 or the answer, up to 40 KB
@@ -89,7 +89,7 @@ function, which calls nothing.
 | `apiKey`                           | none           | The org's adapter key. Without one DNA is off                                                                       |
 | `endpoint`                         | DNA production | The decision URL. Empty turns DNA off                                                                               |
 | `enabled`                          | `true`         | `false` turns DNA off with the key in place                                                                         |
-| `timeoutMs`                        | `500`          | Budget for the decision call                                                                                        |
+| `timeoutMs`                        | `1000`         | Budget for the decision call                                                                                        |
 | `paymentTimeoutMs`                 | `15000`        | Budget for a request presenting a payment                                                                           |
 | `failMode`                         | `open`         | `closed` answers `403` when the decision call fails                                                                 |
 | `sampleRate`                       | `1`            | Share of requests sent for a decision                                                                               |
@@ -101,7 +101,7 @@ function, which calls nothing.
 ## The connection to DNA
 
 The adapter keeps its connection to DNA between runs, for up to 50 seconds idle. Node's own `fetch` closes one after
-4 seconds, and a new TLS handshake at 128 MB takes most of the 500 ms budget. If a kept connection turns out to be
+4 seconds, and a new TLS handshake at 128 MB can take half of the 1 s budget. If a kept connection turns out to be
 closed, the call is sent once more on a new one. A request presenting a payment never takes that path, because its
 call may settle a payment and must be sent once.
 
