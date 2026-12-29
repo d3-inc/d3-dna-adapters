@@ -61,6 +61,13 @@ second before the run would end, so the visitor gets the adapter's answer and no
 | `sampleRate`         | `1`            | Share of requests sent for a decision                     |
 | `debugLogRawPayload` | `false`        | Sends every header but the credentials, for DNA's own log |
 
+## The connection to DNA
+
+The adapter keeps its connection to DNA between runs, for up to 50 seconds idle. Node's own `fetch` closes one after
+4 seconds, and a new TLS handshake at 128 MB takes most of the 500 ms budget. If a kept connection turns out to be
+closed, the call is sent once more on a new one. A request presenting a payment never takes that path, because its
+call may settle a payment and must be sent once.
+
 ## What it does not do
 
 It sends no `adapterSet`, so DNA reads it as revision 0:

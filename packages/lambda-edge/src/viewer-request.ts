@@ -18,6 +18,7 @@ import { CircuitBreaker, DEFAULT_CIRCUIT_BREAKER, type CircuitBreakerOptions } f
 import { credentialViewOf, requestForOrigin, webRequestOf } from './cloudfront-request';
 import { generatedResponseOf } from './cloudfront-response';
 import { resolveConfig, type LambdaEdgeConfig } from './config';
+import { decisionFetchFor } from './keep-alive-fetch';
 import { lastResortAnswer } from './last-resort';
 
 const log = edgeLogger('lambda-edge');
@@ -112,7 +113,7 @@ export function createViewerRequestHandler(config?: LambdaEdgeConfig, deps: View
         adapterName: LAMBDA_EDGE_ADAPTER_NAME,
         sampleRate: cfg.sampleRate < 1 ? sampleRate : undefined,
       },
-      deps.fetchImpl
+      deps.fetchImpl ?? decisionFetchFor(paying)
     );
 
     let decision: ClientDecision;
