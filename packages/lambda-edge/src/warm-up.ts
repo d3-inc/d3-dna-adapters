@@ -5,8 +5,6 @@ import { createViewerRequestHandler } from './viewer-request';
 
 const log = edgeLogger('lambda-edge');
 
-const CONNECT_BUDGET_MS = 3_000;
-
 const REHEARSAL_EVENT = {
   Records: [
     {
@@ -38,12 +36,13 @@ export interface WarmUpDeps {
 
 /**
  * Opens the connection the first decision call will reuse. No key goes with it: it decides nothing.
- * A `GET`, because Node closes a connection after a `HEAD`.
+ * A `GET`, because Node closes a connection after a `HEAD`. It waits no longer than a decision may: a visitor waits
+ * for it, and it holds a run of the account's concurrency while the endpoint is down.
  */
-async function connectTo(endpoint: string, fetchImpl: typeof fetch): Promise<void> {
+async function connectTo(endpoint: string, budgetMs: number, fetchImpl: typeof fetch): Promise<void> {
   const response = await fetchImpl(new URL('/', endpoint), {
     method: 'GET',
-    signal: AbortSignal.timeout(CONNECT_BUDGET_MS),
+    signal: AbortSignal.timeout(budgetMs),
   });
   await response.arrayBuffer();
 }
@@ -61,13 +60,15 @@ export function rehearsalConfigOf(config: LambdaEdgeConfig = {}): LambdaEdgeConf
  */
 export async function warmUp(config?: LambdaEdgeConfig, deps: WarmUpDeps = {}): Promise<void> {
   try {
-    const endpoint = resolveConfig(config).endpoint;
+    const { endpoint, timeoutMs } = resolveConfig(config);
     const rehearse = createViewerRequestHandler(rehearsalConfigOf(config), {
       fetchImpl: async () => new Response(JSON.stringify({ action: 'pass' })),
     });
     await Promise.all([
       rehearse(REHEARSAL_EVENT),
-      endpoint === undefined ? undefined : connectTo(endpoint, deps.fetchImpl ?? decisionFetchFor(false)),
+      endpoint === undefined
+        ? undefined
+        : connectTo(endpoint, timeoutMs, deps.fetchImpl ?? decisionFetchFor(false)),
     ]);
   } catch (err) {
     log.warn('warm-up failed', { err });

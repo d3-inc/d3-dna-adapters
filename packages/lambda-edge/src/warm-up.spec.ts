@@ -35,6 +35,33 @@ describe('warmUp', () => {
     await expect(warmUp(CONFIG, { fetchImpl })).resolves.toBeUndefined();
   });
 
+  it('gives up on an endpoint that never answers as soon as a decision call would', async () => {
+    vi.useFakeTimers();
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(), ms);
+      return controller.signal;
+    });
+    try {
+      const fetchImpl = vi.fn<typeof fetch>(
+        (_url, init) =>
+          new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+          })
+      );
+      const started = vi.fn();
+      void warmUp({ ...CONFIG, timeoutMs: 400 }, { fetchImpl }).then(started);
+
+      await vi.advanceTimersByTimeAsync(399);
+      expect(started).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(started).toHaveBeenCalled();
+    } finally {
+      timeout.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it('makes no connection when DNA is off', async () => {
     const fetchImpl = vi.fn<typeof fetch>();
 
