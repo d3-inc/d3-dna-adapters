@@ -56,6 +56,7 @@ export type { Logger, LogLevel } from './logging/logger';
 export {
   DNA_CREDENTIAL_HEADERS,
   edgeRequestPresentsPayment,
+  ORIGIN_STRIPPED_HEADERS,
   PAYMENT_HEADERS,
   PAYMENT_HEADER_CAPS,
   X402_MAX_PAYMENT_HEADER_LENGTH,
