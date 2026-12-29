@@ -22,8 +22,8 @@ change must never change what an installed site runs without a reviewer seeing i
 | PHP_CodeSniffer           | 4.0.4 (sha256)                     | `wordpress/style/run.sh`                                                                                        |
 | GitHub Actions            | pinned by SHA with version comment | `.github/workflows/*.yml`                                                                                       |
 
-Layout: pnpm workspace `packages/*` (`protocol`, `cloudflare-adapter`, `vercel-middleware`, all published to npm).
-`cloudflare-worker/` is a customer template with its own `package.json` and **no lockfile**; it is not in the
+Layout: pnpm workspace `packages/*` (`protocol`, `cloudflare-adapter`, `vercel-middleware`, `lambda-edge`, all
+published to npm). `cloudflare-worker/` is a customer template with its own `package.json` and **no lockfile**; it is not in the
 workspace. No private registries.
 
 ## How to verify
@@ -47,8 +47,8 @@ Baseline 2026-12-07 and 2026-12-14: everything green; 187 root + 266 protocol + 
 - **Dev dependencies** (root and packages): patch + minor auto-bumped together; exact pins stay exact, caret
   ranges get their floor raised.
 - **Runtime dependencies of published packages** (`@logtape/logtape` in protocol, `@vercel/functions` in
-  vercel-middleware): refresh the lockfile only, **keep the published range**. Raising the floor changes what
-  every customer install resolves. Change it only for a fix the SDK needs, in a reviewed PR.
+  vercel-middleware, `@types/aws-lambda` in lambda-edge): refresh the lockfile only, **keep the published
+  range**. Raising the floor changes what every customer install resolves. Change it only for a fix the SDK needs, in a reviewed PR.
 - **`check:snippet` / `check:worker` must stay green without regenerating.** If a bump (esbuild, logtape,
   protocol deps) changes `snippet.js` or `worker.js`, that is a change to pasted recipes: do not regenerate in
   the upkeep PR — defer it and report, since a changed recipe needs a version bump (`check-recipe-versions`).

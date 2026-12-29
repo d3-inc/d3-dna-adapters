@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 
-/** What a release publishes, in order: both SDKs depend on protocol at the same version, so it goes first. */
+/** What a release publishes, in order: every SDK depends on protocol at the same version, so it goes first. */
 export const RELEASE_PACKAGES = [
   { dir: 'protocol', name: '@d3-inc/d3-dna-protocol', namesItself: false, commonjs: true },
   {
@@ -10,6 +10,7 @@ export const RELEASE_PACKAGES = [
     commonjs: false,
   },
   { dir: 'vercel-middleware', name: '@d3-inc/d3-dna-vercel-middleware', namesItself: true, commonjs: true },
+  { dir: 'lambda-edge', name: '@d3-inc/d3-dna-lambda-edge', namesItself: true, commonjs: false },
 ] as const;
 
 export const PROTOCOL_PACKAGE = RELEASE_PACKAGES[0].name;

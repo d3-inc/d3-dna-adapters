@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   bakedNameProblem,
@@ -11,6 +13,7 @@ import {
   provenanceProblem,
   publishDecision,
   publishIdentity,
+  RELEASE_PACKAGES,
   RETIRED_PACKAGES,
   runtimeEntries,
   sha512Integrity,
@@ -21,6 +24,19 @@ import {
 } from './release.ts';
 
 const onMain = { onMain: true, releaseLines: [] };
+
+describe('RELEASE_PACKAGES', () => {
+  const PACKAGES = join(import.meta.dirname, '../packages');
+
+  it('releases every package that is not private, under the name its manifest has', () => {
+    const publishable = readdirSync(PACKAGES)
+      .map((dir) => ({ dir, ...JSON.parse(readFileSync(join(PACKAGES, dir, 'package.json'), 'utf8')) }))
+      .filter((manifest) => !manifest.private)
+      .map(({ dir, name }) => `${dir}: ${name}`);
+
+    expect(RELEASE_PACKAGES.map(({ dir, name }) => `${dir}: ${name}`).sort()).toEqual(publishable.sort());
+  });
+});
 
 describe('parseReleaseTag', () => {
   it('reads a release and a prerelease', () => {
