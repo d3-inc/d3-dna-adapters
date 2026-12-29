@@ -1,5 +1,6 @@
 import { edgeLogger } from '@d3-inc/d3-dna-protocol';
 import { resolveConfig, type LambdaEdgeConfig } from './config';
+import { decisionFetchFor } from './keep-alive-fetch';
 import { createViewerRequestHandler } from './viewer-request';
 
 const log = edgeLogger('lambda-edge');
@@ -35,10 +36,13 @@ export interface WarmUpDeps {
   fetchImpl?: typeof fetch;
 }
 
-/** Opens the connection the first decision call will reuse. No key goes with it: it decides nothing. */
+/**
+ * Opens the connection the first decision call will reuse. No key goes with it: it decides nothing.
+ * A `GET`, because Node closes a connection after a `HEAD`.
+ */
 async function connectTo(endpoint: string, fetchImpl: typeof fetch): Promise<void> {
   const response = await fetchImpl(new URL('/', endpoint), {
-    method: 'HEAD',
+    method: 'GET',
     signal: AbortSignal.timeout(CONNECT_BUDGET_MS),
   });
   await response.arrayBuffer();
@@ -63,7 +67,7 @@ export async function warmUp(config?: LambdaEdgeConfig, deps: WarmUpDeps = {}): 
     });
     await Promise.all([
       rehearse(REHEARSAL_EVENT),
-      endpoint === undefined ? undefined : connectTo(endpoint, deps.fetchImpl ?? fetch),
+      endpoint === undefined ? undefined : connectTo(endpoint, deps.fetchImpl ?? decisionFetchFor(false)),
     ]);
   } catch (err) {
     log.warn('warm-up failed', { err });

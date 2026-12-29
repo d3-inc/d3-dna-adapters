@@ -22,7 +22,7 @@ describe('warmUp', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     const [url, init] = fetchImpl.mock.calls[0]!;
     expect(String(url)).toBe('https://edge-api.example/');
-    expect(init?.method).toBe('HEAD');
+    expect(init?.method).toBe('GET');
     expect(init?.headers).toBeUndefined();
     expect(init?.body).toBeUndefined();
   });
