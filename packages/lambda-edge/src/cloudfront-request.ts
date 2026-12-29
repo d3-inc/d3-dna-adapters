@@ -40,7 +40,7 @@ export function visitorBodyOf(request: CloudFrontRequest): VisitorBody {
 }
 
 /** A header the platform's `Headers` refuses is left out: one bad value must not stop the decision call. */
-function appendIfRepresentable(headers: Headers, name: string, value: string): void {
+export function appendIfRepresentable(headers: Headers, name: string, value: string): void {
   try {
     headers.append(name, value);
   } catch {

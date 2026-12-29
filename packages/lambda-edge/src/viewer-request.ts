@@ -5,15 +5,18 @@ import {
   drawSampleRate,
   edgeLogger,
   extractPayload,
+  FORWARDS_ALL_SINCE,
   paymentEdgeMode,
   paymentUnavailableResponse,
   requestPresentsPayment,
+  valuesToSend,
   type ClientDecision,
   type PaymentInstruction,
 } from '@d3-inc/d3-dna-protocol';
 import type { CloudFrontRequest, CloudFrontRequestEvent, CloudFrontRequestResult, Context } from 'aws-lambda';
 import { LAMBDA_EDGE_ADAPTER_NAME } from './adapter-name';
 import { callBudgetMs } from './call-budget';
+import { CARRY_HEADER, CARRY_MAX_LENGTH, carriedBy, createCarrySeal } from './carry';
 import { CircuitBreaker, DEFAULT_CIRCUIT_BREAKER, type CircuitBreakerOptions } from './circuit-breaker';
 import { credentialViewOf, requestForOrigin, webRequestOf } from './cloudfront-request';
 import { generatedResponseOf } from './cloudfront-response';
@@ -49,6 +52,7 @@ function answerTooLargeResponse(): Response {
 export function createViewerRequestHandler(config?: LambdaEdgeConfig, deps: ViewerRequestDeps = {}) {
   const cfg = resolveConfig(config);
   const now = deps.now ?? Date.now;
+  const carrySeal = config?.viewerResponse && cfg.apiKey ? createCarrySeal(cfg.apiKey) : null;
   const breaker = new CircuitBreaker(deps.circuitBreaker ?? DEFAULT_CIRCUIT_BREAKER);
 
   return async function viewerRequest(
@@ -56,6 +60,8 @@ export function createViewerRequestHandler(config?: LambdaEdgeConfig, deps: View
     context?: Pick<Context, 'getRemainingTimeInMillis'>
   ): Promise<CloudFrontRequestResult> {
     const request = event.Records[0]!.cf.request;
+    // Ours alone to set: the second function trusts it.
+    delete request.headers[CARRY_HEADER];
     let sent: Request | undefined;
     try {
       sent = webRequestOf(request);
@@ -102,6 +108,13 @@ export function createViewerRequestHandler(config?: LambdaEdgeConfig, deps: View
     const payload = await extractPayload(sent, {
       ip: request.clientIp,
       debugHeaders: cfg.debugLogRawPayload,
+      ...(carrySeal === null
+        ? {}
+        : {
+            adapterSet: FORWARDS_ALL_SINCE,
+            exclude: cfg.exclude,
+            sendValues: valuesToSend(cfg.sendValues, null),
+          }),
     });
     payload.requestId = crypto.randomUUID();
 
@@ -132,7 +145,24 @@ export function createViewerRequestHandler(config?: LambdaEdgeConfig, deps: View
     // field ignores it and serves the content (ADR 0032 decision 2).
     if (decision.payment?.status !== undefined) return answerWith(paymentAnswerOf(decision.payment));
 
-    return requestForOrigin(request, sent, 'pass');
+    return withCarry(requestForOrigin(request, sent, 'pass'), decision.payment);
+  }
+
+  /** Leaves what DNA wants on the response for the second function. Only a pass gets here. */
+  function withCarry(request: CloudFrontRequest, payment: PaymentInstruction | undefined): CloudFrontRequest {
+    const carried = carriedBy(payment);
+    if (carried === null) return request;
+
+    const value = carrySeal?.seal(carried);
+    if (value === undefined || value.length > CARRY_MAX_LENGTH) {
+      log.warn('response headers dropped', {
+        reason: value === undefined ? 'no viewer response' : 'too long',
+      });
+      return request;
+    }
+
+    request.headers[CARRY_HEADER] = [{ key: CARRY_HEADER, value }];
+    return request;
   }
 
   /** An instruction we cannot turn into a response is answered 502, never with the page: the route is priced. */
