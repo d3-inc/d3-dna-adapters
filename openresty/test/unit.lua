@@ -370,7 +370,7 @@ end
 for _, case in ipairs(vectors("response-steps.json").cases) do
   local headers = response_headers(case.headers)
   local plan = dna.parse_plan({ response = case.steps })
-  local results = dna.run_response_steps(plan.response, case.status, headers)
+  local results = dna.run_response_steps(plan.response, case.status, headers, { method = "GET" })
   same("response steps: " .. case.name .. " (outcomes)", outcomes_of(results), case.outcomes)
   for name, want in pairs(case.after) do
     same("response steps: " .. case.name .. " (" .. name .. ")", read_header(headers, name), want)
@@ -382,7 +382,7 @@ local hidden = plan_of('{"response":[{"do":"header.remove","name":"content_secur
   .. '{"do":"header.set","name":"set_cookie","value":"a=1"}]}')
 local policed = response_headers({ ["content-security-policy"] = "default-src 'self'", content_security_policy = "x" })
 same("response steps: a protected name spelled with underscores is not run",
-  outcomes_of(dna.run_response_steps(hidden.response, 200, policed)), { "unsupported", "unsupported" })
+  outcomes_of(dna.run_response_steps(hidden.response, 200, policed, { method = "GET" })), { "unsupported", "unsupported" })
 check("response steps: a protected name spelled with underscores touches nothing", policed.content_security_policy == "x" and policed.set_cookie == nil)
 
 local empty = plan_of('{"response":[{"do":"header.set","name":"x-a","value":"","must":true},'
@@ -439,6 +439,95 @@ check("request steps: a cookie with no value goes too", bare.cookie == "b=2")
 check("query: a name with a broken escape is read as written",
   dna.query_without("%61%zz=1&a%zz=2&a+b=3", "a%zz") == "%61%zz=1&a+b=3"
     and dna.query_without("a%20b=1&c=2", "a b") == "c=2")
+
+-- ── Page edits ───────────────────────────────────────────────────────────────
+
+-- The page out of a scanner fed it cut at each of `cuts`, and the most it ever held back.
+local function scanned(inserts, body, cuts)
+  local scanner, out, from, most_held = dna.html_scanner(inserts), {}, 1, 0
+  for _, cut in ipairs(cuts) do
+    out[#out + 1] = scanner:feed(body:sub(from, cut), false)
+    most_held = math.max(most_held, #scanner.held)
+    from = cut + 1
+  end
+  out[#out + 1] = scanner:feed(body:sub(from), true)
+  return table.concat(out), most_held
+end
+
+local function every_byte(body)
+  local cuts = {}
+  for at = 1, #body do cuts[at] = at end
+  return cuts
+end
+
+-- Whole, split at every byte, and a byte at a time: the pages each cut gives, and whether they are all `want`.
+local function same_wherever_cut(inserts, body, want)
+  if scanned(inserts, body, {}) ~= want then return false, scanned(inserts, body, {}) end
+  for at = 1, #body do
+    local page = scanned(inserts, body, { at })
+    if page ~= want then return false, "cut at " .. at .. ": " .. page end
+  end
+  local page = scanned(inserts, body, every_byte(body))
+  return page == want, "a byte at a time: " .. page
+end
+
+for _, case in ipairs(vectors("html-insert.json").cases) do
+  local headers = response_headers(case.headers)
+  local plan = dna.parse_plan({ response = case.steps })
+  local results, inserts = dna.run_response_steps(plan.response, case.status, headers,
+    { method = case.method, site_origin = "https://shop.example" })
+  same("html insert: " .. case.name .. " (outcomes)", outcomes_of(results), case.outcomes)
+  local ok, page = same_wherever_cut(inserts or {}, case.body, case.after)
+  check("html insert: " .. case.name, ok, page)
+end
+
+-- `|` marks where each anchor's tag must land, by its first letter: HTML's own tokenizer rules, past the shared cases.
+local ANCHOR_MARKS = { ["head-start"] = "|a", ["head-end"] = "|b", ["body-start"] = "|c", ["body-end"] = "|d" }
+for name, want in pairs({
+  ["a comment closed by its own dashes"] = "<!--><head>|a|b</head><!---><body>|c|d</body>",
+  ["a comment closed by a bang"] = "<!-- <head> --!><head>|a|b</head>",
+  ["a bang after the opening closes nothing"] = "<!--!><head></head><!-- --><head>|a|b</head>",
+  ["a bang after one dash closes nothing"] = "<!---!><head></head>--><head>|a|b</head>",
+  ["a declaration and a processing instruction"] = "<!doctype html><?x <head> ?><head>|a|b</head>",
+  ["a less-than sign in text"] = "<head>|a|b</head><body>|c1 < 2 <3 </ x>|d</body>",
+  ["a script that hides its end tag in a comment"] =
+    "<head>|a<script><!-- <script> </script> </head> --></script>|b</head>",
+  ["a script whose comment is closed at once"] = "<head>|a<script><!--></script>|b</head>",
+  ["an end tag of a longer name"] = "<head>|a<title></titles></head></title >|b</head>",
+  ["a quote that opens no value"] = '<head>|a|b</head><body data-a=x"y>|c<p "a>b</p>|d</body>',
+  ["an equals sign that starts a name"] = '<head =">|a">|b</head>',
+  ["a self-closing title in an SVG"] = "<head>|a|b</head><body>|c<svg><title/><style/></svg>|d</body>",
+  ["a self-closing title in HTML holds text"] = "<head>|a<title/></head></title>|b</head>",
+  ["a second head is no place for a second tag"] = "<head>|a|b</head><head></head>",
+  ["an end tag with no head before it"] = "<title>t</title></head><body>|c|d</body>",
+  ["a tag with a very long name"] = "<head-of-a-very-long-custom-element a='</head>'><head>|a|b</head>",
+}) do
+  local body = want:gsub("|[abcd]", "")
+  local ok, page = same_wherever_cut(ANCHOR_MARKS, body, want)
+  check("html scanner: " .. name, ok, page)
+end
+
+do
+  local body = "<html><head></head><body>" .. string.rep("</textare <!-- - --> <x y='", 200) .. string.rep("z", 5000)
+  local page, most_held = scanned({ ["body-end"] = "x" }, body, every_byte(body))
+  check("html scanner: holds back no more than the start of a tag", page == body and most_held <= 10, most_held)
+
+  local placed = dna.html_scanner({ ["head-start"] = "x" })
+  placed:feed("<head>", false)
+  local chunk = string.rep("<p>", 10)
+  check("html scanner: passes every chunk as it came once its tags are placed", placed:feed(chunk, false) == chunk)
+end
+
+check("site origin: lowercase, without the scheme's own port",
+  dna.site_origin("https", "Shop.Example:443") == "https://shop.example"
+    and dna.site_origin("http", "shop.example:80") == "http://shop.example"
+    and dna.site_origin("http", "shop.example:443") == "http://shop.example:443")
+check("html insert: a forged host cannot leave its attribute", dna.render_tag(
+  { tag = "script", attrs = { { "src", "/.well-known/d3/a.js" } } }, 'https://a"><script>x</script>')
+    == '<script src="https://a&quot;&gt;&lt;script&gt;x&lt;/script&gt;/.well-known/d3/a.js"></script>')
+check("edits page: only a plan with a tag to add asks for an uncompressed page",
+  dna.edits_page(plan_of('{"response":[{"do":"html.insert","at":"head-end","tag":"json","json":1}]}'))
+    and not dna.edits_page(plan_of('{"response":[{"do":"header.remove","name":"x-a"},{"do":"html.insert","at":"nowhere"}]}')))
 
 -- ── Relay ────────────────────────────────────────────────────────────────────
 

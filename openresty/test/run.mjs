@@ -2,8 +2,9 @@
 // origin and DNA each saw. `node run.mjs <phase>`, one per install run.sh starts.
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { request } from 'node:http';
+import { Agent, request } from 'node:http';
 import { request as httpsRequest } from 'node:https';
+import { gunzipSync } from 'node:zlib';
 
 const SITES = { include: 8120, tryFiles: 8121, legacy: 8122, tls: 8123 };
 const MOCK = 'https://127.0.0.1:9010';
@@ -661,18 +662,23 @@ async function plans() {
 }
 
 /** When the first bytes and the end of an answer arrived, and whether it ended whole. */
-function arrival(port, path) {
+function arrival(port, path, options = {}) {
   return new Promise((resolve, reject) => {
     const began = Date.now();
-    const req = request({ host: '127.0.0.1', port, path }, (res) => {
+    const req = request({ host: '127.0.0.1', port, path, ...options }, (res) => {
       let firstAt;
-      let text = '';
+      const chunks = [];
       res.on('data', (chunk) => {
         firstAt ??= Date.now() - began;
-        text += chunk;
+        chunks.push(chunk);
       });
       res.on('error', () => undefined);
-      res.on('close', () => resolve({ firstAt, endAt: Date.now() - began, whole: res.complete, text }));
+      res.on('close', () => {
+        const bytes = Buffer.concat(chunks);
+        const endAt = Date.now() - began;
+        const { headers, complete: whole } = res;
+        resolve({ firstAt, endAt, whole, headers, bytes, text: bytes.toString(), reused: req.reusedSocket });
+      });
     });
     req.on('error', reject);
     req.end();
@@ -755,6 +761,127 @@ async function requestSteps() {
       hasEdits(res.json?.headers ?? {}) &&
       res.json.headers['payment-authorization'] === undefined,
     res.json
+  );
+}
+
+async function pageEdits() {
+  const tags = (port) => ({
+    headEnd: `<script src="http://127.0.0.1:${port}/.well-known/d3/tag.js" async></script>`,
+    bodyStart: '<script type="application/ld+json">{"a":"\\u003c/script\\u003e"}</script>',
+    bodyEnd: '<meta name="dna" content="1">',
+  });
+  const page = (port, head = '<title>t</title>') => {
+    const { headEnd, bodyStart, bodyEnd } = tags(port);
+    return `<html><head>${head}${headEnd}</head><body>${bodyStart}<p>hi</p>${bodyEnd}</body></html>`;
+  };
+
+  for (const [label, port] of [
+    ['', SITES.include],
+    [', after an internal redirect', SITES.tryFiles],
+  ]) {
+    const id = tag();
+    const res = await send(port, `/pages/described?t=${id}&scenario=insert`);
+    const { reports } = await seen(id);
+    check(`insert: each tag at its place on the page${label}`, res.text === page(port), res.text);
+    check(
+      `insert: the headers that described the old bytes go, one a step set too${label}`,
+      ['content-length', 'etag', 'content-digest'].every((name) => res.headers[name] === undefined) &&
+        res.headers['x-d3-edge'] === 'pass',
+      res.headers
+    );
+    check(
+      `insert: every tag is reported applied${label}`,
+      JSON.stringify(outcomesOf(reports[0], 'response')) === '["applied","applied","applied","applied"]',
+      reports
+    );
+  }
+
+  const zipped = await arrival(SITES.include, `/pages/described?t=${tag()}&scenario=insert`, {
+    headers: { 'accept-encoding': 'gzip' },
+  });
+  check(
+    'insert: the origin is asked for an uncompressed page, and nginx still compresses it for the visitor',
+    zipped.headers['x-seen-accept-encoding'] === 'none' &&
+      zipped.headers['content-encoding'] === 'gzip' &&
+      gunzipSync(zipped.bytes).toString() === page(SITES.include),
+    zipped.headers
+  );
+  let res = await send(SITES.include, `/pages/described?t=${tag()}&scenario=steps`, {
+    headers: { 'accept-encoding': 'gzip' },
+  });
+  check(
+    'insert: a plan with no tag to add leaves the encoding asked for as it was',
+    res.headers['x-seen-accept-encoding'] === 'gzip',
+    res.headers
+  );
+
+  const slow = await arrival(SITES.include, `/pages/slow?t=${tag()}&scenario=insert`);
+  check(
+    'insert: a slow page still streams, its closing tag split between chunks',
+    slow.firstAt < 400 && slow.endAt >= 950 && slow.whole && slow.text === page(SITES.include),
+    { firstAt: slow.firstAt, endAt: slow.endAt, text: slow.text }
+  );
+
+  const agent = new Agent({ keepAlive: true, maxSockets: 1 });
+  const path = () => `/pages/described?t=${tag()}&scenario=insert`;
+  await arrival(SITES.include, path(), { agent });
+  const again = await arrival(SITES.include, path(), { agent });
+  agent.destroy();
+  check(
+    'insert: the connection is kept for the next page',
+    again.reused && again.text === page(SITES.include),
+    again.text
+  );
+
+  res = await send(SITES.include, `/pages/large?t=${tag()}&scenario=insert`);
+  const { headEnd, bodyStart, bodyEnd } = tags(SITES.include);
+  const paragraphs = "<p class='a>b'>text</p>".repeat(150_000);
+  check(
+    'insert: a page of 3 MB arrives whole, with its tags',
+    res.text === `<html><head>${headEnd}</head><body>${bodyStart}${paragraphs}${bodyEnd}</body></html>`,
+    res.text.length
+  );
+
+  res = await send(SITES.tryFiles, `/static.html?t=${tag()}&scenario=insert`);
+  check(
+    'insert: a file nginx serves itself is edited too',
+    res.status === 200 && res.headers['content-length'] === undefined && res.text.includes('static'),
+    res.text
+  );
+
+  for (const [what, url, init] of [
+    ['a HEAD', '/pages/described', { method: 'HEAD' }],
+    ['a compressed page', '/pages/encoded', {}],
+    ['another type', '/page', {}],
+  ]) {
+    const id = tag();
+    res = await send(SITES.include, `${url}?t=${id}&scenario=insert`, init);
+    const { reports } = await seen(id);
+    check(
+      `insert: ${what} is left alone, required or not`,
+      res.status === 200 &&
+        !res.text.includes('d3/tag.js') &&
+        JSON.stringify(outcomesOf(reports[0], 'response')) === '["applied","skipped","skipped","skipped"]',
+      { text: res.text, reports }
+    );
+  }
+
+  res = await send(SITES.include, `/pages/plain?t=${tag()}&scenario=insertpaid`);
+  check(
+    'insert: a paid page gets the tags and its receipt, kept from shared caches',
+    res.text === page(SITES.include) &&
+      res.headers['payment-receipt'] === 'receipt-1' &&
+      res.headers['cache-control'] === 'private, max-age=60',
+    res.headers
+  );
+
+  res = await send(SITES.include, `/pages/own-body?t=${tag()}&scenario=insert`);
+  await sleep(150);
+  check(
+    'insert: a location with its own body filter serves its page as it was, and is named in the error log',
+    res.text === '<head></head>' &&
+      /\/pages\/own-body runs its own body_filter_by_lua/.test(readFileSync(process.env.ERROR_LOG, 'utf8')),
+    res.text
   );
 }
 
@@ -1178,7 +1305,7 @@ async function live() {
   check('pass: the key as a bearer', s.decisions[0]?.auth === 'Bearer test-key');
   check(
     "pass: names this install, never the visitor's dna-adapter",
-    s.decisions[0]?.adapter === 'openresty:1.7.0',
+    s.decisions[0]?.adapter === 'openresty:1.8.0',
     s.decisions[0]?.adapter
   );
   check(
@@ -2043,6 +2170,7 @@ async function live() {
   await heldValues();
   await plans();
   await requestSteps();
+  await pageEdits();
   await planRelays();
   await ruleRelays();
   await profiles();

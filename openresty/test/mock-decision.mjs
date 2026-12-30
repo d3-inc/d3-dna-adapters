@@ -88,6 +88,18 @@ const REQUEST_STEPS = [
   { do: 'query.remove', name: 'utm_source' },
   set('x-forwarded-for', '127.0.0.1'),
 ];
+const INSERTS = [
+  { do: 'header.set', name: 'etag', value: '"ours"' },
+  {
+    do: 'html.insert',
+    at: 'head-end',
+    tag: 'script',
+    attrs: { async: '', src: '/.well-known/d3/tag.js' },
+    must: true,
+  },
+  { do: 'html.insert', at: 'body-start', tag: 'json', json: { a: '</script>' } },
+  { do: 'html.insert', at: 'body-end', tag: 'meta', attrs: { content: '1', name: 'dna' } },
+];
 const planned = (plan, extra = {}) => pass({ ...extra, plan: { report: true, ...plan } });
 
 const SCENARIOS = {
@@ -244,6 +256,8 @@ const SCENARIOS = {
   request: () => planned({ request: REQUEST_STEPS }),
   requestrelay: () => planned({ request: [...REQUEST_STEPS, relayTo('markdown')] }),
   requestfailed: () => planned({ request: [...REQUEST_STEPS, relayTo('refuse')] }),
+  insert: () => planned({ response: INSERTS }),
+  insertpaid: () => planned({ response: INSERTS }, { payment: { headers: paidHeaders } }),
   relayprofile: () => pass({ profile: RELAY_PROFILE }),
   relay: () => planned({ request: [relayTo('markdown')], response: RESPONSE_STEPS }),
   relaypaid: () => planned({ request: [relayTo('markdown')] }, { payment: { headers: paidHeaders } }),
