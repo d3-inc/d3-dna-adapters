@@ -11,6 +11,8 @@ import {
   type RelayEndpointOptions,
 } from './relay';
 import { ProfileStore } from './profile-store';
+import type { RelayTarget } from '../types';
+import vectors from '../vectors/relay.json';
 
 const BINDING_DECISION_URL = 'https://policy-worker.invalid/v1/decision';
 
@@ -333,5 +335,40 @@ describe('servedByRelay', () => {
 
     expect(await servedByRelay(visit(), { to: 'markdown' }, { at: null, profiles, host: HOST })).toBeNull();
     expect(profiles.relaysPaused(HOST, Date.now())).toBe(false);
+  });
+});
+
+describe('the shared relay cases', () => {
+  it.each(vectors.requests.map((test) => [test.name, test] as const))('sends: %s', (_, test) => {
+    const request = new Request(`https://www.example.com${test.uri}`, {
+      method: test.method,
+      headers: test.headers as unknown as Record<string, string>,
+    });
+    const endpoint = { ...ENDPOINT, exclude: test.exclude, carryAllowed: test.carryAllowed };
+
+    const sent = Object.fromEntries(
+      relayRequestHeaders(request, endpoint, test.target as RelayTarget, '203.0.113.7')
+    );
+
+    expect(sent).toEqual({ ...test.sent, authorization: sent.authorization });
+  });
+
+  it.each(vectors.answers.map((test) => [test.name, test] as const))('answers: %s', (_, test) => {
+    const headers = test.headers as unknown as Record<string, string>;
+    const served = servedAnswer(new Response(null, { status: test.status, headers }));
+
+    expect(served === null).toBe(test.served === null);
+    for (const [name, value] of Object.entries(test.served ?? {})) {
+      expect(served?.headers.get(name)).toBe(value);
+    }
+  });
+
+  it.each(vectors.fallbacks)('a failed $method with onFail $onFail may reach the origin: $origin', (test) => {
+    const target = {
+      to: 'markdown',
+      ...(test.onFail === null ? {} : { onFail: test.onFail }),
+    } as RelayTarget;
+
+    expect(canFallBackToOrigin(test.method, target)).toBe(test.origin);
   });
 });
