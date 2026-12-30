@@ -204,6 +204,121 @@
       "outcomes": ["applied"]
     },
     {
+      "name": "CDATA inside an SVG is not markup",
+      "method": "GET",
+      "status": 200,
+      "headers": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<body><svg><![CDATA[x</body>y]]></svg><p>hi</p></body>",
+      "steps": [
+        {
+          "do": "html.insert",
+          "at": "body-end",
+          "tag": "script",
+          "attrs": {
+            "src": "/.well-known/d3/tag.js",
+            "async": ""
+          }
+        }
+      ],
+      "after": "<body><svg><![CDATA[x</body>y]]></svg><p>hi</p><script src=\"https://shop.example/.well-known/d3/tag.js\" async></script></body>",
+      "gone": [],
+      "outcomes": ["applied"]
+    },
+    {
+      "name": "CDATA after an SVG inside an SVG is not markup",
+      "method": "GET",
+      "status": 200,
+      "headers": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<body><svg><svg></svg><![CDATA[x</body>y]]></svg><p>hi</p></body>",
+      "steps": [
+        {
+          "do": "html.insert",
+          "at": "body-end",
+          "tag": "script",
+          "attrs": {
+            "src": "/.well-known/d3/tag.js",
+            "async": ""
+          }
+        }
+      ],
+      "after": "<body><svg><svg></svg><![CDATA[x</body>y]]></svg><p>hi</p><script src=\"https://shop.example/.well-known/d3/tag.js\" async></script></body>",
+      "gone": [],
+      "outcomes": ["applied"]
+    },
+    {
+      "name": "a title that closes itself inside an SVG holds no text",
+      "method": "GET",
+      "status": 200,
+      "headers": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<body><svg><title/><path/></svg><p>hi</p></body>",
+      "steps": [
+        {
+          "do": "html.insert",
+          "at": "body-end",
+          "tag": "script",
+          "attrs": {
+            "src": "/.well-known/d3/tag.js",
+            "async": ""
+          }
+        }
+      ],
+      "after": "<body><svg><title/><path/></svg><p>hi</p><script src=\"https://shop.example/.well-known/d3/tag.js\" async></script></body>",
+      "gone": [],
+      "outcomes": ["applied"]
+    },
+    {
+      "name": "outside an SVG, CDATA is a comment that ends at the first bracket",
+      "method": "GET",
+      "status": 200,
+      "headers": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<body><![CDATA[x><p>hi</p></body>",
+      "steps": [
+        {
+          "do": "html.insert",
+          "at": "body-end",
+          "tag": "script",
+          "attrs": {
+            "src": "/.well-known/d3/tag.js",
+            "async": ""
+          }
+        }
+      ],
+      "after": "<body><![CDATA[x><p>hi</p><script src=\"https://shop.example/.well-known/d3/tag.js\" async></script></body>",
+      "gone": [],
+      "outcomes": ["applied"]
+    },
+    {
+      "name": "nothing after a plaintext tag is markup",
+      "method": "GET",
+      "status": 200,
+      "headers": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<body><plaintext>a</plaintext></body>",
+      "steps": [
+        {
+          "do": "html.insert",
+          "at": "body-end",
+          "tag": "script",
+          "attrs": {
+            "src": "/.well-known/d3/tag.js",
+            "async": ""
+          }
+        }
+      ],
+      "after": "<body><plaintext>a</plaintext></body>",
+      "gone": [],
+      "outcomes": ["applied"]
+    },
+    {
       "name": "text inside a textarea is not markup",
       "method": "GET",
       "status": 200,

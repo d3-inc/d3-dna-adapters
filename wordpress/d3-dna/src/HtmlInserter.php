@@ -22,8 +22,8 @@ final class HtmlInserter
 
     /** @var array<string, bool> the page's head and body, while each is open */
     private $open = [];
-    /** @var bool inside an svg or math element, where a text element may close itself */
-    private $foreign = false;
+    /** @var int the svg and math elements open here: inside one a text element may close itself, and CDATA is text */
+    private $foreign = 0;
     /** @var string|null the text element being read */
     private $element = null;
     /** @var int how deep a script is in the `<!-- <script>` it may hold, whose end tag is not its own: 0, 1 or 2 */
@@ -38,6 +38,12 @@ final class HtmlInserter
     public function __construct(array $html)
     {
         $this->html = $html;
+    }
+
+    /** Drops the bytes held back, as an ob_clean() drops what the page has not sent. */
+    public function clean()
+    {
+        $this->held = '';
     }
 
     /** The page's next bytes with the tags added; a few may be held back until the next call, or the last. */
@@ -113,7 +119,7 @@ final class HtmlInserter
 
     private function endTag($name, $tagAt, $next): array
     {
-        if ($name === 'svg' || $name === 'math') $this->foreign = false;
+        if ($name === 'svg' || $name === 'math') $this->foreign = max($this->foreign - 1, 0);
         if (empty($this->open[$name])) return [$next];
 
         $this->open[$name] = false;
@@ -131,10 +137,10 @@ final class HtmlInserter
         }
 
         if ($tag === 'svg' || $tag === 'math') {
-            $this->foreign = !$this->slash;
+            if (!$this->slash) $this->foreign++;
         } elseif ($tag === 'plaintext') {
             $this->reads = 'plaintext';
-        } elseif (in_array($tag, self::TEXT_ELEMENTS, true) && !($this->foreign && $this->slash)) {
+        } elseif (in_array($tag, self::TEXT_ELEMENTS, true) && !($this->foreign > 0 && $this->slash)) {
             $this->element = $tag;
             $this->scriptDepth = 0;
             $this->reads = $tag === 'script' ? 'script' : 'textElement';
@@ -214,10 +220,10 @@ final class HtmlInserter
         $opening = (string) substr($data, $at, 9);
         // From its own dashes: `<!-->` and `<!--->` are whole comments.
         if (strncmp($opening, '<!--', 4) === 0) return $this->goTo('commentStart', $at + 2);
-        if ($this->foreign && $opening === '<![CDATA[') return $this->goTo('cdata', $at + 9);
+        if ($this->foreign > 0 && $opening === '<![CDATA[') return $this->goTo('cdata', $at + 9);
 
         // Cut before it can be told from a comment, or from CDATA.
-        $cut = Protocol::startsWith('<!--', $opening) || ($this->foreign && Protocol::startsWith('<![CDATA[', $opening));
+        $cut = Protocol::startsWith('<!--', $opening) || ($this->foreign > 0 && Protocol::startsWith('<![CDATA[', $opening));
         return $cut ? null : $this->goTo('bogusComment', $at + 2);
     }
 

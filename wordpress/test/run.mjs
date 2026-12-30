@@ -40,6 +40,7 @@ function send(port, path, { method = 'GET', headers = {}, body } = {}) {
         chunks.push(c);
       });
       res.on('end', () => {
+        const endedAt = Date.now();
         const bytes = Buffer.concat(chunks);
         const text = bytes.toString('utf8');
         let json;
@@ -57,6 +58,7 @@ function send(port, path, { method = 'GET', headers = {}, body } = {}) {
           text,
           json,
           firstAt,
+          endedAt,
         });
       });
     });
@@ -2020,6 +2022,13 @@ async function planPage(label, port, reports) {
     res.headers
   );
 
+  ({ res } = await planned(port, '/late-header', { plan: PAGE_PLAN }));
+  check(
+    `${label}: page: one that says no-transform once its first tag began is left alone`,
+    res.text === '<html><head></head><body></body></html>',
+    res.text
+  );
+
   ({ res } = await planned(port, '/download', { plan: PAGE_PLAN }));
   check(
     `${label}: page: a download that closes every buffer is left alone`,
@@ -2028,12 +2037,11 @@ async function planPage(label, port, reports) {
   );
 
   ({ res } = await planned(port, '/slow', { plan: PAGE_PLAN }));
-  const endedAt = Date.now() - 300;
   check(`${label}: page: a slow one gets its tags too`, res.text.includes(`${json}</body>`), res.text);
   // Apache here runs with php.ini's output buffering, which holds a small page whole, DNA or not.
   if (label !== 'apache') {
-    check(`${label}: page: and still streams`, endedAt - res.firstAt > 1000, {
-      apart: endedAt - res.firstAt,
+    check(`${label}: page: and still streams`, res.endedAt - res.firstAt > 1000, {
+      apart: res.endedAt - res.firstAt,
     });
   }
 }
@@ -2348,11 +2356,10 @@ async function relayByPlan(label, port, reports) {
   );
 
   ({ res } = await planned(port, '/page', relayPlan('parts')));
-  const endedAt = Date.now() - 300;
   check(
     `${label}: relay: the answer streams, its first part long before its last`,
-    res.text === 'one\ntwo\n' && endedAt - res.firstAt > 1000,
-    { text: res.text, apart: endedAt - res.firstAt }
+    res.text === 'one\ntwo\n' && res.endedAt - res.firstAt > 1000,
+    { text: res.text, apart: res.endedAt - res.firstAt }
   );
 
   ({ relays } = await planned(

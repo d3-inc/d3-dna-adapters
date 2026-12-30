@@ -47,9 +47,11 @@ describe('the shared page edit cases', () => {
   });
 
   it('gives the same page wherever a chunk ends', async () => {
-    const test = vectors.cases[0];
-    for (let at = 1; at < test.body.length; at += 1) {
-      expect((await edited(test, at)).body).toBe(test.after);
+    for (const test of vectors.cases) {
+      const { byteLength } = new TextEncoder().encode(test.body);
+      for (let at = 1; at < byteLength; at += 1) {
+        expect((await edited(test, at)).body, `${test.name}, cut at ${at}`).toBe(test.after);
+      }
     }
   });
 });

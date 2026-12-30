@@ -85,6 +85,12 @@ add_action('init', function () {
         echo '<p>last</p></body></html>';
         exit;
     }
+    if ($path === '/late-header') {
+        echo '<html';
+        header('Cache-Control: no-transform');
+        echo '><head></head><body></body></html>';
+        exit;
+    }
     if ($path === '/packed') {
         header('Content-Encoding: gzip');
         echo gzencode('<!doctype html><html><head></head><body></body></html>');

@@ -2208,12 +2208,14 @@ do
   local SPACE = " \t\n\f\r"
   local NAME_END = "[" .. SPACE .. "/>]"
   -- Held for the names below; a longer one is none of them.
-  local LONGEST_NAME = 8
+  local LONGEST_NAME = 9
   -- Whose content is text, not markup.
   local RAW_TEXT = set_of({
     "script", "style", "title", "textarea", "xmp", "iframe", "noembed", "noframes", "noscript",
   })
   local FOREIGN = set_of({ "svg", "math" })
+  -- Text up to `]]>` inside one of those, and a comment up to `>` anywhere else.
+  local CDATA = "<![CDATA["
 
   -- "whole", "partial" where the buffer ends inside the word, or nil.
   local function word_at(buffer, at, word)
@@ -2241,6 +2243,8 @@ do
       scan:insert(name .. "-start", buffer, pos + 1)
     elseif FOREIGN[name] and not scan.slashed then
       scan.foreign = scan.foreign + 1
+    elseif name == "plaintext" then
+      scan.state = "plaintext"
     -- `<title/>` holds text in HTML, and nothing in an SVG.
     elseif RAW_TEXT[name] and not (scan.slashed and scan.foreign > 0) then
       scan.state, scan.raw, scan.escaped = "raw_text", name, nil
@@ -2266,6 +2270,15 @@ do
       -- From its own dashes, which `<!-->` closes with.
       scan.state, scan.fresh = "comment", true
       return at + 2
+    end
+
+    if scan.foreign > 0 then
+      local opening = string.sub(buffer, at, at + #CDATA - 1)
+      if opening == CDATA then
+        scan.state = "cdata"
+        return at + #CDATA
+      end
+      if #opening < #CDATA and string.sub(CDATA, 1, #opening) == opening then return nil, at end
     end
 
     local closing = string.sub(buffer, at + 1, at + 1) == "/"
@@ -2317,6 +2330,16 @@ do
     scan.fresh = false
     return nil, held
   end
+
+  function STATES.cdata(scan, buffer, pos)
+    local at = string.find(buffer, "]]>", pos, true)
+    if at == nil then return nil, string.find(buffer, "%]%]?$", math.max(pos, #buffer - 1)) or #buffer + 1 end
+    scan.state = "text"
+    return at + 3
+  end
+
+  -- Nothing ends it.
+  function STATES.plaintext(_, buffer) return #buffer + 1 end
 
   function STATES.before_attribute(scan, buffer, pos)
     local char = string.sub(buffer, pos, pos)

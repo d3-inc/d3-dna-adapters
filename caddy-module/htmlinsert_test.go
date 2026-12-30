@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -187,6 +188,8 @@ const insertPlan = `{"response":[{"do":"html.insert","at":"body-start","tag":"me
 func TestInsertsATagIntoAPageAsItStreams(t *testing.T) {
 	site := newTestSite(t, Handler{}, newFakeEndpoint(t, passWithPlan(insertPlan)))
 	next := make(chan bool)
+	goOn := sync.OnceFunc(func() { close(next) })
+	defer goOn()
 	server := serveOverHTTP(t, site, func(w http.ResponseWriter, r *http.Request) error {
 		if got := r.Header.Get("Accept-Encoding"); got != "identity" {
 			t.Errorf("asked the origin for %q", got)
@@ -198,7 +201,7 @@ func TestInsertsATagIntoAPageAsItStreams(t *testing.T) {
 		_, _ = io.WriteString(w, "second</bo")
 		return nil
 	})
-	response, err := http.Get(server.URL)
+	response, err := (&http.Client{Timeout: 10 * time.Second}).Get(server.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,7 +218,7 @@ func TestInsertsATagIntoAPageAsItStreams(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the page did not stream")
 	}
-	close(next)
+	goOn()
 	if rest, err := io.ReadAll(reader); err != nil || string(rest) != "second</bo" {
 		t.Fatalf("rest %q, %v", rest, err)
 	}

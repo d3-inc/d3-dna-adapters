@@ -389,7 +389,7 @@ local empty = plan_of('{"response":[{"do":"header.set","name":"x-a","value":"","
   .. '{"do":"header.append","name":"x-a","value":""}]}')
 local kept = response_headers({ ["x-a"] = "1" })
 same("response steps: an empty value, which nginx cannot send, is not run",
-  outcomes_of(dna.run_response_steps(empty.response, 200, kept)), { "unsupported", "unsupported" })
+  outcomes_of(dna.run_response_steps(empty.response, 200, kept, { method = "GET" })), { "unsupported", "unsupported" })
 check("response steps: an empty value leaves the header alone, and a required one is told ahead",
   read_header(kept, "x-a") == "1" and dna.required_step_unavailable(empty))
 

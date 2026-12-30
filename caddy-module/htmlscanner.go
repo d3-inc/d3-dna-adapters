@@ -11,6 +11,9 @@ var textElements = []string{
 	"script", "style", "title", "textarea", "xmp", "iframe", "noembed", "noframes", "noscript", "plaintext",
 }
 
+// Inside these, CDATA is text and a text element may close itself.
+var foreignElements = []string{"svg", "math"}
+
 type scanState int
 
 const (
@@ -28,6 +31,8 @@ const (
 	// inDeclaration is a doctype or anything else that ends at the first `>`.
 	inDeclaration
 	inComment
+	// inCDATA is text up to `]]>`, which only an svg or math element holds.
+	inCDATA
 	inText
 	afterTextOpen
 	inTextTagName
@@ -37,7 +42,11 @@ const (
 const (
 	opensComment          = '<'<<24 | '!'<<16 | '-'<<8 | '-'
 	closesCommentWithBang = '-'<<24 | '-'<<16 | '!'<<8 | '>'
+	closesCDATA           = ']'<<16 | ']'<<8 | '>'
 )
+
+// cdataOpening follows the `<!`.
+const cdataOpening = "[CDATA["
 
 // scriptEscape is how far a script's text is into `<!-- <script>`, inside which `</script>` does not end it.
 type scriptEscape int
@@ -58,13 +67,19 @@ type htmlScanner struct {
 
 	state   scanState
 	closing bool
+	// slashed is whether the tag's last byte was a slash, so its `>` closes the element too.
+	slashed bool
+	// foreign counts the svg and math elements open around this place.
+	foreign int
 	name    []byte
 	quote   byte
 	textOf  string
 	escape  scriptEscape
 	recent  uint32
 	// bytesIn counts the bytes of a declaration or a comment, as far as either needs to know.
-	bytesIn    int
+	bytesIn int
+	// cdataRead is how much of cdataOpening a declaration began with, or -1 where it cannot open one.
+	cdataRead  int
 	headOpened bool
 	bodyOpened bool
 
@@ -145,12 +160,12 @@ func (s *htmlScanner) advance(c byte) {
 		case c == '>':
 			s.state = inMarkup
 		default:
-			s.state, s.bytesIn = inDeclaration, 0
+			s.startDeclaration(false)
 		}
 	case inTagName:
 		if isNameEnd(c) {
 			s.nameRead()
-			s.state = beforeAttribute
+			s.state, s.slashed = beforeAttribute, c == '/'
 			s.endTagAt(c)
 		} else {
 			s.extendName(c)
@@ -161,6 +176,10 @@ func (s *htmlScanner) advance(c byte) {
 		s.inDeclaration(c)
 	case inComment:
 		s.inComment(c)
+	case inCDATA:
+		if s.recent&0xffffff == closesCDATA {
+			s.state = inMarkup
+		}
 	default:
 		s.inElementText(c)
 	}
@@ -183,9 +202,16 @@ func (s *htmlScanner) afterOpenBracket(c byte) {
 	case c == '/':
 		s.state = afterClose
 	case c == '!' || c == '?':
-		s.state, s.bytesIn = inDeclaration, 0
+		s.startDeclaration(c == '!' && s.foreign > 0)
 	default:
 		s.openAt(c)
+	}
+}
+
+func (s *htmlScanner) startDeclaration(mayBeCDATA bool) {
+	s.state, s.bytesIn, s.cdataRead = inDeclaration, 0, -1
+	if mayBeCDATA {
+		s.cdataRead = 0
 	}
 }
 
@@ -226,6 +252,9 @@ func (s *htmlScanner) endTagAt(c byte) {
 	}
 	s.state = inMarkup
 	if s.closing {
+		if contains(foreignElements, string(s.name)) {
+			s.foreign = max(s.foreign-1, 0)
+		}
 		return
 	}
 	switch name := string(s.name); {
@@ -235,7 +264,11 @@ func (s *htmlScanner) endTagAt(c byte) {
 	case name == "body":
 		s.bodyOpened = true
 		s.out = append(s.out, s.take("body-start")...)
-	case contains(textElements, name):
+	case contains(foreignElements, name):
+		if !s.slashed {
+			s.foreign++
+		}
+	case contains(textElements, name) && !(s.slashed && s.foreign > 0):
 		s.textOf, s.escape, s.recent = name, notEscaped, 0
 		s.state = inText
 	}
@@ -246,7 +279,7 @@ func (s *htmlScanner) inAttributes(c byte) {
 	switch s.state {
 	case inQuotedValue:
 		if c == s.quote {
-			s.state = beforeAttribute
+			s.state, s.slashed = beforeAttribute, false
 		}
 		return
 	case beforeAttributeValue:
@@ -265,13 +298,16 @@ func (s *htmlScanner) inAttributes(c byte) {
 		case c == '=':
 			s.state = beforeAttributeValue
 		case c == '/':
-			s.state = beforeAttribute
+			s.state, s.slashed = beforeAttribute, true
 		case isHTMLSpace(c):
 			s.state = afterAttributeName
 		default:
 			s.state = inAttributeName
 		}
 	case beforeAttribute:
+		if c != '>' {
+			s.slashed = c == '/'
+		}
 		if c != '/' && !isHTMLSpace(c) {
 			s.state = inAttributeName
 		}
@@ -284,8 +320,14 @@ func (s *htmlScanner) inDeclaration(c byte) {
 	switch {
 	case s.recent == opensComment && s.bytesIn == len("--"):
 		s.state, s.bytesIn = inComment, 0
+	case s.cdataRead >= 0 && c == cdataOpening[s.cdataRead]:
+		if s.cdataRead++; s.cdataRead == len(cdataOpening) {
+			s.state = inCDATA
+		}
 	case c == '>':
 		s.state = inMarkup
+	default:
+		s.cdataRead = -1
 	}
 }
 
@@ -336,7 +378,7 @@ func (s *htmlScanner) textTagRead(c byte) {
 	case s.escape == escapedTwice:
 		s.escape = escapedOnce
 	default:
-		s.state = beforeAttribute
+		s.state, s.slashed = beforeAttribute, c == '/'
 		s.endTagAt(c)
 	}
 }

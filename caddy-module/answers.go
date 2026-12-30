@@ -3,6 +3,7 @@ package dna
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"maps"
 	"net/http"
 	"regexp"
@@ -295,7 +296,8 @@ func (t *taggedWriter) finish(err error) error {
 	}
 	if t.page != nil {
 		if held := t.page.rest(); len(held) > 0 {
-			_, _ = t.ResponseWriter.Write(held)
+			_, writeErr := t.ResponseWriter.Write(held)
+			return errors.Join(err, writeErr)
 		}
 	}
 	return err

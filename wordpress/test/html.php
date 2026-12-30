@@ -83,6 +83,11 @@ foreach (['</head></body>', '<title>t</title></head>', '<plaintext><head></head>
 }
 check('page edits: a second head gets nothing', $write(['head-start' => '[hs]'], ['<head></head><head></head>']) === '<head>[hs]</head><head></head>');
 
+$inserter = new HtmlInserter(['head-start' => '[hs]']);
+$inserter->write('<hea');
+$inserter->clean();
+check('page edits: what an ob_clean drops begins no tag', $inserter->write('d></head><head>', true) === 'd></head><head>[hs]');
+
 // ── As the page streams ──────────────────────────────────────────────────────
 
 $inserter = new HtmlInserter(['body-end' => '[be]']);

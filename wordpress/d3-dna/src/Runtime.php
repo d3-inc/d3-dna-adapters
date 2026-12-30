@@ -1153,14 +1153,17 @@ final class Runtime
         if ($phase & PHP_OUTPUT_HANDLER_CLEAN) {
             $page['held'] = '';
             $chunk = '';
+            if ($page['inserter'] !== null) $page['inserter']->clean();
         }
 
         if (!$page['decided']) {
-            // As for an MCP result: whitespace says nothing about the page yet, unless it is flushed on purpose.
+            // As for an MCP result: whitespace says nothing about the page yet, unless it is flushed on purpose. Nor
+            // does half a first tag, and a header the page sets before the rest may still say to leave it alone.
             $page['held'] .= $chunk;
             $blank = trim($page['held']) === '';
             $flushed = ($phase & PHP_OUTPUT_HANDLER_FLUSH) && $page['held'] !== '';
-            if ($blank && !$final && !$flushed && strlen($page['held']) <= self::BODY_CHUNK) return '';
+            $begins = preg_match('/^\s*(?:<[^>]*)?$/D', $page['held']) === 1;
+            if ($begins && !$final && !$flushed && strlen($page['held']) <= self::BODY_CHUNK) return '';
 
             $chunk = $page['held'];
             $page['held'] = '';
