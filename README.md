@@ -50,7 +50,7 @@ The tables describe the adapters on `main`. The Cloudflare Worker column also co
 
 ### What DNA can ask the adapter to do
 
-DNA sends these instructions only to a build that can follow them, and may not use every one yet.
+DNA sends these instructions only to a build that can follow them.
 
 | Instruction                            | [Cloudflare Worker](./packages/cloudflare-adapter) | [Cloudflare Snippet](./cloudflare-snippet) | [Vercel](./packages/vercel-middleware) | [CloudFront](./packages/lambda-edge) | [OpenResty](./openresty) | [WordPress](./wordpress) | [Caddy module](./caddy-module) | [Caddy recipe](./caddy) | [nginx](./nginx-auth-request) |
 | -------------------------------------- | -------------------------------------------------- | ------------------------------------------ | -------------------------------------- | ------------------------------------ | ------------------------ | ------------------------ | ------------------------------ | ----------------------- | ----------------------------- |
