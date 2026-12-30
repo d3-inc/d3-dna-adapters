@@ -50,6 +50,17 @@ const VALUES_PROFILE = {
 };
 const askedAgain = new Set();
 
+const set = (name, value, more = {}) => ({ do: 'header.set', name, value, ...more });
+const RESPONSE_STEPS = [
+  set('x-robots-tag', 'noai'),
+  { do: 'header.append', name: 'link', value: '</.well-known/poppy.json>; rel="alternate"' },
+  { do: 'header.remove', name: 'x-powered-by' },
+  set('x-on-404', '1', { when: { status: [404] } }),
+  set('cache-control', 'public, max-age=5'),
+  { do: 'header.remove', name: 'content-security-policy' },
+];
+const planned = (plan, extra = {}) => pass({ ...extra, plan: { report: true, ...plan } });
+
 const SCENARIOS = {
   pass: () => pass(),
   early: () => [200, { action: 'pass' }],
@@ -192,6 +203,15 @@ const SCENARIOS = {
       },
     ];
   },
+  steps: () => planned({ response: RESPONSE_STEPS }),
+  stepspaid: () => planned({ response: RESPONSE_STEPS }, { payment: { headers: paidHeaders } }),
+  stepsquiet: () => pass({ plan: { response: RESPONSE_STEPS } }),
+  stepsmust: () =>
+    planned(
+      { request: [{ do: 'later.step', must: true }], response: RESPONSE_STEPS },
+      { payment: { headers: paidHeaders } }
+    ),
+  planrefused: () => pass({ payment: { headers: paidHeaders }, plan: { response: 'header.set' } }),
   againtwice: () => [200, { action: 'pass', again: {} }],
   // The profile the again carries names a credential; the second call then fails.
   againpaying: (payload) => {

@@ -91,6 +91,8 @@ try {
         && (@include_once __DIR__ . '/src/InputStream.php')
         && (@include_once __DIR__ . '/src/Settings.php')
         && (@include_once __DIR__ . '/src/ShopPolicy.php')
+        && (@include_once __DIR__ . '/src/Plan.php')
+        && (@include_once __DIR__ . '/src/ResponseSteps.php')
         && (@include_once __DIR__ . '/src/Runtime.php');
 } catch (\Throwable $e) {
     error_log('d3-dna: cannot load, so DNA is off for this request: ' . $e->getMessage());

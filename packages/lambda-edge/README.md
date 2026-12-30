@@ -87,11 +87,18 @@ read a session cookie. So the policy does not matter, and a site changes nothing
 - **With different keys in the two functions** the page is served without our headers, and the second function logs it.
 - **More than 8 KB is dropped**, and logged.
 
+## Response headers DNA changes
+
+With `viewerResponse: true` DNA can add, replace or remove headers of your site's response
+([protocol](../../PROTOCOL.md#the-plan)). The changes ride in the same sealed header as the receipt, 8 KB in all; past
+that the receipt goes and the changes don't. DNA can't touch a security header, a cookie, `Location` or
+`Content-Type`, nor the headers CloudFront keeps to itself.
+
 ## What it does not do
 
 With `viewerResponse: true` it declares revision 2 of the [protocol](../../PROTOCOL.md), otherwise none.
 
-- **An origin answer of 400 or higher carries nothing of ours.** CloudFront does not run the viewer-response function
+- **An origin answer of 400 or higher carries nothing of ours,** a header change included. CloudFront does not run the viewer-response function
   for it, so a paid request for a page that fails gets no receipt.
 - **Without `viewerResponse`** there are no rules on arbitrary headers or cookies, no browser check, and a receipt or
   other header DNA sends with a pass is dropped.

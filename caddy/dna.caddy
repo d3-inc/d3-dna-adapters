@@ -41,6 +41,60 @@
 	}
 }
 
+# Header steps DNA wants on the site's answer, one name and value per numbered
+# slot (PROTOCOL.md, Response headers by slot).
+(dna_step_vars) {
+	vars {
+		d3_append_1_name {rp.header.X-D3-Append-1-Name}
+		d3_append_1_value {rp.header.X-D3-Append-1-Value}
+		d3_append_1_when {rp.header.X-D3-Append-1-When}
+		d3_append_2_name {rp.header.X-D3-Append-2-Name}
+		d3_append_2_value {rp.header.X-D3-Append-2-Value}
+		d3_append_2_when {rp.header.X-D3-Append-2-When}
+		d3_set_1_name {rp.header.X-D3-Set-1-Name}
+		d3_set_1_value {rp.header.X-D3-Set-1-Value}
+		d3_set_1_when {rp.header.X-D3-Set-1-When}
+		d3_set_2_name {rp.header.X-D3-Set-2-Name}
+		d3_set_2_value {rp.header.X-D3-Set-2-Value}
+		d3_set_2_when {rp.header.X-D3-Set-2-When}
+		d3_remove_1_name {rp.header.X-D3-Remove-1-Name}
+		d3_remove_1_when {rp.header.X-D3-Remove-1-When}
+		d3_remove_2_name {rp.header.X-D3-Remove-2-Name}
+		d3_remove_2_when {rp.header.X-D3-Remove-2-When}
+	}
+}
+
+# One slot: args are its vars' prefix and the header operation. The name must be
+# a header name without `*`, which Caddy reads as a wildcard, and never one a step may not touch. A `when` this file does not
+# know matches neither block, so the step does not run.
+(dna_step_guard) {
+	vars_regexp {vars.{args[0]}_name} "^[A-Za-z0-9!#$%&'+.^_`|~-]{1,256}$"
+	not vars_regexp {vars.{args[0]}_name} "(?i)^(?:access-control-.*|clear-site-data|connection|content-disposition|content-encoding|content-length|content-security-policy|content-security-policy-report-only|content-type|cross-origin-embedder-policy|cross-origin-opener-policy|cross-origin-resource-policy|host|keep-alive|location|nel|permissions-policy|proxy-authenticate|proxy-authorization|proxy-connection|referrer-policy|refresh|report-to|reporting-endpoints|set-cookie|strict-transport-security|te|trailer|transfer-encoding|upgrade|x-content-type-options|x-d3-edge|x-frame-options)$"
+}
+
+(dna_step) {
+	@{args[0]} {
+		import dna_step_guard {args[0]}
+		vars {vars.{args[0]}_when} ""
+	}
+	header @{args[0]} {
+		{args[1]}{vars.{args[0]}_name} {args[2]}
+		defer
+	}
+	@{args[0]}_html {
+		import dna_step_guard {args[0]}
+		vars {vars.{args[0]}_when} html-200
+	}
+	header @{args[0]}_html {
+		{args[1]}{vars.{args[0]}_name} {args[2]}
+		match {
+			status 200
+			header Content-Type text/html
+			header Content-Type "text/html;*"
+		}
+	}
+}
+
 # An answer DNA did not give, or gave because it failed: an unpaid request
 # reads it as DNA being down; a paying one is never served free.
 (dna_degrade) {
@@ -419,7 +473,7 @@ http://:8114 {
 			header_up X-Forwarded-Proto {scheme}
 			header_up x-d3-adapter-set 2
 			# Our build of this file, by its own version. A copy you change sends a type of its own (PROTOCOL.md, Naming your adapter).
-			header_up dna-adapter caddy:1.5.1
+			header_up dna-adapter caddy:1.6.0
 			header_up x-d3-adapter-key {env.DNA_API_KEY}
 			# The pinned client IP: the endpoint never trusts X-Forwarded-For.
 			# The relay bit must precede both visitor fields. Older recipes copy arbitrary headers and queries.
@@ -502,6 +556,7 @@ http://:8114 {
 			handle_response @relay_to {
 				route {
 					import dna_pass_vars
+					import dna_step_vars
 					vars {
 						d3_relay_status {rp.status_code}
 						d3_relay_fallback {rp.header.X-D3-Relay-Fallback}
@@ -547,6 +602,7 @@ http://:8114 {
 			@pass status 2xx
 			handle_response @pass {
 				import dna_pass_vars
+				import dna_step_vars
 			}
 			# Every other status (403, 402, 302, 502) is returned as it came.
 		}
@@ -626,6 +682,16 @@ http://:8114 {
 		route @relaying {
 			import dna_relay
 		}
+
+		# DNA's header steps, on the site's answer only: a relayed one ended above.
+		# The last header directive registered runs first, so these run before ours,
+		# and in the order removes, sets, appends, each from slot 1.
+		import dna_step d3_append_2 + {vars.d3_append_2_value}
+		import dna_step d3_append_1 + {vars.d3_append_1_value}
+		import dna_step d3_set_2 "" {vars.d3_set_2_value}
+		import dna_step d3_set_1 "" {vars.d3_set_1_value}
+		import dna_step d3_remove_2 - ""
+		import dna_step d3_remove_1 - ""
 
 		# No payment header, neither cookie, and no handoff, auth check or
 		# browser-check answer on the URL reaches the origin.

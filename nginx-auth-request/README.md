@@ -26,9 +26,9 @@ Cloudflare's `CF-Worker`. Debian 12 ships 1.22; use nginx.org's packages.
 
 ## Install
 
-1. Merge [`d3-edge.conf`](./d3-edge.conf) into your server block: the
-   `upstream` once, the three `location` pieces per server you want
-   covered.
+1. Merge [`d3-edge.conf`](./d3-edge.conf) into your config: the
+   `upstream` and `add_header Link` lines once, outside `server`, and the
+   three `location` pieces per server you want covered.
 2. Create an adapter key at
    [dashboard.d3.com/keys](https://dashboard.d3.com/keys) and replace
    `d3_k_REPLACE_ME`. nginx config can't read environment variables, so
@@ -83,6 +83,15 @@ carry the header's address without the Worker check. Leave
 remove `CF-Worker` or `CF-Connecting-IP` before the check, with
 `more_clear_input_headers` or otherwise: without `CF-Worker`, DNA reads a
 Worker's request as Cloudflare's own.
+
+## A link DNA adds
+
+From 1.4.0 DNA can add a `Link` header to your site's answers, such as one that
+points agents at `/.well-known/poppy.json`. Yours stays beside it.
+
+nginx drops an outer `add_header` for any `server` or `location` that has one of
+its own, so where you set your own headers, DNA's link is missing and yours are
+untouched. To have both, repeat `add_header Link $d3_link always;` beside yours.
 
 ## Testing it
 

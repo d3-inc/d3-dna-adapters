@@ -18,6 +18,9 @@ const REFUSED_HEADERS: ReadonlySet<string> = new Set([
   'x-cache',
   'x-forwarded-proto',
   'x-real-ip',
+  'client-cert',
+  'client-cert-chain',
+  'cloudfront-viewer-cert-pem',
 ]);
 
 const REFUSED_HEADER_PREFIXES = ['x-accel-', 'x-amz-cf-', 'x-amzn-', 'x-edge-'] as const;

@@ -113,7 +113,7 @@ async function core(label, { port, reports }) {
   check(`${label}: pass: the key as a bearer`, s.decisions[0]?.auth === 'Bearer test-key');
   check(
     `${label}: pass: names this plugin, never the visitor's dna-adapter`,
-    s.decisions[0]?.adapter === 'wordpress:1.4.0',
+    s.decisions[0]?.adapter === 'wordpress:1.5.0',
     s.decisions[0]?.adapter
   );
   check(
@@ -1559,7 +1559,7 @@ async function profile() {
   );
   check(
     'profile: names the build that holds one',
-    calls[0]?.adapter === 'wordpress:1.4.0',
+    calls[0]?.adapter === 'wordpress:1.5.0',
     calls[0]?.adapter
   );
 
@@ -1898,6 +1898,155 @@ async function profileSite() {
   }
 }
 
+// ── The plan a decision carries ──────────────────────────────────────────────
+
+/** A request DNA answers with a pass and `decision` over it, and the report that followed. */
+async function planned(port, path, decision, { headers = {}, ...options } = {}) {
+  const id = tag();
+  const at = path.includes('?') ? '&' : '?';
+  const res = await send(port, `${path}${at}t=${id}`, {
+    ...options,
+    headers: { ...headers, 'x-test-decision': JSON.stringify(decision) },
+  });
+  await sleep(300);
+  const { decisions, reports } = await (await fetch(`${PROFILE_MOCK}/__log`)).json();
+  const mine = decisions.filter((d) => d.payload.url.includes(id));
+  return { res, calls: mine, report: reports.find((r) => r.requestId === mine[0]?.payload.requestId) };
+}
+
+const outcomes = (report) => report?.steps?.map((s) => `${s.phase} ${s.index} ${s.outcome}`).join();
+const step = (action, name, value, more = {}) => ({ do: `header.${action}`, name, value, ...more });
+const RECEIPT = {
+  headers: { 'payment-receipt': 'receipt-1' },
+  setCookies: ['__Host-d3pay=S; Path=/; Secure'],
+};
+
+async function plan() {
+  for (const [label, { port, reports }] of Object.entries(SITES)) await planHeaders(label, port, reports);
+}
+
+async function planHeaders(label, port, reports) {
+  const onPage = { status: [200], type: ['text/html'] };
+  const headerPlan = {
+    response: [
+      step('append', 'link', '</.well-known/poppy.json>; rel="alternate"', { when: onPage }),
+      step('set', 'x-robots-tag', 'noai', { must: true }),
+      step('remove', 'x-powered-by'),
+      step('set', 'x-never', '1', { when: { status: [404] } }),
+      { do: 'later' },
+    ],
+    report: true,
+  };
+  let { res, report } = await planned(port, '/theme', { plan: headerPlan });
+  const links = headerValues(res, 'link').join(', ');
+  check(
+    `${label}: plan: header steps run on the page WordPress sends, its default type included`,
+    res.headers['x-d3-edge'] === 'pass' &&
+      res.text.includes('<p>page</p>') &&
+      res.headers['x-robots-tag'] === 'noai' &&
+      res.headers['x-powered-by'] === undefined &&
+      links.startsWith('</wp-json/>; rel="https://api.w.org/"'),
+    res.headers
+  );
+  check(
+    `${label}: plan: an append goes out once, after what WordPress set, however often PHP asks`,
+    links.endsWith('</.well-known/poppy.json>; rel="alternate"') && links.split('poppy.json').length === 2,
+    links
+  );
+  check(
+    `${label}: plan: a step whose condition fails changes nothing`,
+    res.headers['x-never'] === undefined,
+    res.headers
+  );
+  if (label === 'apache') {
+    check(`${label}: plan: a header WordPress adds late is kept`, links.includes('</late>'), links);
+  }
+
+  if (reports) {
+    check(
+      `${label}: plan: the report says what became of each step`,
+      outcomes(report) ===
+        'response 0 applied,response 1 applied,response 2 applied,response 3 skipped,response 4 unsupported',
+      report
+    );
+  }
+
+  ({ res } = await planned(port, '/theme', { plan: headerPlan }, { headers: { 'x-test-status': '404' } }));
+  check(
+    `${label}: plan: a step for another status is skipped on a 404`,
+    res.status === 404 &&
+      !headerValues(res, 'link').join().includes('poppy') &&
+      res.headers['x-never'] === '1',
+    res.headers
+  );
+
+  ({ res } = await planned(port, '/download', {
+    plan: { response: [step('append', 'x-tag', 'a'), step('set', 'cache-control', 'max-age=5')] },
+  }));
+  check(
+    `${label}: plan: header steps run on a download that closes every buffer first`,
+    res.text === 'file bytes' &&
+      headerValues(res, 'x-tag').join() === 'a' &&
+      res.headers['cache-control'] === 'max-age=5',
+    res.headers
+  );
+
+  ({ res } = await planned(port, '/theme', {
+    payment: RECEIPT,
+    plan: {
+      response: [
+        step('set', 'cache-control', 'public, max-age=60'),
+        step('set', 'payment-receipt', 'forged'),
+      ],
+    },
+  }));
+  check(
+    `${label}: plan: the receipt and its caching go on after the steps`,
+    res.headers['payment-receipt'] === 'receipt-1' && res.headers['cache-control'] === 'private, max-age=60',
+    res.headers
+  );
+
+  ({ res, report } = await planned(port, '/theme', {
+    payment: RECEIPT,
+    plan: { response: [step('set', 'x-a', '1'), { do: 'later', must: true }], report: true },
+  }));
+  check(
+    `${label}: plan: a required step this build cannot run is a 502 with the receipt, and WordPress never runs`,
+    res.status === 502 &&
+      res.text === '{"error":"step_unavailable"}' &&
+      res.headers['x-d3-edge'] === 'fail-closed' &&
+      res.headers['cache-control'] === 'no-store' &&
+      res.headers['payment-receipt'] === 'receipt-1' &&
+      headerValues(res, 'set-cookie').join() === RECEIPT.setCookies[0],
+    { status: res.status, headers: res.headers, text: res.text }
+  );
+  if (reports) {
+    check(
+      `${label}: plan: that 502 reports every step too`,
+      report?.mode === 'fail-closed' && outcomes(report) === 'response 0 skipped,response 1 unsupported',
+      report
+    );
+  }
+
+  const unreadable = { payment: RECEIPT, plan: { response: 'later' } };
+  ({ res } = await planned(port, '/theme', unreadable));
+  check(
+    `${label}: plan: one it cannot read is handled as a failed call, with the receipt`,
+    res.status === 200 &&
+      res.headers['x-d3-edge'] === 'fail-open' &&
+      res.headers['payment-receipt'] === 'receipt-1',
+    res.headers
+  );
+  ({ res } = await planned(port, '/theme', unreadable, { headers: { 'x-payment': 'p' } }));
+  check(
+    `${label}: plan: and never falls open for a paying request`,
+    res.status === 502 &&
+      res.json?.error === 'payment_unavailable' &&
+      res.headers['payment-receipt'] === 'receipt-1',
+    { status: res.status, headers: res.headers }
+  );
+}
+
 const PHASES = {
   live,
   dead,
@@ -1918,6 +2067,7 @@ const PHASES = {
   prefix,
   profile,
   'profile-site': profileSite,
+  plan,
 };
 await PHASES[phase]();
 console.log(`${phase}: ${passed} passed, ${failed} failed`);

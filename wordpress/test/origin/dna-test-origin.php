@@ -60,6 +60,20 @@ add_action('init', function () {
         exit;
     }
 
+    // A page as a theme prints one: in parts, and with the type PHP adds by itself.
+    if ($path === '/theme') {
+        http_response_code((int) ($_SERVER['HTTP_X_TEST_STATUS'] ?? 200));
+        header_remove('Content-Type');
+        header('X-Powered-By: site');
+        header('Link: </wp-json/>; rel="https://api.w.org/"');
+        header('ETag: "page"');
+        echo '<!doctype html><html><head><title>t</title>';
+        // Only where output_buffering still holds the first part back.
+        if (!headers_sent()) header('Link: </late>; rel="next"', false);
+        echo '</head><body><p>page</p></body></html>';
+        exit;
+    }
+
     // Reads php://input itself, as a plugin outside the REST API would.
     if ($path === '/mcp-raw') {
         // A plugin emptying the buffer it is in, or closing every one, before it answers.

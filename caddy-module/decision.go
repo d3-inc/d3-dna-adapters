@@ -30,6 +30,7 @@ type decision struct {
 	payment  *paymentInstruction
 	profile  json.RawMessage
 	again    json.RawMessage
+	plan     json.RawMessage
 }
 
 type paymentInstruction struct {
@@ -117,6 +118,7 @@ func parseDecision(body []byte) (decision, error) {
 		ruleID:  stringField(fields, "ruleId"),
 		profile: fields["profile"],
 		again:   fields["again"],
+		plan:    fields["plan"],
 	}
 	if parsed.action != "pass" && parsed.action != "block" {
 		return decision{}, errors.New("decision answer has no pass or block")

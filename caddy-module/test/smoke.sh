@@ -12,9 +12,12 @@ finish() {
 }
 trap finish EXIT
 
-for _ in $(seq 50); do
-  curl -s -o /dev/null http://127.0.0.1:9002/ && break
-  sleep 0.1
+# Caddy opens its listeners one by one, in no fixed order.
+for port in $(sed -n 's/^:\([0-9]*\) {$/\1/p' test/Caddyfile); do
+  for _ in $(seq 50); do
+    nc -z 127.0.0.1 "$port" && break
+    sleep 0.1
+  done
 done
 
 failures=0

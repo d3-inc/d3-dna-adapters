@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # The recipe check below compares against the base branch.
+          # The recipe checks below read the base's commits.
           fetch-depth: 0
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -35,14 +35,13 @@ jobs:
       - run: pnpm test
       # A changed recipe names a higher version, or the worker reads it by an older build's row (ADR 0092).
       # Here, not in a job of its own: `test` is the check a merge requires.
+      # The base is the merge commit's first parent: in a stack github.base_ref names main, not the PR below.
       - if: github.event_name == 'pull_request'
-        env:
-          BASE_REF: ${{ github.base_ref }}
-        run: node scripts/check-recipe-versions.ts "origin/$BASE_REF"
+        run: node scripts/check-recipe-versions.ts HEAD^1
       # The worker grants a build no mechanism this record does not prove. On a push there is no base.
       - env:
-          BASE_REF: ${{ github.base_ref }}
-        run: node scripts/check-proven-mechanisms.ts ${BASE_REF:+"origin/$BASE_REF"}
+          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
+        run: node scripts/check-proven-mechanisms.ts ${BASE:+"$BASE"}
       # tsup's declaration build is the check that the published types still compile.
       - run: pnpm build
 

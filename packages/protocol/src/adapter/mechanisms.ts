@@ -25,6 +25,10 @@ export const ADAPTER_MECHANISMS = [
   'edit-request',
   // Runs the plan's response header steps, with their `when` conditions.
   'edit-headers',
+  // Adds a `link` value to every answer from the origin, for a response `header.append` on `link` with no `when`; runs no other response step.
+  'append-link',
+  // On forward-auth: runs the response header steps that numbered `x-d3-*` headers on the answer carry.
+  'response-header-slots',
   // Sends a request to DNA's `/v1/relay` in place of the origin, by a profile rule, a plan step or a forward-auth answer, and streams the answer.
   'relay',
   // Adds a tag from the closed list at a head or body anchor, as the page streams.

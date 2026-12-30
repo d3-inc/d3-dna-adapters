@@ -93,7 +93,7 @@ func TestAddsNothingToAPassWithoutAReceipt(t *testing.T) {
 
 func TestTagsTheOriginResponseOverTheOriginsOwnTag(t *testing.T) {
 	recorder := httptest.NewRecorder()
-	writer := newTaggedWriter(recorder, modePass, nil)
+	writer := newTaggedWriter(recorder, http.MethodGet, originPass{mode: modePass})
 	writer.Header().Add(edgeHeader, "forged")
 	writer.WriteHeader(http.StatusTeapot)
 

@@ -61,6 +61,13 @@ header. `DNA_LOCAL_RULES=false` (`localRules: false`) ignores the block rules.
 A `DNA_SAMPLE_RATE` you set wins over every sample rule that would lower it, and a timeout you set
 wins over the profile's budgets.
 
+## A link DNA adds
+
+From 0.16.0 DNA can add a `Link` header to what your site sends, such as one that points agents at
+`/.well-known/poppy.json`. Yours stays beside it. Middleware never sees your site's answer, so the link goes on every
+status and type, and your app sees it as a `link` header on the request. DNA can change no other header of the answer
+([protocol](../../PROTOCOL.md#the-plan)).
+
 ## Request bodies DNA asks for
 
 From 0.15.0 DNA can ask for a request's body, up to 1 MiB, only where a rule

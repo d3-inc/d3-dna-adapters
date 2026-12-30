@@ -2,7 +2,9 @@ import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from 'node:cr
 import {
   headerSafePaymentHeaders,
   headerSafeSetCookies,
+  type HeaderStep,
   type PaymentInstruction,
+  type StepCondition,
 } from '@d3-inc/d3-dna-protocol';
 
 /** What DNA puts on a passed response rides this request header from the first function to the second. */
@@ -14,7 +16,10 @@ export const CARRY_MAX_LENGTH = 8_192;
 const IV_BYTES = 12;
 const TAG_BYTES = 16;
 
-export type Carried = Pick<PaymentInstruction, 'headers' | 'setCookies'>;
+/** A response step the second function can run: it changes headers and never sees a body. */
+export type CarriedStep = HeaderStep & { when?: StepCondition };
+
+export type Carried = Pick<PaymentInstruction, 'headers' | 'setCookies'> & { steps?: CarriedStep[] };
 
 /**
  * Seals and opens the carried value. A site's origin request policy may forward every viewer header, and this one
@@ -52,10 +57,13 @@ export function createCarrySeal(apiKey: string) {
 export type CarrySeal = ReturnType<typeof createCarrySeal>;
 
 /** What a pass asks to have on its response, or `null` when it asks for nothing. */
-export function carriedBy(payment: PaymentInstruction | undefined): Carried | null {
+export function carriedBy(
+  payment: PaymentInstruction | undefined,
+  steps: CarriedStep[] = []
+): Carried | null {
   const headers = headerSafePaymentHeaders(payment?.headers);
   const setCookies = headerSafeSetCookies(payment?.setCookies);
-  if (Object.keys(headers).length === 0 && setCookies.length === 0) return null;
+  if (Object.keys(headers).length === 0 && setCookies.length === 0 && steps.length === 0) return null;
 
-  return { headers, setCookies };
+  return { headers, setCookies, ...(steps.length === 0 ? {} : { steps }) };
 }

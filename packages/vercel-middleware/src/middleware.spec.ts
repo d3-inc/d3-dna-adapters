@@ -1083,6 +1083,59 @@ describe('plan', () => {
     ]);
   });
 
+  it('adds a link to what the site sends, and runs no other response step', async () => {
+    const h = harness({
+      action: 'pass',
+      plan: {
+        response: [
+          { do: 'header.append', name: 'link', value: '</a>; rel="alternate"', must: true },
+          { do: 'header.append', name: 'link', value: '</b>; rel="alternate"', when: { status: [200] } },
+          { do: 'header.set', name: 'x-robots-tag', value: 'noai' },
+        ],
+        report: true,
+      },
+    });
+    await createD3Middleware(BASE_CONFIG, h.deps)(siteRequest());
+    await h.flushReports();
+
+    const sent = new Headers(h.nextCalls[0].headers);
+    expect(sent.get('link')).toBe('</a>; rel="alternate"');
+    expect(sent.has('x-robots-tag')).toBe(false);
+    expect(h.reportCalls[0].report.steps?.map(({ outcome }) => outcome)).toEqual([
+      'applied',
+      'unsupported',
+      'unsupported',
+    ]);
+  });
+
+  it('adds no link to a block, a payment answer or a failed call', async () => {
+    const plan = { response: [{ do: 'header.append', name: 'link', value: '</a>; rel="alternate"' }] };
+    for (const decision of [
+      { action: 'block', plan },
+      { action: 'pass', payment: { status: 402, body: '{}' }, plan },
+      'throw',
+    ] as const) {
+      const h = harness(decision as ClientDecision | 'throw');
+      const answer = await createD3Middleware(BASE_CONFIG, h.deps)(siteRequest());
+
+      expect(answer.headers.has('link')).toBe(false);
+    }
+  });
+
+  it('adds a link when the URL loses a parameter of ours', async () => {
+    const h = harness({
+      action: 'pass',
+      plan: { response: [{ do: 'header.append', name: 'link', value: '</a>; rel="alternate"' }] },
+    });
+    const answer = await createD3Middleware(
+      BASE_CONFIG,
+      h.deps
+    )(siteRequest('https://ai.d3.com/page?d3pay_check=1'));
+
+    expect(h.rewriteCalls).toHaveLength(1);
+    expect(answer.headers.get('link')).toBe('</a>; rel="alternate"');
+  });
+
   it('reports every step of a plan it refused with a 502', async () => {
     const h = harness({
       action: 'pass',

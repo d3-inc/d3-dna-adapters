@@ -1,9 +1,11 @@
 // Answers /v1/decision with the profiles run.mjs's profile phases need, one
 // scenario per request (`scenario=` in the request's query), and records each
-// decision call with the headers it came with. GET /__log reads them back.
+// decision call with the headers it came with. GET /__log reads them back. An
+// `x-test-decision` header is JSON laid over a pass, for the plan phases.
 import { createServer } from 'node:http';
 
 const decisions = [];
+const reports = [];
 const askedAgain = new Set();
 const verdict = { tier: 'claimed', identity: 'test-bot' };
 
@@ -100,10 +102,11 @@ createServer((req, res) => {
   req.on('end', async () => {
     if (req.method === 'GET' && req.url === '/__log') {
       res.writeHead(200, { 'content-type': 'application/json' });
-      return res.end(JSON.stringify({ decisions, reports: [] }));
+      return res.end(JSON.stringify({ decisions, reports }));
     }
 
     if (req.url === '/v1/report') {
+      reports.push(JSON.parse(Buffer.concat(chunks).toString('utf8')));
       res.writeHead(202);
       return res.end();
     }
@@ -115,6 +118,12 @@ createServer((req, res) => {
       payload,
     });
     const scenario = new URL(payload.url, 'http://x').searchParams.get('scenario') ?? 'pass';
+    const given = payload.headers['x-test-decision'];
+    if (given !== undefined) {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      return res.end(JSON.stringify({ action: 'pass', verdict, ...JSON.parse(given) }));
+    }
+
     const [status, body] = await (SCENARIOS[scenario] ?? SCENARIOS.pass)(payload);
     res.writeHead(status, { 'content-type': 'application/json' });
     res.end(JSON.stringify(body));
