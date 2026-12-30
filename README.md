@@ -9,16 +9,16 @@ metadata, ask your D3 Edge policy endpoint for a decision, then pass the
 request through or answer `403` — failing open if the call errors or
 times out, so an outage on our side never takes your site down.
 
-| Directory                                                 | What it is                                                                                                                     | Paid routes |
-| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ----------- |
-| [`cloudflare-snippet/`](./cloudflare-snippet)             | A single pasted file for Cloudflare zones — no Worker deploy (paid plans). Traffic sampling built in, reporting its rate to D3 | Yes         |
-| [`cloudflare-worker/`](./cloudflare-worker)               | Standalone Worker template fronting a site hosted outside Cloudflare                                                           | Yes         |
-| [`cloudflare-worker-bundle/`](./cloudflare-worker-bundle) | The worker template, prebuilt into one file, for an install that uploads a script instead of deploying a repo                  | Yes         |
-| [`caddy/`](./caddy)                                       | One importable file for stock Caddy 2.8+: no plugin, no build                                                                  | Yes         |
-| [`caddy-module/`](./caddy-module)                         | A Caddy handler built in with `xcaddy`: the full decision call, the profile, and local blocks                                  | Yes         |
-| [`openresty/`](./openresty)                               | Two includes for OpenResty: every rule, any header or cookie, MCP calls charged per call                                       | Yes         |
-| [`wordpress/`](./wordpress)                               | A WordPress plugin: every rule, MCP calls charged per call, ahead of caching plugins that run in PHP                           | Yes         |
-| [`nginx-auth-request/`](./nginx-auth-request)             | Config-only recipe for stock nginx via `auth_request` — no Lua required                                                        | No          |
+| Directory                                                 | What it is                                                                                                                     |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| [`cloudflare-snippet/`](./cloudflare-snippet)             | A single pasted file for Cloudflare zones — no Worker deploy (paid plans). Traffic sampling built in, reporting its rate to D3 |
+| [`cloudflare-worker/`](./cloudflare-worker)               | Standalone Worker template fronting a site hosted outside Cloudflare                                                           |
+| [`cloudflare-worker-bundle/`](./cloudflare-worker-bundle) | The worker template, prebuilt into one file, for an install that uploads a script instead of deploying a repo                  |
+| [`caddy/`](./caddy)                                       | One importable file for stock Caddy 2.11.7+: no plugin, no build                                                               |
+| [`caddy-module/`](./caddy-module)                         | A Caddy handler built in with `xcaddy`: the full decision call, the profile, and local blocks                                  |
+| [`openresty/`](./openresty)                               | Two includes for OpenResty: every rule, any header or cookie, MCP calls charged per call                                       |
+| [`wordpress/`](./wordpress)                               | A WordPress plugin: every rule, MCP calls charged per call, ahead of caching plugins that run in PHP                           |
+| [`nginx-auth-request/`](./nginx-auth-request)             | Config-only recipe for stock nginx via `auth_request` — no Lua required                                                        |
 
 All of them speak one contract, specified in
 [`PROTOCOL.md`](./PROTOCOL.md): the decision payload, the response, the
@@ -27,12 +27,68 @@ All of them speak one contract, specified in
 for a platform we don't cover yet, or to see exactly what leaves your
 infrastructure.
 
-The last column is [D3 Pay](./PROTOCOL.md#paid-routes), the optional
-half of that contract: a site prices a route, and the adapter answers
-`402` until the visitor's agent presents a credential. Behind nginx
-`auth_request`, a priced route is served as an ordinary page, because nginx
-keeps only the answer's status. The worker template carries whatever the
-Cloudflare adapter it installs carries.
+## What each adapter supports
+
+The tables describe the adapters on `main`. The Cloudflare Worker column also covers
+[`cloudflare-worker/`](./cloudflare-worker) and
+[`cloudflare-worker-bundle/`](./cloudflare-worker-bundle), which install the same adapter.
+
+### Rules, payments and reporting
+
+| Capability                             | [Cloudflare Worker](./packages/cloudflare-adapter) | [Cloudflare Snippet](./cloudflare-snippet) | [Vercel](./packages/vercel-middleware) | [CloudFront](./packages/lambda-edge) | [OpenResty](./openresty) | [WordPress](./wordpress) | [Caddy module](./caddy-module) | [Caddy recipe](./caddy) | [nginx](./nginx-auth-request) |
+| -------------------------------------- | -------------------------------------------------- | ------------------------------------------ | -------------------------------------- | ------------------------------------ | ------------------------ | ------------------------ | ------------------------------ | ----------------------- | ----------------------------- |
+| Let in and block                       | Yes                                                | Yes                                        | Yes                                    | Yes                                  | Yes                      | Yes                      | Yes                            | Yes                     | Yes                           |
+| Rules on headers and cookies           | Yes                                                | Yes                                        | Yes                                    | Yes (1)                              | Yes                      | Yes                      | Yes                            | Yes                     | No                            |
+| Rules on the value of a cookie or key  | Yes                                                | If you list it                             | Yes (2)                                | If you list it (1)                   | Yes                      | Yes                      | Yes                            | No                      | No                            |
+| Charge, require a human, browser check | Yes                                                | Yes                                        | Yes                                    | Yes (1)                              | Yes                      | Yes                      | Yes                            | Yes                     | No                            |
+| Charge per MCP tool call               | Yes                                                | No                                         | Yes (2)                                | No                                   | Yes                      | Yes                      | No                             | No                      | No                            |
+| DNA Pay MCP on your own domain         | Yes (3)                                            | No                                         | Yes (3)                                | No                                   | Yes                      | No                       | No                             | Yes                     | No                            |
+| Check the body of a signed request     | Yes                                                | To 1 MB                                    | Yes                                    | To 40 KB (1)                         | Yes                      | Yes                      | To 1 MiB                       | No                      | No                            |
+| Sampling                               | Yes                                                | Yes                                        | Yes                                    | Yes                                  | Yes                      | Yes                      | Yes                            | Yes                     | Yes                           |
+| Can fail closed                        | Yes                                                | Yes                                        | Yes                                    | Yes                                  | Yes                      | Yes                      | Yes                            | No                      | No                            |
+| Report what the visitor received       | Yes                                                | No                                         | Yes                                    | No                                   | Yes                      | Yes (4)                  | No                             | No                      | No                            |
+
+### What DNA can ask the adapter to do
+
+DNA sends these instructions only to a build that can follow them.
+
+| Instruction                            | [Cloudflare Worker](./packages/cloudflare-adapter) | [Cloudflare Snippet](./cloudflare-snippet) | [Vercel](./packages/vercel-middleware) | [CloudFront](./packages/lambda-edge) | [OpenResty](./openresty) | [WordPress](./wordpress) | [Caddy module](./caddy-module) | [Caddy recipe](./caddy) | [nginx](./nginx-auth-request) |
+| -------------------------------------- | -------------------------------------------------- | ------------------------------------------ | -------------------------------------- | ------------------------------------ | ------------------------ | ------------------------ | ------------------------------ | ----------------------- | ----------------------------- |
+| Block with no call to DNA              | Yes (3)                                            | No                                         | Yes (3)                                | No                                   | Yes                      | Yes                      | Yes                            | No                      | No                            |
+| Take a sample rate from DNA            | Yes (3)                                            | No                                         | Yes (3)                                | No                                   | Yes                      | Yes                      | Yes                            | No                      | No                            |
+| Send a request body a rule needs       | Yes (3)                                            | No                                         | Yes (3)                                | No                                   | Yes                      | Yes                      | Yes                            | No                      | No                            |
+| Change the request your site gets      | Yes (3)                                            | Yes                                        | Yes (3)                                | No                                   | No                       | No                       | No                             | No                      | No                            |
+| Change response headers                | Yes (3)                                            | Yes                                        | No                                     | No                                   | No                       | No                       | No                             | No                      | No                            |
+| Serve an answer from DNA (relay)       | Yes (3)                                            | Yes                                        | Yes (3)                                | No                                   | No                       | No                       | No                             | Yes                     | No                            |
+| Change the page your site answers with | Yes (3)                                            | No                                         | No                                     | No                                   | No                       | No                       | No                             | No                      | No                            |
+
+Notes on the numbered cells:
+
+1. **CloudFront** needs both of its functions attached, with `viewerResponse: true`, and checks a body only if
+   the viewer-request trigger includes it. The package is not on npm yet.
+2. **Vercel** charges per tool call on a route wrapped in `withD3Mcp`, not in the middleware. That route follows none
+   of the instructions in the second table. For a rule on a cookie's or key's value, list the name there.
+3. **On npm** this needs 0.15.0 or later. While that is a prerelease, install the package's `next` tag.
+4. **WordPress** reports on PHP-FPM and LiteSpeed, not on Apache's `mod_php`.
+
+What the other cells mean for your site:
+
+- **nginx serves a priced page free**, because `auth_request` keeps only the answer's status. Rules there see a fixed
+  list of headers and no cookies. If you charge or require a human, use [OpenResty](./openresty).
+- **Without a charge per tool call**, an MCP server rule charges for each request, as an API rule does. nginx
+  charges for neither.
+- **Cookie and key values stay at your site by default**: DNA gets only the names of your site's cookies and of headers
+  that read like a credential ([what stays at the site](./PROTOCOL.md#what-stays-at-the-site)). "Yes" means DNA asks
+  for the one value a rule compares. "If you list it" means you name it in the adapter's settings first. "No" means a
+  rule can check at most that it exists.
+- **Without the body check**, a signed `POST` or `PUT` is not verified in full. `GET` and `HEAD` are unaffected.
+- **Without failing closed**, pages are served when DNA can't be reached. A request that presents a payment never
+  gets the page free, on any adapter that charges.
+
+Charging is [D3 Pay](./PROTOCOL.md#paid-routes), the optional half of the contract: a site prices a route, and the
+adapter answers `402` until the visitor's agent presents a credential.
+
+## npm packages
 
 The npm SDKs live in [`packages/`](./packages), beside the recipes:
 
@@ -81,6 +137,8 @@ A release that does something new for DNA adds its build to
 mechanism it does, and the tests that fail if it stops. DNA serves a build only
 what that file proves, and CI fails a cited test that is missing or skipped, a
 build proving less than the one before it, or an entry a release already holds.
+
+The same change updates [What each adapter supports](#what-each-adapter-supports).
 
 Each run waits for a reviewer other than the person who tagged it. Each name's
 first version, 0.10.0, is published by hand from that tag's CI tarballs, because
