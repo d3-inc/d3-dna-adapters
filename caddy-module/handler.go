@@ -179,8 +179,11 @@ type originPass struct {
 }
 
 func forwardToOrigin(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler, pass originPass) error {
-	tagged := newTaggedWriter(w, r.Method, pass)
+	tagged := newTaggedWriter(w, r, pass)
 	r = applyRequestSteps(stripForOrigin(r), pass.requestSteps)
+	if editsPage(pass.steps) {
+		r.Header.Set("Accept-Encoding", "identity")
+	}
 	if len(pass.steps) > 0 {
 		var ctx context.Context
 		ctx, tagged.stopOrigin = context.WithCancel(r.Context())

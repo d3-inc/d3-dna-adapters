@@ -76,4 +76,9 @@ check "a held profile that names the values gets them" '"ruleId":"values-sent"' 
 answer=$(credentials http://127.0.0.1:8088/a)
 check "an again that names the values gets them" '"ruleId":"values-sent"' "$answer"
 
+answer=$(visit -H 'Accept-Encoding: gzip' -H 'X-Api-Key: visitor' http://127.0.0.1:8089/page)
+check "a plan's header step reaches the visitor" 'Link: </a>; rel="alternate"' "$answer"
+check "a plan's tag goes into a proxied page" '</title><script src="http://127.0.0.1:8089/.well-known/d3/tag.js"></script></head>' "$answer"
+check "a plan's request step reaches the origin" "key=[from-plan]" "$answer"
+
 [ "$failures" -eq 0 ]

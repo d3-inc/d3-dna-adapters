@@ -153,14 +153,20 @@ error log says so once an hour. The install from before the include files
 
 A decision can carry a [plan](../PROTOCOL.md#the-plan): small, named changes to one request and its answer.
 
-| DNA can                                                             | From  | It never touches                                                                                          |
-| ------------------------------------------------------------------- | ----- | --------------------------------------------------------------------------------------------------------- |
-| Set, add to or remove a header on your upstream's answer            | 1.5.0 | Your security headers, cookies, redirects and content type                                                |
-| Set, add to or remove a header your upstream gets                   | 1.7.0 | `Authorization`, `Cookie`, `Host`, and the headers that say who the visitor is, such as `X-Forwarded-For` |
-| Remove one of your cookies or query parameters before your upstream | 1.7.0 | The rest of the cookies and the query, which stay as the visitor sent them                                |
+| DNA can                                                                    | From  | It never touches                                                                                          |
+| -------------------------------------------------------------------------- | ----- | --------------------------------------------------------------------------------------------------------- |
+| Set, add to or remove a header on your upstream's answer                   | 1.5.0 | Your security headers, cookies, redirects and content type                                                |
+| Set, add to or remove a header your upstream gets                          | 1.7.0 | `Authorization`, `Cookie`, `Host`, and the headers that say who the visitor is, such as `X-Forwarded-For` |
+| Remove one of your cookies or query parameters before your upstream        | 1.7.0 | The rest of the cookies and the query, which stay as the visitor sent them                                |
+| Add a script DNA serves, a link, a `meta` tag or structured data to a page | 1.8.0 | Everything else on the page, which streams through as it comes                                            |
 
 A location's own `proxy_set_header` wins over a header DNA sets. Behind `proxy_cache`, a header DNA sets isn't
 part of your cache key: if your upstream answers differently for it, add it to `proxy_cache_key`.
+
+To add a tag, the install asks your upstream for that one page uncompressed. nginx's own `gzip` still compresses
+it for the visitor. A page your upstream compresses anyway, or marks `no-transform`, is served as it is. The
+script's address starts with `$scheme`, so where a load balancer ends TLS and calls nginx over plain HTTP, a
+browser won't load it from an HTTPS page.
 
 A step this version can't run is skipped. If DNA marked it as required, the visitor gets
 `502 {"error":"step_unavailable"}` and your upstream isn't called. A plan it can't read counts as a failed

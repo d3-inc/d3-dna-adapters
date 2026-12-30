@@ -182,6 +182,7 @@ A decision that serves the page can carry a [plan](../PROTOCOL.md#the-plan):
 | --------------------------------- | ----- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Change response headers           | 1.5.0 | Sets, adds or removes a header on the page WordPress sends, for the statuses and types DNA names. DNA's own receipt and tags go on after it.              |
 | Change the request WordPress gets | 1.7.0 | Sets, adds to or removes a header, and removes a cookie or a query parameter, in `$_SERVER`, `$_COOKIE`, `$_GET` and `$_REQUEST`, before WordPress loads. |
+| Add a tag to the page             | 1.8.0 | Adds a script DNA serves from your own domain, a link, a meta tag or a JSON-LD block to the head or body of an HTML page, as it passes.                   |
 | Answer it itself                  | 1.6.0 | Sends it to DNA in place of WordPress: see [Requests DNA answers itself](#requests-dna-answers-itself).                                                   |
 
 - A step can't touch a header that protects your site or its visitors, such as
@@ -195,6 +196,11 @@ A decision that serves the page can carry a [plan](../PROTOCOL.md#the-plan):
   `502 {"error":"step_unavailable"}` instead, before WordPress runs.
 - A plan the plugin can't read is handled as if DNA hadn't answered, so
   `DNA_FAIL_MODE` applies.
+- A page DNA adds a tag to is edited as WordPress prints it, never held whole.
+  WordPress is told the visitor takes no compression, and the page loses its
+  `ETag` and `Content-Length`. Left alone are a page that is compressed anyway
+  (PHP's `ob_gzhandler` does), one marked `no-transform`, and part of a page. The
+  tag's address uses the visitor's host, and `https` where PHP sees `HTTPS`.
 - On a page whose code closes every output buffer before it sets its headers, as
   a download does, the plugin uses PHP's one `header_register_callback` slot.
 

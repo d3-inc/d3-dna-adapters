@@ -1676,7 +1676,7 @@ M.SCRIPT_SOURCE_PREFIX = "/.well-known/d3/"
 -- What this build can run. A step it can read and not run is `unsupported`, as one it cannot read is.
 M.RUNNABLE_STEPS = {
   request = set_of({ "header.set", "header.append", "header.remove", "cookie.remove", "query.remove", "relay" }),
-  response = set_of({ "header.set", "header.append", "header.remove" }),
+  response = set_of({ "header.set", "header.append", "header.remove", "html.insert" }),
 }
 
 local HOP_BY_HOP_HEADERS = set_of({
@@ -2153,15 +2153,350 @@ local function apply_header_step(headers, step)
   end
 end
 
--- applyResponseSteps: each step whose `when` holds, in order. A protocol switch passes untouched.
-function M.run_response_steps(steps, status, headers)
+-- ── Page edits (html-tag.ts, html-insert.ts) ─────────────────────────────────
+
+M.REPRESENTATION_HEADERS = { "Content-Length", "Content-Digest", "Repr-Digest", "Content-MD5", "ETag" }
+
+do
+  local ATTRIBUTE_ESCAPES = { ["&"] = "&amp;", ['"'] = "&quot;", ["<"] = "&lt;", [">"] = "&gt;" }
+  local JSON_ESCAPES = { ["<"] = "\\u003c", [">"] = "\\u003e", ["&"] = "\\u0026" }
+
+  local function escape_attribute(value) return (string.gsub(value, '[&"<>]', ATTRIBUTE_ESCAPES)) end
+
+  -- renderTag: every value escaped, and a path under the site's origin, since a page's `<base>` would move it.
+  function M.render_tag(step, site_origin)
+    if step.tag == "json" then
+      local text = string.gsub(M.json_encode(step.json), "[<>&]", JSON_ESCAPES)
+      return '<script type="application/ld+json">' .. text .. "</script>"
+    end
+
+    local parts = { "<", step.tag }
+    for _, attr in ipairs(step.attrs) do
+      local name, value = attr[1], attr[2]
+      if (name == "src" or name == "href") and string.sub(value, 1, 1) == "/" then value = site_origin .. value end
+      parts[#parts + 1] = value == "" and " " .. name or " " .. name .. '="' .. escape_attribute(value) .. '"'
+    end
+    parts[#parts + 1] = step.tag == "script" and "></script>" or ">"
+    return table.concat(parts)
+  end
+
+  -- The visitor's scheme and host, as URL.origin writes them.
+  function M.site_origin(scheme, host)
+    local default_port = scheme == "https" and ":443" or ":80"
+    host = string.lower(host)
+    if string.sub(host, -#default_port) == default_port then host = string.sub(host, 1, -#default_port - 1) end
+    return scheme .. "://" .. host
+  end
+
+  local NO_WHOLE_BODY = set_of({ 101, 204, 205, 206, 304 })
+
+  -- editableBody, for an HTML page: read from the headers the answer came with.
+  function M.is_editable_page(status, method, headers)
+    if NO_WHOLE_BODY[status] or method == "HEAD" or headers["Content-Range"] ~= nil then return false end
+    for _, directive in ipairs(split(joined(headers["Cache-Control"]) or "", ",")) do
+      if string.lower(trim(string.match(directive, "^[^=]*"))) == "no-transform" then return false end
+    end
+
+    local encoding = string.lower(trim(joined(headers["Content-Encoding"]) or "identity"))
+    return encoding == "identity" and media_type_of(joined(headers["Content-Type"])) == "text/html"
+  end
+
+  -- ── The scanner ────────────────────────────────────────────────────────────
+  -- The HTML tokenizer's states, as far as they decide what is a tag. Each reads from `pos` and returns where to go
+  -- on, or nil and where the bytes start that it cannot judge before the next chunk: never more than a tag's name.
+
+  local SPACE = " \t\n\f\r"
+  local NAME_END = "[" .. SPACE .. "/>]"
+  -- Held for the names below; a longer one is none of them.
+  local LONGEST_NAME = 9
+  -- Whose content is text, not markup.
+  local RAW_TEXT = set_of({
+    "script", "style", "title", "textarea", "xmp", "iframe", "noembed", "noframes", "noscript",
+  })
+  local FOREIGN = set_of({ "svg", "math" })
+  -- Text up to `]]>` inside one of those, and a comment up to `>` anywhere else.
+  local CDATA = "<![CDATA["
+
+  -- "whole", "partial" where the buffer ends inside the word, or nil.
+  local function word_at(buffer, at, word)
+    local piece = string.lower(string.sub(buffer, at, at + #word - 1))
+    if piece == word then return "whole" end
+    return #piece < #word and string.sub(word, 1, #piece) == piece and "partial" or nil
+  end
+
+  local function is_name_end(buffer, at) return string.find(string.sub(buffer, at, at), NAME_END) ~= nil end
+
+  local function enter_tag(scan, name, closing)
+    scan.name, scan.closing, scan.slashed, scan.state = name, closing, false, "before_attribute"
+  end
+
+  local function leave_tag(scan, buffer, pos)
+    local name = scan.name
+    scan.state = "text"
+    if scan.closing then
+      if FOREIGN[name] then scan.foreign = math.max(scan.foreign - 1, 0) end
+      return pos + 1
+    end
+
+    if (name == "head" or name == "body") and not scan.opened[name] then
+      scan.opened[name] = true
+      scan:insert(name .. "-start", buffer, pos + 1)
+    elseif FOREIGN[name] and not scan.slashed then
+      scan.foreign = scan.foreign + 1
+    elseif name == "plaintext" then
+      scan.state = "plaintext"
+    -- `<title/>` holds text in HTML, and nothing in an SVG.
+    elseif RAW_TEXT[name] and not (scan.slashed and scan.foreign > 0) then
+      scan.state, scan.raw, scan.escaped = "raw_text", name, nil
+    end
+    return pos + 1
+  end
+
+  local function skip_to(scan, buffer, pos, set, state)
+    local at = string.find(buffer, set, pos)
+    if at then scan.state = state end
+    return at
+  end
+
+  local STATES = {}
+
+  function STATES.text(scan, buffer, pos)
+    local at = string.find(buffer, "<", pos, true)
+    if at == nil then return nil, #buffer + 1 end
+
+    local comment = word_at(buffer, at, "<!--")
+    if comment == "partial" then return nil, at end
+    if comment == "whole" then
+      -- From its own dashes, which `<!-->` closes with.
+      scan.state, scan.fresh = "comment", true
+      return at + 2
+    end
+
+    if scan.foreign > 0 then
+      local opening = string.sub(buffer, at, at + #CDATA - 1)
+      if opening == CDATA then
+        scan.state = "cdata"
+        return at + #CDATA
+      end
+      if #opening < #CDATA and string.sub(CDATA, 1, #opening) == opening then return nil, at end
+    end
+
+    local closing = string.sub(buffer, at + 1, at + 1) == "/"
+    local name_at = closing and at + 2 or at + 1
+    local first = string.sub(buffer, name_at, name_at)
+    if first == "" then return nil, at end
+    if not string.find(first, "%a") then
+      if closing and first == ">" then return name_at + 1 end
+      if closing or first == "!" or first == "?" then
+        scan.state = "bogus_comment"
+        return name_at
+      end
+      return at + 1
+    end
+
+    local name_end = string.find(buffer, NAME_END, name_at)
+    if name_end == nil then
+      if #buffer - name_at < LONGEST_NAME then return nil, at end
+      enter_tag(scan, "", closing)
+      scan.state = "long_name"
+      return #buffer + 1
+    end
+
+    local name = string.lower(string.sub(buffer, name_at, name_end - 1))
+    if closing and scan.opened[name] then scan:insert(name .. "-end", buffer, at) end
+    enter_tag(scan, name, closing)
+    return name_end
+  end
+
+  function STATES.long_name(scan, buffer, pos) return skip_to(scan, buffer, pos, NAME_END, "before_attribute") end
+
+  function STATES.bogus_comment(scan, buffer, pos)
+    local at = skip_to(scan, buffer, pos, ">", "text")
+    return at and at + 1
+  end
+
+  -- Ends at `-->` or `--!>`. `fresh` while the opening's own dashes are at `pos`: they close it before `>` alone.
+  function STATES.comment(scan, buffer, pos)
+    local plain = string.find(buffer, "-->", pos, true)
+    local banged = string.find(buffer, "--!>", scan.fresh and pos + 2 or pos, true)
+    if plain or banged then
+      scan.state = "text"
+      if banged and (plain == nil or banged < plain) then return banged + 4 end
+      return plain + 3
+    end
+
+    local held = string.find(buffer, "%-%-?!?$", math.max(pos, #buffer - 2)) or #buffer + 1
+    if scan.fresh and held < pos + 2 then return nil, pos end
+    scan.fresh = false
+    return nil, held
+  end
+
+  function STATES.cdata(scan, buffer, pos)
+    local at = string.find(buffer, "]]>", pos, true)
+    if at == nil then return nil, string.find(buffer, "%]%]?$", math.max(pos, #buffer - 1)) or #buffer + 1 end
+    scan.state = "text"
+    return at + 3
+  end
+
+  -- Nothing ends it.
+  function STATES.plaintext(_, buffer) return #buffer + 1 end
+
+  function STATES.before_attribute(scan, buffer, pos)
+    local char = string.sub(buffer, pos, pos)
+    if char == ">" then return leave_tag(scan, buffer, pos) end
+    scan.slashed = char == "/"
+    if not is_name_end(buffer, pos) then scan.state = "attribute" end
+    return pos + 1
+  end
+
+  function STATES.attribute(scan, buffer, pos)
+    local at = string.find(buffer, "[" .. SPACE .. "/>=]", pos)
+    if at == nil then return nil, #buffer + 1 end
+    if string.sub(buffer, at, at) == "=" then
+      scan.state = "before_value"
+      return at + 1
+    end
+    scan.state = "after_attribute"
+    return at
+  end
+
+  function STATES.after_attribute(scan, buffer, pos)
+    local at = string.find(buffer, "[^" .. SPACE .. "]", pos)
+    if at == nil then return nil, #buffer + 1 end
+    if string.sub(buffer, at, at) == "=" then
+      scan.state = "before_value"
+      return at + 1
+    end
+    scan.state = "before_attribute"
+    return at
+  end
+
+  function STATES.before_value(scan, buffer, pos)
+    local at = string.find(buffer, "[^" .. SPACE .. "]", pos)
+    if at == nil then return nil, #buffer + 1 end
+    local char = string.sub(buffer, at, at)
+    if char == '"' or char == "'" then
+      scan.state, scan.quote = "quoted_value", char
+      return at + 1
+    end
+    scan.state = "unquoted_value"
+    return at
+  end
+
+  function STATES.quoted_value(scan, buffer, pos)
+    local at = skip_to(scan, buffer, pos, scan.quote, "before_attribute")
+    return at and at + 1
+  end
+
+  function STATES.unquoted_value(scan, buffer, pos)
+    return skip_to(scan, buffer, pos, "[" .. SPACE .. ">]", "before_attribute")
+  end
+
+  -- Text up to the element's own end tag. In a script, `<!--` hides one more level: `<!-- <script> </script> -->`.
+  function STATES.raw_text(scan, buffer, pos)
+    local at = string.find(buffer, "<", pos, true)
+    if scan.escaped then
+      local shown = string.find(buffer, "-->", pos, true)
+      if shown and (at == nil or shown < at) then
+        scan.escaped = nil
+        return shown + 3
+      end
+      if at == nil then return nil, string.find(buffer, "%-%-?$", math.max(pos, #buffer - 1)) or #buffer + 1 end
+    end
+    if at == nil then return nil, #buffer + 1 end
+
+    local end_tag = "</" .. scan.raw
+    local ends = word_at(buffer, at, end_tag)
+    if ends == "partial" or (ends and at + #end_tag > #buffer) then return nil, at end
+    if ends and is_name_end(buffer, at + #end_tag) then
+      if scan.escaped == "twice" then scan.escaped = "once" else enter_tag(scan, scan.raw, true) end
+      return at + #end_tag
+    end
+
+    if scan.raw == "script" then
+      local word = scan.escaped == "once" and "<script" or (scan.escaped == nil and "<!--" or nil)
+      local found = word and word_at(buffer, at, word)
+      if found == "partial" or (found and word == "<script" and at + #word > #buffer) then return nil, at end
+      if found and word == "<!--" then
+        scan.escaped = "once"
+        return at + 2
+      end
+      if found and is_name_end(buffer, at + #word) then
+        scan.escaped = "twice"
+        return at + #word
+      end
+    end
+    return at + 1
+  end
+
+  local SCANNER = {}
+  SCANNER.__index = SCANNER
+
+  function SCANNER:insert(anchor, buffer, at)
+    local html = self.inserts[anchor]
+    if html == nil then return end
+    self.inserts[anchor] = nil
+    self.out[#self.out + 1] = string.sub(buffer, self.sent, at - 1)
+    self.out[#self.out + 1] = html
+    self.sent = at
+  end
+
+  -- The chunk with each tag at its anchor. Bytes it cannot judge yet lead the next one; the last chunk keeps none.
+  function SCANNER:feed(chunk, is_last)
+    if self.held == "" and next(self.inserts) == nil then return chunk end
+
+    local buffer = self.held .. chunk
+    local pos, held_from = 1, #buffer + 1
+    self.out, self.sent = {}, 1
+    while pos <= #buffer and next(self.inserts) ~= nil do
+      local going_on, hold = STATES[self.state](self, buffer, pos)
+      if going_on == nil then
+        held_from = hold or held_from
+        break
+      end
+      pos = going_on
+    end
+
+    if is_last then held_from = #buffer + 1 end
+    self.held = string.sub(buffer, held_from)
+    self.out[#self.out + 1] = string.sub(buffer, self.sent, held_from - 1)
+    return table.concat(self.out)
+  end
+
+  -- `inserts`: the HTML for each anchor.
+  function M.html_scanner(inserts)
+    return setmetatable({ inserts = copy(inserts), state = "text", held = "", opened = {}, foreign = 0 }, SCANNER)
+  end
+end
+
+-- applyResponseSteps: each step whose `when` holds, in order. Also the HTML to add at each anchor of the page, or
+-- nil for none. `visitor`: the request's method, and the site's origin as the visitor sees it. A protocol switch
+-- passes untouched.
+function M.run_response_steps(steps, status, headers, visitor)
   if status == 101 then return M.unrun_results("response", steps) end
 
-  return M.step_results("response", steps, function(step)
+  local editable = M.is_editable_page(status, visitor.method, headers)
+  local inserts = {}
+  local results = M.step_results("response", steps, function(step)
     if not M.condition_holds(step.when, status, headers["Content-Type"]) then return "skipped" end
-    apply_header_step(headers, step)
+    if step["do"] ~= "html.insert" then
+      apply_header_step(headers, step)
+      return "applied"
+    end
+
+    if not editable then return "skipped" end
+    inserts[step.at] = (inserts[step.at] or "") .. M.render_tag(step, visitor.site_origin)
     return "applied"
   end)
+  return results, next(inserts) ~= nil and inserts or nil
+end
+
+-- Whether a plan may edit the page, which it can only read uncompressed.
+function M.edits_page(plan)
+  for _, step in ipairs(plan.response) do
+    if step["do"] == "html.insert" and M.can_run_step("response", step) then return true end
+  end
+  return false
 end
 
 -- ── Local rules (local-rules.ts) ─────────────────────────────────────────────
@@ -2829,7 +3164,7 @@ end
 
 -- Our build of this install, by its own version. A copy you change sends a type of its own (PROTOCOL.md, Naming your adapter).
 -- Only the full install sends it: web_bot_auth_verify.lua runs revision 1, a different build.
-local DNA_ADAPTER = "openresty:1.7.0"
+local DNA_ADAPTER = "openresty:1.8.0"
 
 local function post_decision(settings, payload, budget_ms, sample_rate)
   local httpc = http.new()
@@ -3483,7 +3818,14 @@ function M.access(revision, has_relay)
   end
 
   to_origin()
-  if plan then step_origin_request(plan.request) end
+  if plan then
+    step_origin_request(plan.request)
+    if M.edits_page(plan) then
+      -- Put back for nginx's own gzip once the origin has answered.
+      state.accept_encoding = ngx.var.http_accept_encoding
+      ngx.req.clear_header("Accept-Encoding")
+    end
+  end
   add_payment_headers(payment)
 
   if mcp and mcp.rpc then
@@ -3502,6 +3844,21 @@ function M.access(revision, has_relay)
   end
 end
 
+-- The plan's steps on the origin's answer. The tags for its page wait for M.body_filter.
+local function step_origin_answer(state)
+  if state.accept_encoding then ngx.req.set_header("Accept-Encoding", state.accept_encoding) end
+
+  local inserts
+  state.response_results, inserts = M.run_response_steps(state.plan.response, ngx.status, ngx.header, {
+    method = ngx.req.get_method(),
+    site_origin = M.site_origin(ngx.var.scheme, ngx.var.http_host or ngx.var.host),
+  })
+  if inserts == nil then return end
+
+  for _, name in ipairs(M.REPRESENTATION_HEADERS) do ngx.header[name] = nil end
+  state.page = { scanner = M.html_scanner(inserts) }
+end
+
 -- The origin's response headers: a paid page narrowed to private caching, and an
 -- MCP result DNA adds to readied for M.body_filter.
 function M.header_filter()
@@ -3517,9 +3874,7 @@ function M.header_filter()
 
   if state.answer or state.relayed then return end
   -- The origin's answer first, then what is ours to add to it.
-  if state.plan then
-    state.response_results = M.run_response_steps(state.plan.response, ngx.status, ngx.header)
-  end
+  if state.plan then step_origin_answer(state) end
   if state.mode then ngx.header["x-d3-edge"] = state.mode end
 
   if state.payment_headers then
@@ -3550,16 +3905,23 @@ function M.header_filter()
   state.rewrite = { chunks = {}, bytes = 0 }
   -- They describe the origin's bytes, which the rewrite changes. Dropped before
   -- the body is seen, so an answer left alone loses them too.
-  for _, name in ipairs({ "Content-Length", "Content-Digest", "Repr-Digest", "Content-MD5", "ETag" }) do
-    ngx.header[name] = nil
-  end
+  for _, name in ipairs(M.REPRESENTATION_HEADERS) do ngx.header[name] = nil end
   if edits.meta then ngx.header["Cache-Control"] = M.private_cache_control(joined(ngx.header["Cache-Control"])) end
 end
 
--- The origin's MCP result: held whole up to the cap and given the receipt in its
--- _meta or the key argument on tools/list. Past the cap it streams as it came.
+-- A page given its tags streams as it comes. The origin's MCP result: held whole up to
+-- the cap and given the receipt in its _meta or the key argument on tools/list. Past
+-- the cap it streams as it came.
 function M.body_filter()
   local state = ngx.ctx.dna
+  if state and state.page then
+    state.page.seen = true
+    local chunk = ngx.arg[1]
+    local edited = state.page.scanner:feed(chunk, ngx.arg[2])
+    if edited ~= chunk then ngx.arg[1] = edited end
+    return
+  end
+
   local rewrite = state and state.rewrite
   if not rewrite then return end
   rewrite.seen = true
@@ -3628,9 +3990,9 @@ function M.log()
     M.log_every("header " .. uri, 3600, ngx.ERR, "dna: ", uri, " runs its own header_filter_by_lua, which",
       " replaces DNA's: a paid page there keeps the origin's caching, an MCP result gets no receipt, and no",
       " response step of a plan runs")
-  elseif state.rewrite and not state.rewrite.seen then
-    M.log_every("body " .. uri, 3600, ngx.ERR, "dna: ", uri,
-      " runs its own body_filter_by_lua, which replaces DNA's: an MCP result gets no receipt")
+  elseif (state.rewrite and not state.rewrite.seen) or (state.page and not state.page.seen) then
+    M.log_every("body " .. uri, 3600, ngx.ERR, "dna: ", uri, " runs its own body_filter_by_lua, which",
+      " replaces DNA's: an MCP result gets no receipt, and a page none of a plan's tags")
   end
 
   M.forget_state(state.ref)

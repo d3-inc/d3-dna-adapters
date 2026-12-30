@@ -60,7 +60,7 @@ DNA sends these instructions only to a build that can follow them.
 | Change the request your site gets      | Yes (3)                                            | Yes                                        | Yes (3)                                | Yes (8)                              | Yes                      | Yes                      | Yes                            | Headers only (6)        | No                            |
 | Change response headers                | Yes (3)                                            | Yes                                        | A `Link` only (5)                      | Yes (1)                              | Yes                      | Yes                      | Yes                            | Up to six (6)           | A `Link` only                 |
 | Serve an answer from DNA (relay)       | Yes (3)                                            | Yes                                        | Yes (3)                                | No                                   | Yes                      | Yes (7)                  | Yes                            | Yes                     | No                            |
-| Change the page your site answers with | Yes (3)                                            | No                                         | No                                     | No                                   | No                       | No                       | No                             | No                      | No                            |
+| Change the page your site answers with | Yes (3)                                            | No                                         | No                                     | No                                   | Adds tags (9)            | Adds tags (9)            | Adds tags (9)                  | No                      | No                            |
 
 Notes on the numbered cells:
 
@@ -78,6 +78,8 @@ Notes on the numbered cells:
    site instead, or gets a `502` where DNA says nothing else may answer.
 8. **CloudFront** passes a header DNA adds to your site only if the behavior's cache policy or origin request policy
    forwards it, and asks your site nothing on a cache hit.
+9. **OpenResty, WordPress and the Caddy module** add a script DNA serves, a link, a `meta` tag or structured data to
+   the head or body. They can't change or remove what is there.
 
 What the other cells mean for your site:
 

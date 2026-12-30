@@ -9,7 +9,7 @@ namespace D3\Dna;
 final class Runtime
 {
     // Our build of this plugin. A copy you change sends a type of its own (PROTOCOL.md, Naming your adapter).
-    const DNA_ADAPTER = 'wordpress:1.7.0';
+    const DNA_ADAPTER = 'wordpress:1.8.0';
 
     const DECISION_MAX_BYTES = 4194304;
     const BODY_CHUNK = 65536;
@@ -27,9 +27,6 @@ final class Runtime
     const WORDPRESS_SESSION_COOKIE = '/^(?:wordpress_(?:sec_|logged_in_)?|wordpressuser_|wordpresspass_|wp-postpass_|wp_woocommerce_session_)[0-9a-f]{32}$/D';
     // The same cookies when a site names them itself, in wp-config.php.
     const WORDPRESS_COOKIE_CONSTANTS = ['AUTH_COOKIE', 'SECURE_AUTH_COOKIE', 'LOGGED_IN_COOKIE', 'USER_COOKIE', 'PASS_COOKIE'];
-
-    // Headers that describe WordPress's bytes, which a rewritten MCP result no longer is.
-    const BYTE_HEADERS = ['Content-Length', 'Content-Digest', 'Repr-Digest', 'Content-MD5', 'ETag'];
 
     /** This request's state once DNA decided it; null before, and on a request DNA never asked about. */
     private static $state = null;
@@ -181,6 +178,10 @@ final class Runtime
             'step_headers' => [],
             // The outcomes DNA asked to hear of, by phase; null when it did not.
             'step_outcomes' => null,
+            // The visitor's request, as ResponseSteps::apply() reads it.
+            'visitor' => ['method' => $sentMethod, 'origin' => ResponseSteps::siteOrigin($request['secure'], $host)],
+            // The page a plan adds tags to: `decided` at its first bytes, `held` until then, and what adds them, if any.
+            'page' => ['decided' => true, 'held' => '', 'inserter' => null],
             'mcp_edits' => null,
             'rewrite' => null,
             'decided_at' => null,
@@ -359,6 +360,13 @@ final class Runtime
         }
 
         self::applyRequestSteps($plan['request']);
+        if (Plan::insertsHtml($plan['response'])) {
+            self::$state['page']['decided'] = false;
+            // A page some plugin compressed cannot be read.
+            self::editHeader('accept-encoding', function () {
+                return null;
+            });
+        }
         self::passOn($mode);
     }
 
@@ -1118,7 +1126,8 @@ final class Runtime
     /**
      * Everything WordPress prints passes here before PHP sends its headers. DNA's
      * headers go on each time until then, so one WordPress sets late is still
-     * narrowed; an MCP result DNA adds to is held whole to rewrite.
+     * narrowed; an MCP result DNA adds to is held whole to rewrite, and a page
+     * DNA adds tags to is edited as it passes.
      */
     public static function onOutput($chunk, $phase)
     {
@@ -1131,6 +1140,53 @@ final class Runtime
             header_register_callback([self::class, 'decorate']);
         }
 
+        return self::editPage(self::rewriteMcpResult($chunk, $phase), $phase);
+    }
+
+    /** The page with the plan's tags in it, as it passes. */
+    private static function editPage($chunk, $phase)
+    {
+        $page = &self::$state['page'];
+        if ($page['decided'] && $page['inserter'] === null) return $chunk;
+
+        $final = ($phase & PHP_OUTPUT_HANDLER_FINAL) !== 0;
+        if ($phase & PHP_OUTPUT_HANDLER_CLEAN) {
+            $page['held'] = '';
+            $chunk = '';
+            if ($page['inserter'] !== null) $page['inserter']->clean();
+        }
+
+        if (!$page['decided']) {
+            // As for an MCP result: whitespace says nothing about the page yet, unless it is flushed on purpose. Nor
+            // does half a first tag, and a header the page sets before the rest may still say to leave it alone.
+            $page['held'] .= $chunk;
+            $blank = trim($page['held']) === '';
+            $flushed = ($phase & PHP_OUTPUT_HANDLER_FLUSH) && $page['held'] !== '';
+            $begins = preg_match('/^\s*(?:<[^>]*)?$/D', $page['held']) === 1;
+            if ($begins && !$final && !$flushed && strlen($page['held']) <= self::BODY_CHUNK) return '';
+
+            $chunk = $page['held'];
+            $page['held'] = '';
+            self::decidePage($blank && $final);
+        }
+
+        return $page['inserter'] === null ? $chunk : $page['inserter']->write($chunk, $final);
+    }
+
+    /** Settles, at the page's first bytes, whether tags go into it, by the headers it has now. */
+    private static function decidePage($empty)
+    {
+        $page = &self::$state['page'];
+        if (!$empty && !headers_sent()) {
+            $inserts = self::responseStepsRun(ResponseSteps::headersOf(headers_list()))['inserts'];
+            if ($inserts !== []) $page['inserter'] = new HtmlInserter($inserts);
+        }
+        $page['decided'] = true;
+        self::decorate();
+    }
+
+    private static function rewriteMcpResult($chunk, $phase)
+    {
         $rewrite = &self::$state['rewrite'];
         if ($rewrite === null || $rewrite['passing']) return $chunk;
 
@@ -1200,7 +1256,7 @@ final class Runtime
 
         $state = &self::$state;
         $status = http_response_code();
-        self::runResponseSteps($status);
+        self::runResponseSteps();
         header('x-d3-edge: ' . $state['mode']);
 
         $rewrite = $state['rewrite'];
@@ -1212,8 +1268,8 @@ final class Runtime
         foreach ($decorated['append'] as $pair) {
             if (!self::hasHeaderLine(headers_list(), $pair[0], $pair[1])) header($pair[0] . ': ' . $pair[1], false);
         }
-        if ($rewriting) {
-            foreach (self::BYTE_HEADERS as $name) header_remove($name);
+        if ($rewriting || self::$state['page']['inserter'] !== null) {
+            foreach (ResponseSteps::BYTE_HEADERS as $name) header_remove($name);
         }
 
         self::keepStepHeaders();
@@ -1221,17 +1277,14 @@ final class Runtime
     }
 
     /** The plan's header steps, on WordPress's own headers: before ours, and with the same result however often this runs. */
-    private static function runResponseSteps($status)
+    private static function runResponseSteps()
     {
         $state = &self::$state;
         if ($state['response_steps'] === []) return;
 
         $now = ResponseSteps::headersOf(headers_list());
-        $own = ResponseSteps::ownHeaders($now, $state['step_headers']);
-        $run = ResponseSteps::apply($state['response_steps'], [
-            'status' => is_int($status) ? $status : 200,
-            'headers' => ResponseSteps::withDefaultType($own, ini_get('default_mimetype')),
-        ]);
+        $run = self::responseStepsRun($now);
+        $own = $run['own'];
         if ($state['step_outcomes'] !== null) $state['step_outcomes']['response'] = $run['outcomes'];
 
         $state['step_headers'] = [];
@@ -1239,6 +1292,25 @@ final class Runtime
             $state['step_headers'][$name] = ['own' => $own[$name] ?? [], 'left' => []];
             self::writeHeader($name, $now[$name] ?? [], $run['headers'][$name] ?? []);
         }
+    }
+
+    /** The steps on WordPress's own headers among those PHP holds. Whether tags go in stays as it was once decided. */
+    private static function responseStepsRun(array $now)
+    {
+        $state = self::$state;
+        $status = http_response_code();
+        $own = ResponseSteps::ownHeaders($now, $state['step_headers']);
+        $run = ResponseSteps::apply($state['response_steps'], [
+            'status' => is_int($status) ? $status : 200,
+            'headers' => ResponseSteps::withDefaultType($own, ini_get('default_mimetype')),
+        ], $state['visitor']);
+        if ($state['page']['decided'] && $state['page']['inserter'] === null) {
+            foreach ($state['response_steps'] as $index => $step) {
+                if ($step['do'] === 'html.insert') $run['outcomes'][$index] = 'skipped';
+            }
+        }
+
+        return $run + ['own' => $own];
     }
 
     private static function writeHeader($name, array $from, array $to)
