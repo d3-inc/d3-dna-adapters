@@ -59,7 +59,7 @@ DNA sends these instructions only to a build that can follow them.
 | Send a request body a rule needs       | Yes (3)                                            | No                                         | Yes (3)                                | No                                   | Yes                      | Yes                      | Yes                            | No                      | No                            |
 | Change the request your site gets      | Yes (3)                                            | Yes                                        | Yes (3)                                | No                                   | No                       | No                       | No                             | No                      | No                            |
 | Change response headers                | Yes (3)                                            | Yes                                        | A `Link` only (5)                      | Yes (1)                              | Yes                      | Yes                      | Yes                            | Up to six (6)           | A `Link` only                 |
-| Serve an answer from DNA (relay)       | Yes (3)                                            | Yes                                        | Yes (3)                                | No                                   | No                       | No                       | No                             | Yes                     | No                            |
+| Serve an answer from DNA (relay)       | Yes (3)                                            | Yes                                        | Yes (3)                                | No                                   | Yes                      | Yes (7)                  | Yes                            | Yes                     | No                            |
 | Change the page your site answers with | Yes (3)                                            | No                                         | No                                     | No                                   | No                       | No                       | No                             | No                      | No                            |
 
 Notes on the numbered cells:
@@ -73,6 +73,7 @@ Notes on the numbered cells:
 5. **Vercel** needs 0.16.0 or later for this. Middleware never sees your site's answer, so the link goes on every status
    and type.
 6. **The Caddy recipe** adds, replaces and removes up to two headers each per answer.
+7. **WordPress** can't relay a file upload, because PHP has already taken the body apart. It goes to your site instead.
 
 What the other cells mean for your site:
 
