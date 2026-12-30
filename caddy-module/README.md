@@ -16,6 +16,7 @@ rides the forward-auth dialect and cannot hold a profile.
 | Request body sent when DNA asks        | no                     | yes, to 1 MiB   |
 | Cookie or key value sent when DNA asks | no                     | yes             |
 | Profile: local blocks, sample rules    | no                     | yes             |
+| Response headers changed by DNA        | no                     | yes             |
 | Same-site MCP relay                    | yes                    | not yet         |
 
 ## Requirements
@@ -90,6 +91,23 @@ answer to a call asks for it. Your site gets the whole body either way.
 DNA cannot check the digest of a body it is told is `too-large` or
 `unreadable`, so it does not count the visitor's own `Content-Digest`.
 
+## What DNA may change
+
+An answer that lets a request in can carry [a plan](../PROTOCOL.md#the-plan):
+steps for that one request.
+
+| Step                                             | Runs on                               |
+| ------------------------------------------------ | ------------------------------------- |
+| `header.set`, `header.append` or `header.remove` | Your site's answer, before it is sent |
+
+- A step never names a header that protects your site or its visitors, such as
+  `content-security-policy` or `set-cookie`.
+- A step this build cannot run is skipped. One DNA marks as required answers
+  `502` instead.
+- An error Caddy answers for your site gets the header steps too. What
+  `handle_errors` writes afterwards wins.
+- The module sends DNA no outcome reports, so it ignores a plan's `report`.
+
 ## What each answer looks like
 
 | DNA answers                                            | The visitor gets                                     | `x-d3-edge`                              |
@@ -102,12 +120,13 @@ DNA cannot check the digest of a body it is told is `too-large` or
 | Nothing: DNA could not be reached                      | Your page, or `403` with `fail_mode closed`          | `fail-open`, `fail-closed`               |
 | Nothing: the call a minute a sampled site makes failed | Your page, even with `fail_mode closed`              | `fail-open`                              |
 | Nothing: the same call, on a path a block rule holds   | The rule's `403`                                     | `local-block`                            |
+| Let in, with a required step the module cannot run     | `502 {"error":"step_unavailable"}`                   | `fail-closed`                            |
 | Nothing: a paying request, DNA down                    | `502 {"error":"payment_unavailable"}`                | `fail-closed`                            |
 | Nothing: drawn out of the sample                       | Your page                                            | `unsampled`                              |
 
 ## Revision
 
-The module sends `adapterSet: 2` and names itself `caddy-module:0.1.1` in
+The module sends `adapterSet: 2` and names itself `caddy-module:0.2.0` in
 `dna-adapter`. Revision 3, which lifts an MCP call's payment from its body and
 answers in JSON-RPC, is not in this build, so an **MCP server** rule answers as
 an **API** rule does.

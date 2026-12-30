@@ -1,6 +1,7 @@
 package dna
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -15,10 +16,10 @@ const acmeChallengePrefix = "/.well-known/acme-challenge/"
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler) error {
 	target := targetOf(r)
 	if !h.on {
-		return forwardToOrigin(w, r, next, modeDisabled, nil)
+		return forwardToOrigin(w, r, next, originPass{mode: modeDisabled})
 	}
 	if isCertificateChallenge(target) {
-		return forwardToOrigin(w, r, next, modePass, nil)
+		return forwardToOrigin(w, r, next, originPass{mode: modePass})
 	}
 
 	host := strings.ToLower(r.Host)
@@ -31,7 +32,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 	mayTakeNoCall := local.kind == outcomeBlock || mayBeSkipped(r, samplingPath, rate)
 	refresh := mayTakeNoCall && h.profiles.claimRefresh(host, now)
 	if local.kind == outcomeBlock && !refresh {
-		return answerLocalBlock(w, local)
+		return answerLocalBlock(w, local, nil)
 	}
 
 	paying := presentsPayment(r.Header, target.rawQuery) || presentsProfileCredential(held, facts)
@@ -40,7 +41,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 	}
 	drawn := drawSampleRate(r, samplingPath, rate, paying, h.random)
 	if drawn == 0 {
-		return forwardToOrigin(w, r, next, modeUnsampled, nil)
+		return forwardToOrigin(w, r, next, originPass{mode: modeUnsampled})
 	}
 
 	body := bufferBody(w, r, h.bodyWait)
@@ -49,25 +50,40 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 		budgets: budgetsUnder(h.budgets, held), requestID: newRequestID(),
 		sampleRate: h.reportedSampleRate(rate, drawn),
 	}
+	answerFailedCall := func(receipt headerEdit) error {
+		if refresh && local.kind == outcomeBlock {
+			return answerLocalBlock(w, local, receipt)
+		}
+		// The once-a-minute call is no failure of a request sampling would have let through uncalled.
+		return h.answerFailedCall(w, r, next, call.paying, h.failClosed && !refresh, receipt)
+	}
 	answer, err := call.decideAllowingOneAgain(held)
 	if err != nil {
 		h.logFailedCall(err, call.paying)
-		if refresh && local.kind == outcomeBlock {
-			return answerLocalBlock(w, local)
-		}
-		// The once-a-minute call is no failure of a request sampling would have let through uncalled.
-		return h.answerFailedCall(w, r, next, call.paying, h.failClosed && !refresh)
+		return answerFailedCall(nil)
 	}
 
 	switch {
 	case answer.action == "block":
-		writeBlock(w, blockBodyOf(answer), modeBlock)
+		writeBlock(w, blockBodyOf(answer), modeBlock, nil)
 		return nil
 	case answer.payment != nil && answer.payment.hasStatus:
 		writePaymentAnswer(w, answer.payment)
 		return nil
 	}
-	return forwardToOrigin(w, r, next, modePass, receiptHeaders(answer.payment))
+
+	receipt := receiptHeaders(answer.payment)
+	planned, ok := parsePlan(answer.plan)
+	if !ok {
+		h.logger.Warn("dna plan refused: this build cannot read its shape", zap.String("host", host))
+		call.paying = call.paying || presentsProfileCredential(h.profiles.current(host, now), facts)
+		return answerFailedCall(receipt)
+	}
+	if planned.needsAMissingStep() {
+		writeUnavailable(w, errorStepUnavailable, receipt)
+		return nil
+	}
+	return forwardToOrigin(w, r, next, originPass{mode: modePass, receipt: receipt, steps: planned.response})
 }
 
 // isCertificateChallenge reads the canonical path, so `/.well-known/acme-challenge/../../paid` is no challenge.
@@ -93,21 +109,21 @@ func (h *Handler) reportedSampleRate(rate, drawn float64) string {
 
 // answerLocalBlock is also the answer when the host's once-a-minute call stood in for the block and failed: a failed
 // call must not open a path the held profile blocks.
-func answerLocalBlock(w http.ResponseWriter, local localOutcome) error {
-	writeBlock(w, blockBody{RuleID: local.ruleID}, modeLocalBlock)
+func answerLocalBlock(w http.ResponseWriter, local localOutcome, receipt headerEdit) error {
+	writeBlock(w, blockBody{RuleID: local.ruleID}, modeLocalBlock, receipt)
 	return nil
 }
 
-func (h *Handler) answerFailedCall(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler, paying, failClosed bool) error {
+func (h *Handler) answerFailedCall(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler, paying, failClosed bool, receipt headerEdit) error {
 	switch {
 	case paying:
-		writePaymentUnavailable(w)
+		writeUnavailable(w, errorPaymentUnavailable, receipt)
 		return nil
 	case failClosed:
-		writeBlock(w, blockBody{}, modeFailClosed)
+		writeBlock(w, blockBody{}, modeFailClosed, receipt)
 		return nil
 	}
-	return forwardToOrigin(w, r, next, modeFailOpen, nil)
+	return forwardToOrigin(w, r, next, originPass{mode: modeFailOpen, receipt: receipt})
 }
 
 func (h *Handler) logFailedCall(err error, paying bool) {
@@ -120,12 +136,24 @@ func (h *Handler) logFailedCall(err error, paying bool) {
 	h.logger.Error("dna decision call failed", zap.Error(err), zap.Bool("paying", paying))
 }
 
-func forwardToOrigin(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler, mode string, decorate func(http.Header)) error {
-	tagged := newTaggedWriter(w, mode, decorate)
-	err := next.ServeHTTP(tagged, stripForOrigin(r))
-	// Caddy writes its error page, or its empty 200, to the writer below this one.
-	tagged.decorateOnce()
-	return err
+// originPass is what a request that goes to the origin takes with it; the zero receipt and steps change nothing.
+type originPass struct {
+	mode    string
+	receipt headerEdit
+	steps   []planStep
+}
+
+func forwardToOrigin(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler, pass originPass) error {
+	tagged := newTaggedWriter(w, r.Method, pass)
+	r = stripForOrigin(r)
+	if len(pass.steps) > 0 {
+		var ctx context.Context
+		ctx, tagged.stopOrigin = context.WithCancel(r.Context())
+		defer tagged.stopOrigin()
+		defer tagged.endRefusedAnswer()
+		r = r.WithContext(ctx)
+	}
+	return tagged.finish(next.ServeHTTP(tagged, r))
 }
 
 type decisionCall struct {

@@ -1,7 +1,9 @@
 package dna
 
 import (
+	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"regexp"
 	"strings"
@@ -37,6 +39,9 @@ var framingHeaders = []string{"content-length", "transfer-encoding", "connection
 // access to headers the site deliberately exposed.
 var mergedHeaders = []string{"set-cookie", "access-control-expose-headers"}
 
+// headerEdit changes an answer's headers just before they are sent. Nil changes nothing.
+type headerEdit func(http.Header)
+
 type blockBody struct {
 	Blocked  bool   `json:"blocked"`
 	RuleID   string `json:"ruleId,omitempty"`
@@ -45,27 +50,34 @@ type blockBody struct {
 }
 
 // writeBlock is the machine-readable 403. The rule id and verdict are tenant-authored, so they ride the body only.
-func writeBlock(w http.ResponseWriter, body blockBody, mode string) {
+func writeBlock(w http.ResponseWriter, body blockBody, mode string, receipt headerEdit) {
 	body.Blocked = true
-	writeJSON(w, http.StatusForbidden, body, mode, false)
+	writeJSON(w, http.StatusForbidden, body, mode, receipt)
 }
 
 func blockBodyOf(d decision) blockBody {
 	return blockBody{RuleID: d.ruleID, Tier: d.tier, Identity: d.identity}
 }
 
-// writePaymentUnavailable answers a paying request whose call failed: never the page, as the charge may have landed.
-func writePaymentUnavailable(w http.ResponseWriter) {
-	writeJSON(w, http.StatusBadGateway, map[string]string{"error": "payment_unavailable"}, modeFailClosed, true)
+const (
+	// errorPaymentUnavailable answers a paying request whose call failed: never the page, as the charge may have landed.
+	errorPaymentUnavailable = "payment_unavailable"
+	errorStepUnavailable    = "step_unavailable"
+)
+
+// writeUnavailable carries the receipt, as the agent may have paid and the receipt is its proof.
+func writeUnavailable(w http.ResponseWriter, reason string, receipt headerEdit) {
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusBadGateway, map[string]string{"error": reason}, modeFailClosed, receipt)
 }
 
-func writeJSON(w http.ResponseWriter, status int, body any, mode string, noStore bool) {
+func writeJSON(w http.ResponseWriter, status int, body any, mode string, receipt headerEdit) {
 	encoded, _ := json.Marshal(body)
 	w.Header().Set("Content-Type", jsonContentType)
-	if noStore {
-		w.Header().Set("Cache-Control", "no-store")
-	}
 	w.Header().Set(edgeHeader, mode)
+	if receipt != nil {
+		receipt(w.Header())
+	}
 	w.WriteHeader(status)
 	_, _ = w.Write(encoded)
 }
@@ -142,7 +154,7 @@ func headerSafeSetCookies(cookies []string) []string {
 
 // receiptHeaders puts a settled payment's headers on the origin's response, and narrows its caching: the receipt
 // carries the payer's balance and a redemption's Set-Cookie a session, which no shared cache may hold.
-func receiptHeaders(instruction *paymentInstruction) func(http.Header) {
+func receiptHeaders(instruction *paymentInstruction) headerEdit {
 	if instruction == nil {
 		return nil
 	}
@@ -195,39 +207,93 @@ func privateCacheControl(origin []string) string {
 	return strings.Join(directives, ", ")
 }
 
+// taggedWriter runs the plan's response steps on the origin's answer, then adds the receipt and our tag, once, when its
+// status is known.
 type taggedWriter struct {
 	http.ResponseWriter
-	mode     string
-	decorate func(http.Header)
-	tagged   bool
+	pass         originPass
+	method       string
+	beforeOrigin http.Header
+	stopOrigin   context.CancelFunc
+	tagged       bool
+	switched     bool
+	refused      bool
 }
 
-func newTaggedWriter(w http.ResponseWriter, mode string, decorate func(http.Header)) *taggedWriter {
-	w.Header().Set(edgeHeader, mode)
-	return &taggedWriter{ResponseWriter: w, mode: mode, decorate: decorate}
+func newTaggedWriter(w http.ResponseWriter, method string, pass originPass) *taggedWriter {
+	tagged := &taggedWriter{ResponseWriter: w, pass: pass, method: method}
+	if len(pass.steps) > 0 {
+		tagged.beforeOrigin = w.Header().Clone()
+	}
+	w.Header().Set(edgeHeader, pass.mode)
+	return tagged
 }
 
 func (t *taggedWriter) WriteHeader(status int) {
-	if status >= http.StatusOK {
-		t.decorateOnce()
+	switch {
+	case status == http.StatusSwitchingProtocols:
+		t.switched = true
+	case status >= http.StatusOK:
+		t.decorateOnce(answerOf(status, t.method, t.Header()))
 	}
-	t.ResponseWriter.WriteHeader(status)
+	if !t.refused {
+		t.ResponseWriter.WriteHeader(status)
+	}
 }
 
-func (t *taggedWriter) decorateOnce() {
+func (t *taggedWriter) decorateOnce(answer originAnswer) {
 	if t.tagged {
 		return
 	}
 	t.tagged = true
-	t.Header().Set(edgeHeader, t.mode)
-	if t.decorate != nil {
-		t.decorate(t.Header())
+	if requiredStepFailed(t.pass.steps, runResponseSteps(t.Header(), answer, t.pass.steps)) {
+		t.refuse()
+		return
 	}
+	t.Header().Set(edgeHeader, t.pass.mode)
+	if t.pass.receipt != nil {
+		t.pass.receipt(t.Header())
+	}
+}
+
+// refuse answers in the origin's place, with none of its headers, and drops the rest of what it writes.
+func (t *taggedWriter) refuse() {
+	t.refused = true
+	clear(t.Header())
+	maps.Copy(t.Header(), t.beforeOrigin)
+	writeUnavailable(t.ResponseWriter, errorStepUnavailable, t.pass.receipt)
+	_ = http.NewResponseController(t.ResponseWriter).Flush()
+	t.stopOrigin()
+}
+
+// endRefusedAnswer ends the 502 cleanly where Caddy's proxy, stopped by a refusal, panics to cut the answer short.
+func (t *taggedWriter) endRefusedAnswer() {
+	if !t.refused {
+		return
+	}
+	if cause := recover(); cause != nil && cause != http.ErrAbortHandler {
+		panic(cause)
+	}
+}
+
+// finish decorates an answer the origin did not write: Caddy writes its error page, or its empty 200, to the writer
+// below this one.
+func (t *taggedWriter) finish(err error) error {
+	if !t.switched {
+		t.decorateOnce(answerWithoutPage(err, t.Header()))
+	}
+	if t.refused {
+		return nil
+	}
+	return err
 }
 
 func (t *taggedWriter) Write(b []byte) (int, error) {
 	if !t.tagged {
 		t.WriteHeader(http.StatusOK)
+	}
+	if t.refused {
+		return len(b), nil
 	}
 	return t.ResponseWriter.Write(b)
 }
@@ -236,7 +302,9 @@ func (t *taggedWriter) Flush() {
 	if !t.tagged {
 		t.WriteHeader(http.StatusOK)
 	}
-	_ = http.NewResponseController(t.ResponseWriter).Flush()
+	if !t.refused {
+		_ = http.NewResponseController(t.ResponseWriter).Flush()
+	}
 }
 
 func (t *taggedWriter) Unwrap() http.ResponseWriter { return t.ResponseWriter }
