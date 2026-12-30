@@ -99,7 +99,8 @@ that the receipt goes and the changes don't. DNA can't touch a security header, 
 DNA can set, add or remove a header of the request, and remove a cookie or a URL parameter, before CloudFront reads its
 cache. Two things decide what your site sees:
 
-- **The behavior's origin request policy.** A header DNA adds reaches your site only if the policy forwards it.
+- **The behavior's policies.** A header DNA adds reaches your site only if the cache policy or the origin request policy
+  names it.
 - **The cache.** On a hit your site isn't asked. If a page differs by a header DNA adds, put that header in the cache
   key, or one visitor's page is served to the next.
 

@@ -620,10 +620,16 @@ var I = {
 		'x-rewrite-url',
 		Q,
 		ee,
+		// What only DNA's verdict may tell the origin.
+		'x-d3-identity',
+		'x-d3-tier',
 	]),
 	nn = ['cf-', 'sec-', 'x-forwarded-', 'x-middleware-', 'x-vercel-'];
 function rn(e, t) {
-	return t.startsWith('access-control-') ? e === 'response' : e === 'response' ? en.has(t) : tn.has(t) || nn.some((n) => t.startsWith(n));
+	if (t.startsWith('access-control-')) return e === 'response';
+	if (e === 'response') return en.has(t);
+	let n = t.replaceAll('_', '-');
+	return tn.has(n) || nn.some((r) => n.startsWith(r));
 }
 function ze(e, t) {
 	if (e === void 0) return;

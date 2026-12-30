@@ -27,7 +27,12 @@ import { LAMBDA_EDGE_ADAPTER_NAME } from './adapter-name';
 import { callBudgetMs } from './call-budget';
 import { CARRY_HEADER, CARRY_MAX_LENGTH, carriedBy, createCarrySeal, type CarriedStep } from './carry';
 import { CircuitBreaker, DEFAULT_CIRCUIT_BREAKER, type CircuitBreakerOptions } from './circuit-breaker';
-import { credentialViewOf, requestForOrigin, webRequestOf } from './cloudfront-request';
+import {
+  credentialViewOf,
+  isRunnableRequestStep,
+  requestForOrigin,
+  webRequestOf,
+} from './cloudfront-request';
 import { generatedResponseOf } from './cloudfront-response';
 import { resolveConfig, type LambdaEdgeConfig } from './config';
 import { decisionFetchFor } from './keep-alive-fetch';
@@ -203,7 +208,7 @@ export function createViewerRequestHandler(config?: LambdaEdgeConfig, deps: View
     }
 
     const unrun = [
-      ...requestSteps.filter((step) => step.do === 'unread'),
+      ...requestSteps.filter((step) => !isRunnableRequestStep(step)),
       ...(plan?.response ?? []).filter((step) => !isRunnableResponseStep(step)),
     ];
     if (unrun.some(isRequiredStep)) return answerWith(stepUnavailableResponse(payment));

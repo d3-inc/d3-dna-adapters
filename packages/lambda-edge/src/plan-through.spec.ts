@@ -104,13 +104,45 @@ describe('request steps, on what CloudFront passes on', () => {
   });
 
   it('never sets a header CloudFront refuses, nor puts a credential of ours back', async () => {
-    const names = ['x-amz-cf-id', 'x-real-ip', 'payment-signature', 'd3pay-session'];
+    const names = [
+      'x-amz-cf-id',
+      'x-real-ip',
+      'cdn-loop',
+      'client-cert',
+      'payment-signature',
+      'd3pay-session',
+    ];
     const request = (await first({
       action: 'pass',
       plan: { request: names.map((name) => ({ do: 'header.set', name, value: 'x' })) },
     })) as CloudFrontRequest;
 
     for (const name of names) expect(request.headers[name]).toBeUndefined();
+  });
+
+  it('leaves a read-only header as it came', async () => {
+    const plan = { request: [{ do: 'header.remove', name: 'via' }] };
+    const fetchImpl = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ action: 'pass', plan })));
+    const request = (await createViewerRequestHandler(CONFIG, { fetchImpl })(
+      viewerRequestEvent({ headers: { via: '2.0 proxy' } })
+    )) as CloudFrontRequest;
+
+    expect(request.headers.via).toMatchObject([{ value: '2.0 proxy' }]);
+  });
+
+  it.each([
+    ['remove', { do: 'header.remove', name: 'x-label' }, undefined],
+    ['append', { do: 'header.append', name: 'x-label', value: 'b' }, ['中文', 'b']],
+    ['set', { do: 'header.set', name: 'x-label', value: 'b' }, ['b']],
+  ])('runs a %s on a header the web request cannot hold', async (_, step, values) => {
+    const fetchImpl = vi.fn<typeof fetch>(
+      async () => new Response(JSON.stringify({ action: 'pass', plan: { request: [step] } }))
+    );
+    const request = (await createViewerRequestHandler(CONFIG, { fetchImpl })(
+      viewerRequestEvent({ headers: { 'x-label': '中文' } })
+    )) as CloudFrontRequest;
+
+    expect(request.headers['x-label']?.map(({ value }) => value)).toEqual(values);
   });
 
   it('runs none on a request that fails open', async () => {
@@ -122,15 +154,33 @@ describe('request steps, on what CloudFront passes on', () => {
 });
 
 describe('a step this build cannot run', () => {
+  const REQUIRED_STEPS: [string, object][] = [
+    ['a page edit', { response: [{ do: 'relay', to: 'llms', onFail: 'error' }] }],
+    ['a request step from a later contract', { request: [{ do: 'path.set', value: '/b', must: true }] }],
+    [
+      'a request header CloudFront lets no function set',
+      { request: [{ do: 'header.set', name: 'cdn-loop', value: 'x', must: true }] },
+    ],
+    [
+      'a request header CloudFront lets no function remove',
+      { request: [{ do: 'header.remove', name: 'via', must: true }] },
+    ],
+    [
+      'a header CloudFront lets no function set',
+      { response: [{ do: 'header.set', name: 'x-cache', value: 'x', must: true }] },
+    ],
+    [
+      'a header CloudFront lets no function remove',
+      { response: [{ do: 'header.remove', name: 'via', must: true }] },
+    ],
+    ['a step from a later contract', { response: [{ do: 'header.rename', name: 'x-a', must: true }] }],
+  ];
+
   it('answers 502 for one that is required, with the receipt', async () => {
-    for (const plan of [
-      { response: [{ do: 'relay', to: 'llms', onFail: 'error' }] },
-      { request: [{ do: 'path.set', value: '/b', must: true }] },
-      { response: [{ do: 'header.rename', name: 'x-a', must: true }] },
-    ]) {
+    for (const [name, plan] of REQUIRED_STEPS) {
       const answer = (await first({ action: 'pass', payment: RECEIPT, plan })) as CloudFrontResultResponse;
 
-      expect(answer.status).toBe('502');
+      expect(answer.status, name).toBe('502');
       expect(JSON.parse(answer.body!)).toEqual({ error: 'step_unavailable' });
       expect(valueOf(answer, 'payment-response')).toBe('receipt');
     }

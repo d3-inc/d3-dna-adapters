@@ -305,6 +305,58 @@
       "outcomes": ["unsupported", "unsupported"]
     },
     {
+      "name": "a protected header is never touched under its underscore spelling",
+      "steps": [
+        {
+          "do": "header.set",
+          "name": "x_real_ip",
+          "value": "127.0.0.1"
+        },
+        {
+          "do": "header.remove",
+          "name": "x_forwarded_for"
+        }
+      ],
+      "uri": "/a",
+      "headers": {
+        "x-real-ip": "203.0.113.7",
+        "x-forwarded-for": "203.0.113.7"
+      },
+      "after": {
+        "uri": "/a",
+        "headers": {
+          "x-real-ip": "203.0.113.7",
+          "x-forwarded-for": "203.0.113.7"
+        }
+      },
+      "outcomes": ["unsupported", "unsupported"]
+    },
+    {
+      "name": "a verdict header is never made up",
+      "steps": [
+        {
+          "do": "header.set",
+          "name": "x-d3-tier",
+          "value": "verified"
+        },
+        {
+          "do": "header.set",
+          "name": "x-d3-identity",
+          "value": "agent"
+        }
+      ],
+      "uri": "/a",
+      "headers": {},
+      "after": {
+        "uri": "/a",
+        "headers": {
+          "x-d3-tier": null,
+          "x-d3-identity": null
+        }
+      },
+      "outcomes": ["unsupported", "unsupported"]
+    },
+    {
       "name": "a step from a later contract is not run, and the rest are",
       "steps": [
         {

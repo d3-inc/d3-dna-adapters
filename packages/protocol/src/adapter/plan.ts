@@ -96,6 +96,9 @@ const PROTECTED_REQUEST_HEADERS: ReadonlySet<string> = new Set([
   'x-rewrite-url',
   MCP_METHOD_HEADER,
   MCP_NAME_HEADER,
+  // What only DNA's verdict may tell the origin.
+  'x-d3-identity',
+  'x-d3-tier',
 ]);
 const PROTECTED_REQUEST_PREFIXES = ['cf-', 'sec-', 'x-forwarded-', 'x-middleware-', 'x-vercel-'];
 
@@ -104,9 +107,11 @@ export function isProtectedHeader(phase: 'request' | 'response', name: string): 
 
   if (phase === 'response') return PROTECTED_RESPONSE_HEADERS.has(name);
 
+  // A CGI origin reads `x_real_ip` and `x-real-ip` as one variable.
+  const hyphenated = name.replaceAll('_', '-');
   return (
-    PROTECTED_REQUEST_HEADERS.has(name) ||
-    PROTECTED_REQUEST_PREFIXES.some((prefix) => name.startsWith(prefix))
+    PROTECTED_REQUEST_HEADERS.has(hyphenated) ||
+    PROTECTED_REQUEST_PREFIXES.some((prefix) => hyphenated.startsWith(prefix))
   );
 }
 

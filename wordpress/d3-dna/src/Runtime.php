@@ -633,20 +633,24 @@ final class Runtime
     /** The site's cookie exclusions, plus every WordPress login cookie this request carries. */
     public static function withWordPressSessionCookies(array $excluded, $cookieHeader)
     {
-        $named = [];
-        foreach (self::WORDPRESS_COOKIE_CONSTANTS as $constant) {
-            if (defined($constant)) $named[] = (string) constant($constant);
-        }
-
-        $hash = defined('COOKIEHASH') ? (string) COOKIEHASH : '';
         foreach (Protocol::cookiesOf($cookieHeader) as $cookie) {
             $name = $cookie[0];
-            $session = preg_match(self::WORDPRESS_SESSION_COOKIE, $name) === 1 || in_array($name, $named, true)
-                || ($hash !== '' && substr($name, -strlen($hash)) === $hash);
-            if ($session && !in_array($name, $excluded, true)) $excluded[] = $name;
+            if (self::isWordPressSessionCookie($name) && !in_array($name, $excluded, true)) $excluded[] = $name;
         }
 
         return $excluded;
+    }
+
+    public static function isWordPressSessionCookie($name): bool
+    {
+        if (preg_match(self::WORDPRESS_SESSION_COOKIE, $name) === 1) return true;
+
+        foreach (self::WORDPRESS_COOKIE_CONSTANTS as $constant) {
+            if (defined($constant) && $name === (string) constant($constant)) return true;
+        }
+
+        $hash = defined('COOKIEHASH') ? (string) COOKIEHASH : '';
+        return $hash !== '' && substr($name, -strlen($hash)) === $hash;
     }
 
     public static function requestId()
@@ -846,14 +850,15 @@ final class Runtime
         $key = str_replace('.', '_', $name);
         $left = null;
         foreach (Protocol::cookiesOf($_SERVER['HTTP_COOKIE'] ?? null) as $cookie) {
-            if (strtr(explode('[', $cookie[0], 2)[0], ' .', '__') !== $key) continue;
+            parse_str(rawurlencode($cookie[0]) . '=', $made);
+            if ((string) key($made) !== $key) continue;
 
             // `a[b]` makes an array of `a`, which this cookie was no part of.
-            if (strpos($cookie[0], '[') !== false) return;
-            $left = $left ?? urldecode($cookie[1]);
+            if (is_array(current($made))) return;
+            $left = $left ?? rawurldecode($cookie[1]);
         }
 
-        self::replaceInput($_COOKIE, $key, $left, [$_POST, $_GET]);
+        self::replaceInput($_COOKIE, $key, $left);
     }
 
     /** A parameter out of every URL, and of $_GET under each name PHP made of it. */
@@ -873,21 +878,41 @@ final class Runtime
         });
         parse_str((string) substr($gone, 1), $removed);
         parse_str((string) ($_SERVER['QUERY_STRING'] ?? ''), $left);
-        foreach (array_keys($removed) as $key) self::replaceInput($_GET, $key, $left[$key] ?? null, [$_POST]);
+        foreach (array_keys($removed) as $key) {
+            // Ours are off $_GET already, under every name PHP reads as one of them.
+            if (!Protocol::isNamespaceParam((string) $key)) self::replaceInput($_GET, $key, $left[$key] ?? null);
+        }
     }
 
-    /** One entry of $_GET or $_COOKIE, null to take it out, and of $_REQUEST unless one of `$over` put its own there. */
-    private static function replaceInput(array &$input, $key, $value, array $over)
+    /** One entry of $_GET or $_COOKIE, null to take it out, and of $_REQUEST where PHP made that entry from these. */
+    private static function replaceInput(array &$input, $key, $value)
     {
-        $before = $input[$key] ?? null;
-        $inRequest = $before !== null && ($_REQUEST[$key] ?? null) === $before && !isset(array_replace([], ...$over)[$key]);
+        $madeByPhp = ($_REQUEST[$key] ?? null) === self::requestEntry($key);
         if ($value === null) {
             unset($input[$key]);
-            if ($inRequest) unset($_REQUEST[$key]);
         } else {
             $input[$key] = $value;
-            if ($inRequest) $_REQUEST[$key] = $value;
         }
+        if (!$madeByPhp) return;
+
+        $entry = self::requestEntry($key);
+        if ($entry === null) {
+            unset($_REQUEST[$key]);
+        } else {
+            $_REQUEST[$key] = $entry;
+        }
+    }
+
+    /** What PHP puts in $_REQUEST under a name: the last to hold it, in the order the server set. */
+    private static function requestEntry($key)
+    {
+        $entry = null;
+        $inputs = ['G' => $_GET, 'P' => $_POST, 'C' => $_COOKIE];
+        foreach (str_split(strtoupper(ini_get('request_order') ?: (string) ini_get('variables_order'))) as $letter) {
+            $entry = $inputs[$letter][$key] ?? $entry;
+        }
+
+        return $entry;
     }
 
     /**

@@ -1034,32 +1034,33 @@ if (process.argv[2] === 'live') {
       edited.json.headers['x-keep'] === '1',
     JSON.stringify(edited.json?.headers)
   );
-  for (const name of [
-    'Authorization',
-    'cookie',
-    'payment-signature',
-    'X-Forwarded-For',
-    'sec-fetch-site',
-    'host',
-  ]) {
-    const mine = { authorization: 'Bearer site', cookie: 'site=1' };
-    r = await stepped(
-      {
-        'x-d3-request-set-1-name': name,
-        'x-d3-request-set-1-value': 'forged',
-        'x-d3-request-remove-1-name': name,
-      },
-      {},
-      { headers: mine }
-    );
-    ok(
-      `request steps: never touches ${name}`,
-      served(r) &&
-        r.json.headers.authorization === mine.authorization &&
-        r.json.headers.cookie === mine.cookie &&
-        !Object.values(r.json.headers).includes('forged'),
-      JSON.stringify(r.json?.headers)
-    );
+  const untouchable = {
+    authorization: 'Bearer site',
+    cookie: 'site=1',
+    'sec-fetch-site': 'same-origin',
+    'x-forwarded-for': undefined,
+    host: undefined,
+    'payment-signature': undefined,
+    'x-real-ip': undefined,
+    'x-d3-tier': undefined,
+  };
+  const mine = Object.fromEntries(Object.entries(untouchable).filter(([, value]) => value !== undefined));
+  const plain = (await stepped({}, {}, { headers: mine })).json.headers;
+  for (const name of [...Object.keys(untouchable), 'x_real_ip', 'Sec_Fetch_Site', '*', 'sec-*']) {
+    for (const slots of [
+      { 'x-d3-request-set-1-name': name, 'x-d3-request-set-1-value': 'forged' },
+      { 'x-d3-request-remove-1-name': name },
+    ]) {
+      r = await stepped(slots, {}, { headers: mine });
+      const got = r.json?.headers ?? {};
+      ok(
+        `request steps: never ${'x-d3-request-set-1-name' in slots ? 'sets' : 'removes'} ${name}`,
+        served(r) &&
+          Object.keys(untouchable).every((each) => got[each] === plain[each]) &&
+          !Object.values(got).includes('forged'),
+        JSON.stringify(got)
+      );
+    }
   }
 
   r = await visit('/steps', {

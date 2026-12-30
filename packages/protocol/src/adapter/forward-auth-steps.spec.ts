@@ -170,9 +170,25 @@ describe('forwardAuthRequestSlots', () => {
     });
   });
 
+  it('ends where the plan does: the last of a set and a remove stands', () => {
+    expect(
+      forwardAuthRequestSlots([
+        { do: 'header.set', name: 'x-a', value: '1' },
+        { do: 'header.remove', name: 'x-a' },
+        { do: 'header.remove', name: 'x-b' },
+        { do: 'header.set', name: 'x-b', value: '2' },
+      ])
+    ).toEqual({
+      'x-d3-request-remove-1-name': 'x-a',
+      'x-d3-request-set-1-name': 'x-b',
+      'x-d3-request-set-1-value': '2',
+    });
+  });
+
   it.each<[string, RequestStep]>([
     ['a cookie edit', { do: 'cookie.remove', name: 'tracking', must: true }],
     ['a value beside the visitor’s', { do: 'header.append', name: 'x-tag', value: 'a', must: true }],
+    ['a name a proxy reads as a wildcard', { do: 'header.remove', name: 'x-*', must: true }],
     ['a step this contract does not know', { do: 'unread', must: true }],
   ])('refuses %s that is required', (_, step) => {
     expect(forwardAuthRequestSlots([step])).toBeNull();

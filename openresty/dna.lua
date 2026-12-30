@@ -1702,7 +1702,7 @@ do
     "payment-authorization", PAY_SESSION_HEADER, PERSON_PASS_HEADER, "payment-signature", "x-payment",
     "content-digest", "content-encoding", "content-type", "forwarded", "origin", "referer", "true-client-ip",
     "x-http-method", "x-http-method-override", "x-method-override", "x-original-url", "x-real-ip", "x-rewrite-url",
-    "mcp-method", "mcp-name",
+    "mcp-method", "mcp-name", "x-d3-identity", "x-d3-tier",
   })
   local PROTECTED_REQUEST_PREFIXES = { "cf-", "sec-", "x-forwarded-", "x-middleware-", "x-vercel-" }
 

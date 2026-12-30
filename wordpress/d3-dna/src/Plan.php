@@ -273,7 +273,8 @@ final class Plan
 
     private static function isCookieName($name): bool
     {
-        return is_string($name) && preg_match("/^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,256}$/D", $name) === 1 && !Protocol::isNamespaceCookie($name);
+        return is_string($name) && preg_match("/^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,256}$/D", $name) === 1 && !Protocol::isNamespaceCookie($name)
+            && !Runtime::isWordPressSessionCookie($name);
     }
 
     private static function isQueryName($name): bool
@@ -295,6 +296,7 @@ final class Plan
             self::HOP_BY_HOP_HEADERS,
             self::PROTECTED_REQUEST_HEADERS,
             Protocol::ORIGIN_STRIPPED_HEADERS,
+            Protocol::VERDICT_HEADERS,
             Protocol::NEVER_FORWARDED_HEADERS
         );
         if (in_array($asPhpReads, $protected, true)) return true;

@@ -1,4 +1,10 @@
-import { applyRequestSteps, stripPaymentHeaders, type RequestStep } from '@d3-inc/d3-dna-protocol';
+import {
+  applyRequestSteps,
+  isHeaderStep,
+  stripPaymentHeaders,
+  type HeaderStep,
+  type RequestStep,
+} from '@d3-inc/d3-dna-protocol';
 import type { CloudFrontRequest } from 'aws-lambda';
 import { cloudFrontAcceptsHeader } from './cloudfront-response';
 
@@ -88,6 +94,35 @@ export function webRequestOf(request: CloudFrontRequest): Request {
   });
 }
 
+// CloudFront answers a 502 when a viewer-request function changes one of these.
+const READ_ONLY_REQUEST_HEADERS: ReadonlySet<string> = new Set([
+  'cdn-loop',
+  'content-length',
+  'host',
+  'transfer-encoding',
+  'via',
+]);
+
+function mayChangeRequestHeader(name: string): boolean {
+  return cloudFrontAcceptsHeader(name) && !READ_ONLY_REQUEST_HEADERS.has(name.toLowerCase());
+}
+
+/** Whether CloudFront lets a viewer-request function do what the step says. */
+export function isRunnableRequestStep(step: RequestStep): boolean {
+  return step.do !== 'unread' && (!isHeaderStep(step) || mayChangeRequestHeader(step.name));
+}
+
+/** One step on a header `Headers` could not hold, so the web request lacks it. */
+function editRawHeader({ headers }: CloudFrontRequest, step: HeaderStep): void {
+  if (step.do === 'header.remove') {
+    delete headers[step.name];
+    return;
+  }
+
+  const kept = step.do === 'header.append' ? (headers[step.name] ?? []) : [];
+  headers[step.name] = [...kept, { key: step.name, value: step.value }];
+}
+
 /**
  * The event's request, as the origin gets it: our credentials off its headers, cookies and URL, DNA's request steps
  * run on it, and the outcome under `x-d3-edge`, replacing whatever the visitor sent under that name. A header no
@@ -99,14 +134,22 @@ export function requestForOrigin(
   mode: string,
   steps: readonly RequestStep[] = []
 ): CloudFrontRequest {
-  const clean = applyRequestSteps(stripPaymentHeaders(sent), steps);
+  const isUnseen = (step: RequestStep): step is HeaderStep =>
+    isHeaderStep(step) && request.headers[step.name] !== undefined && !sent.headers.has(step.name);
+  const runnable = steps.filter(isRunnableRequestStep);
+  const unseen = runnable.filter(isUnseen);
+  const clean = applyRequestSteps(
+    stripPaymentHeaders(sent),
+    runnable.filter((step) => !isUnseen(step))
+  );
+  for (const step of unseen) editRawHeader(request, step);
 
   for (const name of Object.keys(request.headers)) {
     if (sent.headers.has(name) && !clean.headers.has(name)) delete request.headers[name];
   }
 
   clean.headers.forEach((value, name) => {
-    if (value === sent.headers.get(name) || !cloudFrontAcceptsHeader(name)) return;
+    if (value === sent.headers.get(name) || !mayChangeRequestHeader(name)) return;
 
     request.headers[name] = [{ key: name === 'cookie' ? 'Cookie' : name, value }];
   });

@@ -14,7 +14,7 @@ $fill_php = function ($uri, array $headers, array $post = []) {
     foreach ($headers as $name => $value) $_SERVER['HTTP_' . strtoupper(strtr($name, '-', '_'))] = $value;
     parse_str($query, $_GET);
     $_COOKIE = [];
-    foreach (P::cookiesOf($headers['cookie'] ?? null) as $cookie) $_COOKIE += [strtr($cookie[0], ' .', '__') => urldecode($cookie[1])];
+    foreach (P::cookiesOf($headers['cookie'] ?? null) as $cookie) $_COOKIE += [strtr($cookie[0], ' .', '__') => rawurldecode($cookie[1])];
     $_POST = $post;
     $_REQUEST = $post + $_GET;
     $_ENV = [];
@@ -81,3 +81,24 @@ check('request steps: a relay gets the one header WordPress would, in either spe
 $before = $_SERVER;
 $edit_php('[{"do":"header.set","name":"x_forwarded_for","value":"127.0.0.1"},{"do":"header.remove","name":"cf_connecting_ip"}]');
 check('request steps: a protected header under the other spelling PHP reads is never touched', $_SERVER === $before, $_SERVER);
+
+$fill_php('/p', ['cookie' => 'track=1; track[=2']);
+$_COOKIE = ['track' => '1', 'track_' => '2'];
+$edit_php('[{"do":"cookie.remove","name":"track"}]');
+check('request steps: an unclosed bracket makes no array, so the cookie beside it goes', $_COOKIE === ['track_' => '2'], $_COOKIE);
+
+$fill_php('/p', ['cookie' => 'track.id=old; track_id=a+b%20c']);
+$edit_php('[{"do":"cookie.remove","name":"track.id"}]');
+check('request steps: a cookie left behind keeps its plus, as PHP reads one', $_COOKIE === ['track_id' => 'a+b c'], $_COOKIE);
+
+$fill_php('/p?d3pay.handoff=one&d3pay%20handoff=two&a=1', []);
+unset($_GET['d3pay_handoff'], $_REQUEST['d3pay_handoff']);
+$edit_php('[{"do":"query.remove","name":"d3pay.handoff"}]');
+check('request steps: a parameter of ours already taken off never comes back', $_GET === ['a' => '1'] && $_REQUEST === ['a' => '1'], $_GET);
+
+$login = 'wordpress_logged_in_' . str_repeat('a', 32);
+$fill_php('/p', ['cookie' => "$login=admin; b=1"]);
+$login_steps = $steps_of(json_decode(json_encode([['do' => 'cookie.remove', 'name' => $login], ['do' => 'cookie.remove', 'name' => 'b']])));
+Runtime::applyRequestSteps($login_steps);
+check('request steps: a WordPress login cookie stays, and the step reads as one this build cannot run',
+    $_COOKIE === [$login => 'admin'] && Plan::requestOutcomes($login_steps, null) === ['unsupported', 'applied'], $_COOKIE);

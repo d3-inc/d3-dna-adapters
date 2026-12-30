@@ -101,7 +101,7 @@ function slotHeaders(
   return headers;
 }
 
-const REQUEST_SLOT_OF: Readonly<Partial<Record<RequestStep['do'], string>>> = {
+const REQUEST_SLOT_OF: Readonly<Partial<Record<HeaderStep['do'], string>>> = {
   'header.set': 'request-set',
   'header.remove': 'request-remove',
 };
@@ -111,23 +111,16 @@ const REQUEST_SLOT_OF: Readonly<Partial<Record<RequestStep['do'], string>>> = {
  * replaces a request header or drops it: no slot adds a value beside the visitor's, or edits a cookie or the query.
  */
 export function forwardAuthRequestSlots(steps: readonly RequestStep[]): Record<string, string> | null {
-  const headers: Record<string, string> = {};
-  const used: Record<string, number> = {};
+  let held: SlotStep[] = [];
   for (const step of steps) {
-    const slot = REQUEST_SLOT_OF[step.do];
-    const taken = slot === undefined ? 0 : (used[slot] ?? 0);
-    if (!isHeaderStep(step) || slot === undefined || taken === FORWARD_AUTH_SLOTS) {
-      if (isRequiredStep(step)) return null;
+    const next =
+      isHeaderStep(step) && REQUEST_SLOT_OF[step.do] !== undefined ? heldWith(held, step, undefined) : null;
+    if (next === null && isRequiredStep(step)) return null;
 
-      continue;
-    }
-
-    used[slot] = taken + 1;
-    headers[`x-d3-${slot}-${taken + 1}-name`] = step.name;
-    if (step.do === 'header.set') headers[`x-d3-${slot}-${taken + 1}-value`] = step.value;
+    held = next ?? held;
   }
 
-  return headers;
+  return slotHeaders(held, REQUEST_SLOT_OF);
 }
 
 /** The slot's word for a condition, undefined for none, or null for one no slot can carry. */
