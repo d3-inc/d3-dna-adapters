@@ -9,7 +9,7 @@ namespace D3\Dna;
 final class Runtime
 {
     // Our build of this plugin. A copy you change sends a type of its own (PROTOCOL.md, Naming your adapter).
-    const DNA_ADAPTER = 'wordpress:1.6.0';
+    const DNA_ADAPTER = 'wordpress:1.7.0';
 
     const DECISION_MAX_BYTES = 4194304;
     const BODY_CHUNK = 65536;
@@ -327,6 +327,7 @@ final class Runtime
         $relay = Plan::requestRelay($plan['request']);
         if ($relay !== null) {
             $canRelay = $relayAt !== null && self::canRelay($sentMethod, $body);
+            list($relayed['uri'], $relayed['headers']) = RequestSteps::apply($plan['request'], $relayed['uri'], $relayed['headers']);
             $served = $canRelay && self::relay($relayAt, $relayed, $relay, $body);
             self::noteRequestOutcomes($plan['request'], $served ? 'applied' : ($canRelay ? 'failed' : 'unsupported'));
             if ($served) exit;
@@ -357,6 +358,7 @@ final class Runtime
             $_SERVER['HTTP_X_D3_IDENTITY'] = is_string($verdict->identity ?? null) ? $verdict->identity : '';
         }
 
+        self::applyRequestSteps($plan['request']);
         self::passOn($mode);
     }
 
@@ -744,12 +746,7 @@ final class Runtime
         self::stripRequestCopy($_SERVER);
         // PHP fills $_ENV with the request too when variables_order lists E.
         if (!empty($_ENV)) self::stripRequestCopy($_ENV);
-
-        // register_argc_argv hands a web request its query as argv, split on `+`.
-        if (isset($_SERVER['argv']) && is_array($_SERVER['argv']) && is_string($query) && $query !== $_SERVER['QUERY_STRING']) {
-            $_SERVER['argv'] = $_SERVER['QUERY_STRING'] === '' ? [] : explode('+', $_SERVER['QUERY_STRING']);
-            $_SERVER['argc'] = count($_SERVER['argv']);
-        }
+        self::argvAfter($query);
 
         // By the name PHP made of it, which turns `__Host-d3person ` into `__Host-d3person_`: still ours.
         foreach (array_keys($_COOKIE ?? []) as $name) {
@@ -763,6 +760,15 @@ final class Runtime
             unset($_GET[$name]);
             if (isset($_REQUEST[$name]) && $_REQUEST[$name] === $value) unset($_REQUEST[$name]);
         }
+    }
+
+    /** register_argc_argv hands a web request its query as argv, split on `+`: again, where the query is no longer `$before`. */
+    private static function argvAfter($before)
+    {
+        if (!isset($_SERVER['argv']) || !is_array($_SERVER['argv']) || !is_string($before) || $before === $_SERVER['QUERY_STRING']) return;
+
+        $_SERVER['argv'] = $_SERVER['QUERY_STRING'] === '' ? [] : explode('+', $_SERVER['QUERY_STRING']);
+        $_SERVER['argc'] = count($_SERVER['argv']);
     }
 
     /** One copy of the request PHP keeps ($_SERVER, $_ENV): our headers, cookies and params out of it. */
@@ -782,16 +788,105 @@ final class Runtime
             }
         }
 
-        // The URL as each server keeps it: Apache's rewrite keeps the query it redirected, IIS the original URL.
+        self::editUrls($vars, [Protocol::class, 'stripPayParams']);
+    }
+
+    /** The URL as each server keeps it: Apache's rewrite keeps the query it redirected, IIS the original URL. */
+    private static function editUrls(array &$vars, callable $edit)
+    {
         $urls = ['REQUEST_URI', 'UNENCODED_URL', 'HTTP_X_ORIGINAL_URL', 'HTTP_X_REWRITE_URL'];
         $queries = ['QUERY_STRING', 'REDIRECT_QUERY_STRING'];
         foreach (array_merge($urls, $queries) as $key) {
             if (!isset($vars[$key]) || !is_string($vars[$key])) continue;
 
-            $stripped = in_array($key, $queries, true)
-                ? (string) substr(Protocol::stripPayParams('?' . $vars[$key]), 1)
-                : Protocol::stripPayParams($vars[$key]);
-            if ($stripped !== $vars[$key]) $vars[$key] = $stripped;
+            $edited = in_array($key, $queries, true) ? (string) substr($edit('?' . $vars[$key]), 1) : $edit($vars[$key]);
+            if ($edited !== $vars[$key]) $vars[$key] = $edited;
+        }
+    }
+
+    /** The plan's request steps, in order, on every copy of the request WordPress reads. */
+    public static function applyRequestSteps(array $steps)
+    {
+        foreach ($steps as $step) {
+            if ($step['do'] === 'query.remove') {
+                self::removeParam($step['name']);
+            } elseif ($step['do'] === 'cookie.remove') {
+                self::editHeader('cookie', function ($cookie) use ($step) {
+                    return RequestSteps::cookieWithout($cookie, $step['name']);
+                });
+                self::forgetCookie($step['name']);
+            } elseif (in_array($step['do'], Plan::HEADER_STEPS, true)) {
+                self::editHeader($step['name'], function ($value) use ($step) {
+                    return RequestSteps::headerAfter($value, $step);
+                });
+            }
+        }
+    }
+
+    /** One request header, in $_SERVER and in $_ENV where PHP keeps the request there too. `$edit` maps null, for absent, too. */
+    private static function editHeader($name, callable $edit)
+    {
+        $copies = [&$_SERVER];
+        if (isset($_ENV['REQUEST_URI'])) $copies[] = &$_ENV;
+
+        $key = self::serverKey($name);
+        foreach ($copies as &$vars) {
+            $value = $edit($vars[$key] ?? null);
+            if ($value === null) {
+                unset($vars[$key]);
+            } else {
+                $vars[$key] = $value;
+            }
+        }
+    }
+
+    /** $_COOKIE once the header lost a cookie. Another cookie PHP gives the same name, `a_b` for `a.b`, takes its place. */
+    private static function forgetCookie($name)
+    {
+        $key = str_replace('.', '_', $name);
+        $left = null;
+        foreach (Protocol::cookiesOf($_SERVER['HTTP_COOKIE'] ?? null) as $cookie) {
+            if (strtr(explode('[', $cookie[0], 2)[0], ' .', '__') !== $key) continue;
+
+            // `a[b]` makes an array of `a`, which this cookie was no part of.
+            if (strpos($cookie[0], '[') !== false) return;
+            $left = $left ?? urldecode($cookie[1]);
+        }
+
+        self::replaceInput($_COOKIE, $key, $left, [$_POST, $_GET]);
+    }
+
+    /** A parameter out of every URL, and of $_GET under each name PHP made of it. */
+    private static function removeParam($name)
+    {
+        $isParam = RequestSteps::isParam($name);
+        $query = $_SERVER['QUERY_STRING'] ?? null;
+        $remove = function ($url) use ($isParam) {
+            return Protocol::queryWithout($url, $isParam);
+        };
+        self::editUrls($_SERVER, $remove);
+        if (isset($_ENV['REQUEST_URI'])) self::editUrls($_ENV, $remove);
+        self::argvAfter($query);
+
+        $gone = Protocol::queryWithout('?' . $query, function ($written) use ($isParam) {
+            return !$isParam($written);
+        });
+        parse_str((string) substr($gone, 1), $removed);
+        parse_str((string) ($_SERVER['QUERY_STRING'] ?? ''), $left);
+        foreach (array_keys($removed) as $key) self::replaceInput($_GET, $key, $left[$key] ?? null, [$_POST]);
+    }
+
+    /** One entry of $_GET or $_COOKIE, null to take it out, and of $_REQUEST unless one of `$over` put its own there. */
+    private static function replaceInput(array &$input, $key, $value, array $over)
+    {
+        $before = $input[$key] ?? null;
+        $inRequest = $before !== null && ($_REQUEST[$key] ?? null) === $before && !isset(array_replace([], ...$over)[$key]);
+        if ($value === null) {
+            unset($input[$key]);
+            if ($inRequest) unset($_REQUEST[$key]);
+        } else {
+            $input[$key] = $value;
+            if ($inRequest) $_REQUEST[$key] = $value;
         }
     }
 

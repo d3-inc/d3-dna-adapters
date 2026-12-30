@@ -437,12 +437,20 @@ final class Protocol
     /** stripPayParams: the URL without our params; the rest keep their order and escapes. */
     public static function stripPayParams($url)
     {
+        return self::queryWithout($url, function ($written) {
+            return self::isNamespaceParam(self::unescape($written));
+        });
+    }
+
+    /** The URL without each parameter whose name, as the query writes it, `$drops`. */
+    public static function queryWithout($url, callable $drops)
+    {
         $query = strpos($url, '?');
         if ($query === false) return $url;
 
         $kept = [];
         foreach (explode('&', substr($url, $query + 1)) as $pair) {
-            if (!self::isNamespaceParam(self::unescape(explode('=', $pair, 2)[0]))) $kept[] = $pair;
+            if (!$drops(explode('=', $pair, 2)[0])) $kept[] = $pair;
         }
 
         return $kept === [] ? substr($url, 0, $query) : substr($url, 0, $query + 1) . implode('&', $kept);

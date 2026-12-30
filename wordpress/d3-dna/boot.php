@@ -92,6 +92,7 @@ try {
         && (@include_once __DIR__ . '/src/Settings.php')
         && (@include_once __DIR__ . '/src/ShopPolicy.php')
         && (@include_once __DIR__ . '/src/Plan.php')
+        && (@include_once __DIR__ . '/src/RequestSteps.php')
         && (@include_once __DIR__ . '/src/ResponseSteps.php')
         && (@include_once __DIR__ . '/src/Relay.php')
         && (@include_once __DIR__ . '/src/Runtime.php');

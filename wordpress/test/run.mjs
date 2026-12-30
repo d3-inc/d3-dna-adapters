@@ -117,7 +117,7 @@ async function core(label, { port, reports }) {
   check(`${label}: pass: the key as a bearer`, s.decisions[0]?.auth === 'Bearer test-key');
   check(
     `${label}: pass: names this plugin, never the visitor's dna-adapter`,
-    s.decisions[0]?.adapter === 'wordpress:1.6.0',
+    s.decisions[0]?.adapter === 'wordpress:1.7.0',
     s.decisions[0]?.adapter
   );
   check(
@@ -1563,7 +1563,7 @@ async function profile() {
   );
   check(
     'profile: names the build that holds one',
-    calls[0]?.adapter === 'wordpress:1.6.0',
+    calls[0]?.adapter === 'wordpress:1.7.0',
     calls[0]?.adapter
   );
 
@@ -1932,7 +1932,79 @@ const RECEIPT = {
 };
 
 async function plan() {
-  for (const [label, { port, reports }] of Object.entries(SITES)) await planHeaders(label, port, reports);
+  for (const [label, { port, reports }] of Object.entries(SITES)) {
+    await planHeaders(label, port, reports);
+    await planRequest(label, port, reports);
+  }
+}
+
+const REQUEST_STEPS = [
+  step('set', 'x-dna-agent', 'GPTBot'),
+  step('append', 'x-custom', 'd'),
+  step('remove', 'x-debug', undefined, { must: true }),
+  { do: 'cookie.remove', name: 'track' },
+  { do: 'query.remove', name: 'utm[src]' },
+  step('set', 'x-forwarded-for', '127.0.0.1'),
+];
+const STEPPED = {
+  headers: {
+    'x-dna-agent': 'forged',
+    'x-custom': 'c',
+    'x-debug': '1',
+    cookie: `track=1; theme=dark; __Host-d3pay=${session}`,
+  },
+};
+
+async function planRequest(label, port, reports) {
+  let { res, report } = await planned(
+    port,
+    '/page?utm[src]=1&d3pay_handoff=x&keep=a%2Fb',
+    { plan: { request: REQUEST_STEPS, report: true } },
+    STEPPED
+  );
+  const origin = res.json ?? {};
+  check(
+    `${label}: plan: WordPress gets the headers DNA set, added to and removed`,
+    origin.headers?.['x-dna-agent'] === 'GPTBot' &&
+      origin.headers['x-custom'] === 'c, d' &&
+      origin.headers['x-debug'] === undefined,
+    origin.headers
+  );
+  check(
+    `${label}: plan: and never the cookie or parameter DNA removed, in any copy, nor ours`,
+    origin.headers?.cookie === 'theme=dark' &&
+      Object.keys(origin.cookies).join() === 'theme' &&
+      /^\/page\?keep=a%2Fb&t=\w+$/.test(origin.url) &&
+      origin.url.endsWith(origin.query) &&
+      Object.keys(origin.get).join() === 'keep,t' &&
+      Object.keys(origin.request).join() === 'keep,t',
+    origin
+  );
+  check(
+    `${label}: plan: a step on who the visitor is changes nothing`,
+    origin.headers?.['x-forwarded-for'] === undefined,
+    origin.headers
+  );
+  if (reports) {
+    check(
+      `${label}: plan: the report says what became of each request step`,
+      outcomes(report) ===
+        'request 0 applied,request 1 applied,request 2 applied,request 3 applied,request 4 applied,request 5 unsupported',
+      report
+    );
+  }
+
+  ({ res } = await planned(
+    port,
+    '/page',
+    { plan: { request: [step('set', 'host', 'evil.example', { must: true })] } },
+    STEPPED
+  ));
+  check(
+    `${label}: plan: a required request step on a protected header is a 502, and WordPress never runs`,
+    res.status === 502 && res.json?.error === 'step_unavailable',
+    res.text
+  );
 }
 
 async function planHeaders(label, port, reports) {
@@ -2181,6 +2253,22 @@ async function relayByPlan(label, port, reports) {
     `${label}: relay: the answer streams, its first part long before its last`,
     res.text === 'one\ntwo\n' && endedAt - res.firstAt > 1000,
     { text: res.text, apart: endedAt - res.firstAt }
+  );
+
+  ({ relays } = await planned(
+    port,
+    '/page?utm[src]=1&d3pay_handoff=x&keep=1',
+    { plan: { request: [...REQUEST_STEPS, relayTo('page')] } },
+    STEPPED
+  ));
+  check(
+    `${label}: relay: gets the request after the plan's other steps, still with our own on it`,
+    relays[0]?.headers['x-dna-agent'] === 'GPTBot' &&
+      relays[0].headers['x-custom'] === 'c, d' &&
+      relays[0].headers['x-debug'] === undefined &&
+      relays[0].headers['d3pay-session'] === session &&
+      relays[0].headers['x-d3-uri'].startsWith('/page?d3pay_handoff=x&keep=1&t='),
+    relays[0]?.headers
   );
 
   const steps = { response: [step('set', 'x-late', '1')] };

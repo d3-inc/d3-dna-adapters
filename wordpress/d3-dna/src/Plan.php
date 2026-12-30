@@ -22,7 +22,7 @@ final class Plan
 
     // The steps this build runs. Any other is one it cannot run, whatever this file reads of it.
     const RUNS = [
-        'request' => ['relay'],
+        'request' => ['header.set', 'header.append', 'header.remove', 'cookie.remove', 'query.remove', 'relay'],
         'response' => ['header.set', 'header.append', 'header.remove'],
     ];
 
