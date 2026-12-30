@@ -130,6 +130,14 @@ export {
 } from './adapter/relay';
 export type { HostRelay, RelayEndpoint, RelayEndpointOptions, RelayOptions } from './adapter/relay';
 export { parseRelayTarget, RELAY_BUDGET_MS } from './adapter/relay-target';
+export {
+  appendedLinks,
+  FORWARD_AUTH_APPEND_LINK_HEADER,
+  FORWARD_AUTH_HTML_CONDITION,
+  FORWARD_AUTH_SLOTS,
+  forwardAuthResponseSlots,
+  isLinkAppend,
+} from './adapter/forward-auth-steps';
 export { runRequestRelay } from './adapter/request-relay';
 export type { RequestRelayTurn } from './adapter/request-relay';
 export {

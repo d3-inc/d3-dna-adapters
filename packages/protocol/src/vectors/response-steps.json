@@ -1,0 +1,466 @@
+{
+  "about": "Cases for running response header steps on the origin's answer. `headers` holds the answer's, a list where it has several. `after` holds what each named header reads once the steps ran, values joined with `, `, null for absent. `outcomes` is what each step reports. A 101 case is for a platform that can see one.",
+  "cases": [
+    {
+      "name": "set adds a header the answer lacks",
+      "status": 200,
+      "headers": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "steps": [
+        {
+          "do": "header.set",
+          "name": "x-robots-tag",
+          "value": "noai"
+        }
+      ],
+      "after": {
+        "x-robots-tag": "noai"
+      },
+      "outcomes": ["applied"]
+    },
+    {
+      "name": "set replaces every value the answer has",
+      "status": 200,
+      "headers": {
+        "content-type": "text/html",
+        "x-robots-tag": ["all", "index"]
+      },
+      "steps": [
+        {
+          "do": "header.set",
+          "name": "x-robots-tag",
+          "value": "noai"
+        }
+      ],
+      "after": {
+        "x-robots-tag": "noai"
+      },
+      "outcomes": ["applied"]
+    },
+    {
+      "name": "append keeps the value the answer has, and follows it",
+      "status": 200,
+      "headers": {
+        "content-type": "text/html",
+        "link": "</style.css>; rel=\"preload\""
+      },
+      "steps": [
+        {
+          "do": "header.append",
+          "name": "link",
+          "value": "</.well-known/poppy.json>; rel=\"alternate\""
+        }
+      ],
+      "after": {
+        "link": "</style.css>; rel=\"preload\", </.well-known/poppy.json>; rel=\"alternate\""
+      },
+      "outcomes": ["applied"]
+    },
+    {
+      "name": "append adds a header the answer lacks",
+      "status": 200,
+      "headers": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "steps": [
+        {
+          "do": "header.append",
+          "name": "link",
+          "value": "</.well-known/poppy.json>; rel=\"alternate\""
+        }
+      ],
+      "after": {
+        "link": "</.well-known/poppy.json>; rel=\"alternate\""
+      },
+      "outcomes": ["applied"]
+    },
+    {
+      "name": "append twice adds both, in order",
+      "status": 200,
+      "headers": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "steps": [
+        {
+          "do": "header.append",
+          "name": "x-tag",
+          "value": "a"
+        },
+        {
+          "do": "header.append",
+          "name": "x-tag",
+          "value": "b"
+        }
+      ],
+      "after": {
+        "x-tag": "a, b"
+      },
+      "outcomes": ["applied", "applied"]
+    },
+    {
+      "name": "append never drops a value the answer already holds",
+      "status": 200,
+      "headers": {
+        "x-tag": "a"
+      },
+      "steps": [
+        {
+          "do": "header.append",
+          "name": "x-tag",
+          "value": "a"
+        }
+      ],
+      "after": {
+        "x-tag": "a, a"
+      },
+      "outcomes": ["applied"]
+    },
+    {
+      "name": "remove drops every value",
+      "status": 200,
+      "headers": {
+        "x-powered-by": ["PHP", "WordPress"]
+      },
+      "steps": [
+        {
+          "do": "header.remove",
+          "name": "x-powered-by"
+        }
+      ],
+      "after": {
+        "x-powered-by": null
+      },
+      "outcomes": ["applied"]
+    },
+    {
+      "name": "remove of a header the answer lacks still applies",
+      "status": 200,
+      "headers": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "steps": [
+        {
+          "do": "header.remove",
+          "name": "x-powered-by"
+        }
+      ],
+      "after": {
+        "x-powered-by": null
+      },
+      "outcomes": ["applied"]
+    },
+    {
+      "name": "steps run in order",
+      "status": 200,
+      "headers": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "steps": [
+        {
+          "do": "header.set",
+          "name": "x-tag",
+          "value": "a"
+        },
+        {
+          "do": "header.remove",
+          "name": "x-tag"
+        },
+        {
+          "do": "header.append",
+          "name": "x-tag",
+          "value": "b"
+        }
+      ],
+      "after": {
+        "x-tag": "b"
+      },
+      "outcomes": ["applied", "applied", "applied"]
+    },
+    {
+      "name": "a name matches in any case",
+      "status": 200,
+      "headers": {
+        "X-Robots-Tag": "all"
+      },
+      "steps": [
+        {
+          "do": "header.set",
+          "name": "x-robots-tag",
+          "value": "noai"
+        }
+      ],
+      "after": {
+        "x-robots-tag": "noai"
+      },
+      "outcomes": ["applied"]
+    },
+    {
+      "name": "a condition that holds: status and type, the type without its parameters",
+      "status": 200,
+      "headers": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "steps": [
+        {
+          "do": "header.append",
+          "name": "link",
+          "value": "</.well-known/poppy.json>; rel=\"alternate\"",
+          "when": {
+            "status": [200],
+            "type": ["text/html"]
+          }
+        }
+      ],
+      "after": {
+        "link": "</.well-known/poppy.json>; rel=\"alternate\""
+      },
+      "outcomes": ["applied"]
+    },
+    {
+      "name": "a type is compared in any case",
+      "status": 200,
+      "headers": {
+        "content-type": "Text/HTML;charset=utf-8"
+      },
+      "steps": [
+        {
+          "do": "header.append",
+          "name": "link",
+          "value": "</.well-known/poppy.json>; rel=\"alternate\"",
+          "when": {
+            "status": [200],
+            "type": ["text/html"]
+          }
+        }
+      ],
+      "after": {
+        "link": "</.well-known/poppy.json>; rel=\"alternate\""
+      },
+      "outcomes": ["applied"]
+    },
+    {
+      "name": "another status skips the step",
+      "status": 404,
+      "headers": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "steps": [
+        {
+          "do": "header.append",
+          "name": "link",
+          "value": "</.well-known/poppy.json>; rel=\"alternate\"",
+          "when": {
+            "status": [200],
+            "type": ["text/html"]
+          }
+        }
+      ],
+      "after": {
+        "link": null
+      },
+      "outcomes": ["skipped"]
+    },
+    {
+      "name": "another type skips the step",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json"
+      },
+      "steps": [
+        {
+          "do": "header.append",
+          "name": "link",
+          "value": "</.well-known/poppy.json>; rel=\"alternate\"",
+          "when": {
+            "status": [200],
+            "type": ["text/html"]
+          }
+        }
+      ],
+      "after": {
+        "link": null
+      },
+      "outcomes": ["skipped"]
+    },
+    {
+      "name": "no type skips a step that names one",
+      "status": 200,
+      "headers": {},
+      "steps": [
+        {
+          "do": "header.append",
+          "name": "link",
+          "value": "</.well-known/poppy.json>; rel=\"alternate\"",
+          "when": {
+            "type": ["text/html"]
+          }
+        }
+      ],
+      "after": {
+        "link": null
+      },
+      "outcomes": ["skipped"]
+    },
+    {
+      "name": "one of several statuses is enough",
+      "status": 404,
+      "headers": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "steps": [
+        {
+          "do": "header.set",
+          "name": "x-tag",
+          "value": "a",
+          "when": {
+            "status": [200, 404]
+          }
+        }
+      ],
+      "after": {
+        "x-tag": "a"
+      },
+      "outcomes": ["applied"]
+    },
+    {
+      "name": "an empty condition always holds",
+      "status": 500,
+      "headers": {},
+      "steps": [
+        {
+          "do": "header.set",
+          "name": "x-tag",
+          "value": "a",
+          "when": {}
+        }
+      ],
+      "after": {
+        "x-tag": "a"
+      },
+      "outcomes": ["applied"]
+    },
+    {
+      "name": "a skipped step leaves the steps around it running",
+      "status": 200,
+      "headers": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "steps": [
+        {
+          "do": "header.set",
+          "name": "x-a",
+          "value": "1"
+        },
+        {
+          "do": "header.set",
+          "name": "x-b",
+          "value": "1",
+          "when": {
+            "status": [404]
+          }
+        },
+        {
+          "do": "header.set",
+          "name": "x-c",
+          "value": "1"
+        }
+      ],
+      "after": {
+        "x-a": "1",
+        "x-b": null,
+        "x-c": "1"
+      },
+      "outcomes": ["applied", "skipped", "applied"]
+    },
+    {
+      "name": "a step from a later contract is not run, and the rest are",
+      "status": 200,
+      "headers": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "steps": [
+        {
+          "do": "header.rename",
+          "name": "x-a",
+          "to": "x-b"
+        },
+        {
+          "do": "header.set",
+          "name": "x-c",
+          "value": "1"
+        }
+      ],
+      "after": {
+        "x-c": "1"
+      },
+      "outcomes": ["unsupported", "applied"]
+    },
+    {
+      "name": "a protected header is never touched",
+      "status": 200,
+      "headers": {
+        "content-type": "text/html",
+        "content-security-policy": "default-src 'self'"
+      },
+      "steps": [
+        {
+          "do": "header.remove",
+          "name": "content-security-policy"
+        },
+        {
+          "do": "header.set",
+          "name": "location",
+          "value": "https://a.example/"
+        },
+        {
+          "do": "header.set",
+          "name": "set-cookie",
+          "value": "a=1"
+        }
+      ],
+      "after": {
+        "content-security-policy": "default-src 'self'",
+        "location": null,
+        "set-cookie": null
+      },
+      "outcomes": ["unsupported", "unsupported", "unsupported"]
+    },
+    {
+      "name": "a link may not load a stylesheet",
+      "status": 200,
+      "headers": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "steps": [
+        {
+          "do": "header.append",
+          "name": "link",
+          "value": "</a.css>; rel=stylesheet"
+        }
+      ],
+      "after": {
+        "link": null
+      },
+      "outcomes": ["unsupported"]
+    },
+    {
+      "name": "a protocol switch passes untouched",
+      "status": 101,
+      "headers": {
+        "x-origin": "1"
+      },
+      "steps": [
+        {
+          "do": "header.set",
+          "name": "x-tag",
+          "value": "a"
+        }
+      ],
+      "after": {
+        "x-tag": null
+      },
+      "outcomes": ["skipped"]
+    }
+  ]
+}

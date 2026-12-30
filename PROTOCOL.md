@@ -1090,13 +1090,17 @@ the `alternate` above, is a hint.
 use a page, as the example above does. A `meta` tag naming a crawler is
 refused instead, so that is the one way in.
 
+**Only a link.** A platform that adds headers without seeing the origin's answer, such as Vercel middleware, can still
+add a `link`. Its build lists `append-link` in place of `edit-headers`, and runs a response `header.append` on `link`
+that has no `when`. Every other response step stays `unsupported`.
+
 **`must`.** A step marked `"must": true` that your build cannot read or
 run answers `502` with `{ "error": "step_unavailable" }` and
 `x-d3-edge: fail-closed`, with the decision's `payment` headers and
 `setCookies`. Do not call the origin when you can tell before it. Read any
 `must` but an absent or `false` one as true. A relay has no `must`: its
 `onFail` says the same. A build that never sees the origin's response,
-such as Vercel middleware, cannot run response steps.
+such as Vercel middleware, cannot run any other response step.
 
 **`report`.** With `"report": true`, send each step's outcome as `steps`
 on the [outcome report](#outcome-reports-optional): `{ "phase", "index",
@@ -1416,6 +1420,29 @@ the proxy's own: the answer carries none.
 
 `DNA_RELAY=false` makes the proxy ignore `x-d3-relay-to` and follow the
 status.
+
+### Response headers by slot
+
+A build whose record lists `response-header-slots` gets a [plan](#the-plan)'s response header steps as headers on a `200`
+pass or relay answer. A proxy's config names every header it reads, so there is a fixed number: two of each kind,
+`N` being `1` or `2`.
+
+| Header                | Holds                                                            |
+| --------------------- | ---------------------------------------------------------------- |
+| `x-d3-append-N-name`  | The header to add a value to, beside any the origin sent         |
+| `x-d3-append-N-value` | The value                                                        |
+| `x-d3-set-N-name`     | The header to replace                                            |
+| `x-d3-set-N-value`    | The value                                                        |
+| `x-d3-remove-N-name`  | The header to remove                                             |
+| the same, `-when`     | `html-200`, or absent. The step runs only on a `200` `text/html` |
+
+Removes run first, then sets, then appends, so a slot never undoes another kind's. Never run a slot whose name is
+[protected](#the-plan), and add `x-d3-edge` after them. Run them on the origin's answer only: not on an answer of DNA's own, and not on a
+relayed one. An empty name is an empty slot. `forwardAuthResponseSlots` in `packages/protocol` builds the headers; a
+required step that does not fit is the endpoint's to answer, since a proxy cannot.
+
+A build that lists `append-link` and not `response-header-slots` gets `x-d3-append-link` alone: one `link` value to add to every
+answer from the origin.
 
 ### The body is usually unattested
 

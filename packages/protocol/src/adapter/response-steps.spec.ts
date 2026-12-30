@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { RelayTarget, ResponseStep } from '../types';
+import vectors from '../vectors/response-steps.json';
 import { EDIT_BODY_MAX_BYTES } from './edit-body';
 import { NO_EXCLUSIONS } from './forward-all';
 import { renderTag } from './html-tag';
 import { requestFacts } from './local-rules';
+import { parsePlan } from './plan';
 import type { ResponseRelay } from './response-relay';
 import {
   applyResponseSteps,
@@ -292,4 +294,29 @@ describe('applyResponseSteps: headers', () => {
 
     expect(response.headers.get('link')).toBe('</a>; rel="next", </.well-known/poppy.json>; rel="alternate"');
   });
+});
+
+describe('the shared header step cases', () => {
+  const answerOf = (test: (typeof vectors.cases)[number]) => {
+    const headers = new Headers();
+    for (const [name, value] of Object.entries(
+      test.headers as unknown as Record<string, string | string[]>
+    )) {
+      for (const each of [value].flat()) headers.append(name, each);
+    }
+
+    return new Response(null, { status: test.status, headers });
+  };
+
+  // A `Response` cannot be built with a 101, so the platforms that see one run that case.
+  it.each(vectors.cases.filter(({ status }) => status !== 101).map((test) => [test.name, test] as const))(
+    '%s',
+    async (_, test) => {
+      const plan = parsePlan({ response: test.steps });
+      const { response, results } = await applyResponseSteps(answerOf(test), plan!.response, GET);
+
+      expect(results.map(({ outcome }) => outcome)).toEqual(test.outcomes);
+      for (const [name, value] of Object.entries(test.after)) expect(response.headers.get(name)).toBe(value);
+    }
+  );
 });
