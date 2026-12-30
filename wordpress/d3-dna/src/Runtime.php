@@ -1218,7 +1218,8 @@ final class Runtime
         // PHP writes the session, and frees its lock for the visitor's next request, only after this returns.
         if (function_exists('session_status') && session_status() === PHP_SESSION_ACTIVE) session_write_close();
 
-        $report = self::reportOf($state, headers_list(), http_response_code(), microtime(true));
+        // Read again: an answer PHP held whole runs its steps only as the finish above sends it.
+        $report = self::reportOf(self::$state, headers_list(), http_response_code(), microtime(true));
         $ch = curl_init($url);
         $headers = ['Content-Type: application/json', 'Expect:'];
         if ($settings['api_key'] !== null) $headers[] = 'Authorization: Bearer ' . Protocol::trim($settings['api_key']);

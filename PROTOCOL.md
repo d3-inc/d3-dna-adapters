@@ -1437,9 +1437,9 @@ pass or relay answer. A proxy's config names every header it reads, so there is 
 | the same, `-when`     | `html-200`, or absent. The step runs only on a `200` `text/html` |
 
 Removes run first, then sets, then appends, so a slot never undoes another kind's. Never run a slot whose name is
-[protected](#the-plan), and add `x-d3-edge` after them. Run them on the origin's answer only: not on an answer of DNA's own, and not on a
-relayed one. An empty name is an empty slot. `forwardAuthResponseSlots` in `packages/protocol` builds the headers; a
-required step that does not fit is the endpoint's to answer, since a proxy cannot.
+[protected](#the-plan) or holds a `*`, which a proxy may read as a wildcard, and add `x-d3-edge` after them. Run them on the origin's answer only: not on an answer of DNA's own, and not on a
+relayed one. An empty name is an empty slot. `forwardAuthResponseSlots` in `packages/protocol` builds the headers, so
+that this order ends where the plan's does; a required step that does not fit is the endpoint's to answer, since a proxy cannot.
 
 A build that lists `append-link` and not `response-header-slots` gets `x-d3-append-link` alone: one `link` value to add to every
 answer from the origin.

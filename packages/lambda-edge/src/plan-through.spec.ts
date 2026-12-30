@@ -63,7 +63,7 @@ describe('response header steps, through both functions', () => {
   });
 
   it('never touches a header CloudFront answers a 502 for', async () => {
-    const steps = ['via', 'warning', 'x-cache', 'x-amz-cf-id'].map((name) => ({
+    const steps = ['via', 'warning', 'x-cache', 'x-amz-cf-id', 'client-cert'].map((name) => ({
       do: 'header.set',
       name,
       value: 'x',
@@ -79,6 +79,7 @@ describe('response header steps, through both functions', () => {
     });
     expect(valueOf(await second(request), 'warning')).toBeNull();
     expect(valueOf(await second(request), 'x-cache')).toBeNull();
+    expect(valueOf(await second(request), 'client-cert')).toBeNull();
   });
 });
 
@@ -86,6 +87,14 @@ describe('a step this build cannot run', () => {
   it.each([
     ['a page edit', { response: [{ do: 'relay', to: 'llms', onFail: 'error' }] }],
     ['a request step', { request: [{ do: 'header.remove', name: 'x-debug', must: true }] }],
+    [
+      'a header CloudFront lets no function set',
+      { response: [{ do: 'header.set', name: 'x-cache', value: 'x', must: true }] },
+    ],
+    [
+      'a header CloudFront lets no function remove',
+      { response: [{ do: 'header.remove', name: 'via', must: true }] },
+    ],
     ['a step from a later contract', { response: [{ do: 'header.rename', name: 'x-a', must: true }] }],
   ])('answers 502 for %s that is required, with the receipt', async (_, plan) => {
     const answer = (await first({ action: 'pass', payment: RECEIPT, plan })) as CloudFrontResultResponse;

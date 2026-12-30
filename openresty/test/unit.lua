@@ -392,6 +392,14 @@ same("response steps: a protected name spelled with underscores is not run",
   outcomes_of(dna.run_response_steps(hidden.response, 200, policed)), { "unsupported", "unsupported" })
 check("response steps: a protected name spelled with underscores touches nothing", policed.content_security_policy == "x" and policed.set_cookie == nil)
 
+local empty = plan_of('{"response":[{"do":"header.set","name":"x-a","value":"","must":true},'
+  .. '{"do":"header.append","name":"x-a","value":""}]}')
+local kept = response_headers({ ["x-a"] = "1" })
+same("response steps: an empty value, which nginx cannot send, is not run",
+  outcomes_of(dna.run_response_steps(empty.response, 200, kept)), { "unsupported", "unsupported" })
+check("response steps: an empty value leaves the header alone, and a required one is told ahead",
+  read_header(kept, "x-a") == "1" and dna.required_step_unavailable(empty))
+
 local reported = dna.plan_results({ plan = plan_of(
   '{"request":[{"do":"header.nope"}],"response":[{"do":"header.nope"},{"do":"header.remove","name":"x-a"}]}') })
 check("plan report: a plan that never ran names every step, counted from 0 in its phase",

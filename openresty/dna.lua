@@ -1967,6 +1967,8 @@ end
 -- ngx.header reads `_` in a name as `-`, so `content_security_policy` would reach the protected header.
 function M.can_run_step(phase, step)
   if phase == "response" and step.name and string.find(step.name, "_", 1, true) then return false end
+  -- ngx.header drops a header set to an empty value.
+  if phase == "response" and step.value == "" then return false end
   return M.RUNNABLE_STEPS[phase][step["do"]] == true
 end
 

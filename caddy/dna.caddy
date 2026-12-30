@@ -65,10 +65,10 @@
 }
 
 # One slot: args are its vars' prefix and the header operation. The name must be
-# a header name and never one a step may not touch. A `when` this file does not
+# a header name without `*`, which Caddy reads as a wildcard, and never one a step may not touch. A `when` this file does not
 # know matches neither block, so the step does not run.
 (dna_step_guard) {
-	vars_regexp {vars.{args[0]}_name} "^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,256}$"
+	vars_regexp {vars.{args[0]}_name} "^[A-Za-z0-9!#$%&'+.^_`|~-]{1,256}$"
 	not vars_regexp {vars.{args[0]}_name} "(?i)^(?:access-control-.*|clear-site-data|connection|content-disposition|content-encoding|content-length|content-security-policy|content-security-policy-report-only|content-type|cross-origin-embedder-policy|cross-origin-opener-policy|cross-origin-resource-policy|host|keep-alive|location|nel|permissions-policy|proxy-authenticate|proxy-authorization|proxy-connection|referrer-policy|refresh|report-to|reporting-endpoints|set-cookie|strict-transport-security|te|trailer|transfer-encoding|upgrade|x-content-type-options|x-d3-edge|x-frame-options)$"
 }
 

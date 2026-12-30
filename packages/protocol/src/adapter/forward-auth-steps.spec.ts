@@ -57,6 +57,71 @@ describe('forwardAuthResponseSlots', () => {
     expect(forwardAuthResponseSlots([...full, step])).toBeNull();
   });
 
+  it.each<[string, ResponseStep[], Record<string, string> | null]>([
+    [
+      'a remove takes the place of the set before it',
+      [
+        { do: 'header.set', name: 'x-a', value: '1', must: true },
+        { do: 'header.remove', name: 'x-a', must: true },
+      ],
+      { 'x-d3-remove-1-name': 'x-a' },
+    ],
+    [
+      'set, remove and append leave the remove and the append',
+      [
+        { do: 'header.set', name: 'x-a', value: '1' },
+        { do: 'header.remove', name: 'x-a' },
+        { do: 'header.append', name: 'x-a', value: '2' },
+      ],
+      { 'x-d3-remove-1-name': 'x-a', 'x-d3-append-1-name': 'x-a', 'x-d3-append-1-value': '2' },
+    ],
+    [
+      'a set takes the place of an append and a set before it, which frees their slots',
+      [
+        { do: 'header.append', name: 'x-a', value: '1' },
+        { do: 'header.set', name: 'x-a', value: '2' },
+        { do: 'header.set', name: 'x-a', value: '3' },
+      ],
+      { 'x-d3-set-1-name': 'x-a', 'x-d3-set-1-value': '3' },
+    ],
+    [
+      'a remove before a set keeps both, as they run in that order',
+      [
+        { do: 'header.remove', name: 'x-a' },
+        { do: 'header.set', name: 'x-a', value: '1', when: HTML_200 },
+      ],
+      {
+        'x-d3-remove-1-name': 'x-a',
+        'x-d3-set-1-name': 'x-a',
+        'x-d3-set-1-value': '1',
+        'x-d3-set-1-when': 'html-200',
+      },
+    ],
+    [
+      'a conditional remove cannot follow a set that always runs',
+      [
+        { do: 'header.set', name: 'x-a', value: '1' },
+        { do: 'header.remove', name: 'x-a', when: HTML_200 },
+      ],
+      { 'x-d3-set-1-name': 'x-a', 'x-d3-set-1-value': '1' },
+    ],
+    [
+      'the same remove, required',
+      [
+        { do: 'header.set', name: 'x-a', value: '1' },
+        { do: 'header.remove', name: 'x-a', when: HTML_200, must: true },
+      ],
+      null,
+    ],
+  ])('ends where the plan does: %s', (_, steps, slots) => {
+    expect(forwardAuthResponseSlots(steps)).toEqual(slots);
+  });
+
+  it.each(['*', 'content-*'])('never carries %s, a name a proxy reads as a wildcard', (name) => {
+    expect(forwardAuthResponseSlots([{ do: 'header.remove', name }])).toEqual({});
+    expect(forwardAuthResponseSlots([{ do: 'header.remove', name, must: true }])).toBeNull();
+  });
+
   it('carries nothing for no steps', () => {
     expect(forwardAuthResponseSlots([])).toEqual({});
   });

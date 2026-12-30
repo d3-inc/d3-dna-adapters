@@ -242,13 +242,14 @@ nginx runs one Lua handler per phase in a location. Search your config for
 `_by_lua` first: a location that sets its own handler for a phase replaces
 DNA's there.
 
-| Its own               | What happens there                                                                               |
-| --------------------- | ------------------------------------------------------------------------------------------------ |
-| `access_by_lua`       | DNA never asks about requests to it                                                              |
-| header or body filter | A paid page keeps your caching; an MCP result gets no receipt; DNA changes nothing on the answer |
-| `log_by_lua`          | Nothing is reported                                                                              |
+| Its own                | What happens there                                                  |
+| ---------------------- | ------------------------------------------------------------------- |
+| `access_by_lua`        | DNA never asks about requests to it                                 |
+| `header_filter_by_lua` | A paid page keeps your caching; DNA changes no header of the answer |
+| `body_filter_by_lua`   | An MCP result gets no receipt                                       |
+| `log_by_lua`           | Nothing is reported                                                 |
 
-The error log names the path for the first two. Move your Lua to
+The error log names the path for the first three. Move your Lua to
 `rewrite_by_lua`, which DNA leaves free.
 
 ## `$request_uri` keeps our parameters

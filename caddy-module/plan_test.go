@@ -185,6 +185,15 @@ func TestReplacesAHeaderAHandlerWroteUncanonicalized(t *testing.T) {
 	}
 }
 
+func TestAppendsAfterAValueAHandlerWroteUncanonicalized(t *testing.T) {
+	header := http.Header{"x-order": {"origin"}}
+	runResponseSteps(header, originAnswer{status: 200}, []planStep{{do: stepHeaderAppend, name: "x-order", value: "dna"}})
+
+	if got := header.Values("X-Order"); len(header) != 1 || strings.Join(got, ", ") != "origin, dna" {
+		t.Fatalf("got %v", header)
+	}
+}
+
 func TestFindsNoWholeBodyToEdit(t *testing.T) {
 	cases := map[string]struct {
 		status int

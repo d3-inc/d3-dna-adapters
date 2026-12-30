@@ -35,7 +35,9 @@ export function edgeModeLeftOn(request: CloudFrontRequest): string | undefined {
 // CloudFront answers a 502 when a viewer-response function changes one of these.
 const READ_ONLY_RESPONSE_HEADERS: ReadonlySet<string> = new Set(['warning', 'via']);
 
-const mayChange = (name: string) => cloudFrontAcceptsHeader(name) && !READ_ONLY_RESPONSE_HEADERS.has(name);
+export function mayChangeResponseHeader(name: string): boolean {
+  return cloudFrontAcceptsHeader(name) && !READ_ONLY_RESPONSE_HEADERS.has(name.toLowerCase());
+}
 
 /**
  * What DNA wants on the site's own response: its header steps, then the receipt and cookies by the rules every
@@ -55,12 +57,12 @@ export function decorate(response: Pick<CloudFrontResponse, 'status' | 'headers'
   );
   const after = withPaymentHeaders(stepped, carried).headers;
   after.forEach((value, name) => {
-    if (name === 'set-cookie' || before.get(name) === value || !mayChange(name)) return;
+    if (name === 'set-cookie' || before.get(name) === value || !mayChangeResponseHeader(name)) return;
 
     headers[name] = [{ key: name, value }];
   });
   before.forEach((_, name) => {
-    if (!after.has(name) && mayChange(name)) delete headers[name];
+    if (!after.has(name) && mayChangeResponseHeader(name)) delete headers[name];
   });
 
   const added = after.getSetCookie().slice(before.getSetCookie().length);

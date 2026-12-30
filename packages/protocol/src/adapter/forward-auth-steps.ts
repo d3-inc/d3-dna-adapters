@@ -29,29 +29,73 @@ export function appendedLinks(steps: readonly ResponseStep[]): string | undefine
   return links.length === 0 ? undefined : links.join(', ');
 }
 
+/** A header step as a slot holds it. */
+interface SlotStep {
+  do: HeaderStep['do'];
+  name: string;
+  value?: string;
+  when?: string;
+}
+
+/** The proxy runs every remove, then every set, then every append. */
+const RUN_ORDER: readonly HeaderStep['do'][] = ['header.remove', 'header.set', 'header.append'];
+
 /**
  * The numbered headers that carry response steps to a proxy whose config runs them, or null when a required step does
  * not fit. A step that does not fit and is not required is left out.
  */
 export function forwardAuthResponseSlots(steps: readonly ResponseStep[]): Record<string, string> | null {
-  const headers: Record<string, string> = {};
-  const used: Record<string, number> = {};
+  let held: SlotStep[] = [];
   for (const step of steps) {
-    const when = isHeaderStep(step) ? slotCondition(step.when) : null;
-    const slot = isHeaderStep(step) ? SLOT_OF[step.do] : undefined;
-    const taken = slot === undefined ? 0 : (used[slot] ?? 0);
-    if (!isHeaderStep(step) || when === null || slot === undefined || taken === FORWARD_AUTH_SLOTS) {
-      if (isRequiredStep(step)) return null;
+    const next = isHeaderStep(step) ? heldWith(held, step, slotCondition(step.when)) : null;
+    if (next === null && isRequiredStep(step)) return null;
 
-      continue;
-    }
+    held = next ?? held;
+  }
 
-    used[slot] = taken + 1;
-    const prefix = `x-d3-${slot}-${taken + 1}`;
-    headers[`${prefix}-name`] = step.name;
-    if (step.do !== 'header.remove') headers[`${prefix}-value`] = step.value;
+  return slotHeaders(held, SLOT_OF);
+}
 
-    if (when !== undefined) headers[`${prefix}-when`] = when;
+/**
+ * The held steps with one more, so that the proxy's run order ends where the plan's order does; null when it cannot.
+ * A set or a remove takes the place of what it undoes.
+ */
+function heldWith(
+  held: readonly SlotStep[],
+  step: HeaderStep,
+  when: string | undefined | null
+): SlotStep[] | null {
+  // A proxy reads `*` in a name as a wildcard.
+  if (when === null || step.name.includes('*')) return null;
+
+  const undone = (each: SlotStep) =>
+    step.do !== 'header.append' && each.name === step.name && (when === undefined || each.when === when);
+  const kept = held.filter((each) => !undone(each));
+  const runsTooLate = kept.some(
+    (each) => each.name === step.name && RUN_ORDER.indexOf(each.do) > RUN_ORDER.indexOf(step.do)
+  );
+  const isFull = kept.filter((each) => each.do === step.do).length === FORWARD_AUTH_SLOTS;
+  if (runsTooLate || isFull) return null;
+
+  const { do: kind, name } = step;
+  return [...kept, { do: kind, name, when, ...(step.do === 'header.remove' ? {} : { value: step.value }) }];
+}
+
+function slotHeaders(
+  held: readonly SlotStep[],
+  slotOf: Readonly<Partial<Record<HeaderStep['do'], string>>>
+): Record<string, string> {
+  const headers: Record<string, string> = {};
+  for (const kind of RUN_ORDER) {
+    held
+      .filter((step) => step.do === kind)
+      .forEach(({ name, value, when }, index) => {
+        const prefix = `x-d3-${slotOf[kind]}-${index + 1}`;
+        headers[`${prefix}-name`] = name;
+        if (value !== undefined) headers[`${prefix}-value`] = value;
+
+        if (when !== undefined) headers[`${prefix}-when`] = when;
+      });
   }
 
   return headers;

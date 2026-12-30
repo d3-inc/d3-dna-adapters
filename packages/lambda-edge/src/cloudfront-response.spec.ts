@@ -26,6 +26,9 @@ describe('cloudFrontAcceptsHeader', () => {
     'x-edge-location',
     'X-Accel-Redirect',
     'x-real-ip',
+    'Client-Cert',
+    'client-cert-chain',
+    'cloudfront-viewer-cert-pem',
   ])('refuses %s', (name) => {
     expect(cloudFrontAcceptsHeader(name)).toBe(false);
   });

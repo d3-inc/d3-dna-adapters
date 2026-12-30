@@ -949,6 +949,8 @@ if (process.argv[2] === 'live') {
     'access-control-allow-origin',
     'x-d3-edge',
     'bad name',
+    '*',
+    'content-*',
   ]) {
     steps = await stepped(
       {
@@ -964,6 +966,7 @@ if (process.argv[2] === 'live') {
       `steps: never touches ${name}`,
       served(steps) &&
         h(steps, 'content-security-policy') === "default-src 'self'" &&
+        steps.res.headers.has('content-type') &&
         steps.res.headers.getSetCookie().join() === 'site_session=KEEP; Path=/' &&
         !steps.res.headers.has('location') &&
         !steps.res.headers.has('access-control-allow-origin') &&

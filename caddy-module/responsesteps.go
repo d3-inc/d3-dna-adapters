@@ -118,13 +118,25 @@ func applyHeaderStep(header http.Header, step planStep) bool {
 		removeHeader(header, step.name)
 		header.Set(step.name, step.value)
 	case stepHeaderAppend:
-		header.Add(step.name, step.value)
+		appendHeader(header, step.name, step.value)
 	case stepHeaderRemove:
 		removeHeader(header, step.name)
 	default:
 		return false
 	}
 	return true
+}
+
+// appendHeader adds a value after every value the answer has, whatever case each was written in.
+func appendHeader(header http.Header, name, value string) {
+	values := header.Values(name)
+	for each, more := range header {
+		if strings.EqualFold(each, name) && each != http.CanonicalHeaderKey(name) {
+			values = append(values, more...)
+			delete(header, each)
+		}
+	}
+	header[http.CanonicalHeaderKey(name)] = append(values, value)
 }
 
 // removeHeader reads names in any case, as a handler may have written one to the map uncanonicalized.

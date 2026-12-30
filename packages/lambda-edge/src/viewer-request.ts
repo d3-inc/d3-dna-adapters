@@ -20,6 +20,7 @@ import {
   type ClientDecision,
   type PaymentInstruction,
   type Plan,
+  type ResponseStep,
 } from '@d3-inc/d3-dna-protocol';
 import type { CloudFrontRequest, CloudFrontRequestEvent, CloudFrontRequestResult, Context } from 'aws-lambda';
 import { LAMBDA_EDGE_ADAPTER_NAME } from './adapter-name';
@@ -31,6 +32,7 @@ import { generatedResponseOf } from './cloudfront-response';
 import { resolveConfig, type LambdaEdgeConfig } from './config';
 import { decisionFetchFor } from './keep-alive-fetch';
 import { lastResortAnswer } from './last-resort';
+import { mayChangeResponseHeader } from './viewer-response';
 
 const log = edgeLogger('lambda-edge');
 
@@ -39,6 +41,11 @@ export interface ViewerRequestDeps {
   fetchImpl?: typeof fetch;
   now?: () => number;
   circuitBreaker?: CircuitBreakerOptions;
+}
+
+/** A header step the viewer-response function can run: CloudFront lets it change that header. */
+function isRunnableResponseStep(step: ResponseStep): step is CarriedStep {
+  return isHeaderStep(step) && mayChangeResponseHeader(step.name);
 }
 
 /** An answer of ours CloudFront would refuse for its size. Never the page: it may be priced. */
@@ -188,13 +195,16 @@ export function createViewerRequestHandler(config?: LambdaEdgeConfig, deps: View
     plan: Plan | undefined,
     payment: PaymentInstruction | undefined
   ): Promise<CloudFrontRequestResult> {
-    const steps = (plan?.response ?? []).filter(isHeaderStep);
+    const steps = (plan?.response ?? []).filter(isRunnableResponseStep);
     // This build relays nothing, so a relay that may not go without DNA answers as a failed one does.
     if (plannedRequestRelay(plan?.request ?? [])?.onFail === 'error') {
       return answerWith(relayUnavailableResponse(payment));
     }
 
-    const unrun = [...(plan?.request ?? []), ...(plan?.response ?? []).filter((step) => !isHeaderStep(step))];
+    const unrun = [
+      ...(plan?.request ?? []),
+      ...(plan?.response ?? []).filter((step) => !isRunnableResponseStep(step)),
+    ];
     if (unrun.some(isRequiredStep)) return answerWith(stepUnavailableResponse(payment));
 
     const passed = requestForOrigin(request, sent, 'pass');
