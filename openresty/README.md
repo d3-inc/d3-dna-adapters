@@ -92,26 +92,28 @@ checks their size. Your own MCP routes keep their usual limits and timeouts.
 
 Each needs its `env` line, which `dna.main.conf` already has:
 
-| Variable                    | Default                               | What it does                                                                                                 |
-| --------------------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `DNA_API_KEY`               | unset                                 | Your org's key. **Unset means pure passthrough**: nothing is asked.                                          |
-| `DNA_ENABLED`               | unset                                 | `false` turns DNA off without removing the key.                                                              |
-| `DNA_FAIL_MODE`             | `open`                                | `open`: serve the page when DNA can't answer. `closed`: answer `403` instead.                                |
-| `DNA_TIMEOUT_MS`            | `5000`                                | The limit on each step of asking DNA: connecting, sending, and each read.                                    |
-| `DNA_PAYMENT_TIMEOUT_MS`    | `15000`                               | The budget for a request that pays: settlement happens inside it.                                            |
-| `DNA_EXCLUDE_HEADERS`       | unset                                 | Comma-separated header names that never leave your server. Up to 128: past that, a warning in the error log. |
-| `DNA_EXCLUDE_COOKIES`       | unset                                 | Comma-separated cookie names that never leave your server. Up to 128, likewise.                              |
-| `DNA_SEND_HEADERS`          | unset                                 | Comma-separated headers whose value is always sent: see [What leaves your server](#what-leaves-your-server). |
-| `DNA_SEND_COOKIES`          | unset                                 | Comma-separated cookies whose value is always sent, likewise.                                                |
-| `DNA_DEBUG_LOG_RAW_PAYLOAD` | unset                                 | `true` keeps every request header (but the excluded and the credentials below) on DNA's record. Debug only.  |
-| `DNA_SAMPLE_RATE`           | `1`                                   | Share of requests sent for a decision, as 1/n: see [Sampling](#sampling).                                    |
-| `DNA_LOCAL_RULES`           | unset                                 | `false` ignores the block rules DNA sends ahead, so every request takes the call.                            |
-| `DNA_SEND_BODY`             | unset                                 | `false` keeps every request body on your server: see [What leaves your server](#what-leaves-your-server).    |
-| `DNA_ENDPOINT`              | `https://edge-api.d3.com/v1/decision` | Leave unset unless we give you another.                                                                      |
+| Variable                    | Default                               | What it does                                                                                                                  |
+| --------------------------- | ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `DNA_API_KEY`               | unset                                 | Your org's key. **Unset means pure passthrough**: nothing is asked.                                                           |
+| `DNA_ENABLED`               | unset                                 | `false` turns DNA off without removing the key.                                                                               |
+| `DNA_FAIL_MODE`             | `open`                                | `open`: serve the page when DNA can't answer. `closed`: answer `403` instead.                                                 |
+| `DNA_TIMEOUT_MS`            | `5000`                                | The limit on each step of asking DNA: connecting, sending, and each read.                                                     |
+| `DNA_PAYMENT_TIMEOUT_MS`    | `15000`                               | The budget for a request that pays: settlement happens inside it.                                                             |
+| `DNA_EXCLUDE_HEADERS`       | unset                                 | Comma-separated header names that never leave your server. Up to 128: past that, a warning in the error log.                  |
+| `DNA_EXCLUDE_COOKIES`       | unset                                 | Comma-separated cookie names that never leave your server. Up to 128, likewise.                                               |
+| `DNA_SEND_HEADERS`          | unset                                 | Comma-separated headers whose value is always sent: see [What leaves your server](#what-leaves-your-server).                  |
+| `DNA_SEND_COOKIES`          | unset                                 | Comma-separated cookies whose value is always sent, likewise.                                                                 |
+| `DNA_DEBUG_LOG_RAW_PAYLOAD` | unset                                 | `true` keeps every request header (but the excluded and the credentials below) on DNA's record. Debug only.                   |
+| `DNA_SAMPLE_RATE`           | `1`                                   | Share of requests sent for a decision, as 1/n: see [Sampling](#sampling).                                                     |
+| `DNA_LOCAL_RULES`           | unset                                 | `false` ignores the block rules DNA sends ahead, so every request takes the call.                                             |
+| `DNA_SEND_BODY`             | unset                                 | `false` keeps every request body on your server: see [What leaves your server](#what-leaves-your-server).                     |
+| `DNA_RELAY`                 | unset                                 | `false` never lets DNA answer in your upstream's place: see [Answers from DNA](#answers-from-dna-in-place-of-your-upstreams). |
+| `DNA_RELAY_CARRY`           | unset                                 | `true` lets such a request carry the visitor's cookies and login headers.                                                     |
+| `DNA_ENDPOINT`              | `https://edge-api.d3.com/v1/decision` | Leave unset unless we give you another.                                                                                       |
 
 If you upgrade by replacing only the Lua files, replace `dna.main.conf` too, or
-add `env DNA_SEND_BODY;`, `env DNA_SEND_HEADERS;` and `env DNA_SEND_COOKIES;` to
-your own: without its line nginx hides a setting, and it does nothing.
+add `env DNA_SEND_BODY;`, `env DNA_SEND_HEADERS;`, `env DNA_SEND_COOKIES;`,
+`env DNA_RELAY;` and `env DNA_RELAY_CARRY;` to your own: without its line nginx hides a setting, and it does nothing.
 
 ## Sampling
 
@@ -133,11 +135,13 @@ sends for each host, in `lua_shared_dict dna_profiles` so every nginx worker
 holds the same one. Its block rules answer `403` with no call, tagged
 `x-d3-edge: local-block`, and its sample rules set the rate per path or header.
 Once a minute a request a block rule matches takes the call instead, so a
-corrected profile arrives. If that call fails, the block answers.
+corrected profile arrives. If that call fails, the block answers. The same goes for
+its relay rules: see [Answers from DNA](#answers-from-dna-in-place-of-your-upstreams).
 
 | You set                                      | It wins over                                    |
 | -------------------------------------------- | ----------------------------------------------- |
 | `DNA_LOCAL_RULES=false`                      | every block rule                                |
+| `DNA_RELAY=false`                            | every relay rule                                |
 | `DNA_SAMPLE_RATE`                            | a sample rule with the same rate or a lower one |
 | `DNA_TIMEOUT_MS` or `DNA_PAYMENT_TIMEOUT_MS` | the profile's budget for it, and an `again`'s   |
 
@@ -157,6 +161,24 @@ A step this version can't run is skipped. If DNA marked it as required, the visi
 call, so `DNA_FAIL_MODE` applies.
 
 nginx writes `Server` and `Date` itself, so removing one of those leaves nginx's own.
+
+## Answers from DNA in place of your upstream's
+
+From 1.6.0 DNA can answer a request itself: a Markdown copy of a page for an agent, or an MCP server at a
+path of yours. The install sends that one request to DNA over HTTPS and streams the answer back, tagged
+`x-d3-edge: relay`. Your upstream isn't called. This is a [relay](../PROTOCOL.md#relay). One starts from a
+decision, or from a rule DNA sends ahead, with no call. It needs `lua-resty-http` 0.16 or later.
+
+**What it sends.** The visitor's request with its body, whole, whatever `DNA_SEND_BODY` says, since DNA is the
+one answering it. Your visitors' logins and cookies, your excluded names, and headers that read like a
+credential stay on your server. `DNA_RELAY_CARRY=true` lets DNA ask for all of those but your excluded names,
+so it can fetch the page a signed-in visitor would see.
+
+**When DNA doesn't answer.** A `GET` or `HEAD` goes to your upstream, tagged `fail-open`. Any other method has
+already sent its body, so it gets `502 {"error":"relay_unavailable"}`, as does a request DNA said must not
+reach your upstream. The host's relay rules then pause for a minute.
+
+`DNA_RELAY=false` turns every relay off.
 
 ## What leaves your server
 
@@ -187,12 +209,13 @@ it. The body goes whole, with whatever the visitor typed or uploaded in it, and
 your upstream gets it unchanged. One over 1 MiB is never sent: DNA is told it
 was too large. To keep every body on your server, set `DNA_SEND_BODY=false`. DNA
 is then told on each call that your site keeps bodies back, and decides without
-them.
+them. Set `DNA_RELAY=false` too, since a request DNA answers itself takes its body
+along.
 
 ## Response shape
 
 Every response carries `x-d3-edge`: `pass`, `block`, `fail-open`,
-`fail-closed`, `disabled`, `unsampled`, `local-block`, or for a priced route
+`fail-closed`, `disabled`, `unsampled`, `local-block`, `relay`, or for a priced route
 `payment-required`, `payment-redirect` or `payment-stub`. A blocked request
 gets a `403`:
 

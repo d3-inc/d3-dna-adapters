@@ -290,6 +290,8 @@ M.SETTING_NAMES = {
   send_body          = { "DNA_SEND_BODY" },
   send_headers       = { "DNA_SEND_HEADERS" },
   send_cookies       = { "DNA_SEND_COOKIES" },
+  relay              = { "DNA_RELAY" },
+  relay_carry        = { "DNA_RELAY_CARRY" },
 }
 
 local function first_setting(getenv, names, counts_empty)
@@ -370,6 +372,8 @@ function M.settings(getenv)
       headers = M.parse_exclusion_list(read(names.send_headers), true),
       cookies = M.parse_exclusion_list(read(names.send_cookies), false),
     },
+    relay = not is_switched_off(read(names.relay)),
+    relay_carry = read(names.relay_carry) == "true",
     chosen_by_site = {
       timeout_ms = read(names.timeout_ms) ~= nil,
       payment_timeout_ms = read(names.payment_timeout_ms) ~= nil,
@@ -435,17 +439,20 @@ function M.read_cookie(header, name)
   end
 end
 
--- stripOwnCookies: by name as read, never a prefix, so `__Host-d3person =x` goes too.
-function M.strip_own_cookies(header)
+-- cookieHeaderWithout: the header without each cookie `drop` names, or nil when none is left. By name as read,
+-- never a prefix, so `__Host-d3person =x` goes too.
+function M.cookies_without(header, drop)
   local kept = {}
   for _, pair in ipairs(split(header, ";")) do
     local trimmed = trim(pair)
-    if #trimmed > 0 and not is_namespace_cookie(cookie_name(trimmed)) then kept[#kept + 1] = trimmed end
+    if #trimmed > 0 and not drop(cookie_name(trimmed)) then kept[#kept + 1] = trimmed end
   end
 
   if #kept == 0 then return nil end
   return table.concat(kept, "; ")
 end
+
+function M.strip_own_cookies(header) return M.cookies_without(header, is_namespace_cookie) end
 
 -- Whether the jar holds anything of ours, which is what makes a strip worth doing.
 function M.holds_own_cookie(header)
@@ -1010,6 +1017,16 @@ local function content_digest(body)
   return "sha-256=:" .. ngx.encode_base64(digest:final()) .. ":"
 end
 
+-- ownCredentialHeaders: our two cookies as the headers they travel to DNA under.
+local function own_credential_headers(cookie)
+  local headers = {}
+  for _, own in ipairs({ { PAY_SESSION_COOKIE, PAY_SESSION_HEADER }, { PERSON_PASS_COOKIE, PERSON_PASS_HEADER } }) do
+    local value = M.read_cookie(cookie, own[1])
+    if value ~= nil and #value > 0 and #value <= COOKIE_TOKEN_MAX then headers[own[2]] = value end
+  end
+  return headers
+end
+
 -- req: method, url (path and query), host, ip, secure, entries, body; opts: revision, exclude, send_values, debug.
 function M.extract(req, opts)
   local revision = opts.revision
@@ -1020,10 +1037,7 @@ function M.extract(req, opts)
     or allowlisted(by_name)
   local headers, dropped = forwarded.headers, forwarded.droppedHeaders
 
-  for _, own in ipairs({ { PAY_SESSION_COOKIE, PAY_SESSION_HEADER }, { PERSON_PASS_COOKIE, PERSON_PASS_HEADER } }) do
-    local value = M.read_cookie(by_name["cookie"], own[1])
-    if value ~= nil and #value > 0 and #value <= COOKIE_TOKEN_MAX then headers[own[2]] = value end
-  end
+  for name, value in pairs(own_credential_headers(by_name["cookie"])) do headers[name] = value end
 
   -- Overwritten whenever there is a body or a claimed digest: a forged one never passes through.
   -- Whatever the method: nginx passes a GET's body on too.
@@ -1376,6 +1390,7 @@ local EVERYDAY_HEADER_PREFIXES = { "sec-", "x-forwarded-", "cf-", "x-vercel-" }
 
 local MATCH_KEYS   = set_of({ "path", "method", "header", "query", "cookie" })
 local BLOCK_KEYS   = set_of({ "id", "then", "match" })
+local RELAY_KEYS   = set_of({ "id", "then", "to", "budgetMs", "onFail", "carry", "match" })
 local SAMPLE_KEYS  = set_of({ "id", "then", "rate", "match" })
 local BUDGET_KEYS  = set_of({ "decisionMs", "payingMs" })
 local CREDENTIAL_KEYS = set_of({ "header", "cookie" })
@@ -1521,7 +1536,7 @@ local function parse_match(raw)
   return match
 end
 
--- A block on every path would take the site down, and `sendBody` on every path would send every upload.
+-- A block or relay on every path would take the site down, and `sendBody` on every path would send every upload.
 local function names_paths(match)
   local path = match.path
   if path == nil then return false end
@@ -1538,6 +1553,12 @@ local function parse_rule(raw)
   if raw["then"] == "block" then
     if not has_only(raw, BLOCK_KEYS) or not names_paths(match) then return nil end
     return { id = raw.id, ["then"] = "block", match = match }
+  end
+
+  if raw["then"] == "relay" then
+    if not has_only(raw, RELAY_KEYS) or not names_paths(match) then return nil end
+    local target = M.parse_relay_target(raw)
+    return target and { id = raw.id, ["then"] = "relay", target = target, match = match }
   end
 
   if raw["then"] == "sample" then
@@ -1654,7 +1675,7 @@ M.SCRIPT_SOURCE_PREFIX = "/.well-known/d3/"
 
 -- What this build can run. A step it can read and not run is `unsupported`, as one it cannot read is.
 M.RUNNABLE_STEPS = {
-  request = set_of({}),
+  request = set_of({ "relay" }),
   response = set_of({ "header.set", "header.append", "header.remove" }),
 }
 
@@ -1978,6 +1999,13 @@ function M.planned_relay(plan)
   return last and last["do"] == "relay" and last or nil
 end
 
+-- requestResults: a relay's outcome is what became of it; every other step this build runs always applies.
+function M.request_results(steps, relayed)
+  return M.step_results("request", steps, function(step)
+    return step["do"] == "relay" and relayed or "applied"
+  end)
+end
+
 -- Whether a step the answer may not go without cannot run here: told before the origin is called.
 function M.required_step_unavailable(plan)
   for _, step in ipairs(plan.request) do
@@ -2023,6 +2051,11 @@ function M.condition_holds(when, status, content_type)
   return when.type == nil or contains(when.type, media_type_of(content_type))
 end
 
+local function joined(value)
+  if type(value) == "table" then return table.concat(value, ", ") end
+  return value
+end
+
 -- `headers` reads and writes as ngx.header does. Appended on one line, since ngx.header keeps the last of a list for
 -- a header nginx holds as one value.
 local function apply_header_step(headers, step)
@@ -2031,8 +2064,7 @@ local function apply_header_step(headers, step)
   elseif step["do"] == "header.set" then
     headers[step.name] = step.value
   else
-    local held = headers[step.name]
-    if type(held) == "table" then held = table.concat(held, ", ") end
+    local held = joined(headers[step.name])
     headers[step.name] = held and held .. ", " .. step.value or step.value
   end
 end
@@ -2207,6 +2239,7 @@ end
 
 local function is_switched_on(rule, switches)
   if rule["then"] == "block" then return switches.blocks end
+  if rule["then"] == "relay" then return switches.relays end
   return switches.site_sample_rate == nil or rule.rate > switches.site_sample_rate
 end
 
@@ -2228,7 +2261,8 @@ function M.unreadable_path_outcome(profile, facts, switches)
   return { kind = "sample", ruleId = highest.id, rate = highest.rate }
 end
 
--- localOutcome: { kind = "block", ruleId }, { kind = "sample", ruleId, rate } or { kind = "none" }.
+-- localOutcome: { kind = "block", ruleId }, { kind = "relay", ruleId, target }, { kind = "sample", ruleId, rate }
+-- or { kind = "none" }.
 function M.local_outcome(profile, facts, switches)
   if facts.path == nil then return M.unreadable_path_outcome(profile, facts, switches) end
   if M.is_exempt_path(facts.path) then return M.NO_LOCAL_OUTCOME end
@@ -2236,6 +2270,7 @@ function M.local_outcome(profile, facts, switches)
   for _, rule in ipairs(profile.rules) do
     if is_switched_on(rule, switches) and M.matches_request(rule.match, facts) then
       if rule["then"] == "block" then return { kind = "block", ruleId = rule.id } end
+      if rule["then"] == "relay" then return { kind = "relay", ruleId = rule.id, target = rule.target } end
       return { kind = "sample", ruleId = rule.id, rate = rule.rate }
     end
   end
@@ -2244,10 +2279,12 @@ function M.local_outcome(profile, facts, switches)
 end
 
 -- What the site set itself: DNA_LOCAL_RULES=false skips block rules, and its own DNA_SAMPLE_RATE
--- lets a sample rule apply only where the rule raises it.
-function M.local_rule_switches(settings)
+-- lets a sample rule apply only where the rule raises it. `relays` is false where this build cannot relay, or the
+-- host's relays are paused.
+function M.local_rule_switches(settings, relays)
   return {
     blocks = settings.local_rules,
+    relays = relays,
     site_sample_rate = settings.chosen_by_site.sample_rate and settings.sample_rate or nil,
   }
 end
@@ -2428,6 +2465,8 @@ end
 M.PROFILE_DICT = "dna_profiles"
 -- The longest a host goes without a call while requests arrive that a block rule or sampling would answer without one.
 M.PROFILE_REFRESH_S = 60
+-- How long a host's relay rules give way after a relay fails, so a service that is down costs one request a minute.
+M.RELAY_PAUSE_S = 60
 local PROFILE_MAX_HOSTS_PER_WORKER = 256
 
 local function worker_dict(size, adds_per_ttl)
@@ -2451,7 +2490,7 @@ local function worker_dict(size, adds_per_ttl)
   }
 end
 
-local per_worker_profiles = worker_dict(3 * PROFILE_MAX_HOSTS_PER_WORKER, PROFILE_MAX_HOSTS_PER_WORKER)
+local per_worker_profiles = worker_dict(4 * PROFILE_MAX_HOSTS_PER_WORKER, PROFILE_MAX_HOSTS_PER_WORKER)
 local parsed_profiles = lrucache.new(PROFILE_MAX_HOSTS_PER_WORKER)
 
 local function profile_dict()
@@ -2539,6 +2578,10 @@ end
 function M.note_call(host, held)
   profile_dict():set(refresh_key(host, held), true, M.PROFILE_REFRESH_S)
 end
+
+-- pauseRelays, relaysPaused: shared as widely as the profile whose rules they switch off.
+function M.pause_relays(host) profile_dict():set("s:" .. host, true, M.RELAY_PAUSE_S) end
+function M.relays_paused(host) return profile_dict():get("s:" .. host) == true end
 
 -- ── The phases ───────────────────────────────────────────────────────────────
 
@@ -2688,7 +2731,7 @@ end
 
 -- Our build of this install, by its own version. A copy you change sends a type of its own (PROTOCOL.md, Naming your adapter).
 -- Only the full install sends it: web_bot_auth_verify.lua runs revision 1, a different build.
-local DNA_ADAPTER = "openresty:1.5.0"
+local DNA_ADAPTER = "openresty:1.6.0"
 
 local function post_decision(settings, payload, budget_ms, sample_rate)
   local httpc = http.new()
@@ -2735,21 +2778,29 @@ function M.site_mcp_body(body)
   if body.data and #body.data <= SITE_MCP_BODY_MAX_BYTES then return body.data end
 end
 
+-- The decision URL's own host and port, reached over HTTPS with our key, or nil.
+local function dna_https_host(settings)
+  if not http or not M.site_mcp_http_supported(http._VERSION) then return nil end
+  local endpoint = settings.endpoint
+  if not settings.api_key or not endpoint then return nil end
+  if not endpoint:match("^https://") or endpoint:match("^https://[^/?#]*@") then return nil end
+  local parts = http:parse_uri(endpoint)
+  if not parts or not parts[2]:match("^[%w.%-]+$") or not parts[4]:match("^/") then return nil end
+  return { host = parts[2], port = parts[3] }
+end
+
 function M.site_mcp_target(settings, scheme, authority, origin)
   local site = string.lower((string.gsub(authority or "", ":443$", "")))
   if scheme ~= "https" or not site:match("^[a-z0-9.%-]+$") or (origin and origin ~= "https://" .. site) then
     return nil, 403
   end
-  if not http or not M.site_mcp_http_supported(http._VERSION) then return nil, 404 end
-  if not settings.api_key or not settings.endpoint then return nil, 404 end
   for _, name in ipairs({ "content-type", "mcp-session-id", "mcp-protocol-version" }) do
     if contains(settings.exclude.headers, name) then return nil, 404 end
   end
-  local endpoint = settings.endpoint
-  if not endpoint:match("^https://") or endpoint:match("^https://[^/?#]*@") then return nil, 404 end
-  local parts = http:parse_uri(endpoint)
-  if not parts or not parts[2]:match("^[%w.%-]+$") or not parts[4]:match("^/") then return nil, 404 end
-  return { host = parts[2], port = parts[3], site = site }
+  local target = dna_https_host(settings)
+  if target == nil then return nil, 404 end
+  target.site = site
+  return target
 end
 
 function M.site_mcp_headers(settings, target, incoming, ip)
@@ -2847,6 +2898,203 @@ local function respond(built)
   return ngx.exit(ngx.HTTP_OK)
 end
 
+-- ── Relay (relay.ts) ─────────────────────────────────────────────────────────
+
+M.RELAY_PATH = "/v1/relay"
+-- On an answer DNA means the visitor to see. Anything else is an error of the relay itself.
+M.RELAY_MARKER = "x-d3-relay"
+-- The longest a relayed answer may go quiet once it has begun.
+local RELAY_IDLE_MS = 120000
+
+-- relayEndpoint: nil when relay is switched off, or nothing would authenticate it over HTTPS.
+function M.relay_endpoint(settings)
+  local at = settings.relay and dna_https_host(settings) or nil
+  if at == nil then return nil end
+  at.bearer, at.exclude, at.carry_allowed = settings.api_key, settings.exclude, settings.relay_carry
+  return at
+end
+
+-- A failed relay's body is already sent for any other method.
+function M.can_fall_back_to_origin(method, target)
+  return target.onFail ~= "error" and (method == "GET" or method == "HEAD")
+end
+
+-- An upstream or DNA may read `X_D3_Host` as `X-D3-Host`, so a name is judged by its hyphenated spelling.
+local function hyphenated(name) return (string.gsub(string.lower(name), "_", "-")) end
+
+local function is_relayed(name, exclude, carries)
+  local plain = hyphenated(name)
+  if HOP_BY_HOP_HEADERS[plain] or plain == "expect" then return false end
+  if contains(exclude.headers, name) or contains(exclude.headers, plain) then return false end
+  if string.sub(plain, 1, 5) == "x-d3-" or string.sub(plain, 1, 6) == "d3pay-" then return false end
+  if plain == "authorization" or plain == "cookie" then return carries end
+  if NEVER_FORWARDED[plain] then return false end
+  -- The session it names is one of the MCP server the relay answers for, which is DNA's own.
+  return carries or plain == "mcp-session-id" or not is_held_header(plain)
+end
+
+-- relayRequestHeaders. `request`: method, uri, host, ip and header entries, as the visitor sent them.
+function M.relay_headers(request, at, target)
+  local carries = target.carry == "all" and at.carry_allowed
+  local headers = {}
+  for _, entry in ipairs(request.entries) do
+    if is_relayed(entry[1], at.exclude, carries) then headers[entry[1]] = entry[2] end
+  end
+
+  -- Ours travel as their headers, never as cookies.
+  if headers.cookie then
+    headers.cookie = M.cookies_without(headers.cookie, function(name)
+      return is_namespace_cookie(name) or contains(at.exclude.cookies, name)
+    end)
+  end
+  local by_name = entry_lookup(request.entries)
+  for name, value in pairs(own_credential_headers(by_name["cookie"])) do headers[name] = value end
+
+  -- The relay's own Authorization is our key, so a carried one travels under a name only we set.
+  if headers.authorization then headers["x-d3-carry-authorization"] = headers.authorization end
+  headers.authorization = "Bearer " .. at.bearer
+  headers["x-d3-relay-service"] = target.to
+  headers["x-d3-method"] = request.method
+  headers["x-d3-host"] = request.host
+  headers["x-d3-uri"] = request.uri
+  headers["x-d3-real-ip"] = request.ip
+  return headers
+end
+
+-- servedAnswer: the headers the visitor gets, or nil for an answer DNA did not mark as served.
+function M.relayed_answer_headers(headers)
+  if headers[M.RELAY_MARKER] ~= "served" then return nil end
+
+  local out = {}
+  for name, value in pairs(headers) do
+    local plain = hyphenated(name)
+    if not HOP_BY_HOP_HEADERS[plain] and plain ~= M.RELAY_MARKER and plain ~= M.REF_HEADER then out[plain] = value end
+  end
+  out["x-d3-edge"] = "relay"
+  return out
+end
+
+-- The visitor's body whole: from memory, or read from nginx's file as it is sent. nil and an error for one it
+-- cannot read, which is never sent as empty.
+function M.relay_body(method)
+  if method == "GET" or method == "HEAD" then return "", 0 end
+  ngx.req.read_body()
+  local data = ngx.req.get_body_data()
+  if data then return data, #data end
+
+  local path = ngx.req.get_body_file()
+  if path == nil then return "", 0 end
+  local f = io.open(path, "rb")
+  if not f then return nil, "cannot read the request body from disk" end
+
+  local size = f:seek("end")
+  f:seek("set")
+  return function()
+    local chunk = f:read(BODY_CHUNK)
+    if chunk == nil then f:close() end
+    return chunk
+  end, size
+end
+
+local function connect_and_send(at, budget_ms, request)
+  local client = http.new()
+  client:set_timeout(budget_ms)
+  local connected, connect_error = client:connect({
+    scheme = "https", host = at.host, port = at.port, ssl_server_name = at.host, ssl_verify = true,
+  })
+  if not connected then return nil, connect_error or "cannot connect" end
+
+  local res, request_error = client:request(request)
+  if res then return res, nil, client end
+  client:close()
+  return nil, request_error or "no answer"
+end
+
+-- Sends the request to DNA's relay. The answer to serve, its headers and its connection, or nothing when it is not
+-- served, which pauses the host's relay rules.
+local function open_relay(at, target, request, profile_host)
+  local body, size = M.relay_body(request.method)
+  local res, err, client = nil, size, nil
+  if body ~= nil then
+    local headers = M.relay_headers(request, at, target)
+    -- Empty rather than absent, or lua-resty-http would put its own name there.
+    headers["user-agent"] = headers["user-agent"] or ""
+    if size > 0 then headers["content-length"] = tostring(size) end
+    local budget_ms = target.budgetMs or M.RELAY_BUDGET_MS.default
+    res, err, client = with_deadline(budget_ms, connect_and_send, at, budget_ms,
+      { method = request.method, path = M.RELAY_PATH, headers = headers, body = size > 0 and body or nil })
+  end
+
+  local answer_headers = res and M.relayed_answer_headers(res.headers)
+  if answer_headers then return { res = res, headers = answer_headers, client = client } end
+
+  if client then client:close() end
+  -- A body this server cannot read says nothing of DNA's relay.
+  if profile_host and body ~= nil then M.pause_relays(profile_host) end
+  M.log_every("relay " .. target.to, 10, ngx.WARN, "dna: relay ", target.to, " not served (",
+    err or ("HTTP " .. res.status), "), and again until this stops")
+  return nil
+end
+
+-- withPaymentHeaders over a relayed answer: set beside what DNA's service answered.
+local function add_receipt_to_relayed(payment)
+  local paid_headers = M.header_safe_payment_headers(payment and payment.headers)
+  local cookies = M.payment_set_cookies(payment)
+  if next(paid_headers) == nil and #cookies == 0 then return end
+
+  for name, value in pairs(paid_headers) do
+    local lowered = string.lower(name)
+    if lowered ~= "set-cookie" then
+      local held = M.MERGED_HEADERS[lowered] and joined(ngx.header[name]) or nil
+      ngx.header[name] = held and held .. ", " .. value or value
+    end
+  end
+  if #cookies > 0 then
+    local held = ngx.header["Set-Cookie"]
+    local all = type(held) == "table" and copy(held) or { held }
+    for _, cookie in ipairs(cookies) do all[#all + 1] = cookie end
+    ngx.header["Set-Cookie"] = all
+  end
+  ngx.header["Cache-Control"] = M.private_cache_control(joined(ngx.header["Cache-Control"]))
+end
+
+-- Whether the answer reached its own end: one cut short must not look whole to the visitor.
+local function stream_body(res)
+  local framed = res.headers["Content-Length"] ~= nil or http.transfer_encoding_is_chunked(res.headers)
+  while res.body_reader do
+    local chunk, err = res.body_reader(BODY_CHUNK)
+    if chunk and chunk ~= "" then
+      -- A visitor who left ends the relay.
+      if not ngx.print(chunk) or not ngx.flush(true) then return false end
+    end
+    if err then return err == "closed" and not framed end
+    if not chunk then return true end
+  end
+  return true
+end
+
+local function send_relayed(relayed, payment)
+  relayed.client:set_timeout(RELAY_IDLE_MS)
+  ngx.status = relayed.res.status
+  for name, value in pairs(relayed.headers) do ngx.header[name] = value end
+  add_receipt_to_relayed(payment)
+  ngx.header["x-d3-edge"] = "relay"
+  -- Lua would otherwise fill in nginx's default_type.
+  if relayed.headers["content-type"] == nil then ngx.header["Content-Type"] = nil end
+  ngx.send_headers()
+  ngx.flush(true)
+  return stream_body(relayed.res)
+end
+
+-- Streams DNA's answer and ends the request. An error here must not reach dna_access.lua, which would call the
+-- origin after part of this answer went out.
+local function serve_relayed(relayed, payment)
+  local ok, whole = pcall(send_relayed, relayed, payment)
+  relayed.client:close()
+  if not ok then ngx.log(ngx.ERR, "dna: a relayed answer broke off: ", whole) end
+  return ngx.exit(ok and whole and ngx.HTTP_OK or ngx.ERROR)
+end
+
 local function is_decision(decision)
   return is_record(decision) and (decision.action == "pass" or decision.action == "block")
 end
@@ -2894,14 +3142,39 @@ function M.access(revision, has_relay)
   local holds_profiles = revision == M.ADAPTER_SET and profile_host ~= nil
   local profile = holds_profiles and M.held_profile(profile_host) or nil
   local facts = M.request_facts(method, request_uri, entries, settings.exclude)
-  local outcome = profile and M.local_outcome(profile, facts, M.local_rule_switches(settings)) or M.NO_LOCAL_OUTCOME
+  local relay_at = revision == M.ADAPTER_SET and M.relay_endpoint(settings) or nil
+  local outcome = M.NO_LOCAL_OUTCOME
+  if profile then
+    local relays = relay_at ~= nil and not M.relays_paused(profile_host)
+    outcome = M.local_outcome(profile, facts, M.local_rule_switches(settings, relays))
+  end
   -- Not reported: the endpoint already applies the same rule, and a refresh turn is how it corrects one.
   local rate = M.sample_rate_for(outcome, settings.sample_rate)
   local always_sent = M.always_sent(by_name, { M.path_of(request_uri), ngx.var.uri })
-  local refresh = holds_profiles and (outcome.kind == "block" or (rate < 1 and not always_sent))
+  local refresh = holds_profiles and (outcome.kind == "block" or outcome.kind == "relay" or (rate < 1 and not always_sent))
     and M.claim_refresh(profile_host, profile ~= nil)
   if refresh then rate = 1 end
   if outcome.kind == "block" and not refresh then return respond(M.local_block_answer(outcome.ruleId)) end
+
+  local relayable = { method = method, uri = request_uri, host = host, ip = ngx.var.remote_addr, entries = entries }
+  -- Whether the profile's relay rule answered. Where it did not, the origin may still serve the request.
+  local function answer_by_relay_rule(payment)
+    local relayed = open_relay(relay_at, outcome.target, relayable, profile_host)
+    if relayed then
+      serve_relayed(relayed, payment)
+      return true
+    end
+    if M.can_fall_back_to_origin(method, outcome.target) then return false end
+
+    respond(M.with_payment_headers(M.fail_closed_answer("relay_unavailable"), payment))
+    return true
+  end
+
+  local relay_rule_failed = false
+  if outcome.kind == "relay" and not refresh then
+    if answer_by_relay_rule(nil) then return end
+    relay_rule_failed = true
+  end
 
   local body = M.read_body(method, by_name["content-type"])
   local request = {
@@ -2971,15 +3244,18 @@ function M.access(revision, has_relay)
     return send(M.unreadable_call_answer(mcp.unreadable_reason))
   end
 
-  local drawn = M.draw_sample_rate(rate, paying, always_sent)
   -- No decision and no report: an unsampled request costs what the install costs uninstalled.
-  if drawn == nil then
+  local function serve_undecided(mode)
     to_origin()
-    state.mode = "unsampled"
+    state.mode = mode
     state.no_report = true
-    ngx.header["x-d3-edge"] = "unsampled"
-    return
+    ngx.header["x-d3-edge"] = mode
   end
+
+  if relay_rule_failed then return serve_undecided("fail-open") end
+
+  local drawn = M.draw_sample_rate(rate, paying, always_sent)
+  if drawn == nil then return serve_undecided("unsampled") end
   local stated_rate = (settings.sample_rate < 1 or rate < 1) and drawn or nil
 
   local budgets = M.decision_budgets(settings, profile)
@@ -3020,6 +3296,12 @@ function M.access(revision, has_relay)
 
   -- `payment` is that of a decision whose plan was refused: the agent may have paid, and the receipt is its proof.
   local function answer_failed_call(payment)
+    -- The rule the once-a-minute call stood in for answers, and is not reported, as without the call.
+    if refresh and outcome.kind == "relay" then
+      state.no_report = true
+      if answer_by_relay_rule(payment) then return end
+    end
+
     -- The once-a-minute call is no failure of a request sampling would have let through uncalled.
     local failed = M.failed_call_answer(refresh and outcome.kind == "block" and outcome.ruleId, paying,
       refresh and "open" or settings.fail_mode)
@@ -3070,17 +3352,29 @@ function M.access(revision, has_relay)
     return answer_failed_call(payment)
   end
 
+  local passed_mode = "pass"
   if plan then
     state.plan = plan
     if M.required_step_unavailable(plan) then
       return send(M.with_payment_headers(M.fail_closed_answer("step_unavailable"), payment))
     end
 
-    -- This build relays nothing, so a relay that may not go without DNA answers as a failed one does.
     local relay = M.planned_relay(plan)
-    if relay and relay.onFail == "error" then
+    local relayed = relay and relay_at and open_relay(relay_at, relay, relayable, profile_host)
+    if relayed then
+      state.mode, state.relayed = "relay", true
+      state.request_results = M.request_results(plan.request, "applied")
+      return serve_relayed(relayed, payment)
+    end
+
+    -- With no relay to call nothing was sent, so any method may still go to the origin.
+    local origin_may_serve = relay == nil or (relay_at == nil and relay.onFail ~= "error")
+      or (relay_at ~= nil and M.can_fall_back_to_origin(method, relay))
+    state.request_results = M.request_results(plan.request, relay_at and "failed" or "unsupported")
+    if not origin_may_serve then
       return send(M.with_payment_headers(M.fail_closed_answer("relay_unavailable"), payment))
     end
+    if relay and relay_at then passed_mode = "fail-open" end
   end
 
   to_origin()
@@ -3092,20 +3386,14 @@ function M.access(revision, has_relay)
     if state.mcp_edits then ngx.req.clear_header("Accept-Encoding") end
   end
 
-  state.mode = "pass"
-  ngx.header["x-d3-edge"] = "pass"
+  state.mode = passed_mode
+  ngx.header["x-d3-edge"] = passed_mode
   -- From revision 2 DNA may pass before working out who is asking (ADR 0072): no verdict, no headers.
   local verdict = decision.verdict
   if M.is_record(verdict) then
     ngx.req.set_header("X-D3-Tier", type(verdict.tier) == "string" and verdict.tier or "")
     ngx.req.set_header("X-D3-Identity", type(verdict.identity) == "string" and verdict.identity or "")
   end
-end
-
-local function response_cache_control()
-  local value = ngx.header["Cache-Control"]
-  if type(value) == "table" then return table.concat(value, ", ") end
-  return value
 end
 
 -- The origin's response headers: a paid page narrowed to private caching, and an
@@ -3121,7 +3409,7 @@ function M.header_filter()
   ngx.ctx.dna = state
   state.response_half = true
 
-  if state.answer then return end
+  if state.answer or state.relayed then return end
   -- The origin's answer first, then what is ours to add to it.
   if state.plan then
     state.response_results = M.run_response_steps(state.plan.response, ngx.status, ngx.header)
@@ -3133,7 +3421,7 @@ function M.header_filter()
     for name, value in pairs(state.payment_headers) do
       if not M.MERGED_HEADERS[string.lower(name)] then ngx.header[name] = value end
     end
-    ngx.header["Cache-Control"] = M.private_cache_control(response_cache_control())
+    ngx.header["Cache-Control"] = M.private_cache_control(joined(ngx.header["Cache-Control"]))
   end
 
   local edits = state.mcp_edits
@@ -3159,7 +3447,7 @@ function M.header_filter()
   for _, name in ipairs({ "Content-Length", "Content-Digest", "Repr-Digest", "Content-MD5", "ETag" }) do
     ngx.header[name] = nil
   end
-  if edits.meta then ngx.header["Cache-Control"] = M.private_cache_control(response_cache_control()) end
+  if edits.meta then ngx.header["Cache-Control"] = M.private_cache_control(joined(ngx.header["Cache-Control"])) end
 end
 
 -- The origin's MCP result: held whole up to the cap and given the receipt in its
@@ -3212,12 +3500,6 @@ local function post_report(premature, url, api_key, body)
   end
 end
 
-local function response_header(name)
-  local value = ngx.header[name]
-  if type(value) == "table" then return table.concat(value, ", ") end
-  return value
-end
-
 -- After the response: reports what the visitor got to /v1/report, without delaying anyone.
 function M.log()
   local uri = ngx.var.uri
@@ -3260,8 +3542,8 @@ function M.log()
     method = state.method,
     mode = state.mode,
     status = ngx.status,
-    contentType = response_header("Content-Type"),
-    contentLength = tonumber(response_header("Content-Length")) or tonumber(ngx.var.body_bytes_sent),
+    contentType = joined(ngx.header["Content-Type"]),
+    contentLength = tonumber(joined(ngx.header["Content-Length"])) or tonumber(ngx.var.body_bytes_sent),
   }
 
   if state.plan and state.plan.report then report.steps = M.plan_results(state) end

@@ -954,6 +954,119 @@
           "openresty/test/unit.lua: response steps: a protected name spelled with underscores touches nothing"
         ]
       }
+    },
+    {
+      "since": "1.6.0",
+      "sends": 3,
+      "proves": {
+        "credentials": [
+          "openresty/test/run.mjs: pass: our cookies on their own headers",
+          "openresty/test/run.mjs: pass: the origin gets the verdict, not the credentials",
+          "openresty/test/run.mjs: strip: no payment header, mirrored key or cookie of ours at the origin",
+          "openresty/test/run.mjs: strip: our params gone, the rest in order",
+          "openresty/test/run.mjs: ${scenario}: still no credential at the origin"
+        ],
+        "namespace": [
+          "openresty/test/parity.cases.ts: ours ride outside the shared cookie cap",
+          "openresty/test/parity.cases.ts: the id we set outlasts cookies wearing our prefix",
+          "openresty/test/parity.cases.ts: a host-scoped id outlasts them too",
+          "openresty/test/run.mjs: ours: ${name} alone reaches DNA on ${scenario}, and never the origin",
+          "openresty/test/run.mjs: access raising: our cookie, our param and a forged verdict still never reach the origin"
+        ],
+        "forward-all": [
+          "openresty/test/run.mjs: pass: every header but authorization and the excluded",
+          "openresty/test/run.mjs: pass: the site cookies but sid and ours",
+          "openresty/test/run.mjs: pass: the exclusions echoed"
+        ],
+        "answer": [
+          "openresty/test/run.mjs: block: a 403 with its rule",
+          "openresty/test/run.mjs: 402: the gate as DNA sent it",
+          "openresty/test/run.mjs: a paying request never falls open",
+          "openresty/test/run.mjs: dead: a paying one is a 502"
+        ],
+        "decorate": [
+          "openresty/test/run.mjs: paid: our Set-Cookie beside the site's",
+          "openresty/test/run.mjs: paid: the page with our receipt"
+        ],
+        "bare-pass": [
+          "openresty/test/run.mjs: early pass: no verdict, so no verdict headers, and never the visitor's"
+        ],
+        "rewrite-body": [
+          "openresty/test/run.mjs: mcp: the key in _meta lifted onto the payload",
+          "openresty/test/run.mjs: mcp: the origin gets the call without it",
+          "openresty/test/run.mjs: mcp: the receipt added to the result's _meta"
+        ],
+        "set-cookies": [
+          "openresty/test/run.mjs: 302: each cookie DNA hands, a Set-Cookie of its own",
+          "openresty/test/run.mjs: paid: every cookie DNA hands beside the site's",
+          "openresty/test/run.mjs: paid: a cookie alone still keeps the page out of shared caches",
+          "openresty/test/parity.cases.ts: a redirect carries its cookie and each extra one, unsafe and past the cap dropped"
+        ],
+        "long-credentials": [
+          "openresty/test/run.mjs: pass: our cookies up to 4096 characters each",
+          "openresty/test/run.mjs: pass: neither of our cookies past 4096"
+        ],
+        "profile": [
+          "openresty/test/run.mjs: profile: sends the id of the profile it holds on the next call",
+          "openresty/test/run.mjs: profile: draws at a sample rule's rate and states it on the call",
+          "openresty/test/run.mjs: site: its own rate wins over a sample rule that would not raise it",
+          "openresty/test/run.mjs: profile: drops the profile it holds ${label}",
+          "openresty/test/unit.lua: budgets: never moves a budget the site set itself",
+          "openresty/test/run.mjs: site: keeps a priced path out of the site's own draw",
+          "openresty/test/run.mjs: profile: a request carrying a credential it names is never drawn out",
+          "openresty/test/run.mjs: profile: a request carrying a credential it names never fails open",
+          "openresty/test/run.mjs: profile: a request carrying a credential it names pays once M.access has raised",
+          "openresty/test/run.mjs: body: none goes off the paths the profile names",
+          "openresty/test/run.mjs: body: one past 1 MiB is named as kept back, and the origin gets it whole",
+          "openresty/test/run.mjs: again: sends a body only once the answer asks for it, from disk too",
+          "openresty/test/run.mjs: again: calls once more under the profile the answer carried, as the same request",
+          "openresty/test/run.mjs: again: a second again in a row is a failed call",
+          "openresty/test/run.mjs: again: that failed call is reported as fail-open",
+          "openresty/test/run.mjs: again: a credential the new profile names makes the request paying, so it never falls open"
+        ],
+        "local-rules": [
+          "openresty/test/run.mjs: profile: blocks ${path} itself, a 403 naming the rule, with no call",
+          "openresty/test/run.mjs: site: ignores block rules under DNA_LOCAL_RULES=false",
+          "openresty/test/run.mjs: profile: reads the path the way DNA does, dot segments resolved",
+          "openresty/test/unit.lua: refresh: one blocked request a minute takes the call, so a corrected profile can arrive",
+          "openresty/test/run.mjs: profile: never answers a well-known path locally",
+          "openresty/test/run.mjs: profile: a local block is never reported"
+        ],
+        "plan": [
+          "openresty/test/run.mjs: steps: the report names each step's outcome${label}",
+          "openresty/test/run.mjs: steps: no outcome is reported unless the plan asks",
+          "openresty/test/run.mjs: must: a required step this build cannot run is a 502 with the receipt, and the origin is not called",
+          "openresty/test/run.mjs: must: that 502 reports every step",
+          "openresty/test/run.mjs: plan: one it cannot read is a failed call, so the page falls open with the receipt",
+          "openresty/test/run.mjs: plan: one it cannot read never serves a paying request the page, and keeps its receipt",
+          "openresty/test/unit.lua: must: one it can run is not"
+        ],
+        "edit-headers": [
+          "openresty/test/run.mjs: steps: set, append and remove run on the origin's answer${label}",
+          "openresty/test/run.mjs: steps: a condition that fails skips its step alone${label}",
+          "openresty/test/run.mjs: steps: a condition reads the status the origin answered",
+          "openresty/test/run.mjs: steps: the site's security headers stay its own${label}",
+          "openresty/test/run.mjs: steps: ours come after them, so a paid page stays private whatever caching a step set",
+          "openresty/test/unit.lua: response steps: a protected name spelled with underscores touches nothing"
+        ],
+        "relay": [
+          "openresty/test/run.mjs: relay: DNA's answer is served whole, tagged relay, without the marker",
+          "openresty/test/run.mjs: relay: DNA gets the visitor's request under our key, and none of the site's credentials",
+          "openresty/test/run.mjs: relay: a ${size} byte body goes to DNA once, byte for byte",
+          "openresty/test/run.mjs: relay: the answer streams as DNA sends it",
+          "openresty/test/run.mjs: relay: an answer that breaks off never looks whole, and the origin adds nothing to it",
+          "openresty/test/run.mjs: relay: the receipt and our cookie go beside DNA's own, kept from shared caches",
+          "openresty/test/run.mjs: relay: ${scenario} falls back to the origin on a GET, tagged fail-open, no credential at the origin",
+          "openresty/test/run.mjs: relay: ${scenario} on a POST is a 502, since its body is already sent",
+          "openresty/test/run.mjs: relay: a failed one under onFail error is a 502 with the receipt",
+          "openresty/test/run.mjs: relay rule: answers from DNA with no decision call and no report",
+          "openresty/test/run.mjs: relay rule: gives way to the call once a minute",
+          "openresty/test/run.mjs: relay rule: never answers for a well-known page",
+          "openresty/test/run.mjs: relay rule: a failed one pauses the host's relay rules, so the next request takes the call",
+          "openresty/test/run.mjs: site: DNA_RELAY=false sends a plan's relay to the origin, whatever the method",
+          "openresty/test/unit.lua: relay endpoint: carries nothing unless the site says exactly true"
+        ]
+      }
     }
   ],
   "caddy": [
