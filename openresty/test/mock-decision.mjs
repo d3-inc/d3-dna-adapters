@@ -80,6 +80,14 @@ const RESPONSE_STEPS = [
   set('cache-control', 'public, max-age=5'),
   { do: 'header.remove', name: 'content-security-policy' },
 ];
+const REQUEST_STEPS = [
+  set('x-dna-agent', 'GPTBot'),
+  { do: 'header.append', name: 'x-tag', value: 'b' },
+  { do: 'header.remove', name: 'x-debug' },
+  { do: 'cookie.remove', name: 'tracking' },
+  { do: 'query.remove', name: 'utm_source' },
+  set('x-forwarded-for', '127.0.0.1'),
+];
 const planned = (plan, extra = {}) => pass({ ...extra, plan: { report: true, ...plan } });
 
 const SCENARIOS = {
@@ -233,6 +241,9 @@ const SCENARIOS = {
       { payment: { headers: paidHeaders } }
     ),
   planrefused: () => pass({ payment: { headers: paidHeaders }, plan: { response: 'header.set' } }),
+  request: () => planned({ request: REQUEST_STEPS }),
+  requestrelay: () => planned({ request: [...REQUEST_STEPS, relayTo('markdown')] }),
+  requestfailed: () => planned({ request: [...REQUEST_STEPS, relayTo('refuse')] }),
   relayprofile: () => pass({ profile: RELAY_PROFILE }),
   relay: () => planned({ request: [relayTo('markdown')], response: RESPONSE_STEPS }),
   relaypaid: () => planned({ request: [relayTo('markdown')] }, { payment: { headers: paidHeaders } }),

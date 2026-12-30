@@ -149,12 +149,18 @@ Without the `lua_shared_dict` line each worker keeps its own profiles, and the
 error log says so once an hour. The install from before the include files
 (revision 1) neither holds nor applies one.
 
-## What DNA can change on an answer
+## What DNA can change on a request
 
-From 1.5.0 a decision can carry a [plan](../PROTOCOL.md#the-plan): small, named changes to one request.
-This install runs the plan's response header steps: it sets, adds to or removes a header on your upstream's
-answer, such as a `Link` that tells agents where your site describes itself. Your security headers, cookies,
-redirects and content type are never touched.
+A decision can carry a [plan](../PROTOCOL.md#the-plan): small, named changes to one request and its answer.
+
+| DNA can                                                             | From  | It never touches                                                                                          |
+| ------------------------------------------------------------------- | ----- | --------------------------------------------------------------------------------------------------------- |
+| Set, add to or remove a header on your upstream's answer            | 1.5.0 | Your security headers, cookies, redirects and content type                                                |
+| Set, add to or remove a header your upstream gets                   | 1.7.0 | `Authorization`, `Cookie`, `Host`, and the headers that say who the visitor is, such as `X-Forwarded-For` |
+| Remove one of your cookies or query parameters before your upstream | 1.7.0 | The rest of the cookies and the query, which stay as the visitor sent them                                |
+
+A location's own `proxy_set_header` wins over a header DNA sets. Behind `proxy_cache`, a header DNA sets isn't
+part of your cache key: if your upstream answers differently for it, add it to `proxy_cache_key`.
 
 A step this version can't run is skipped. If DNA marked it as required, the visitor gets
 `502 {"error":"step_unavailable"}` and your upstream isn't called. A plan it can't read counts as a failed

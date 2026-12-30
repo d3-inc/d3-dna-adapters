@@ -1675,7 +1675,7 @@ M.SCRIPT_SOURCE_PREFIX = "/.well-known/d3/"
 
 -- What this build can run. A step it can read and not run is `unsupported`, as one it cannot read is.
 M.RUNNABLE_STEPS = {
-  request = set_of({ "relay" }),
+  request = set_of({ "header.set", "header.append", "header.remove", "cookie.remove", "query.remove", "relay" }),
   response = set_of({ "header.set", "header.append", "header.remove" }),
 }
 
@@ -1985,11 +1985,20 @@ do
   end
 end
 
--- ngx.header reads `_` in a name as `-`, so `content_security_policy` would reach the protected header.
+-- A server that reads `X_D3_Host` as `X-D3-Host` cannot tell the two apart, so a name is judged by one spelling.
+local function hyphenated(name) return (string.gsub(string.lower(name), "_", "-")) end
+
+local HEADER_STEPS = set_of({ "header.set", "header.append", "header.remove" })
+
 function M.can_run_step(phase, step)
-  if phase == "response" and step.name and string.find(step.name, "_", 1, true) then return false end
-  -- ngx.header drops a header set to an empty value.
-  if phase == "response" and step.value == "" then return false end
+  if HEADER_STEPS[step["do"]] then
+    -- ngx.header reads `_` in a name as `-`, so `content_security_policy` would reach the protected header.
+    if phase == "response" and string.find(step.name, "_", 1, true) then return false end
+    -- ngx.header drops a header set to an empty value.
+    if phase == "response" and step.value == "" then return false end
+    -- A CGI upstream reads `x_forwarded_for` as the header a step may not name.
+    if phase == "request" and M.is_protected_header(phase, hyphenated(step.name)) then return false end
+  end
   return M.RUNNABLE_STEPS[phase][step["do"]] == true
 end
 
@@ -2041,6 +2050,81 @@ function M.plan_results(state)
     for _, result in ipairs(phase_results) do results[#results + 1] = result end
   end
   return results
+end
+
+-- ── Request steps (plan.ts applyRequestSteps) ────────────────────────────────
+
+-- The query without each parameter of that decoded name; every other byte stays as the visitor sent it.
+function M.query_without(query, name)
+  local kept = {}
+  for _, pair in ipairs(split(query, "&")) do
+    local raw = string.gsub(split(pair, "=")[1], "%+", " ")
+    -- A name with a broken escape is read as it is written, as decodeURIComponent refuses it.
+    local broken = string.find(string.gsub(raw, "%%%x%x", ""), "%", 1, true)
+    if (broken and raw or ngx.unescape_uri(raw)) ~= name then kept[#kept + 1] = pair end
+  end
+  return table.concat(kept, "&")
+end
+
+-- `request`: header(name), set_header(name, value), clear_header(name) in every spelling, query(), set_query(query).
+local REQUEST_EDITS = {
+  ["header.set"] = function(request, step)
+    -- Every spelling goes, or a visitor's `X_Dna_Agent` would reach a CGI upstream beside the value set here.
+    request.clear_header(step.name)
+    request.set_header(step.name, step.value)
+  end,
+  ["header.append"] = function(request, step)
+    local held = request.header(step.name)
+    request.set_header(step.name, held and held .. ", " .. step.value or step.value)
+  end,
+  ["header.remove"] = function(request, step) request.clear_header(step.name) end,
+  ["cookie.remove"] = function(request, step)
+    local cookie, found = request.header("cookie"), false
+    local kept = cookie and M.cookies_without(cookie, function(name)
+      found = found or name == step.name
+      return name == step.name
+    end)
+    if not found then return end
+    if kept == nil then request.clear_header("cookie") else request.set_header("cookie", kept) end
+  end,
+  ["query.remove"] = function(request, step)
+    local query = request.query()
+    local kept = M.query_without(query, step.name)
+    if kept ~= query then request.set_query(kept) end
+  end,
+}
+
+-- A relay edits nothing: the request it is sent has every step before it applied.
+local function apply_request_steps(steps, request)
+  for _, step in ipairs(steps) do
+    local edit = M.can_run_step("request", step) and REQUEST_EDITS[step["do"]]
+    if edit then edit(request, step) end
+  end
+end
+
+-- The request as DNA's relay gets it: method, uri, host, ip and header entries, with the steps applied to a copy.
+function M.stepped_request(request, steps)
+  local headers = entry_lookup(request.entries)
+  local path, query = string.match(request.uri, "^([^?]*)%??(.*)$")
+  local uri = request.uri
+  apply_request_steps(steps, {
+    header = function(name) return headers[name] end,
+    set_header = function(name, value) headers[name] = value end,
+    clear_header = function(name)
+      for held in pairs(copy(headers)) do
+        if hyphenated(held) == hyphenated(name) then headers[held] = nil end
+      end
+    end,
+    query = function() return query end,
+    set_query = function(kept)
+      query = kept
+      uri = kept == "" and path or path .. "?" .. kept
+    end,
+  })
+
+  local out = copy(request)
+  out.uri, out.entries = uri, M.header_entries(headers)
+  return out
 end
 
 -- ── Response steps (response-steps.ts) ───────────────────────────────────────
@@ -2586,13 +2670,27 @@ function M.relays_paused(host) return profile_dict():get("s:" .. host) == true e
 -- ── The phases ───────────────────────────────────────────────────────────────
 
 -- nginx reads `X_D3_Tier` as the same header under underscores_in_headers, so every spelling goes.
+local function clear_every_spelling(names)
+  for name in pairs(ngx.req.get_headers(0, true)) do
+    if names[hyphenated(name)] then ngx.req.clear_header(name) end
+  end
+end
+
 local VERDICT_HEADERS = { ["x-d3-tier"] = true, ["x-d3-identity"] = true }
 
 -- Only DNA's verdict may reach the upstream under these names, never a visitor's.
-function M.clear_verdict_headers()
-  for name in pairs(ngx.req.get_headers(0, true)) do
-    if VERDICT_HEADERS[string.lower((string.gsub(name, "_", "-")))] then ngx.req.clear_header(name) end
-  end
+function M.clear_verdict_headers() clear_every_spelling(VERDICT_HEADERS) end
+
+-- A plan's request steps on what the origin gets. Once M.strip_for_origin has run, so no step sees a credential.
+local function step_origin_request(steps)
+  apply_request_steps(steps, {
+    header = function(name) return M.lookup(M.header_entries(ngx.req.get_headers(0)))[name] end,
+    set_header = function(name, value) ngx.req.set_header(name, value) end,
+    clear_header = function(name) clear_every_spelling({ [hyphenated(name)] = true }) end,
+    query = function() return ngx.var.args or "" end,
+    -- $args, as in M.strip_for_origin.
+    set_query = function(query) ngx.var.args = query end,
+  })
 end
 
 -- No credential of ours and no visitor's verdict reaches the origin, in a header,
@@ -2731,7 +2829,7 @@ end
 
 -- Our build of this install, by its own version. A copy you change sends a type of its own (PROTOCOL.md, Naming your adapter).
 -- Only the full install sends it: web_bot_auth_verify.lua runs revision 1, a different build.
-local DNA_ADAPTER = "openresty:1.6.0"
+local DNA_ADAPTER = "openresty:1.7.0"
 
 local function post_decision(settings, payload, budget_ms, sample_rate)
   local httpc = http.new()
@@ -2918,9 +3016,6 @@ end
 function M.can_fall_back_to_origin(method, target)
   return target.onFail ~= "error" and (method == "GET" or method == "HEAD")
 end
-
--- An upstream or DNA may read `X_D3_Host` as `X-D3-Host`, so a name is judged by its hyphenated spelling.
-local function hyphenated(name) return (string.gsub(string.lower(name), "_", "-")) end
 
 -- The headers `Connection` says end at this hop.
 local function connection_names(header)
@@ -3369,7 +3464,8 @@ function M.access(revision, has_relay)
     end
 
     local relay = M.planned_relay(plan)
-    local relayed = relay and relay_at and open_relay(relay_at, relay, relayable, profile_host)
+    local relayed = relay and relay_at
+      and open_relay(relay_at, relay, M.stepped_request(relayable, plan.request), profile_host)
     if relayed then
       state.mode, state.relayed = "relay", true
       state.request_results = M.request_results(plan.request, "applied")
@@ -3387,6 +3483,7 @@ function M.access(revision, has_relay)
   end
 
   to_origin()
+  if plan then step_origin_request(plan.request) end
   add_payment_headers(payment)
 
   if mcp and mcp.rpc then
