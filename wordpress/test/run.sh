@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs the WordPress plugin in real WordPress (Docker) against the shared mock
 # DNA endpoint: the port's unit suite on PHP 7.4 and 8.3, then each install
-# phase end to end. Needs docker (with compose) and node on PATH.
+# phase end to end. Needs docker (with compose), openssl and node on PATH.
 # Usage: wordpress/test/run.sh
 set -u
 cd "$(dirname "$0")"
@@ -25,6 +25,11 @@ setup_log="$work/setup.log"
 fail() { echo "setup failed: $1" >&2; tail -40 "$setup_log" >&2; compose logs --tail 20 >&2; exit 1; }
 down() { compose --profile tools down -v --remove-orphans >/dev/null 2>&1; }
 trap 'down; rm -rf "$work"' EXIT
+export CERTS="$work/certs"
+mkdir -p "$CERTS"
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=profilemock -addext subjectAltName=DNS:profilemock \
+  -keyout "$CERTS/key.pem" -out "$CERTS/cert.pem" >"$setup_log" 2>&1 || fail 'making a certificate'
+
 # Up once it answers anything but nginx's 502, which it gives while PHP-FPM restarts.
 up() {
   for _ in $(seq 1 240); do
@@ -143,11 +148,19 @@ phase profile-site; site_kept=$?
 restart_sites DNA_ENDPOINT=http://profilemock:9011/v1/decision
 phase plan; planned=$?
 
+# A request DNA answers in place of WordPress, by a plan and by a profile rule; then what the site set.
+restart_sites DNA_ENDPOINT=https://profilemock:9443/v1/decision
+phase relay; relayed=$?
+restart_fpm DNA_ENDPOINT=https://profilemock:9443/v1/decision DNA_RELAY=false
+phase relay-off || relayed=1
+restart_fpm DNA_ENDPOINT=https://profilemock:9443/v1/decision DNA_RELAY_CARRY=true
+phase relay-carry || relayed=1
+
 # A REST prefix a plugin renamed, which nothing before WordPress's plugins can know. Last: it rewrites the site's routes.
 restart_fpm DNA_TEST_REST_PREFIX=wp-api
 compose run --rm -T -e DNA_TEST_REST_PREFIX=wp-api cli wp rewrite flush >>"$setup_log" 2>&1 || fail 'wp rewrite flush'
 phase prefix; prefix=$?
 
-failed=$(( live || dead || closed || off || pay || saved || mu || plugin || unloaded || profiled || site_kept || planned || prefix ))
+failed=$(( live || dead || closed || off || pay || saved || mu || plugin || unloaded || profiled || site_kept || planned || relayed || prefix ))
 [ "$failed" -eq 0 ] || { echo "--- fpm log"; compose logs --tail 40 fpm; }
 exit "$failed"

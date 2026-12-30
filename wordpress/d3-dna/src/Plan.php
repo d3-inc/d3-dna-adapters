@@ -22,7 +22,7 @@ final class Plan
 
     // The steps this build runs. Any other is one it cannot run, whatever this file reads of it.
     const RUNS = [
-        'request' => [],
+        'request' => ['relay'],
         'response' => ['header.set', 'header.append', 'header.remove'],
     ];
 
@@ -153,6 +153,23 @@ final class Plan
         return array_map(function (array $step) {
             return $step['do'] === 'unread' ? 'unsupported' : 'skipped';
         }, $steps);
+    }
+
+    /** requestResults: a relay's outcome is what became of it; every other step this build runs applies. */
+    public static function requestOutcomes(array $steps, $relayed): array
+    {
+        return array_map(function (array $step) use ($relayed) {
+            if ($step['do'] === 'unread') return 'unsupported';
+
+            return $step['do'] === 'relay' ? $relayed : 'applied';
+        }, $steps);
+    }
+
+    /** plannedRequestRelay: the relay a request phase ends with, or null. */
+    public static function requestRelay(array $steps): ?array
+    {
+        $last = end($steps);
+        return $last !== false && $last['do'] === 'relay' ? $last : null;
     }
 
     /** The `steps` of an outcome report. */

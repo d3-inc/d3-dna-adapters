@@ -44,6 +44,7 @@ export const RECIPES = [
       'wordpress/d3-dna/src/Runtime.php',
       'wordpress/d3-dna/src/Plan.php',
       'wordpress/d3-dna/src/ResponseSteps.php',
+      'wordpress/d3-dna/src/Relay.php',
       'wordpress/d3-dna/src/ShopPolicy.php',
       'wordpress/d3-dna/src/InputStream.php',
       'wordpress/d3-dna/src/Memory.php',
