@@ -91,6 +91,8 @@ export const RECIPES = [
       'caddy-module/handler.go',
       'caddy-module/heldvalues.go',
       'caddy-module/htmlinsert.go',
+      'caddy-module/htmlscanner.go',
+      'caddy-module/htmltag.go',
       'caddy-module/jsonvalue.go',
       'caddy-module/linkrel.go',
       'caddy-module/match.go',

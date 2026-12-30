@@ -210,11 +210,13 @@ func privateCacheControl(origin []string) string {
 }
 
 // taggedWriter runs the plan's response steps on the origin's answer, then adds the receipt and our tag, once, when its
-// status is known.
+// status is known. A page edit runs as the page streams.
 type taggedWriter struct {
 	http.ResponseWriter
 	pass         originPass
 	method       string
+	siteOrigin   string
+	page         *htmlScanner
 	beforeOrigin http.Header
 	stopOrigin   context.CancelFunc
 	tagged       bool
@@ -222,8 +224,8 @@ type taggedWriter struct {
 	refused      bool
 }
 
-func newTaggedWriter(w http.ResponseWriter, method string, pass originPass) *taggedWriter {
-	tagged := &taggedWriter{ResponseWriter: w, pass: pass, method: method}
+func newTaggedWriter(w http.ResponseWriter, r *http.Request, pass originPass) *taggedWriter {
+	tagged := &taggedWriter{ResponseWriter: w, pass: pass, method: r.Method, siteOrigin: siteOriginOf(r)}
 	if len(pass.steps) > 0 {
 		tagged.beforeOrigin = w.Header().Clone()
 	}
@@ -248,9 +250,13 @@ func (t *taggedWriter) decorateOnce(answer originAnswer) {
 		return
 	}
 	t.tagged = true
-	if requiredStepFailed(t.pass.steps, runResponseSteps(t.Header(), answer, t.pass.steps)) {
+	outcomes, inserts := runResponseSteps(t.Header(), answer, t.pass.steps, t.siteOrigin)
+	if requiredStepFailed(t.pass.steps, outcomes) {
 		t.refuse()
 		return
+	}
+	if len(inserts) > 0 {
+		t.page = newHTMLScanner(inserts)
 	}
 	t.Header().Set(edgeHeader, t.pass.mode)
 	if t.pass.receipt != nil {
@@ -287,6 +293,11 @@ func (t *taggedWriter) finish(err error) error {
 	if t.refused {
 		return nil
 	}
+	if t.page != nil {
+		if held := t.page.rest(); len(held) > 0 {
+			_, _ = t.ResponseWriter.Write(held)
+		}
+	}
 	return err
 }
 
@@ -297,7 +308,15 @@ func (t *taggedWriter) Write(b []byte) (int, error) {
 	if t.refused {
 		return len(b), nil
 	}
-	return t.ResponseWriter.Write(b)
+	if t.page == nil {
+		return t.ResponseWriter.Write(b)
+	}
+	if edited := t.page.feed(b); len(edited) > 0 {
+		if _, err := t.ResponseWriter.Write(edited); err != nil {
+			return 0, err
+		}
+	}
+	return len(b), nil
 }
 
 func (t *taggedWriter) Flush() {

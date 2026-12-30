@@ -18,6 +18,7 @@ rides the forward-auth dialect and cannot hold a profile.
 | Profile: local blocks, sample rules    | no                        | yes              |
 | Request headers, cookies, query edited | headers, two of each kind | yes              |
 | Response headers changed by DNA        | two of each kind          | yes              |
+| A tag added to a page by DNA           | no                        | yes              |
 | Requests relayed to DNA                | when DNA's answer asks    | yes, by rule too |
 | Same-site MCP relay                    | yes                       | not yet          |
 
@@ -104,10 +105,18 @@ steps for that one request.
 | ------------------------------------------------ | ------------------------------------------------------------------ |
 | `header.set`, `header.append` or `header.remove` | Your site's answer, before it is sent                              |
 | The same, `cookie.remove` and `query.remove`     | The request your site gets, after DNA's own credentials are off it |
+| `html.insert`                                    | A page from your site, as it streams                               |
 
 - A step never names a header that protects your site or its visitors, such as
   `content-security-policy`, `set-cookie`, `authorization` or
   `x-forwarded-for`.
+- A page edit adds one `script`, `link`, `meta` or JSON-LD tag. The script can
+  only be DNA's own, from your site's `/.well-known/d3/`.
+- For a request with a page edit, the module asks your site for an uncompressed
+  page, so that page reaches the visitor uncompressed. A page that arrives
+  compressed anyway is left as it is.
+- Behind a proxy that ends TLS, list it in `trusted_proxies`. The tag is
+  otherwise written with an `http` address.
 - When a step names a request header, a visitor's own copy spelled with
   underscores goes too, because PHP reads both as one.
 - A plan can also send the request to DNA: see
@@ -154,7 +163,7 @@ goes over HTTPS only, to `/v1/relay` beside `endpoint`.
 
 ## Revision
 
-The module sends `adapterSet: 2` and names itself `caddy-module:0.4.0` in
+The module sends `adapterSet: 2` and names itself `caddy-module:0.5.0` in
 `dna-adapter`. Revision 3, which lifts an MCP call's payment from its body and
 answers in JSON-RPC, is not in this build, so an **MCP server** rule answers as
 an **API** rule does.

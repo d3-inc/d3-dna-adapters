@@ -28,10 +28,18 @@
 		respond @sent `{"action":"block","ruleId":"values-sent"}` 200
 		respond `{"action":"pass","again":{"send":["values"],"values":{"headers":["x-api-key"],"cookies":["tier"]}}}` 200
 	}
+	handle /plan {
+		respond `{"action":"pass","plan":{"request":[{"do":"header.set","name":"x-api-key","value":"from-plan"}],"response":[{"do":"header.append","name":"link","value":"</a>; rel=\"alternate\""},{"do":"html.insert","at":"head-end","tag":"script","attrs":{"src":"/.well-known/d3/tag.js"}}]}}` 200
+	}
 	respond 503
 }
 
 :9002 {
+	handle /page {
+		encode gzip
+		header Content-Type text/html
+		respond "<html><head><title></head></title></head><body>key=[{http.request.header.X-Api-Key}]</body></html>" 200
+	}
 	respond "origin cookie=[{http.request.header.Cookie}] key=[{http.request.header.X-Api-Key}] query=[{http.request.uri.query}] orig=[{http.request.orig_uri}]" 200
 }
 
@@ -105,5 +113,14 @@
 		api_key test
 		endpoint http://127.0.0.1:9001/again-asks
 	}
+	reverse_proxy 127.0.0.1:9002
+}
+
+:8089 {
+	dna {
+		api_key test
+		endpoint http://127.0.0.1:9001/plan
+	}
+	encode gzip
 	reverse_proxy 127.0.0.1:9002
 }

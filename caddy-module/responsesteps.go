@@ -86,13 +86,26 @@ func containsInt(list []int, value int) bool {
 	return false
 }
 
-// runResponseSteps edits the headers in place, in order, and says what became of each step.
-func runResponseSteps(header http.Header, answer originAnswer, steps []planStep) []stepOutcome {
-	outcomes := make([]stepOutcome, 0, len(steps))
+// describesBytes names the headers that no longer hold once a page is edited.
+var describesBytes = []string{"content-length", "content-digest", "repr-digest", "content-md5", "etag"}
+
+// runResponseSteps edits the headers in place, in order, and says what became of each step. inserts holds the page
+// edits that apply, by the place each goes to.
+func runResponseSteps(header http.Header, answer originAnswer, steps []planStep, siteOrigin string) (outcomes []stepOutcome, inserts map[string]string) {
+	inserts = map[string]string{}
 	for _, step := range steps {
-		outcomes = append(outcomes, runResponseStep(header, answer, step))
+		outcome := runResponseStep(header, answer, step)
+		if step.do == stepHTMLInsert && outcome == stepApplied {
+			inserts[step.insert.at] += renderTag(step.insert, siteOrigin)
+		}
+		outcomes = append(outcomes, outcome)
 	}
-	return outcomes
+	if len(inserts) > 0 {
+		for _, name := range describesBytes {
+			removeHeader(header, name)
+		}
+	}
+	return outcomes, inserts
 }
 
 func runResponseStep(header http.Header, answer originAnswer, step planStep) stepOutcome {
@@ -106,6 +119,10 @@ func runResponseStep(header http.Header, answer originAnswer, step planStep) ste
 	case applyHeaderStep(header, step):
 		return stepApplied
 	case !answer.wholeBody:
+		return stepSkipped
+	case step.do == stepHTMLInsert && answer.mediaType == "text/html":
+		return stepApplied
+	case step.do == stepHTMLInsert:
 		return stepSkipped
 	}
 	return stepUnsupported
@@ -148,6 +165,16 @@ func removeHeader(header http.Header, name string) {
 	}
 }
 
+// editsPage is whether an insert may run, so that the origin must send a page that can be read.
+func editsPage(steps []planStep) bool {
+	for _, step := range steps {
+		if step.do == stepHTMLInsert {
+			return true
+		}
+	}
+	return false
+}
+
 func requiredStepFailed(steps []planStep, outcomes []stepOutcome) bool {
 	for i, outcome := range outcomes {
 		if outcome == stepUnsupported && steps[i].isRequired() {
@@ -159,13 +186,12 @@ func requiredStepFailed(steps []planStep, outcomes []stepOutcome) bool {
 
 // needsAMissingStep is whether a required step cannot run whatever the origin answers, so the origin is not called.
 func (p plan) needsAMissingStep() bool {
-	for _, step := range p.request {
-		if step.isRequired() && step.do == stepUnread {
-			return true
-		}
-	}
-	for _, step := range p.response {
-		if step.isRequired() && (step.do == stepUnread || step.do == stepHTMLInsert && step.when == nil) {
+	return hasUnreadRequiredStep(p.request) || hasUnreadRequiredStep(p.response)
+}
+
+func hasUnreadRequiredStep(steps []planStep) bool {
+	for _, step := range steps {
+		if step.do == stepUnread && step.isRequired() {
 			return true
 		}
 	}

@@ -166,7 +166,7 @@ func TestResponseStepVectors(t *testing.T) {
 			header := vector.Headers.header()
 			answer := answerOf(vector.Status, http.MethodGet, header)
 
-			outcomes := runResponseSteps(header, answer, stepsOf(t, "response", vector.Steps))
+			outcomes, _ := runResponseSteps(header, answer, stepsOf(t, "response", vector.Steps), "https://shop.example")
 
 			expectOutcomes(t, outcomes, vector.Outcomes)
 			expectHeaders(t, header, vector.After)
@@ -178,7 +178,7 @@ func TestReplacesAHeaderAHandlerWroteUncanonicalized(t *testing.T) {
 	header := http.Header{"x-robots-tag": {"all"}}
 
 	runResponseSteps(header, originAnswer{status: 200}, stepsOf(t, "response",
-		json.RawMessage(`[{"do":"header.set","name":"x-robots-tag","value":"noai"}]`)))
+		json.RawMessage(`[{"do":"header.set","name":"x-robots-tag","value":"noai"}]`)), "https://shop.example")
 
 	if len(header) != 1 || header.Get("X-Robots-Tag") != "noai" {
 		t.Fatalf("headers %v", header)
