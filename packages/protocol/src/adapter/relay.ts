@@ -103,9 +103,12 @@ function isRelayed(name: string, exclude: ForwardExclusions, carries: boolean): 
 
   if (name.startsWith('x-d3-') || name.startsWith('d3pay-')) return false;
 
-  if (SITE_CREDENTIALS.has(name) || (isHeldHeader(name) && name !== MCP_SESSION_HEADER)) return carries;
+  if (SITE_CREDENTIALS.has(name)) return carries;
 
-  return !NEVER_FORWARDED_HEADERS.has(name);
+  // Before the held names, which these read like: a platform's own credentials for the site never travel.
+  if (NEVER_FORWARDED_HEADERS.has(name)) return false;
+
+  return carries || name === MCP_SESSION_HEADER || !isHeldHeader(name);
 }
 
 function keepCarriedCookies(headers: Headers, exclude: ForwardExclusions): void {

@@ -806,7 +806,7 @@ function xn(e, t, n) {
 	);
 }
 function Sn(e, t, n) {
-	return A.has(e) || t.headers.includes(e) || e.startsWith('x-d3-') || e.startsWith('d3pay-') ? !1 : yn.has(e) || (N(e) && e !== An) ? n : !E.has(e);
+	return A.has(e) || t.headers.includes(e) || e.startsWith('x-d3-') || e.startsWith('d3pay-') ? !1 : yn.has(e) ? n : E.has(e) ? !1 : n || e === An || !N(e);
 }
 function bn(e, t) {
 	let n = e.get('cookie'),
@@ -893,7 +893,7 @@ function pe(e) {
 
 var Nn = 'https://edge-api.d3.com/v1/decision',
 	wn = 2,
-	Dn = 'snippet:2.4.0',
+	Dn = 'snippet:2.4.1',
 	Mn = 1e6;
 function In(e) {
 	if (pe(e.enabled)) return;

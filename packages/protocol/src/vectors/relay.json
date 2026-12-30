@@ -303,6 +303,60 @@
       }
     },
     {
+      "name": "carry, allowed, still never sends platform credentials or the mirrored DNA key",
+      "method": "GET",
+      "uri": "/pricing?plan=pro",
+      "headers": {
+        "x-vercel-oidc-token": "v",
+        "cf-access-jwt-assertion": "j",
+        "cf-access-client-id": "i",
+        "cf-access-client-secret": "s",
+        "mcp-param-dna-key": "d",
+        "x-api-key": "k"
+      },
+      "target": {
+        "to": "markdown",
+        "carry": "all"
+      },
+      "exclude": {
+        "headers": [],
+        "cookies": []
+      },
+      "carryAllowed": true,
+      "sent": {
+        "x-d3-relay-service": "markdown",
+        "x-d3-method": "GET",
+        "x-d3-host": "www.example.com",
+        "x-d3-uri": "/pricing?plan=pro",
+        "x-d3-real-ip": "203.0.113.7",
+        "x-api-key": "k"
+      }
+    },
+    {
+      "name": "carry, allowed, never sends a login the visitor names as ours",
+      "method": "GET",
+      "uri": "/pricing?plan=pro",
+      "headers": {
+        "x-d3-carry-authorization": "forged"
+      },
+      "target": {
+        "to": "markdown",
+        "carry": "all"
+      },
+      "exclude": {
+        "headers": [],
+        "cookies": []
+      },
+      "carryAllowed": true,
+      "sent": {
+        "x-d3-relay-service": "markdown",
+        "x-d3-method": "GET",
+        "x-d3-host": "www.example.com",
+        "x-d3-uri": "/pricing?plan=pro",
+        "x-d3-real-ip": "203.0.113.7"
+      }
+    },
+    {
       "name": "carry, allowed, still keeps what the site keeps back",
       "method": "GET",
       "uri": "/pricing?plan=pro",
