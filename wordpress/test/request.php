@@ -100,5 +100,6 @@ $login = 'wordpress_logged_in_' . str_repeat('a', 32);
 $fill_php('/p', ['cookie' => "$login=admin; b=1"]);
 $login_steps = $steps_of(json_decode(json_encode([['do' => 'cookie.remove', 'name' => $login], ['do' => 'cookie.remove', 'name' => 'b']])));
 Runtime::applyRequestSteps($login_steps);
-check('request steps: a WordPress login cookie stays, and the step reads as one this build cannot run',
-    $_COOKIE === [$login => 'admin'] && Plan::requestOutcomes($login_steps, null) === ['unsupported', 'applied'], $_COOKIE);
+$login_outcomes = Plan::requestOutcomes($login_steps, null);
+check('request steps: a step that would take a WordPress login cookie is not run', $login_outcomes === ['unsupported', 'applied'], $login_outcomes);
+check('request steps: so the visitor stays signed in', $_COOKIE === [$login => 'admin'], $_COOKIE);

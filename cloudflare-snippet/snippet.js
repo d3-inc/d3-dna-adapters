@@ -899,7 +899,7 @@ function pe(e) {
 
 var Nn = 'https://edge-api.d3.com/v1/decision',
 	wn = 2,
-	Dn = 'snippet:2.4.1',
+	Dn = 'snippet:2.4.2',
 	Mn = 1e6;
 function In(e) {
 	if (pe(e.enabled)) return;
