@@ -448,6 +448,44 @@ func TestStreamsARelayedAnswerPastItsBudgetAndCutsABrokenOneShort(t *testing.T) 
 	}
 }
 
+func TestSendsARelayedAnswersHeadersBeforeItsFirstByte(t *testing.T) {
+	site, _ := newRelaySite(t, Handler{}, answered(relayRule("")))
+	speak := make(chan struct{})
+	defer close(speak)
+	withRelay(t, site, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("X-D3-Relay", "served")
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.(http.Flusher).Flush()
+		<-speak
+	})
+	site.get("https://shop.example/")
+	server := serveOverHTTP(t, site, site.origin)
+	r, _ := http.NewRequest(http.MethodGet, server.URL+"/docs", nil)
+	r.Host = "shop.example"
+
+	response, err := (&http.Client{Timeout: 5 * time.Second}).Do(r)
+	if err != nil {
+		t.Fatalf("no headers while DNA is quiet: %v", err)
+	}
+	defer response.Body.Close()
+	if got := response.Header.Get("Content-Type"); got != "text/event-stream" {
+		t.Fatalf("content type %q", got)
+	}
+}
+
+func TestRelaysNoHeaderConnectionNames(t *testing.T) {
+	endpoint := newRelayEndpoint("https://edge.example/v1/decision", "key", exclusions{}, false)
+	header := http.Header{"Connection": {"keep-alive, X-Hop"}, "X-Hop": {"1"}, "X-Kept": {"1"}}
+
+	_, sent := lowercaseHeaders(endpoint.headersFor(relayedRequest{method: "GET", header: header}, relayTarget{to: "md"}))
+	shown := http.Header{}
+	servedHeaders(shown, header)
+
+	if sent["x-hop"] != "" || sent["x-kept"] != "1" || shown.Get("X-Hop") != "" || shown.Get("X-Kept") != "1" {
+		t.Fatalf("sent %v, shown %v", sent, shown)
+	}
+}
+
 func TestAVisitorWhoBreaksOffPausesNoRelays(t *testing.T) {
 	site, _ := newRelaySite(t, Handler{}, answered(relayRule("")))
 	withRelay(t, site, servedMarkdown)

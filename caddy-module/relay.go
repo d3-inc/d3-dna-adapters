@@ -72,8 +72,9 @@ type relayedRequest struct {
 func (e *relayEndpoint) headersFor(visitor relayedRequest, target relayTarget) http.Header {
 	carries := target.carry == relayCarriesAll && e.carryAllowed
 	header := http.Header{}
+	hops := connectionNames(visitor.header)
 	for name, values := range visitor.header {
-		if e.travels(strings.ToLower(name), carries) {
+		if lowered := strings.ToLower(name); !contains(hops, lowered) && e.travels(lowered, carries) {
 			header[http.CanonicalHeaderKey(name)] = append([]string(nil), values...)
 		}
 	}
@@ -97,6 +98,15 @@ func (e *relayEndpoint) headersFor(visitor relayedRequest, target relayTarget) h
 		header.Set("X-D3-Real-Ip", visitor.ip)
 	}
 	return header
+}
+
+// connectionNames are the headers `Connection` says end at this hop.
+func connectionNames(header http.Header) []string {
+	var names []string
+	for _, name := range strings.Split(strings.Join(header.Values("Connection"), ","), ",") {
+		names = append(names, strings.ToLower(strings.TrimSpace(name)))
+	}
+	return names
 }
 
 func (e *relayEndpoint) travels(name string, carries bool) bool {
@@ -182,8 +192,9 @@ func isServedByDNA(response *http.Response) bool {
 
 // servedHeaders are DNA's own but the framing ones and its marker, over any the server had set.
 func servedHeaders(header, served http.Header) {
+	hops := connectionNames(served)
 	for name, values := range served {
-		if lowered := strings.ToLower(name); !contains(hopByHopHeaders, lowered) && lowered != relayMarkHeader {
+		if lowered := strings.ToLower(name); !contains(hops, lowered) && !contains(hopByHopHeaders, lowered) && lowered != relayMarkHeader {
 			header[name] = append([]string(nil), values...)
 		}
 	}
@@ -240,6 +251,8 @@ func (h *Handler) serveByRelay(w http.ResponseWriter, r *http.Request, visitor r
 		receipt(w.Header())
 	}
 	w.WriteHeader(response.StatusCode)
+	// An event stream may say nothing for a while, and the visitor waits for it to open.
+	_ = http.NewResponseController(w).Flush()
 	if err := streamTo(w, response.Body); err != nil {
 		h.logger.Warn("dna relay answer broke off", zap.String("host", visitor.host), zap.Error(err))
 		// Ending normally would pass a part of the answer off as the whole.

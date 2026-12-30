@@ -2922,6 +2922,14 @@ end
 -- An upstream or DNA may read `X_D3_Host` as `X-D3-Host`, so a name is judged by its hyphenated spelling.
 local function hyphenated(name) return (string.gsub(string.lower(name), "_", "-")) end
 
+-- The headers `Connection` says end at this hop.
+local function connection_names(header)
+  if type(header) == "table" then header = table.concat(header, ",") end
+  local names = {}
+  for name in string.gmatch(header or "", "[^,%s]+") do names[hyphenated(name)] = true end
+  return names
+end
+
 local function is_relayed(name, exclude, carries)
   local plain = hyphenated(name)
   if HOP_BY_HOP_HEADERS[plain] or plain == "expect" then return false end
@@ -2937,8 +2945,10 @@ end
 function M.relay_headers(request, at, target)
   local carries = target.carry == "all" and at.carry_allowed
   local headers = {}
+  local by_name = entry_lookup(request.entries)
+  local hops = connection_names(by_name["connection"])
   for _, entry in ipairs(request.entries) do
-    if is_relayed(entry[1], at.exclude, carries) then headers[entry[1]] = entry[2] end
+    if not hops[hyphenated(entry[1])] and is_relayed(entry[1], at.exclude, carries) then headers[entry[1]] = entry[2] end
   end
 
   -- Ours travel as their headers, never as cookies.
@@ -2947,7 +2957,6 @@ function M.relay_headers(request, at, target)
       return is_namespace_cookie(name) or contains(at.exclude.cookies, name)
     end)
   end
-  local by_name = entry_lookup(request.entries)
   for name, value in pairs(own_credential_headers(by_name["cookie"])) do headers[name] = value end
 
   -- The relay's own Authorization is our key, so a carried one travels under a name only we set.

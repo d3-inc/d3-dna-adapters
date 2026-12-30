@@ -2377,10 +2377,14 @@ async function relayCarry() {
       sent['x-internal-token'] === undefined,
     sent
   );
-  ({ relays } = await planned(port, '/page', relayPlan('page'), { headers }));
+  let res;
+  ({ res, relays } = await planned(port, '/page', relayPlan('page'), { headers }));
   check(
     'carry: nothing more goes where DNA did not ask',
-    relays[0]?.headers.cookie === undefined && relays[0]?.headers['x-d3-carry-authorization'] === undefined,
+    res.headers['x-d3-edge'] === 'relay' &&
+      relays.length === 1 &&
+      relays[0]?.headers.cookie === undefined &&
+      relays[0]?.headers['x-d3-carry-authorization'] === undefined,
     relays
   );
 }

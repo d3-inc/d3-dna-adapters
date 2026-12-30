@@ -8,17 +8,17 @@ or answered with DNA's payment instructions.
 Use [`caddy/`](../caddy) instead to keep stock Caddy: it needs no build, but
 rides the forward-auth dialect and cannot hold a profile.
 
-|                                        | `caddy/` (stock Caddy) | `caddy-module/` |
-| -------------------------------------- | ---------------------- | --------------- |
-| Build                                  | none                   | `xcaddy`        |
-| Dialect                                | forward-auth           | decision `POST` |
-| Body digest checked                    | no (`body-unattested`) | yes, to 1 MiB   |
-| Request body sent when DNA asks        | no                     | yes, to 1 MiB   |
-| Cookie or key value sent when DNA asks | no                     | yes             |
-| Profile: local blocks, sample rules    | no                     | yes             |
-| Response headers changed by DNA        | no                     | yes             |
-| Requests relayed to DNA                | no                     | yes             |
-| Same-site MCP relay                    | yes                    | not yet         |
+|                                        | `caddy/` (stock Caddy) | `caddy-module/`  |
+| -------------------------------------- | ---------------------- | ---------------- |
+| Build                                  | none                   | `xcaddy`         |
+| Dialect                                | forward-auth           | decision `POST`  |
+| Body digest checked                    | no (`body-unattested`) | yes, to 1 MiB    |
+| Request body sent when DNA asks        | no                     | yes, to 1 MiB    |
+| Cookie or key value sent when DNA asks | no                     | yes              |
+| Profile: local blocks, sample rules    | no                     | yes              |
+| Response headers changed by DNA        | no                     | yes              |
+| Requests relayed to DNA                | when DNA's answer asks | yes, by rule too |
+| Same-site MCP relay                    | yes                    | not yet          |
 
 ## Requirements
 
@@ -53,7 +53,7 @@ Caddy 2.11.9 and Go 1.26, as `go.mod` pins them.
 | `exclude_headers` | none                                  | Header names DNA is never sent, comma or space separated                                                            |
 | `exclude_cookies` | none                                  | Cookie names DNA is never sent                                                                                      |
 | `local_rules`     | `true`                                | `false` ignores a profile's block rules, so every request takes the call                                            |
-| `send_body`       | `true`                                | `false` sends DNA no request body, and tells it so on every call                                                    |
+| `send_body`       | `true`                                | `false` sends no request body with a decision call. A relay still sends it: set `relay false` too                   |
 | `send_headers`    | none                                  | Header names whose value DNA is sent on every call, though it would stay at your site                               |
 | `send_cookies`    | none                                  | Cookie names whose value DNA is sent on every call                                                                  |
 | `relay`           | `true`                                | `false` sends no request to DNA in place of your site                                                               |
@@ -119,7 +119,8 @@ A profile rule or a plan can [relay](../PROTOCOL.md#relay) a request: DNA
 answers it in place of your site, and the answer streams to the visitor. It
 goes over HTTPS only, to `/v1/relay` beside `endpoint`.
 
-- **What DNA gets.** The method, URL, whole body and headers. Your site's
+- **What DNA gets.** The method, URL, headers and whole body, whatever
+  `send_body` says. Your site's
   `Authorization` and cookies stay, as does a header whose name reads like a
   credential, except `mcp-session-id`, which is DNA's own there. They travel
   only when DNA asks and you set `relay_carry true`.

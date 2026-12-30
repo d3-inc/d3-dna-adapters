@@ -210,9 +210,10 @@ the answer as it arrives, tagged `x-d3-edge: relay`. WordPress never runs.
 - **When DNA can't answer**, a `GET` or `HEAD` gets the WordPress page, tagged
   `fail-open`. Any other method already sent its body, so it gets
   `502 {"error":"relay_unavailable"}`, and so does any request DNA says nothing
-  else may answer. The host's relays then stop for a minute.
+  else may answer. The host's relay rules are then skipped for a minute.
 - **A file upload isn't relayed**: PHP parses a `multipart/form-data` POST and
-  keeps no copy. A rule leaves it to a decision, and a decision to WordPress.
+  keeps no copy. A rule leaves it to a decision, and a decision to WordPress. Where DNA says
+  nothing else may answer, it gets the `502`.
 - A relay holds a PHP worker until the answer ends, or sends nothing for five
   minutes.
 - `define('DNA_RELAY', false);` turns every relay off.

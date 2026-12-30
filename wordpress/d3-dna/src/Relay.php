@@ -38,8 +38,10 @@ final class Relay
         $carries = ($target['carry'] ?? null) === 'all' && $endpoint['carry_allowed'];
         $exclude = $request['exclude'];
         $headers = [];
+        // The headers `Connection` says end at this hop.
+        $hops = array_map('trim', explode(',', strtolower((string) ($request['headers']['connection'] ?? ''))));
         foreach ($request['headers'] as $name => $value) {
-            if (self::travels((string) $name, $exclude['headers'], $carries)) $headers[$name] = $value;
+            if (!in_array((string) $name, $hops, true) && self::travels((string) $name, $exclude['headers'], $carries)) $headers[$name] = $value;
         }
 
         $cookie = isset($headers['cookie']) ? self::carriedCookie($headers['cookie'], $exclude['cookies']) : null;

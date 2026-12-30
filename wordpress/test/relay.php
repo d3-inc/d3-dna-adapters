@@ -52,6 +52,16 @@ foreach ($cases->fallbacks as $case) {
     check($name, Relay::canFallBackToOrigin($case->method, $target) === $case->origin);
 }
 
+$hopping = Relay::requestHeaders([
+    'method' => 'GET',
+    'uri' => '/',
+    'host' => 'www.example.com',
+    'ip' => null,
+    'headers' => ['connection' => 'keep-alive, X-Hop', 'x-hop' => '1', 'x-kept' => '1'],
+    'exclude' => ['headers' => [], 'cookies' => []],
+], Relay::endpoint($relay_settings([])), ['to' => 'markdown']);
+check('relay: sends no header Connection names', !isset($hopping['x-hop']) && $hopping['x-kept'] === '1', $hopping);
+
 // ── Where a relay goes ───────────────────────────────────────────────────────
 
 $url_for = function ($endpoint, array $env = []) use ($relay_settings) {

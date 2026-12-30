@@ -73,7 +73,8 @@ Notes on the numbered cells:
 5. **Vercel** needs 0.16.0 or later for this. Middleware never sees your site's answer, so the link goes on every status
    and type.
 6. **The Caddy recipe** adds, replaces and removes up to two headers each per answer.
-7. **WordPress** can't relay a file upload, because PHP has already taken the body apart. It goes to your site instead.
+7. **WordPress** can't relay a file upload, because PHP has already taken the body apart. It goes to your
+   site instead, or gets a `502` where DNA says nothing else may answer.
 
 What the other cells mean for your site:
 

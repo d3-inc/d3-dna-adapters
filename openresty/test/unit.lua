@@ -443,6 +443,8 @@ check("relay request: a visitor cannot forge the login a carry travels under",
 local platform = relayed_with({ { "cf-access-jwt-assertion", "j" }, { "x-vercel-oidc-token", "o" }, { "mcp-param-dna-key", "k" } }, true)
 check("relay request: a platform credential never travels, carried or not",
   platform["cf-access-jwt-assertion"] == nil and platform["x-vercel-oidc-token"] == nil and platform["mcp-param-dna-key"] == nil)
+local hopping = relayed_with({ { "connection", "keep-alive, X-Hop" }, { "x-hop", "1" }, { "x-kept", "1" } }, false)
+check("relay request: a header Connection names never travels", hopping["x-hop"] == nil and hopping["x-kept"] == "1")
 check("relay request: nginx already answered Expect, so it stays",
   relayed_with({ { "expect", "100-continue" } }, false).expect == nil)
 check("relay answer: a framing header spelled with underscores is dropped, and so is our own marker",
