@@ -26,6 +26,20 @@ const backend = 'proxy_pass http://backend:3000;';
 if (conf.split(backend).length - 1 !== 2) throw new Error(`d3-edge.conf no longer has two "${backend}"`);
 conf = conf.replaceAll(backend, `proxy_pass http://${host}:${ORIGIN_PORT};`);
 
+// A location of the site's own with an add_header, checked like the main one.
+conf = conf.replace(
+  '    location @d3_edge_failopen {',
+  `    location /own/ {
+        auth_request /_d3_edge;
+        auth_request_set $d3_link $upstream_http_x_d3_append_link;
+        error_page 500 = @d3_edge_failopen;
+        add_header X-Own 1;
+        proxy_pass http://${host}:${ORIGIN_PORT};
+    }
+
+    location @d3_edge_failopen {`
+);
+
 writeFileSync(
   out,
   `worker_processes 1;\nerror_log /dev/stderr warn;\nevents {}\nhttp {\n  access_log off;\n${conf}\n}\n`

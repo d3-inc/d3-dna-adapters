@@ -141,9 +141,11 @@ export {
 export { runRequestRelay } from './adapter/request-relay';
 export type { RequestRelayTurn } from './adapter/request-relay';
 export {
+  applyHeaderStep,
   applyRequestSteps,
   conditionHolds,
   hasUnreadRequiredStep,
+  isHeaderStep,
   isRequiredStep,
   parsePlan,
   plannedRequestRelay,

@@ -6,17 +6,25 @@ import {
   edgeLogger,
   extractPayload,
   FORWARDS_ALL_SINCE,
+  isHeaderStep,
+  isRequiredStep,
+  parsePlan,
   paymentEdgeMode,
   paymentUnavailableResponse,
+  plannedRequestRelay,
+  relayUnavailableResponse,
   requestPresentsPayment,
+  stepUnavailableResponse,
   valuesToSend,
+  withPaymentHeaders,
   type ClientDecision,
   type PaymentInstruction,
+  type Plan,
 } from '@d3-inc/d3-dna-protocol';
 import type { CloudFrontRequest, CloudFrontRequestEvent, CloudFrontRequestResult, Context } from 'aws-lambda';
 import { LAMBDA_EDGE_ADAPTER_NAME } from './adapter-name';
 import { callBudgetMs } from './call-budget';
-import { CARRY_HEADER, CARRY_MAX_LENGTH, carriedBy, createCarrySeal } from './carry';
+import { CARRY_HEADER, CARRY_MAX_LENGTH, carriedBy, createCarrySeal, type CarriedStep } from './carry';
 import { CircuitBreaker, DEFAULT_CIRCUIT_BREAKER, type CircuitBreakerOptions } from './circuit-breaker';
 import { credentialViewOf, requestForOrigin, webRequestOf } from './cloudfront-request';
 import { generatedResponseOf } from './cloudfront-response';
@@ -145,24 +153,74 @@ export function createViewerRequestHandler(config?: LambdaEdgeConfig, deps: View
     // field ignores it and serves the content (ADR 0032 decision 2).
     if (decision.payment?.status !== undefined) return answerWith(paymentAnswerOf(decision.payment));
 
-    return withCarry(requestForOrigin(request, sent, 'pass'), decision.payment);
-  }
-
-  /** Leaves what DNA wants on the response for the second function. Only a pass gets here. */
-  function withCarry(request: CloudFrontRequest, payment: PaymentInstruction | undefined): CloudFrontRequest {
-    const carried = carriedBy(payment);
-    if (carried === null) return request;
-
-    const value = carrySeal?.seal(carried);
-    if (value === undefined || value.length > CARRY_MAX_LENGTH) {
-      log.warn('response headers dropped', {
-        reason: value === undefined ? 'no viewer response' : 'too long',
-      });
-      return request;
+    const plan = parsePlan(decision.plan);
+    if (plan === null) {
+      log.warn('plan refused');
+      return answerRefusedPlan(request, sent, paying, decision.payment);
     }
 
-    request.headers[CARRY_HEADER] = [{ key: CARRY_HEADER, value }];
-    return request;
+    return passWithPlan(request, sent, plan, decision.payment);
+  }
+
+  /** A plan this build cannot read is a failed call, whose answer still carries the receipt: the visitor may have paid. */
+  async function answerRefusedPlan(
+    request: CloudFrontRequest,
+    sent: Request,
+    paying: boolean,
+    payment: PaymentInstruction | undefined
+  ): Promise<CloudFrontRequestResult> {
+    if (paying) return answerWith(withPaymentHeaders(paymentUnavailableResponse(), payment));
+
+    if (cfg.failMode === 'closed') {
+      return answerWith(
+        withPaymentHeaders(blockResponse({ action: 'block', failOpen: false }, 'fail-closed'), payment)
+      );
+    }
+
+    const passed = requestForOrigin(request, sent, 'fail-open');
+    leaveCarry(passed, payment, []);
+    return passed;
+  }
+
+  async function passWithPlan(
+    request: CloudFrontRequest,
+    sent: Request,
+    plan: Plan | undefined,
+    payment: PaymentInstruction | undefined
+  ): Promise<CloudFrontRequestResult> {
+    const steps = (plan?.response ?? []).filter(isHeaderStep);
+    // This build relays nothing, so a relay that may not go without DNA answers as a failed one does.
+    if (plannedRequestRelay(plan?.request ?? [])?.onFail === 'error') {
+      return answerWith(relayUnavailableResponse(payment));
+    }
+
+    const unrun = [...(plan?.request ?? []), ...(plan?.response ?? []).filter((step) => !isHeaderStep(step))];
+    if (unrun.some(isRequiredStep)) return answerWith(stepUnavailableResponse(payment));
+
+    const passed = requestForOrigin(request, sent, 'pass');
+    const left = leaveCarry(passed, payment, steps);
+    return !left && steps.some(isRequiredStep) ? answerWith(stepUnavailableResponse(payment)) : passed;
+  }
+
+  /** Leaves what DNA wants on the response for the second function; false when something was wanted and dropped. */
+  function leaveCarry(
+    request: CloudFrontRequest,
+    payment: PaymentInstruction | undefined,
+    steps: CarriedStep[]
+  ): boolean {
+    const carried = carriedBy(payment, steps);
+    if (carried === null) return true;
+
+    const value = carrySeal?.seal(carried);
+    if (value !== undefined && value.length <= CARRY_MAX_LENGTH) {
+      request.headers[CARRY_HEADER] = [{ key: CARRY_HEADER, value }];
+      return true;
+    }
+
+    log.warn('response headers dropped', { reason: value === undefined ? 'no viewer response' : 'too long' });
+    // The receipt and the cookies are the visitor's; an optional step gives way to them.
+    if (steps.length > 0) leaveCarry(request, payment, []);
+    return false;
   }
 
   /** An instruction we cannot turn into a response is answered 502, never with the page: the route is priced. */

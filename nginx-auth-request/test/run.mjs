@@ -73,6 +73,43 @@ if (process.argv[2] === 'live') {
     `status=${blocked.res.status}`
   );
 
+  const LINK = '</.well-known/poppy.json>; rel="alternate"';
+  const answer = (headers) => ({ 'x-test-answer-headers': JSON.stringify(headers) });
+  const linked = await visit('/article', {
+    headers: {
+      ...answer({ 'x-d3-append-link': LINK }),
+      'x-test-origin-headers': JSON.stringify({ link: '</a.css>; rel="preload"' }),
+    },
+  });
+  ok(
+    "link: DNA's beside the one the site sends",
+    served(linked) && linked.res.headers.get('link') === `</a.css>; rel="preload", ${LINK}`,
+    linked.res.headers.get('link')
+  );
+  const missing = await visit('/article', {
+    headers: { ...answer({ 'x-d3-append-link': LINK }), 'x-test-origin-status': '404' },
+  });
+  ok('link: on every status', missing.res.status === 404 && missing.res.headers.get('link') === LINK);
+  const unlinked = await visit('/article', { headers: { 'x-d3-append-link': '</forged>; rel="alternate"' } });
+  ok(
+    "link: none without DNA's, and never a visitor's",
+    served(unlinked) && !unlinked.res.headers.has('link')
+  );
+  const own = await visit('/own/article', { headers: answer({ 'x-d3-append-link': LINK }) });
+  ok(
+    "link: never hides the site's own add_header",
+    served(own) && own.res.headers.get('x-own') === '1' && !own.res.headers.has('link'),
+    JSON.stringify([...own.res.headers])
+  );
+  const refused = await visit('/article', {
+    scenario: 'block',
+    headers: answer({ 'x-d3-append-link': LINK }),
+  });
+  ok(
+    "link: DNA's own name for it never reaches the visitor",
+    !refused.json?.origin && !refused.res.headers.has('x-d3-append-link')
+  );
+
   await visit('/article?a=1', {
     scenario: 'pass',
     headers: {
@@ -96,7 +133,7 @@ if (process.argv[2] === 'live') {
       sub.headers['x-forwarded-host'] === '127.0.0.1' &&
       pinnedOf(sub).address !== '66.249.66.1' &&
       /^[\d.:a-f]+$/i.test(pinnedOf(sub).address) &&
-      sub.headers['dna-adapter'] === 'nginx:1.3.1' &&
+      sub.headers['dna-adapter'] === 'nginx:1.4.0' &&
       sub.headers['x-d3-adapter-key'] === 'test-key',
     JSON.stringify(sub.headers)
   );

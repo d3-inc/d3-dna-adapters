@@ -1,4 +1,5 @@
 import {
+  appendedLinks,
   applyRequestSteps,
   blockResponse,
   canFallBackToOrigin,
@@ -16,6 +17,7 @@ import {
   profileAsksForBody,
   valuesToSend,
   hasUnreadRequiredStep,
+  isLinkAppend,
   isRequiredStep,
   requestResults,
   uniformResponseResults,
@@ -323,16 +325,28 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
     const responseSteps = plan?.response ?? [];
     const payment = decision.payment;
     const reported = (results: StepResult[]) => (plan?.report ? results : undefined);
-    // `next()` never sees the origin's response, so a response step cannot run here.
-    const responseUnrun = uniformResponseResults(responseSteps.length, 'unsupported');
-    if (hasUnreadRequiredStep(requestSteps) || responseSteps.some(isRequiredStep)) {
-      const steps = reported([...unrunResults('request', requestSteps), ...responseUnrun]);
+    // `next()` never sees the origin's response: it can add a link to it, and no other response step runs here.
+    if (
+      hasUnreadRequiredStep(requestSteps) ||
+      responseSteps.some((step) => isRequiredStep(step) && !isLinkAppend(step))
+    ) {
+      const steps = reported([
+        ...unrunResults('request', requestSteps),
+        ...uniformResponseResults(responseSteps.length, 'unsupported'),
+      ]);
       return reportBuilt('fail-closed', stepUnavailableResponse(payment), steps);
     }
 
+    const link = appendedLinks(responseSteps);
+    const responseResults = responseSteps.map((step, index): StepResult => ({
+      phase: 'response',
+      index,
+      outcome: isLinkAppend(step) ? 'applied' : 'unsupported',
+    }));
+
     const serveSite = (mode: 'pass' | 'fail-open', results: StepResult[]) =>
-      reportOutcome(mode, withPaymentHeaders(continueStripped(request, mode, requestSteps), payment), {
-        steps: reported([...results, ...responseUnrun]),
+      reportOutcome(mode, withPaymentHeaders(continueStripped(request, mode, requestSteps, link), payment), {
+        steps: reported([...results, ...responseResults]),
       });
     const relay = plannedRequestRelay(requestSteps);
     if (relay === null) return serveSite('pass', requestResults(requestSteps));
@@ -357,9 +371,16 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
 
   // Unconditional, unlike the budget: `requestPresentsPayment` is false for an
   // oversized value, and that value must still not reach the origin.
-  function continueStripped(request: Request, mode: string, steps: readonly RequestStep[] = []): Response {
+  function continueStripped(
+    request: Request,
+    mode: string,
+    steps: readonly RequestStep[] = [],
+    link?: string
+  ): Response {
     const clean = applyRequestSteps(stripPaymentHeaders(request), steps);
-    const init = { headers: { 'x-d3-edge': mode }, request: { headers: clean.headers } };
+    // Vercel puts a `link` set here beside the one the site sends, where most other headers lose to the site's.
+    const headers = { 'x-d3-edge': mode, ...(link === undefined ? {} : { link }) };
+    const init = { headers, request: { headers: clean.headers } };
     // A redeemed handoff rides the query string, and `next()` cannot drop it: only a
     // rewrite changes the URL the site is served on.
     return clean.url === request.url ? nextFn(init) : rewriteFn(clean.url, init);

@@ -430,7 +430,7 @@ if (process.argv[2] === 'live') {
   );
   ok(
     "to DNA: names this file's build, never the visitor's dna-adapter",
-    sub.headers['dna-adapter'] === 'caddy:1.5.1',
+    sub.headers['dna-adapter'] === 'caddy:1.6.0',
     `dna-adapter=${sub.headers['dna-adapter']}`
   );
   await visit('/a', {
@@ -843,6 +843,172 @@ if (process.argv[2] === 'live') {
   ok(`paying past its ceiling: 502 (${r.ms}ms)`, unavailable(r) && r.ms < 3800, `status=${r.res.status}`);
 
   console.log('\n=== Relay by decision');
+  const HTML_200 = 'html-200';
+  const stepped = (answer, origin = {}, more = {}) =>
+    visit('/steps', {
+      ...more,
+      headers: {
+        'x-test-answer-headers': JSON.stringify(answer),
+        'x-test-origin-headers': JSON.stringify(origin),
+        ...more.headers,
+      },
+    });
+  const LINK = '</.well-known/poppy.json>; rel="alternate"';
+  let steps = await stepped(
+    {
+      'x-d3-append-1-name': 'link',
+      'x-d3-append-1-value': LINK,
+      'x-d3-append-2-name': 'x-tag',
+      'x-d3-append-2-value': 'b',
+      'x-d3-set-1-name': 'x-robots-tag',
+      'x-d3-set-1-value': 'noai',
+      'x-d3-set-2-name': 'x-new',
+      'x-d3-set-2-value': 'n',
+      'x-d3-remove-1-name': 'x-powered-by',
+      'x-d3-remove-2-name': 'x-debug',
+    },
+    {
+      link: '</a.css>; rel="preload"',
+      'x-tag': 'a',
+      'x-robots-tag': 'all',
+      'x-powered-by': 'php',
+      'x-debug': '1',
+    }
+  );
+  ok(
+    'steps: append keeps what the site sent, set replaces it, remove drops it, two of each',
+    served(steps) &&
+      h(steps, 'link') === `</a.css>; rel="preload", ${LINK}` &&
+      h(steps, 'x-tag') === 'a, b' &&
+      h(steps, 'x-robots-tag') === 'noai' &&
+      h(steps, 'x-new') === 'n' &&
+      !steps.res.headers.has('x-powered-by') &&
+      !steps.res.headers.has('x-debug') &&
+      h(steps, 'x-d3-edge') === 'pass',
+    JSON.stringify([...steps.res.headers])
+  );
+  ok(
+    'steps: no slot reaches the visitor or the origin',
+    ![...steps.res.headers.keys()].some((n) => /^x-d3-(append|set|remove)-/.test(n)) &&
+      !Object.keys(steps.json.headers).some((n) => /^x-d3-(append|set|remove)-/.test(n))
+  );
+  steps = await stepped({
+    'x-d3-remove-1-name': 'x-a',
+    'x-d3-set-1-name': 'x-a',
+    'x-d3-set-1-value': '1',
+    'x-d3-append-1-name': 'x-a',
+    'x-d3-append-1-value': '2',
+    'x-d3-append-2-name': 'x-a',
+    'x-d3-append-2-value': '3',
+  });
+  ok('steps: removes run first, then sets, then appends', h(steps, 'x-a') === '1, 2, 3', h(steps, 'x-a'));
+
+  const conditional = {
+    'x-d3-append-1-name': 'link',
+    'x-d3-append-1-value': LINK,
+    'x-d3-append-1-when': HTML_200,
+    'x-d3-set-1-name': 'x-robots-tag',
+    'x-d3-set-1-value': 'noai',
+    'x-d3-set-1-when': HTML_200,
+    'x-d3-remove-1-name': 'x-debug',
+    'x-d3-remove-1-when': HTML_200,
+  };
+  for (const type of ['text/html', 'text/html; charset=utf-8']) {
+    steps = await stepped(conditional, { 'content-type': type, 'x-debug': '1' });
+    ok(
+      `steps: html-200 holds on a 200 ${type}`,
+      h(steps, 'link') === LINK && h(steps, 'x-robots-tag') === 'noai' && !steps.res.headers.has('x-debug'),
+      JSON.stringify([...steps.res.headers])
+    );
+  }
+
+  for (const [name, origin, headers] of [
+    ['a 404 page', { 'content-type': 'text/html' }, { 'x-test-origin-status': '404' }],
+    ['another type', {}, {}],
+    ['a type that only starts the same', { 'content-type': 'text/html-sandboxed' }, {}],
+  ]) {
+    steps = await stepped(conditional, { ...origin, 'x-debug': '1' }, { headers });
+    ok(
+      `steps: html-200 skips ${name}`,
+      !steps.res.headers.has('link') && !steps.res.headers.has('x-robots-tag') && h(steps, 'x-debug') === '1',
+      JSON.stringify([...steps.res.headers])
+    );
+  }
+
+  steps = await stepped({
+    'x-d3-set-1-name': 'x-a',
+    'x-d3-set-1-value': '1',
+    'x-d3-set-1-when': 'html-404',
+  });
+  ok('steps: a condition this file does not know never holds', !steps.res.headers.has('x-a'));
+
+  for (const name of [
+    'Content-Security-Policy',
+    'set-cookie',
+    'location',
+    'access-control-allow-origin',
+    'x-d3-edge',
+    'bad name',
+  ]) {
+    steps = await stepped(
+      {
+        'x-d3-set-1-name': name,
+        'x-d3-set-1-value': 'x',
+        'x-d3-append-1-name': name,
+        'x-d3-append-1-value': 'x',
+        'x-d3-remove-1-name': name,
+      },
+      { 'content-security-policy': "default-src 'self'" }
+    );
+    ok(
+      `steps: never touches ${name}`,
+      served(steps) &&
+        h(steps, 'content-security-policy') === "default-src 'self'" &&
+        steps.res.headers.getSetCookie().join() === 'site_session=KEEP; Path=/' &&
+        !steps.res.headers.has('location') &&
+        !steps.res.headers.has('access-control-allow-origin') &&
+        h(steps, 'x-d3-edge') === 'pass',
+      JSON.stringify([...steps.res.headers])
+    );
+  }
+
+  steps = await stepped({
+    'x-d3-set-1-name': 'x-a',
+    'x-d3-set-1-value': '{env.DNA_API_KEY}{http.request.uri}',
+  });
+  ok(
+    'steps: a value is never read as a Caddy placeholder',
+    h(steps, 'x-a') === '{env.DNA_API_KEY}{http.request.uri}',
+    h(steps, 'x-a')
+  );
+  steps = await visit('/steps', { headers: { 'x-d3-set-1-name': 'x-a', 'x-d3-set-1-value': 'forged' } });
+  ok("steps: never a visitor's own slot", !steps.res.headers.has('x-a'));
+  steps = await stepped(
+    {
+      'x-d3-remove-1-name': 'payment-receipt',
+      'x-d3-set-1-name': 'cache-control',
+      'x-d3-set-1-value': 'public, max-age=9',
+    },
+    {},
+    { scenario: 'paid_dna' }
+  );
+  ok(
+    'steps: run before the receipt and the caching of a paid page, so neither is lost',
+    h(steps, 'payment-receipt') === 'eyJzdGF0dXMiOiJzdWNjZXNzIn0=' &&
+      h(steps, 'cache-control') === 'private, max-age=9',
+    `${h(steps, 'payment-receipt')} cc=${h(steps, 'cache-control')}`
+  );
+  const oneStep = { 'x-d3-set-1-name': 'x-a', 'x-d3-set-1-value': '1' };
+  for (const scenario of ['block', 'gate402', 'stub', 'redirect', 'worker_fail_open']) {
+    steps = await stepped(oneStep, {}, { scenario });
+    ok(`steps: none on ${scenario}`, !steps.res.headers.has('x-a'));
+  }
+
+  steps = await stepped(oneStep, {}, { scenario: 'relay' });
+  ok('steps: none on a relayed answer', steps.json?.relay === true && !steps.res.headers.has('x-a'));
+  steps = await stepped(oneStep, {}, { scenario: 'relay_or_origin', headers: { 'x-test-relay': 'drop' } });
+  ok("steps: run on the site's answer after a failed relay", served(steps) && h(steps, 'x-a') === '1');
+
   const relayCall = async () => (await subrequests()).find((s) => s.url === '/v1/relay');
   const relayUnavailable = (x) =>
     x.res.status === 502 &&

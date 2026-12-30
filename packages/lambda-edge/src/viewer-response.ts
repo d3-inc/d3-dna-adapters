@@ -1,7 +1,13 @@
-import { EDGE_MODES, edgeLogger, withPaymentHeaders } from '@d3-inc/d3-dna-protocol';
+import {
+  applyHeaderStep,
+  conditionHolds,
+  EDGE_MODES,
+  edgeLogger,
+  withPaymentHeaders,
+} from '@d3-inc/d3-dna-protocol';
 import type {
-  CloudFrontHeaders,
   CloudFrontRequest,
+  CloudFrontResponse,
   CloudFrontResponseEvent,
   CloudFrontResponseResult,
 } from 'aws-lambda';
@@ -26,21 +32,35 @@ export function edgeModeLeftOn(request: CloudFrontRequest): string | undefined {
   return value !== undefined && RESPONSE_TAGS.has(value) ? value : undefined;
 }
 
+// CloudFront answers a 502 when a viewer-response function changes one of these.
+const READ_ONLY_RESPONSE_HEADERS: ReadonlySet<string> = new Set(['warning', 'via']);
+
+const mayChange = (name: string) => cloudFrontAcceptsHeader(name) && !READ_ONLY_RESPONSE_HEADERS.has(name);
+
 /**
- * DNA's headers on the site's own response, by the rules every adapter shares: a `Set-Cookie` is added beside
- * the site's, and the response is made private. Headers DNA does not touch stay exactly as CloudFront gave them.
+ * What DNA wants on the site's own response: its header steps, then the receipt and cookies by the rules every
+ * adapter shares, a `Set-Cookie` beside the site's and the response made private. A header DNA does not touch stays
+ * exactly as CloudFront gave it.
  */
-export function decorate(headers: CloudFrontHeaders, carried: Carried): void {
+export function decorate(response: Pick<CloudFrontResponse, 'status' | 'headers'>, carried: Carried): void {
+  const { headers } = response;
   const before = new Headers();
   for (const [name, values] of Object.entries(headers)) {
     for (const { value } of values) appendIfRepresentable(before, name, value);
   }
 
-  const after = withPaymentHeaders(new Response(null, { headers: before }), carried).headers;
+  const stepped = withSteps(
+    new Response(null, { status: Number(response.status), headers: before }),
+    carried
+  );
+  const after = withPaymentHeaders(stepped, carried).headers;
   after.forEach((value, name) => {
-    if (name === 'set-cookie' || before.get(name) === value || !cloudFrontAcceptsHeader(name)) return;
+    if (name === 'set-cookie' || before.get(name) === value || !mayChange(name)) return;
 
     headers[name] = [{ key: name, value }];
+  });
+  before.forEach((_, name) => {
+    if (!after.has(name) && mayChange(name)) delete headers[name];
   });
 
   const added = after.getSetCookie().slice(before.getSetCookie().length);
@@ -50,6 +70,14 @@ export function decorate(headers: CloudFrontHeaders, carried: Carried): void {
       ...added.map((value) => ({ key: 'Set-Cookie', value })),
     ];
   }
+}
+
+function withSteps(answer: Response, { steps = [] }: Carried): Response {
+  for (const step of steps) {
+    if (conditionHolds(step.when, answer)) applyHeaderStep(answer.headers, step);
+  }
+
+  return answer;
 }
 
 /**
@@ -76,7 +104,7 @@ export function createViewerResponseHandler(config: Pick<LambdaEdgeConfig, 'apiK
     }
 
     try {
-      decorate(response.headers, carried);
+      decorate(response, carried);
     } catch (err) {
       log.error('response headers dropped', { err });
     }

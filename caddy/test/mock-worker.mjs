@@ -234,7 +234,9 @@ server
       const scenario = req.headers['x-test-scenario'] ?? 'pass';
       const reply = () => {
         const [status, headers, body] = (SCENARIOS[scenario] ?? SCENARIOS.pass)();
-        res.writeHead(status, headers).end(body);
+        // What else DNA's answer carries, such as its header steps by slot.
+        const added = JSON.parse(req.headers['x-test-answer-headers'] ?? '{}');
+        res.writeHead(status, { ...headers, ...added }).end(body);
       };
 
       const delay = Number(req.headers['x-test-delay-ms'] ?? 0);

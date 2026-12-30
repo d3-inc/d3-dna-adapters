@@ -59,12 +59,13 @@ createServer((req, res) => {
 
     const cc = req.headers['x-test-origin-cc'] ?? 'public, max-age=60';
     const own = req.headers['x-test-origin-receipt'];
-    res.writeHead(200, {
+    res.writeHead(Number(req.headers['x-test-origin-status'] ?? 200), {
       'content-type': 'application/json',
       ...(cc === '(absent)' ? {} : { 'cache-control': cc }),
       ...(own ? { 'payment-receipt': own } : {}),
       'set-cookie': 'site_session=KEEP; Path=/',
       'access-control-expose-headers': 'x-site-thing',
+      ...JSON.parse(req.headers['x-test-origin-headers'] ?? '{}'),
     });
     res.end(
       JSON.stringify({

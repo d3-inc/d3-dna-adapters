@@ -58,7 +58,7 @@ DNA sends these instructions only to a build that can follow them.
 | Take a sample rate from DNA            | Yes (3)                                            | No                                         | Yes (3)                                | No                                   | Yes                      | Yes                      | Yes                            | No                      | No                            |
 | Send a request body a rule needs       | Yes (3)                                            | No                                         | Yes (3)                                | No                                   | Yes                      | Yes                      | Yes                            | No                      | No                            |
 | Change the request your site gets      | Yes (3)                                            | Yes                                        | Yes (3)                                | No                                   | No                       | No                       | No                             | No                      | No                            |
-| Change response headers                | Yes (3)                                            | Yes                                        | No                                     | No                                   | No                       | No                       | No                             | No                      | No                            |
+| Change response headers                | Yes (3)                                            | Yes                                        | A `Link` only (5)                      | Yes (1)                              | Yes                      | Yes                      | Yes                            | Up to six (6)           | A `Link` only                 |
 | Serve an answer from DNA (relay)       | Yes (3)                                            | Yes                                        | Yes (3)                                | No                                   | No                       | No                       | No                             | Yes                     | No                            |
 | Change the page your site answers with | Yes (3)                                            | No                                         | No                                     | No                                   | No                       | No                       | No                             | No                      | No                            |
 
@@ -70,6 +70,9 @@ Notes on the numbered cells:
    of the instructions in the second table. For a rule on a cookie's or key's value, list the name there.
 3. **On npm** this needs 0.15.0 or later. While that is a prerelease, install the package's `next` tag.
 4. **WordPress** reports on PHP-FPM and LiteSpeed, not on Apache's `mod_php`.
+5. **Vercel** needs 0.16.0 or later for this. Middleware never sees your site's answer, so the link goes on every status
+   and type.
+6. **The Caddy recipe** adds, replaces and removes up to two headers each per answer.
 
 What the other cells mean for your site:
 

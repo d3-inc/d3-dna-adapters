@@ -86,6 +86,15 @@ The budget is 30 s. Caddy relays only over HTTPS: with an `http://`
 to turn relay off: Caddy then serves your page, or the same `502` when DNA's
 rule does not allow it.
 
+## Response headers
+
+From `caddy:1.6.0` DNA can change your site's response headers: add a value
+beside yours, replace one, or remove one, up to two of each per answer
+([protocol](../PROTOCOL.md#response-headers-by-slot)). A change can be limited to
+`200` pages of `text/html`. It never touches a security header, `Set-Cookie`, `Location`, `Content-Type` or
+`Access-Control-*`; `dna.caddy` holds the full list. An answer DNA gives itself, a relayed one included, is not
+changed.
+
 ## What each answer looks like
 
 | DNA answers                                          | The visitor gets                                                                      |
