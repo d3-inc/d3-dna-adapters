@@ -1441,6 +1441,16 @@ Removes run first, then sets, then appends, so a slot never undoes another kind'
 relayed one. An empty name is an empty slot. `forwardAuthResponseSlots` in `packages/protocol` builds the headers, so
 that this order ends where the plan's does; a required step that does not fit is the endpoint's to answer, since a proxy cannot.
 
+### Request headers by slot
+
+A build whose record lists `request-header-slots` gets request header steps the same way, on a `200` pass:
+`x-d3-request-set-N-name` and `x-d3-request-set-N-value` replace a header, and `x-d3-request-remove-N-name` drops one.
+Removes run first. There is no condition. Run them on what the origin gets, after you strip DNA's credentials, and
+never on a [protected](#the-plan) name. A config cannot add a value beside the visitor's, or edit a cookie or the
+query, so those steps never come. `forwardAuthRequestSlots` builds the headers.
+
+### A link on forward-auth
+
 A build that lists `append-link` and not `response-header-slots` gets `x-d3-append-link` alone: one `link` value to add to every
 answer from the origin.
 

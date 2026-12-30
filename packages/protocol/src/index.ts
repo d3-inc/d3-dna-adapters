@@ -135,6 +135,7 @@ export {
   FORWARD_AUTH_APPEND_LINK_HEADER,
   FORWARD_AUTH_HTML_CONDITION,
   FORWARD_AUTH_SLOTS,
+  forwardAuthRequestSlots,
   forwardAuthResponseSlots,
   isLinkAppend,
 } from './adapter/forward-auth-steps';

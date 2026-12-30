@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import type { ResponseStep } from '../types';
-import { appendedLinks, forwardAuthResponseSlots, isLinkAppend } from './forward-auth-steps';
+import type { RequestStep, ResponseStep } from '../types';
+import {
+  appendedLinks,
+  forwardAuthRequestSlots,
+  forwardAuthResponseSlots,
+  isLinkAppend,
+} from './forward-auth-steps';
 
 const LINK = '</.well-known/poppy.json>; rel="alternate"';
 const HTML_200 = { status: [200], type: ['text/html'] };
@@ -145,5 +150,31 @@ describe('a build that only adds a link', () => {
       ])
     ).toBe('</a>; rel="alternate", </b>; rel="alternate"');
     expect(appendedLinks([{ do: 'header.set', name: 'x-tag', value: 'a' }])).toBeUndefined();
+  });
+});
+
+describe('forwardAuthRequestSlots', () => {
+  it('carries header sets and removes, and leaves out what a proxy config cannot do', () => {
+    expect(
+      forwardAuthRequestSlots([
+        { do: 'header.set', name: 'x-dna-agent', value: 'GPTBot' },
+        { do: 'header.append', name: 'x-tag', value: 'a' },
+        { do: 'header.remove', name: 'x-debug' },
+        { do: 'cookie.remove', name: 'tracking' },
+        { do: 'query.remove', name: 'utm_source' },
+      ])
+    ).toEqual({
+      'x-d3-request-set-1-name': 'x-dna-agent',
+      'x-d3-request-set-1-value': 'GPTBot',
+      'x-d3-request-remove-1-name': 'x-debug',
+    });
+  });
+
+  it.each<[string, RequestStep]>([
+    ['a cookie edit', { do: 'cookie.remove', name: 'tracking', must: true }],
+    ['a value beside the visitor’s', { do: 'header.append', name: 'x-tag', value: 'a', must: true }],
+    ['a step this contract does not know', { do: 'unread', must: true }],
+  ])('refuses %s that is required', (_, step) => {
+    expect(forwardAuthRequestSlots([step])).toBeNull();
   });
 });
