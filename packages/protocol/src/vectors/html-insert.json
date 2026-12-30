@@ -1,0 +1,547 @@
+{
+  "about": "Cases for adding a tag to the origin's page at https://shop.example. Feed each `body` whole and split at every position: `after` is the same each time. `gone` names the headers an edited answer must not carry. A build writes attributes in the order of the closed list in PROTOCOL.md, as these steps give them.",
+  "cases": [
+    {
+      "name": "head-end goes before the closing head tag",
+      "method": "GET",
+      "status": 200,
+      "headers": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><head><title>t</title></head><body><p>hi</p></body></html>",
+      "steps": [
+        {
+          "do": "html.insert",
+          "at": "head-end",
+          "tag": "script",
+          "attrs": {
+            "src": "/.well-known/d3/tag.js",
+            "async": ""
+          }
+        }
+      ],
+      "after": "<!doctype html><html><head><title>t</title><script src=\"https://shop.example/.well-known/d3/tag.js\" async></script></head><body><p>hi</p></body></html>",
+      "gone": [],
+      "outcomes": ["applied"]
+    },
+    {
+      "name": "head-start goes after the opening head tag",
+      "method": "GET",
+      "status": 200,
+      "headers": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><head><title>t</title></head><body><p>hi</p></body></html>",
+      "steps": [
+        {
+          "do": "html.insert",
+          "at": "head-start",
+          "tag": "script",
+          "attrs": {
+            "src": "/.well-known/d3/tag.js",
+            "async": ""
+          }
+        }
+      ],
+      "after": "<!doctype html><html><head><script src=\"https://shop.example/.well-known/d3/tag.js\" async></script><title>t</title></head><body><p>hi</p></body></html>",
+      "gone": [],
+      "outcomes": ["applied"]
+    },
+    {
+      "name": "body-start goes after the opening body tag",
+      "method": "GET",
+      "status": 200,
+      "headers": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><head><title>t</title></head><body><p>hi</p></body></html>",
+      "steps": [
+        {
+          "do": "html.insert",
+          "at": "body-start",
+          "tag": "script",
+          "attrs": {
+            "src": "/.well-known/d3/tag.js",
+            "async": ""
+          }
+        }
+      ],
+      "after": "<!doctype html><html><head><title>t</title></head><body><script src=\"https://shop.example/.well-known/d3/tag.js\" async></script><p>hi</p></body></html>",
+      "gone": [],
+      "outcomes": ["applied"]
+    },
+    {
+      "name": "body-end goes before the closing body tag",
+      "method": "GET",
+      "status": 200,
+      "headers": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><head><title>t</title></head><body><p>hi</p></body></html>",
+      "steps": [
+        {
+          "do": "html.insert",
+          "at": "body-end",
+          "tag": "script",
+          "attrs": {
+            "src": "/.well-known/d3/tag.js",
+            "async": ""
+          }
+        }
+      ],
+      "after": "<!doctype html><html><head><title>t</title></head><body><p>hi</p><script src=\"https://shop.example/.well-known/d3/tag.js\" async></script></body></html>",
+      "gone": [],
+      "outcomes": ["applied"]
+    },
+    {
+      "name": "tags in capitals, with attributes, a quoted bracket and a space before the end",
+      "method": "GET",
+      "status": 200,
+      "headers": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<HTML><HEAD lang=en></HEAD ><BODY data-a=\"x>y\" class='a>b'>hi</BODY></HTML>",
+      "steps": [
+        {
+          "do": "html.insert",
+          "at": "head-end",
+          "tag": "script",
+          "attrs": {
+            "src": "/.well-known/d3/tag.js",
+            "async": ""
+          }
+        },
+        {
+          "do": "html.insert",
+          "at": "body-start",
+          "tag": "script",
+          "attrs": {
+            "src": "/.well-known/d3/tag.js",
+            "async": ""
+          }
+        }
+      ],
+      "after": "<HTML><HEAD lang=en><script src=\"https://shop.example/.well-known/d3/tag.js\" async></script></HEAD ><BODY data-a=\"x>y\" class='a>b'><script src=\"https://shop.example/.well-known/d3/tag.js\" async></script>hi</BODY></HTML>",
+      "gone": [],
+      "outcomes": ["applied", "applied"]
+    },
+    {
+      "name": "a header element is not a head",
+      "method": "GET",
+      "status": 200,
+      "headers": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><head></head><body><header>h</header><p>x</p></body></html>",
+      "steps": [
+        {
+          "do": "html.insert",
+          "at": "head-start",
+          "tag": "script",
+          "attrs": {
+            "src": "/.well-known/d3/tag.js",
+            "async": ""
+          }
+        }
+      ],
+      "after": "<html><head><script src=\"https://shop.example/.well-known/d3/tag.js\" async></script></head><body><header>h</header><p>x</p></body></html>",
+      "gone": [],
+      "outcomes": ["applied"]
+    },
+    {
+      "name": "a comment is not markup",
+      "method": "GET",
+      "status": 200,
+      "headers": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!-- <head></head><body> --><html><head></head><body>x</body></html>",
+      "steps": [
+        {
+          "do": "html.insert",
+          "at": "head-end",
+          "tag": "script",
+          "attrs": {
+            "src": "/.well-known/d3/tag.js",
+            "async": ""
+          }
+        },
+        {
+          "do": "html.insert",
+          "at": "body-start",
+          "tag": "script",
+          "attrs": {
+            "src": "/.well-known/d3/tag.js",
+            "async": ""
+          }
+        }
+      ],
+      "after": "<!-- <head></head><body> --><html><head><script src=\"https://shop.example/.well-known/d3/tag.js\" async></script></head><body><script src=\"https://shop.example/.well-known/d3/tag.js\" async></script>x</body></html>",
+      "gone": [],
+      "outcomes": ["applied", "applied"]
+    },
+    {
+      "name": "text inside a script, a style or a title is not markup",
+      "method": "GET",
+      "status": 200,
+      "headers": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><head><script>var a = \"</head><body>\";</script><style>/* </head> */</style><title></head></title></head><body>x</body></html>",
+      "steps": [
+        {
+          "do": "html.insert",
+          "at": "head-end",
+          "tag": "script",
+          "attrs": {
+            "src": "/.well-known/d3/tag.js",
+            "async": ""
+          }
+        }
+      ],
+      "after": "<html><head><script>var a = \"</head><body>\";</script><style>/* </head> */</style><title></head></title><script src=\"https://shop.example/.well-known/d3/tag.js\" async></script></head><body>x</body></html>",
+      "gone": [],
+      "outcomes": ["applied"]
+    },
+    {
+      "name": "text inside a textarea is not markup",
+      "method": "GET",
+      "status": 200,
+      "headers": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><head></head><body><textarea></body></textarea></body></html>",
+      "steps": [
+        {
+          "do": "html.insert",
+          "at": "body-end",
+          "tag": "script",
+          "attrs": {
+            "src": "/.well-known/d3/tag.js",
+            "async": ""
+          }
+        }
+      ],
+      "after": "<html><head></head><body><textarea></body></textarea><script src=\"https://shop.example/.well-known/d3/tag.js\" async></script></body></html>",
+      "gone": [],
+      "outcomes": ["applied"]
+    },
+    {
+      "name": "two tags at one place keep their order",
+      "method": "GET",
+      "status": 200,
+      "headers": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><head><title>t</title></head><body><p>hi</p></body></html>",
+      "steps": [
+        {
+          "do": "html.insert",
+          "at": "head-end",
+          "tag": "script",
+          "attrs": {
+            "src": "/.well-known/d3/tag.js",
+            "async": ""
+          }
+        },
+        {
+          "do": "html.insert",
+          "at": "head-end",
+          "tag": "meta",
+          "attrs": {
+            "name": "dna",
+            "content": "1"
+          }
+        }
+      ],
+      "after": "<!doctype html><html><head><title>t</title><script src=\"https://shop.example/.well-known/d3/tag.js\" async></script><meta name=\"dna\" content=\"1\"></head><body><p>hi</p></body></html>",
+      "gone": [],
+      "outcomes": ["applied", "applied"]
+    },
+    {
+      "name": "a page without the place is served as it came, and the step still applied",
+      "method": "GET",
+      "status": 200,
+      "headers": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<p>only a fragment</p>",
+      "steps": [
+        {
+          "do": "html.insert",
+          "at": "head-end",
+          "tag": "script",
+          "attrs": {
+            "src": "/.well-known/d3/tag.js",
+            "async": ""
+          }
+        }
+      ],
+      "after": "<p>only a fragment</p>",
+      "gone": [],
+      "outcomes": ["applied"]
+    },
+    {
+      "name": "values are escaped",
+      "method": "GET",
+      "status": 200,
+      "headers": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><head><title>t</title></head><body><p>hi</p></body></html>",
+      "steps": [
+        {
+          "do": "html.insert",
+          "at": "head-end",
+          "tag": "meta",
+          "attrs": {
+            "name": "d",
+            "content": "a & \"b\" <c>"
+          }
+        }
+      ],
+      "after": "<!doctype html><html><head><title>t</title><meta name=\"d\" content=\"a &amp; &quot;b&quot; &lt;c&gt;\"></head><body><p>hi</p></body></html>",
+      "gone": [],
+      "outcomes": ["applied"]
+    },
+    {
+      "name": "a JSON block cannot close its own script",
+      "method": "GET",
+      "status": 200,
+      "headers": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><head><title>t</title></head><body><p>hi</p></body></html>",
+      "steps": [
+        {
+          "do": "html.insert",
+          "at": "head-end",
+          "tag": "json",
+          "json": {
+            "a": "</script>&"
+          }
+        }
+      ],
+      "after": "<!doctype html><html><head><title>t</title><script type=\"application/ld+json\">{\"a\":\"\\u003c/script\\u003e\\u0026\"}</script></head><body><p>hi</p></body></html>",
+      "gone": [],
+      "outcomes": ["applied"]
+    },
+    {
+      "name": "a link to another host keeps its address",
+      "method": "GET",
+      "status": 200,
+      "headers": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><head><title>t</title></head><body><p>hi</p></body></html>",
+      "steps": [
+        {
+          "do": "html.insert",
+          "at": "head-end",
+          "tag": "link",
+          "attrs": {
+            "rel": "alternate",
+            "href": "https://a.example/x"
+          }
+        }
+      ],
+      "after": "<!doctype html><html><head><title>t</title><link rel=\"alternate\" href=\"https://a.example/x\"></head><body><p>hi</p></body></html>",
+      "gone": [],
+      "outcomes": ["applied"]
+    },
+    {
+      "name": "headers that described the old bytes go",
+      "method": "GET",
+      "status": 200,
+      "headers": {
+        "content-type": "text/html",
+        "content-length": "83",
+        "etag": "\"a\"",
+        "content-digest": "sha-256=:x:",
+        "x-keep": "1"
+      },
+      "body": "<!doctype html><html><head><title>t</title></head><body><p>hi</p></body></html>",
+      "steps": [
+        {
+          "do": "html.insert",
+          "at": "head-end",
+          "tag": "script",
+          "attrs": {
+            "src": "/.well-known/d3/tag.js",
+            "async": ""
+          }
+        }
+      ],
+      "after": "<!doctype html><html><head><title>t</title><script src=\"https://shop.example/.well-known/d3/tag.js\" async></script></head><body><p>hi</p></body></html>",
+      "gone": ["etag", "content-digest"],
+      "outcomes": ["applied"]
+    },
+    {
+      "name": "a condition that fails leaves the page alone",
+      "method": "GET",
+      "status": 200,
+      "headers": {
+        "content-type": "text/html",
+        "etag": "\"a\""
+      },
+      "body": "<!doctype html><html><head><title>t</title></head><body><p>hi</p></body></html>",
+      "steps": [
+        {
+          "do": "html.insert",
+          "at": "head-end",
+          "tag": "script",
+          "attrs": {
+            "src": "/.well-known/d3/tag.js",
+            "async": ""
+          },
+          "when": {
+            "status": [404]
+          }
+        }
+      ],
+      "after": "<!doctype html><html><head><title>t</title></head><body><p>hi</p></body></html>",
+      "gone": [],
+      "outcomes": ["skipped"]
+    },
+    {
+      "name": "another type is left alone",
+      "method": "GET",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json"
+      },
+      "body": "{\"a\":\"</head>\"}",
+      "steps": [
+        {
+          "do": "html.insert",
+          "at": "head-end",
+          "tag": "script",
+          "attrs": {
+            "src": "/.well-known/d3/tag.js",
+            "async": ""
+          }
+        }
+      ],
+      "after": "{\"a\":\"</head>\"}",
+      "gone": [],
+      "outcomes": ["skipped"]
+    },
+    {
+      "name": "a page marked no-transform is left alone",
+      "method": "GET",
+      "status": 200,
+      "headers": {
+        "content-type": "text/html",
+        "cache-control": "public, no-transform"
+      },
+      "body": "<!doctype html><html><head><title>t</title></head><body><p>hi</p></body></html>",
+      "steps": [
+        {
+          "do": "html.insert",
+          "at": "head-end",
+          "tag": "script",
+          "attrs": {
+            "src": "/.well-known/d3/tag.js",
+            "async": ""
+          }
+        }
+      ],
+      "after": "<!doctype html><html><head><title>t</title></head><body><p>hi</p></body></html>",
+      "gone": [],
+      "outcomes": ["skipped"]
+    },
+    {
+      "name": "a compressed page is left alone where it was not decoded",
+      "method": "GET",
+      "status": 200,
+      "headers": {
+        "content-type": "text/html",
+        "content-encoding": "br"
+      },
+      "body": "<!doctype html><html><head><title>t</title></head><body><p>hi</p></body></html>",
+      "steps": [
+        {
+          "do": "html.insert",
+          "at": "head-end",
+          "tag": "script",
+          "attrs": {
+            "src": "/.well-known/d3/tag.js",
+            "async": ""
+          }
+        }
+      ],
+      "after": "<!doctype html><html><head><title>t</title></head><body><p>hi</p></body></html>",
+      "gone": [],
+      "outcomes": ["skipped"]
+    },
+    {
+      "name": "part of a page is left alone",
+      "method": "GET",
+      "status": 206,
+      "headers": {
+        "content-type": "text/html",
+        "content-range": "bytes 0-39/83"
+      },
+      "body": "<!doctype html><html><head><title>t</tit",
+      "steps": [
+        {
+          "do": "html.insert",
+          "at": "head-end",
+          "tag": "script",
+          "attrs": {
+            "src": "/.well-known/d3/tag.js",
+            "async": ""
+          }
+        }
+      ],
+      "after": "<!doctype html><html><head><title>t</tit",
+      "gone": [],
+      "outcomes": ["skipped"]
+    },
+    {
+      "name": "a HEAD answer has no page",
+      "method": "HEAD",
+      "status": 200,
+      "headers": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "",
+      "steps": [
+        {
+          "do": "html.insert",
+          "at": "head-end",
+          "tag": "script",
+          "attrs": {
+            "src": "/.well-known/d3/tag.js",
+            "async": ""
+          }
+        }
+      ],
+      "after": "",
+      "gone": [],
+      "outcomes": ["skipped"]
+    },
+    {
+      "name": "a script from anywhere but DNA's path is refused",
+      "method": "GET",
+      "status": 200,
+      "headers": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><head><title>t</title></head><body><p>hi</p></body></html>",
+      "steps": [
+        {
+          "do": "html.insert",
+          "at": "head-end",
+          "tag": "script",
+          "attrs": {
+            "src": "https://evil.example/a.js"
+          }
+        }
+      ],
+      "after": "<!doctype html><html><head><title>t</title></head><body><p>hi</p></body></html>",
+      "gone": [],
+      "outcomes": ["unsupported"]
+    }
+  ]
+}

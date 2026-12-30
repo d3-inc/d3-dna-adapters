@@ -1134,6 +1134,10 @@ It runs on `text/html`, with `at` one of `head-start`, `head-end`,
 Write a `src` or `href` that is a path with the visitor's scheme and host:
 a page's `<base>` would point the bare path at another host.
 
+Read the page as HTML, not as text: a tag inside a comment, a script, a style, a title or a textarea is no anchor. A
+chunk may end anywhere, inside a tag too. Write attributes in the order the table lists them. The cases in
+`packages/protocol/src/vectors/html-insert.json` pin all of this.
+
 An `html.insert` is `applied` once queued: a page without its anchor gets
 nothing, and `must` cannot tell.
 
