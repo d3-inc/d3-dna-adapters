@@ -196,18 +196,19 @@ export function createViewerRequestHandler(config?: LambdaEdgeConfig, deps: View
     payment: PaymentInstruction | undefined
   ): Promise<CloudFrontRequestResult> {
     const steps = (plan?.response ?? []).filter(isRunnableResponseStep);
+    const requestSteps = plan?.request ?? [];
     // This build relays nothing, so a relay that may not go without DNA answers as a failed one does.
-    if (plannedRequestRelay(plan?.request ?? [])?.onFail === 'error') {
+    if (plannedRequestRelay(requestSteps)?.onFail === 'error') {
       return answerWith(relayUnavailableResponse(payment));
     }
 
     const unrun = [
-      ...(plan?.request ?? []),
+      ...requestSteps.filter((step) => step.do === 'unread'),
       ...(plan?.response ?? []).filter((step) => !isRunnableResponseStep(step)),
     ];
     if (unrun.some(isRequiredStep)) return answerWith(stepUnavailableResponse(payment));
 
-    const passed = requestForOrigin(request, sent, 'pass');
+    const passed = requestForOrigin(request, sent, 'pass', requestSteps);
     const left = leaveCarry(passed, payment, steps);
     return !left && steps.some(isRequiredStep) ? answerWith(stepUnavailableResponse(payment)) : passed;
   }

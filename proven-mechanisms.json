@@ -1288,6 +1288,77 @@
           "caddy/test/recipe.spec.ts: refuses a step on exactly the response headers the protocol protects"
         ]
       }
+    },
+    {
+      "since": "1.7.0",
+      "sends": 2,
+      "proves": {
+        "credentials": [
+          "caddy/test/run.mjs: to DNA: our two cookies by name, never the visitor's spoofed headers",
+          "caddy/test/run.mjs: to DNA: a spoofed d3pay-session with no cookie is dropped",
+          "caddy/test/run.mjs: to origin: only the site's own cookies",
+          "caddy/test/run.mjs: to origin: no payment header, no d3pay header, no DNA key",
+          "caddy/test/run.mjs: to origin: our params gone, the site's kept"
+        ],
+        "namespace-cookies": [
+          "caddy/test/run.mjs: ours: ${name} alone reaches DNA on ${scenario}, and never the origin"
+        ],
+        "forward-all": [
+          "caddy/test/run.mjs: to DNA: the cookie jar and every header, revision 2 over the visitor's 99",
+          "caddy/test/run.mjs: to DNA: never Authorization",
+          "caddy/test/run.mjs: to DNA: the site's exclusions, never the visitor's"
+        ],
+        "answer": [
+          "caddy/test/run.mjs: block: 403 with its body, origin not reached",
+          "caddy/test/run.mjs: charge: 402 with the challenge body",
+          "caddy/test/run.mjs: payment unavailable: 502, never the page",
+          "caddy/test/run.mjs: paying: 502 payment_unavailable, never the page"
+        ],
+        "decorate": [
+          "caddy/test/run.mjs: pass: origin served, x-d3-edge: pass",
+          "caddy/test/run.mjs: DNA charge: our Set-Cookie appended, the site's kept"
+        ],
+        "set-cookies": [
+          "caddy/test/run.mjs: check: the 302 carries each cookie DNA hands, a Set-Cookie of its own",
+          "caddy/test/run.mjs: DNA charge: each cookie DNA hands appended, the site's kept",
+          "caddy/test/run.mjs: DNA charge: the origin never saw the numbered cookie header",
+          "caddy/test/run.mjs: a numbered cookie alone: appended, and the page kept out of shared caches",
+          "caddy/test/run.mjs: a numbered cookie header the visitor sent: no cookie planted, the origin's caching kept"
+        ],
+        "long-credentials": ["caddy/test/run.mjs: to DNA: our cookies up to 4096 characters each"],
+        "relay": [
+          "caddy/test/run.mjs: relay: the relay's answer is served, its status and body as sent",
+          "caddy/test/run.mjs: relay: the visitor's method and body reach it whole",
+          "caddy/test/run.mjs: relay: the key as bearer, never the visitor's Authorization or Cookie",
+          "caddy/test/run.mjs: relay: no x-d3-*, dna-relay-* or forwarding name the visitor sent",
+          "caddy/test/run.mjs: relay: no header the protocol never forwards",
+          "caddy/test/run.mjs: relay served after a paid pass: the pass's receipt and cookies on it, kept private",
+          "caddy/test/run.mjs: relay under onFail error ${kind}: 502 relay_unavailable, never the origin",
+          "caddy/test/run.mjs: relay ${kind}: 502 relay_unavailable, never the relay's answer",
+          "caddy/test/run.mjs: relay failed, GET answered 200: the origin, fail-open, with the site's own credentials",
+          "caddy/test/run.mjs: relay failed, POST answered 200: 502, the body never offered twice",
+          "caddy/test/run.mjs: a pass without X-D3-Relay-To: the origin, and no relay call",
+          "caddy/test/run.mjs: relay off, a POST with no fallback: the origin as a pass, the relay skipped",
+          "caddy/test/run.mjs: relay off, onFail error: 502 relay_unavailable as DNA sent it",
+          "caddy/test/run.mjs: relay over plain HTTP: DNA relay never called"
+        ],
+        "response-header-slots": [
+          "caddy/test/run.mjs: steps: append keeps what the site sent, set replaces it, remove drops it, two of each",
+          "caddy/test/run.mjs: steps: removes run first, then sets, then appends",
+          "caddy/test/run.mjs: steps: a condition this file does not know never holds",
+          "caddy/test/run.mjs: steps: a value is never read as a Caddy placeholder",
+          "caddy/test/run.mjs: steps: never a visitor's own slot",
+          "caddy/test/run.mjs: steps: run before the receipt and the caching of a paid page, so neither is lost",
+          "caddy/test/run.mjs: steps: none on a relayed answer",
+          "caddy/test/run.mjs: steps: run on the site's answer after a failed relay",
+          "caddy/test/recipe.spec.ts: refuses a step on exactly the response headers the protocol protects"
+        ],
+        "request-header-slots": [
+          "caddy/test/run.mjs: request steps: the site gets each header set and none removed, two of each",
+          "caddy/test/run.mjs: request steps: never a visitor's own slot",
+          "caddy/test/recipe.spec.ts: refuses a step on exactly the request headers the protocol protects"
+        ]
+      }
     }
   ],
   "wordpress": [
@@ -1886,6 +1957,71 @@
           "nginx-auth-request/test/run.mjs: link: on every status",
           "nginx-auth-request/test/run.mjs: link: none without DNA's, and never a visitor's",
           "nginx-auth-request/test/run.mjs: link: never hides the site's own add_header"
+        ]
+      }
+    }
+  ],
+  "lambda-edge": [
+    {
+      "since": "0.16.0",
+      "sends": 2,
+      "proves": {
+        "credentials": [
+          "packages/lambda-edge/src/viewer-request.spec.ts: takes our credentials off the request before the origin",
+          "packages/lambda-edge/src/viewer-request.spec.ts: takes our credentials off the request it fails open",
+          "packages/lambda-edge/src/cloudfront-request.spec.ts: removes our cookies and keeps the site its own",
+          "packages/lambda-edge/src/cloudfront-request.spec.ts: removes a handoff from the query and keeps the other parameters",
+          "packages/lambda-edge/src/carry-through.spec.ts: leaves nothing readable on the request the origin may get"
+        ],
+        "namespace": [
+          "packages/protocol/src/adapter/forward-all.spec.ts: forwards the visitor id behind a jar past the shared cap",
+          "packages/protocol/src/x402/payment-header.spec.ts: removes the visitor id even when it is the only cookie of ours",
+          "packages/lambda-edge/src/cloudfront-request.spec.ts: removes the cookie header when every cookie on it was ours"
+        ],
+        "forward-all": [
+          "packages/protocol/src/adapter/forward-all.spec.ts: forwards every header but the never-forwarded, lowercased",
+          "packages/lambda-edge/src/carry-through.spec.ts: is revision 2 with the second function in place, and every header but the credentials goes",
+          "packages/lambda-edge/src/carry-through.spec.ts: names what the site keeps back, and never sends its value"
+        ],
+        "answer": [
+          "packages/lambda-edge/src/viewer-request.spec.ts: answers 403 with the machine-readable body, and never the page",
+          "packages/lambda-edge/src/viewer-request.spec.ts: answers with the instruction instead of the origin",
+          "packages/lambda-edge/src/viewer-request.spec.ts: never fails open for a request presenting a payment",
+          "packages/lambda-edge/src/cloudfront-response.spec.ts: carries the status, headers and body"
+        ],
+        "decorate": [
+          "packages/lambda-edge/src/carry-through.spec.ts: gives the visitor the receipt and our cookies, and keeps the cookies of the site",
+          "packages/lambda-edge/src/carry-through.spec.ts: never sets a header CloudFront refuses, which would be a 502"
+        ],
+        "bare-pass": [
+          "packages/lambda-edge/src/viewer-request.spec.ts: returns the request for CloudFront to serve, tagged pass",
+          "packages/lambda-edge/src/plan-through.spec.ts: leaves nothing on the request for a pass with no plan and no payment"
+        ],
+        "set-cookies": [
+          "packages/protocol/src/adapter/payment-response.spec.ts: answers every cookie, each as a Set-Cookie of its own, after the one in headers",
+          "packages/protocol/src/adapter/payment-response.spec.ts: appends every extra cookie after ours and the origin cookie",
+          "packages/protocol/src/adapter/payment-response.spec.ts: carries a cookie-only instruction and keeps it out of a shared cache",
+          "packages/lambda-edge/src/cloudfront-response.spec.ts: keeps each Set-Cookie as a header of its own"
+        ],
+        "long-credentials": [
+          "packages/protocol/src/adapter/extract.spec.ts: forwards the browser-check pass under its own name, and only under its cap",
+          "packages/protocol/src/adapter/extract.spec.ts: forwards a pay session up to its cap, and drops one past it",
+          "packages/protocol/src/x402/payment-header.spec.ts: counts a session at its cap, as our cookie and as the forwarded header"
+        ],
+        "plan": [
+          "packages/lambda-edge/src/plan-through.spec.ts: answers 502 for one that is required, with the receipt",
+          "packages/lambda-edge/src/plan-through.spec.ts: skips one that is not required, and runs the header step beside it",
+          "packages/lambda-edge/src/plan-through.spec.ts: is a failed call, for every shape the shared cases refuse",
+          "packages/lambda-edge/src/plan-through.spec.ts: answers 403 where the site fails closed, and 502 to a payment, both with the receipt"
+        ],
+        "edit-request": [
+          "packages/lambda-edge/src/plan-through.spec.ts: never sets a header CloudFront refuses, nor puts a credential of ours back",
+          "packages/lambda-edge/src/plan-through.spec.ts: runs none on a request that fails open"
+        ],
+        "edit-headers": [
+          "packages/lambda-edge/src/plan-through.spec.ts: adds the receipt after the steps, so no step can take it away",
+          "packages/lambda-edge/src/plan-through.spec.ts: answers 502 for a required header step when no second function is attached",
+          "packages/lambda-edge/src/plan-through.spec.ts: gives up optional steps that do not fit beside the receipt, and answers 502 for a required one"
         ]
       }
     }

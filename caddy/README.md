@@ -95,6 +95,13 @@ beside yours, replace one, or remove one, up to two of each per answer
 `Access-Control-*`; `dna.caddy` holds the full list. An answer DNA gives itself, a relayed one included, is not
 changed.
 
+## Request headers
+
+From `caddy:1.7.0` DNA can set or remove up to two headers each of the request your site gets, for example to name
+the agent that is asking ([protocol](../PROTOCOL.md#request-headers-by-slot)). It never touches your login, a cookie,
+or a header that says who the visitor is or where the request came from. A header DNA sets replaces a visitor's own
+copy. DNA can't remove a single cookie or URL parameter here.
+
 ## What each answer looks like
 
 | DNA answers                                          | The visitor gets                                                                      |

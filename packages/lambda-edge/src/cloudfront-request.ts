@@ -1,5 +1,6 @@
-import { stripPaymentHeaders } from '@d3-inc/d3-dna-protocol';
+import { applyRequestSteps, stripPaymentHeaders, type RequestStep } from '@d3-inc/d3-dna-protocol';
 import type { CloudFrontRequest } from 'aws-lambda';
+import { cloudFrontAcceptsHeader } from './cloudfront-response';
 
 const BODYLESS_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD']);
 
@@ -88,20 +89,27 @@ export function webRequestOf(request: CloudFrontRequest): Request {
 }
 
 /**
- * The event's request, as the origin gets it: our credentials off its headers, cookies and URL, and the
- * outcome under `x-d3-edge`, replacing whatever the visitor sent under that name.
+ * The event's request, as the origin gets it: our credentials off its headers, cookies and URL, DNA's request steps
+ * run on it, and the outcome under `x-d3-edge`, replacing whatever the visitor sent under that name. A header no
+ * step touched stays exactly as CloudFront gave it.
  */
-export function requestForOrigin(request: CloudFrontRequest, sent: Request, mode: string): CloudFrontRequest {
-  const clean = stripPaymentHeaders(sent);
+export function requestForOrigin(
+  request: CloudFrontRequest,
+  sent: Request,
+  mode: string,
+  steps: readonly RequestStep[] = []
+): CloudFrontRequest {
+  const clean = applyRequestSteps(stripPaymentHeaders(sent), steps);
 
   for (const name of Object.keys(request.headers)) {
     if (sent.headers.has(name) && !clean.headers.has(name)) delete request.headers[name];
   }
 
-  const keptCookie = clean.headers.get('cookie');
-  if (keptCookie !== null && keptCookie !== sent.headers.get('cookie')) {
-    request.headers.cookie = [{ key: 'Cookie', value: keptCookie }];
-  }
+  clean.headers.forEach((value, name) => {
+    if (value === sent.headers.get(name) || !cloudFrontAcceptsHeader(name)) return;
+
+    request.headers[name] = [{ key: name === 'cookie' ? 'Cookie' : name, value }];
+  });
 
   if (clean.url !== sent.url) request.querystring = new URL(clean.url).search.slice(1);
 

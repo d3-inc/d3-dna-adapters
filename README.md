@@ -57,7 +57,7 @@ DNA sends these instructions only to a build that can follow them.
 | Block with no call to DNA              | Yes (3)                                            | No                                         | Yes (3)                                | No                                   | Yes                      | Yes                      | Yes                            | No                      | No                            |
 | Take a sample rate from DNA            | Yes (3)                                            | No                                         | Yes (3)                                | No                                   | Yes                      | Yes                      | Yes                            | No                      | No                            |
 | Send a request body a rule needs       | Yes (3)                                            | No                                         | Yes (3)                                | No                                   | Yes                      | Yes                      | Yes                            | No                      | No                            |
-| Change the request your site gets      | Yes (3)                                            | Yes                                        | Yes (3)                                | No                                   | No                       | No                       | No                             | No                      | No                            |
+| Change the request your site gets      | Yes (3)                                            | Yes                                        | Yes (3)                                | Yes (8)                              | Yes                      | Yes                      | Yes                            | Headers only (6)        | No                            |
 | Change response headers                | Yes (3)                                            | Yes                                        | A `Link` only (5)                      | Yes (1)                              | Yes                      | Yes                      | Yes                            | Up to six (6)           | A `Link` only                 |
 | Serve an answer from DNA (relay)       | Yes (3)                                            | Yes                                        | Yes (3)                                | No                                   | Yes                      | Yes (7)                  | Yes                            | Yes                     | No                            |
 | Change the page your site answers with | Yes (3)                                            | No                                         | No                                     | No                                   | No                       | No                       | No                             | No                      | No                            |
@@ -72,9 +72,12 @@ Notes on the numbered cells:
 4. **WordPress** reports on PHP-FPM and LiteSpeed, not on Apache's `mod_php`.
 5. **Vercel** needs 0.16.0 or later for this. Middleware never sees your site's answer, so the link goes on every status
    and type.
-6. **The Caddy recipe** adds, replaces and removes up to two headers each per answer.
+6. **The Caddy recipe** adds, replaces and removes up to two response headers each, and sets and removes up to two
+   request headers each.
 7. **WordPress** can't relay a file upload, because PHP has already taken the body apart. It goes to your
    site instead, or gets a `502` where DNA says nothing else may answer.
+8. **CloudFront** passes a header DNA adds to your site only if the behavior's cache policy or origin request policy
+   forwards it, and asks your site nothing on a cache hit.
 
 What the other cells mean for your site:
 
