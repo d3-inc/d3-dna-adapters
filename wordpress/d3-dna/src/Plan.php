@@ -23,7 +23,7 @@ final class Plan
     // The steps this build runs. Any other is one it cannot run, whatever this file reads of it.
     const RUNS = [
         'request' => ['header.set', 'header.append', 'header.remove', 'cookie.remove', 'query.remove', 'relay'],
-        'response' => ['header.set', 'header.append', 'header.remove'],
+        'response' => ['header.set', 'header.append', 'header.remove', 'html.insert'],
     ];
 
     const HEADER_STEPS = ['header.set', 'header.append', 'header.remove'];
@@ -170,6 +170,11 @@ final class Plan
     {
         $last = end($steps);
         return $last !== false && $last['do'] === 'relay' ? $last : null;
+    }
+
+    public static function insertsHtml(array $steps): bool
+    {
+        return in_array('html.insert', array_column($steps, 'do'), true);
     }
 
     /** The `steps` of an outcome report. */

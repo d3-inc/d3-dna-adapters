@@ -74,6 +74,30 @@ add_action('init', function () {
         exit;
     }
 
+    // A page that is slow after its first part, one a plugin always compresses, and one it does if the visitor takes that.
+    if ($path === '/slow') {
+        // Else nginx keeps the first part back, DNA or not.
+        header('X-Accel-Buffering: no');
+        echo "<!doctype html><html><head><title>t</title></head><body><p>first</p>\n";
+        ob_flush();
+        flush();
+        usleep(1500000);
+        echo '<p>last</p></body></html>';
+        exit;
+    }
+    if ($path === '/packed') {
+        header('Content-Encoding: gzip');
+        echo gzencode('<!doctype html><html><head></head><body></body></html>');
+        exit;
+    }
+    if ($path === '/packs-if-asked') {
+        $page = '<!doctype html><html><head></head><body></body></html>';
+        $packs = strpos($_SERVER['HTTP_ACCEPT_ENCODING'] ?? '', 'gzip') !== false;
+        if ($packs) header('Content-Encoding: gzip');
+        echo $packs ? gzencode($page) : $page;
+        exit;
+    }
+
     // Reads php://input itself, as a plugin outside the REST API would.
     if ($path === '/mcp-raw') {
         // A plugin emptying the buffer it is in, or closing every one, before it answers.

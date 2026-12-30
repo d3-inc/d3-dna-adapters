@@ -3,6 +3,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { request } from 'node:http';
+import { gunzipSync } from 'node:zlib';
 
 // PHP-FPM can end a response before PHP finishes, so only it reports.
 const SITES = {
@@ -39,7 +40,8 @@ function send(port, path, { method = 'GET', headers = {}, body } = {}) {
         chunks.push(c);
       });
       res.on('end', () => {
-        const text = Buffer.concat(chunks).toString('utf8');
+        const bytes = Buffer.concat(chunks);
+        const text = bytes.toString('utf8');
         let json;
         try {
           json = JSON.parse(text);
@@ -47,7 +49,15 @@ function send(port, path, { method = 'GET', headers = {}, body } = {}) {
           json = null;
         }
 
-        resolve({ status: res.statusCode, headers: res.headers, raw: res.rawHeaders, text, json, firstAt });
+        resolve({
+          status: res.statusCode,
+          headers: res.headers,
+          raw: res.rawHeaders,
+          bytes,
+          text,
+          json,
+          firstAt,
+        });
       });
     });
     req.on('error', reject);
@@ -117,7 +127,7 @@ async function core(label, { port, reports }) {
   check(`${label}: pass: the key as a bearer`, s.decisions[0]?.auth === 'Bearer test-key');
   check(
     `${label}: pass: names this plugin, never the visitor's dna-adapter`,
-    s.decisions[0]?.adapter === 'wordpress:1.7.0',
+    s.decisions[0]?.adapter === 'wordpress:1.8.0',
     s.decisions[0]?.adapter
   );
   check(
@@ -1563,7 +1573,7 @@ async function profile() {
   );
   check(
     'profile: names the build that holds one',
-    calls[0]?.adapter === 'wordpress:1.7.0',
+    calls[0]?.adapter === 'wordpress:1.8.0',
     calls[0]?.adapter
   );
 
@@ -1935,6 +1945,96 @@ async function plan() {
   for (const [label, { port, reports }] of Object.entries(SITES)) {
     await planHeaders(label, port, reports);
     await planRequest(label, port, reports);
+    await planPage(label, port, reports);
+  }
+}
+
+const insert = (at, name, rest, more = {}) => ({ do: 'html.insert', at, tag: name, ...rest, ...more });
+const PAGE_PLAN = {
+  response: [
+    insert('head-end', 'script', { attrs: { src: '/.well-known/d3/tag.js', async: '' } }, { must: true }),
+    insert('body-end', 'json', { json: { a: '</script>' } }),
+  ],
+  report: true,
+};
+
+/** The body's text, whatever compressed it: Apache's mod_deflate does, after PHP. */
+const unpacked = (res) =>
+  res.headers['content-encoding'] === 'gzip' ? gunzipSync(res.bytes).toString('utf8') : res.text;
+
+async function planPage(label, port, reports) {
+  const script = `<script src="http://127.0.0.1:${port}/.well-known/d3/tag.js" async></script>`;
+  const json = '<script type="application/ld+json">{"a":"\\u003c/script\\u003e"}</script>';
+  let { res, report } = await planned(port, '/theme', { plan: PAGE_PLAN });
+  check(
+    `${label}: page: gets DNA's tags at the end of its head and body`,
+    res.text ===
+      `<!doctype html><html><head><title>t</title>${script}</head><body><p>page</p>${json}</body></html>`,
+    res.text
+  );
+  check(
+    `${label}: page: and loses the headers that described its old bytes`,
+    res.headers.etag === undefined && res.headers['x-powered-by'] === 'site',
+    res.headers
+  );
+  if (reports) {
+    check(
+      `${label}: page: the report says the tags went in`,
+      outcomes(report) === 'response 0 applied,response 1 applied',
+      report
+    );
+  }
+
+  // WordPress sends the other sites' home page to this one's address.
+  if (label === 'fpm') {
+    ({ res } = await planned(port, '/', { plan: PAGE_PLAN }, { headers: { 'x-test-real-page': '1' } }));
+    check(
+      `${label}: page: so does a real WordPress page`,
+      res.status === 200 && res.text.includes(`${script}</head>`) && res.text.includes(`${json}</body>`),
+      { status: res.status, end: res.text.slice(-300) }
+    );
+  }
+
+  ({ res, report } = await planned(port, '/page', { plan: PAGE_PLAN }));
+  check(`${label}: page: an answer that is no page is left alone`, res.json?.origin, res.text);
+  if (reports) {
+    check(
+      `${label}: page: and reported as skipped`,
+      outcomes(report) === 'response 0 skipped,response 1 skipped',
+      report
+    );
+  }
+
+  const gzip = { headers: { 'accept-encoding': 'gzip' } };
+  ({ res } = await planned(port, '/packs-if-asked', { plan: PAGE_PLAN }, gzip));
+  check(
+    `${label}: page: one a plugin would compress comes to PHP's output plain, and gets the tags`,
+    unpacked(res).includes(`${script}</head>`),
+    { headers: res.headers, text: unpacked(res) }
+  );
+  const packed = await send(port, `/packed?t=${tag()}`);
+  ({ res } = await planned(port, '/packed', { plan: PAGE_PLAN }, gzip));
+  check(
+    `${label}: page: one already compressed is left alone`,
+    res.headers['content-encoding'] === 'gzip' && res.bytes.equals(packed.bytes),
+    res.headers
+  );
+
+  ({ res } = await planned(port, '/download', { plan: PAGE_PLAN }));
+  check(
+    `${label}: page: a download that closes every buffer is left alone`,
+    res.text === 'file bytes' && res.headers['cache-control'] === 'public, max-age=3600',
+    res.headers
+  );
+
+  ({ res } = await planned(port, '/slow', { plan: PAGE_PLAN }));
+  const endedAt = Date.now() - 300;
+  check(`${label}: page: a slow one gets its tags too`, res.text.includes(`${json}</body>`), res.text);
+  // Apache here runs with php.ini's output buffering, which holds a small page whole, DNA or not.
+  if (label !== 'apache') {
+    check(`${label}: page: and still streams`, endedAt - res.firstAt > 1000, {
+      apart: endedAt - res.firstAt,
+    });
   }
 }
 
