@@ -539,6 +539,127 @@ async function profiles() {
   );
 }
 
+const outcomesOf = (report, phase) =>
+  report?.steps?.filter((step) => step.phase === phase).map((step) => step.outcome);
+
+async function plans() {
+  for (const [label, port] of [
+    ['', SITES.include],
+    [', after an internal redirect', SITES.tryFiles],
+  ]) {
+    const id = tag();
+    const res = await send(port, `/pages/plain?t=${id}&scenario=steps`);
+    const { reports } = await seen(id);
+    check(
+      `steps: set, append and remove run on the origin's answer${label}`,
+      res.status === 200 &&
+        res.headers['x-robots-tag'] === 'noai' &&
+        res.headers.link === '</style.css>; rel=preload, </.well-known/poppy.json>; rel="alternate"' &&
+        res.headers['x-powered-by'] === undefined &&
+        res.headers['x-d3-edge'] === 'pass',
+      res.headers
+    );
+    check(
+      `steps: a condition that fails skips its step alone${label}`,
+      res.headers['x-on-404'] === undefined && res.headers['cache-control'] === 'public, max-age=5',
+      res.headers
+    );
+    check(
+      `steps: the site's security headers stay its own${label}`,
+      res.headers['content-security-policy'] === "default-src 'self'",
+      res.headers
+    );
+    check(
+      `steps: the report names each step's outcome${label}`,
+      JSON.stringify(outcomesOf(reports[0], 'response')) ===
+        '["applied","applied","applied","skipped","applied","unsupported"]' &&
+        reports[0].steps[1].index === 1,
+      reports
+    );
+  }
+
+  let res = await send(SITES.include, `/pages/missing?t=${tag()}&scenario=steps`);
+  check(
+    'steps: a condition reads the status the origin answered',
+    res.status === 404 && res.headers['x-on-404'] === '1',
+    res.headers
+  );
+
+  res = await send(SITES.include, `/pages/plain?t=${tag()}&scenario=stepspaid`);
+  check(
+    'steps: ours come after them, so a paid page stays private whatever caching a step set',
+    res.headers['cache-control'] === 'private, max-age=5' && res.headers['payment-receipt'] === 'receipt-1',
+    res.headers
+  );
+
+  let id = tag();
+  await send(SITES.include, `/pages/plain?t=${id}&scenario=stepsquiet`);
+  let s = await seen(id);
+  check(
+    'steps: no outcome is reported unless the plan asks',
+    s.reports.length === 1 && !('steps' in s.reports[0]),
+    s.reports
+  );
+
+  id = tag();
+  res = await send(SITES.include, `/pages/plain?t=${id}&scenario=stepsmust`);
+  s = await seen(id);
+  check(
+    'must: a required step this build cannot run is a 502 with the receipt, and the origin is not called',
+    res.status === 502 &&
+      res.json?.error === 'step_unavailable' &&
+      res.headers['x-d3-edge'] === 'fail-closed' &&
+      res.headers['payment-receipt'] === 'receipt-1' &&
+      headerValues(res, 'set-cookie').some((c) => c.startsWith('__Host-d3pay=')) &&
+      res.headers['cache-control'] === 'no-store' &&
+      s.reports[0]?.originLatencyMs === undefined,
+    { status: res.status, h: res.headers, reports: s.reports }
+  );
+  check(
+    'must: that 502 reports every step',
+    s.reports[0]?.mode === 'fail-closed' &&
+      s.reports[0].steps?.length === 7 &&
+      s.reports[0].steps[0].outcome === 'unsupported' &&
+      s.reports[0].steps[1].outcome === 'skipped',
+    s.reports
+  );
+
+  id = tag();
+  res = await send(SITES.include, `/page?t=${id}&scenario=planrefused`, {
+    headers: { cookie: '__Host-d3person=p; site=1' },
+  });
+  s = await seen(id);
+  check(
+    'plan: one it cannot read is a failed call, so the page falls open with the receipt',
+    res.status === 200 &&
+      res.json?.origin &&
+      res.headers['x-d3-edge'] === 'fail-open' &&
+      res.headers['payment-receipt'] === 'receipt-1' &&
+      /^private/.test(res.headers['cache-control']) &&
+      res.json.headers.cookie === 'site=1' &&
+      s.reports[0]?.mode === 'fail-open',
+    { h: res.headers, origin: res.json?.headers, reports: s.reports }
+  );
+  res = await send(SITES.include, `/page?t=${tag()}&scenario=planrefused`, {
+    headers: { cookie: `__Host-d3pay=${session}` },
+  });
+  check(
+    'plan: one it cannot read never serves a paying request the page, and keeps its receipt',
+    res.status === 502 &&
+      res.json?.error === 'payment_unavailable' &&
+      res.headers['payment-receipt'] === 'receipt-1',
+    { status: res.status, h: res.headers }
+  );
+
+  id = tag();
+  res = await send(SITES.legacy, `/page?t=${id}&scenario=stepsmust`);
+  check(
+    'plan: revision 1, which has no response half, never reads one',
+    res.status === 200 && res.json?.origin && res.headers['x-d3-edge'] === 'pass',
+    res.headers
+  );
+}
+
 // DNA_SAMPLE_RATE=0.001, DNA_LOCAL_RULES=false, DNA_SEND_BODY off, and an x-api-key and a session always sent:
 // what the site set itself, over the profile.
 async function site() {
@@ -665,7 +786,7 @@ async function live() {
   check('pass: the key as a bearer', s.decisions[0]?.auth === 'Bearer test-key');
   check(
     "pass: names this install, never the visitor's dna-adapter",
-    s.decisions[0]?.adapter === 'openresty:1.4.2',
+    s.decisions[0]?.adapter === 'openresty:1.5.0',
     s.decisions[0]?.adapter
   );
   check(
@@ -1528,6 +1649,7 @@ async function live() {
   );
 
   await heldValues();
+  await plans();
   await profiles();
 }
 

@@ -319,6 +319,103 @@ for _, case in ipairs(parity.bodies) do
     dna.request_body_field({ data = ngx.decode_base64(case.base64) }, case.asked, case.allowed), case.out)
 end
 
+-- ── The plan ─────────────────────────────────────────────────────────────────
+
+-- `all` when every step is read, `some` when one is not, `none` when the plan is refused.
+local function reads_of(plan)
+  if plan == false then return "none" end
+  for _, phase in ipairs({ "request", "response" }) do
+    for _, step in ipairs(plan[phase]) do
+      if step["do"] == "unread" then return "some" end
+    end
+  end
+  return "all"
+end
+
+for _, case in ipairs(vectors("plan-parse.json").cases) do
+  same("parsePlan: " .. case.name, reads_of(dna.parse_plan(case.plan)), case.reads)
+end
+
+check("parsePlan: no plan is none, and null is refused", dna.parse_plan(nil) == nil and dna.parse_plan(NULL) == false)
+check("parsePlan: one past its size is refused",
+  dna.parse_plan({ later = string.rep("x", dna.PLAN_LIMITS.bytes) }) == false)
+
+local function plan_of(text) return dna.parse_plan(cjson.decode(text)) end
+
+for _, must in ipairs({ "true", "null", '"no"', "0" }) do
+  check("must: an unread step with " .. must .. " is required",
+    dna.required_step_unavailable(plan_of('{"response":[{"do":"body.sign","must":' .. must .. '}]}')))
+end
+check("must: an unread step without it is not",
+  not dna.required_step_unavailable(plan_of('{"response":[{"do":"body.sign"},{"do":"body.sign","must":false}]}')))
+check("must: a step this build reads and cannot run is refused before the origin",
+  dna.required_step_unavailable(plan_of('{"response":[{"do":"relay","to":"edit","onFail":"error"}]}')))
+check("must: one it can run is not",
+  not dna.required_step_unavailable(plan_of('{"response":[{"do":"header.remove","name":"x-a","must":true}]}')))
+
+-- nginx's own response headers: a name in any case, several values as a table, nil to remove.
+local function response_headers(list)
+  local held = {}
+  for name, value in pairs(list) do held[string.lower(name)] = value end
+  return setmetatable({}, {
+    __index = function(_, name) return held[string.lower(name)] end,
+    __newindex = function(_, name, value) held[string.lower(name)] = value end,
+  })
+end
+
+local function outcomes_of(results)
+  local outcomes = {}
+  for i, result in ipairs(results) do outcomes[i] = result.outcome end
+  return outcomes
+end
+
+local function read_header(headers, name)
+  local value = headers[name]
+  return type(value) == "table" and table.concat(value, ", ") or value
+end
+
+for _, case in ipairs(vectors("response-steps.json").cases) do
+  local headers = response_headers(case.headers)
+  local plan = dna.parse_plan({ response = case.steps })
+  local results = dna.run_response_steps(plan.response, case.status, headers)
+  same("response steps: " .. case.name .. " (outcomes)", outcomes_of(results), case.outcomes)
+  for name, want in pairs(case.after) do
+    same("response steps: " .. case.name .. " (" .. name .. ")", read_header(headers, name), want)
+  end
+end
+
+-- ngx.header takes `_` for `-`, so these names would reach the header they imitate.
+local hidden = plan_of('{"response":[{"do":"header.remove","name":"content_security_policy"},'
+  .. '{"do":"header.set","name":"set_cookie","value":"a=1"}]}')
+local policed = response_headers({ ["content-security-policy"] = "default-src 'self'", content_security_policy = "x" })
+same("response steps: a protected name spelled with underscores is not run",
+  outcomes_of(dna.run_response_steps(hidden.response, 200, policed)), { "unsupported", "unsupported" })
+check("response steps: a protected name spelled with underscores touches nothing", policed.content_security_policy == "x" and policed.set_cookie == nil)
+
+local reported = dna.plan_results({ plan = plan_of(
+  '{"request":[{"do":"header.nope"}],"response":[{"do":"header.nope"},{"do":"header.remove","name":"x-a"}]}') })
+check("plan report: a plan that never ran names every step, counted from 0 in its phase",
+  dna.json_encode(reported) == '[{"index":0,"outcome":"unsupported","phase":"request"},'
+    .. '{"index":0,"outcome":"unsupported","phase":"response"},{"index":1,"outcome":"skipped","phase":"response"}]',
+  dna.json_encode(reported))
+check("plan report: an empty plan reports an empty list", dna.json_encode(dna.plan_results({ plan = plan_of("{}") })) == "[]")
+
+-- withPaymentHeaders on an answer of our own.
+local receipted = dna.with_payment_headers(dna.fail_closed_answer("step_unavailable"), {
+  headers = { ["payment-receipt"] = "r1", ["x-bad"] = "a\r\nb", ["x-d3-edge"] = "pass" }, setCookies = dna.array({ "a=1" }),
+})
+local receipted_headers = headers_object(receipted.headers)
+check("our 502 carries the receipt and the cookie, never cached, still tagged fail-closed",
+  receipted.status == 502 and receipted.body == '{"error":"step_unavailable"}'
+    and receipted_headers["payment-receipt"] == "r1" and receipted.set_cookies[1] == "a=1"
+    and receipted_headers["cache-control"] == "no-store" and receipted_headers["x-d3-edge"] == "fail-closed",
+  dna.json_encode(receipted_headers))
+check("and drops an unsafe header", receipted_headers["x-bad"] == nil)
+check("a block given a receipt is kept from shared caches", headers_object(dna.with_payment_headers(
+  dna.block_answer(nil, "fail-closed"), { headers = { ["payment-receipt"] = "r1" } }).headers)["cache-control"] == "private")
+local plain_block = dna.block_answer(nil, "fail-closed")
+check("an answer with no receipt is left as it was", dna.with_payment_headers(plain_block, nil) == plain_block)
+
 -- ── The port's own ───────────────────────────────────────────────────────────
 
 -- Numbers: the shortest form that reads back as the same double.

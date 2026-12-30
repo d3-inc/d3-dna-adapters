@@ -765,8 +765,12 @@ end
 
 -- ── MCP (mcp.ts) ─────────────────────────────────────────────────────────────
 
+local function media_type_of(content_type)
+  return string.lower(trim(string.match(content_type or "", "^[^;]*")))
+end
+
 local function is_json_type(content_type)
-  local kind = string.lower(trim(string.match(content_type or "", "^[^;]*")))
+  local kind = media_type_of(content_type)
   return kind == "application/json" or string.sub(kind, -5) == "+json"
 end
 
@@ -1192,10 +1196,13 @@ function M.block_answer(decision, mode)
   return answer(403, M.json_encode(body), { { "content-type", JSON_TYPE } }, mode)
 end
 
-function M.payment_unavailable_answer()
-  return answer(502, '{"error":"payment_unavailable"}',
+-- failClosedResponse.
+function M.fail_closed_answer(reason)
+  return answer(502, M.json_encode({ error = reason }),
     { { "content-type", JSON_TYPE }, { "cache-control", "no-store" } }, "fail-closed")
 end
+
+function M.payment_unavailable_answer() return M.fail_closed_answer("payment_unavailable") end
 
 -- unreadableCallResponse: a call we could not read that names our credential.
 function M.unreadable_call_answer(reason)
@@ -1229,6 +1236,28 @@ function M.private_cache_control(origin)
 
   directives[shared] = "private"
   return table.concat(directives, ", ")
+end
+
+-- withPaymentHeaders over an answer of our own: the decision's receipt and cookies on it, and no shared cache for it.
+function M.with_payment_headers(built, payment)
+  local receipt = payment and payment_header_pairs(payment) or {}
+  local cookies = M.payment_set_cookies(payment)
+  if #receipt == 0 and #cookies == 0 then return built end
+
+  local headers, caching = {}, nil
+  for _, list in ipairs({ built.headers, receipt }) do
+    for _, pair in ipairs(list) do
+      headers[#headers + 1] = pair
+      if string.lower(pair[1]) == "cache-control" then caching = pair[2] end
+    end
+  end
+  headers[#headers + 1] = { "cache-control", M.private_cache_control(caching) }
+
+  local all_cookies = array()
+  for _, list in ipairs({ built.set_cookies, cookies }) do
+    for _, cookie in ipairs(list) do all_cookies[#all_cookies + 1] = cookie end
+  end
+  return answer(built.status, built.body, headers, built.mode, all_cookies)
 end
 
 -- ── The origin's MCP answer (mcp-response.ts) ────────────────────────────────
@@ -1612,6 +1641,409 @@ function M.parse_profile(raw)
     id = raw.id, ttlSeconds = ttl, rules = rules, budgets = budgets, credentials = credentials, sendBody = send_body,
     sendValues = send_values,
   }
+end
+
+-- ── The plan (plan.ts) ───────────────────────────────────────────────────────
+
+M.PLAN_LIMITS = {
+  bytes = 16384, steps_per_phase = 32, value_length = 4096, statuses = 16, types = 8,
+  json_bytes = 8192, attribute_length = 1024,
+}
+M.RELAY_BUDGET_MS = { min = 1000, max = 60000, default = 30000 }
+M.SCRIPT_SOURCE_PREFIX = "/.well-known/d3/"
+
+-- What this build can run. A step it can read and not run is `unsupported`, as one it cannot read is.
+M.RUNNABLE_STEPS = {
+  request = set_of({}),
+  response = set_of({ "header.set", "header.append", "header.remove" }),
+}
+
+local HOP_BY_HOP_HEADERS = set_of({
+  "connection", "content-length", "host", "keep-alive", "proxy-authenticate", "proxy-authorization",
+  "proxy-connection", "te", "trailer", "transfer-encoding", "upgrade",
+})
+
+do
+  local PLAN_LIMITS = M.PLAN_LIMITS
+
+  -- An instruction must never weaken what the site's own security headers promise, nor touch the body's framing,
+  -- nor send the visitor elsewhere, wipe their storage or report their visits.
+  local PROTECTED_RESPONSE_HEADERS = set_of({
+    "content-encoding", "content-security-policy", "content-security-policy-report-only",
+    "cross-origin-embedder-policy", "cross-origin-opener-policy", "cross-origin-resource-policy",
+    "permissions-policy", "referrer-policy", "set-cookie", "strict-transport-security", "x-content-type-options",
+    "x-frame-options", "x-d3-edge", "clear-site-data", "content-disposition", "content-type", "location", "nel",
+    "refresh", "report-to", "reporting-endpoints",
+  })
+
+  -- DNA must never hand the origin a credential it made up, nor rewrite who the visitor is or what they ask for.
+  local PROTECTED_REQUEST_HEADERS = set_of({
+    "payment-authorization", PAY_SESSION_HEADER, PERSON_PASS_HEADER, "payment-signature", "x-payment",
+    "content-digest", "content-encoding", "content-type", "forwarded", "origin", "referer", "true-client-ip",
+    "x-http-method", "x-http-method-override", "x-method-override", "x-original-url", "x-real-ip", "x-rewrite-url",
+    "mcp-method", "mcp-name",
+  })
+  local PROTECTED_REQUEST_PREFIXES = { "cf-", "sec-", "x-forwarded-", "x-middleware-", "x-vercel-" }
+
+  function M.is_protected_header(phase, name)
+    if string.sub(name, 1, 15) == "access-control-" then return phase == "response" end
+    if HOP_BY_HOP_HEADERS[name] then return true end
+    if phase == "response" then return PROTECTED_RESPONSE_HEADERS[name] == true end
+    if PROTECTED_REQUEST_HEADERS[name] or NEVER_FORWARDED[name] then return true end
+    for _, prefix in ipairs(PROTECTED_REQUEST_PREFIXES) do
+      if string.sub(name, 1, #prefix) == prefix then return true end
+    end
+    return false
+  end
+
+  -- Each loads, applies or replaces something on the page beyond a hint (link-rel.ts).
+  local FORBIDDEN_LINK_RELS = set_of({ "stylesheet", "import", "canonical", "preload", "modulepreload" })
+
+  local function names_forbidden_rel(rel)
+    for word in string.gmatch(string.lower(rel), "%a+") do
+      if FORBIDDEN_LINK_RELS[word] then return true end
+    end
+    return false
+  end
+
+  -- The quoted string comes first, so a bracket inside one never starts a target.
+  local QUOTED_OR_TARGET = [[("(?:\\.|[^"\\])*+")|<[^>]*>]]
+  local REL_PARAMETER = [[\brel\*?\s*=\s*("(?:\\.|[^"\\])*+"|[^;,]*)]]
+
+  -- linkHeaderNamesForbiddenRel. A value the regex engine gives up on counts as naming one.
+  function M.link_names_forbidden_rel(value)
+    local params, _, failed = ngx.re.gsub(value, QUOTED_OR_TARGET, function(m) return m[1] or "" end, "o")
+    if failed or params == nil then return true end
+
+    local rels = ngx.re.gmatch(params, REL_PARAMETER, "io")
+    if rels == nil then return true end
+    while true do
+      local m, err = rels()
+      if err then return true end
+      if m == nil then return false end
+      if names_forbidden_rel((string.gsub(m[1], "\\(.)", "%1"))) then return true end
+    end
+  end
+
+  local function fits_json_bytes(raw, max_bytes)
+    local ok, text = pcall(M.json_encode, raw)
+    return ok and #text <= max_bytes
+  end
+
+  -- 0 to max entries, each one valid, or nil.
+  local function parse_bounded(raw, min, max, parse_one)
+    if not is_array(raw) or #raw < min or #raw > max then return nil end
+
+    local parsed = {}
+    for i, entry in ipairs(raw) do
+      parsed[i] = parse_one(entry)
+      if parsed[i] == nil then return nil end
+    end
+    return parsed
+  end
+
+  local function status_of(raw) return is_whole_number(raw, 100, 599) and raw or nil end
+
+  local function condition_type_of(raw)
+    if type(raw) ~= "string" then return nil end
+    return string.find(raw, "^[a-z0-9!#$&^_.+%-]+/[a-z0-9!#$&^_.+%-]+$") and raw or nil
+  end
+
+  local CONDITION_KEYS = set_of({ "status", "type" })
+
+  local function parse_condition(raw)
+    if not is_record(raw) or not has_only(raw, CONDITION_KEYS) then return nil end
+
+    local when = {}
+    if raw.status ~= nil then
+      when.status = parse_bounded(raw.status, 1, PLAN_LIMITS.statuses, status_of)
+      if when.status == nil then return nil end
+    end
+    if raw.type ~= nil then
+      when.type = parse_bounded(raw.type, 1, PLAN_LIMITS.types, condition_type_of)
+      if when.type == nil then return nil end
+    end
+    return when
+  end
+
+  local function parse_header_step(raw, phase, allowed)
+    local name, kind = raw.name, raw["do"]
+    if not has_only(raw, allowed) or type(name) ~= "string" then return nil end
+    if not is_token(name, "[^!#$%%&'*+.%^_`|~0-9a-z%-]") or M.is_protected_header(phase, name) then return nil end
+    if kind == "header.remove" then
+      if raw.value ~= nil then return nil end
+      return { ["do"] = kind, name = name }
+    end
+
+    local value = raw.value
+    if kind ~= "header.set" and kind ~= "header.append" then return nil end
+    if type(value) ~= "string" or #value > PLAN_LIMITS.value_length or string.find(value, "[^\32-\126\t]") then
+      return nil
+    end
+    if name == "link" and M.link_names_forbidden_rel(value) then return nil end
+    return { ["do"] = kind, name = name, value = value }
+  end
+
+  -- parseRelayTarget: a service name, a budget within bounds, a failure route.
+  function M.parse_relay_target(raw)
+    local to, budget = raw.to, raw.budgetMs
+    if type(to) ~= "string" or #to > 32 or not string.find(to, "^[a-z][a-z0-9%-]*$") then return nil end
+    if budget ~= nil and not is_whole_number(budget, M.RELAY_BUDGET_MS.min, M.RELAY_BUDGET_MS.max) then return nil end
+    if raw.onFail ~= nil and raw.onFail ~= "error" and raw.onFail ~= "origin" then return nil end
+    if raw.carry ~= nil and raw.carry ~= "all" then return nil end
+    return { to = to, budgetMs = budget, onFail = raw.onFail, carry = raw.carry }
+  end
+
+  local function parse_relay_step(raw, allowed)
+    if not has_only(raw, allowed) then return nil end
+    local step = M.parse_relay_target(raw)
+    if step then step["do"] = "relay" end
+    return step
+  end
+
+  -- ── The closed list of tags (html-insert.ts) ───────────────────────────────
+
+  local TAG_KEYS  = set_of({ "do", "at", "tag", "attrs", "must", "when" })
+  local JSON_KEYS = set_of({ "do", "at", "tag", "json", "must", "when" })
+  local ANCHORS   = set_of({ "head-start", "head-end", "body-start", "body-end" })
+
+  local function is_plain_path(value) return string.find(value, "^/[A-Za-z0-9%-._~/%%]*$") ~= nil end
+
+  -- A script under DNA's prefix on the site's own origin, nothing else: no other host, no scheme, no escape.
+  local function is_own_script(src)
+    local lowered = string.lower(src)
+    return string.sub(src, 1, #M.SCRIPT_SOURCE_PREFIX) == M.SCRIPT_SOURCE_PREFIX and is_plain_path(src)
+      and not string.find(src, "..", 1, true) and not string.find(lowered, "%2e", 1, true)
+      and not string.find(lowered, "%2f", 1, true) and not string.find(lowered, "%5c", 1, true)
+  end
+
+  local function is_link_target(href)
+    if is_plain_path(href) and string.sub(href, 1, 2) ~= "//" then return true end
+
+    local authority = string.match(href, "^[Hh][Tt][Tt][Pp][Ss]://([^/?#]+)")
+    if authority == nil then return false end
+    local host, port = string.match(authority, "^([A-Za-z0-9%-._]+):?(%d*)$")
+    return host ~= nil and (tonumber(port) or 0) <= 65535
+  end
+
+  local function empty_or_absent(value) return value == nil or value == "" end
+
+  -- `order` is what a tag may carry, as PROTOCOL.md lists it, and how it is written: cjson keeps no key order.
+  local TAG_RULES = {
+    script = {
+      order = { "src", "async", "defer", "type", "crossorigin" },
+      holds = function(attrs)
+        return attrs.src ~= nil and is_own_script(attrs.src) and (attrs.type == nil or attrs.type == "module")
+          and empty_or_absent(attrs.async) and empty_or_absent(attrs.defer)
+      end,
+    },
+    link = {
+      order = { "rel", "href", "type", "title", "hreflang" },
+      holds = function(attrs)
+        return attrs.rel ~= nil and attrs.href ~= nil and #attrs.rel <= 64
+          and string.find(attrs.rel, "^[a-z ]+$") ~= nil and not names_forbidden_rel(attrs.rel)
+          and is_link_target(attrs.href)
+      end,
+    },
+    meta = {
+      order = { "name", "property", "content" },
+      holds = function(attrs)
+        if attrs.content == nil or (attrs.name ~= nil) == (attrs.property ~= nil) then return false end
+        local name = string.lower(attrs.name or "")
+        return name ~= "http-equiv" and name ~= "refresh" and name ~= "referrer" and name ~= "robots"
+          and not string.find(name, "bot", 1, true)
+      end,
+    },
+  }
+
+  local function is_attribute_value(value)
+    return type(value) == "string" and #value <= PLAN_LIMITS.attribute_length and is_printable(value)
+  end
+
+  -- parseHtmlInsert: the step with its attributes in the order they are written, or nil.
+  local function parse_html_insert(raw)
+    if type(raw.at) ~= "string" or not ANCHORS[raw.at] then return nil end
+
+    if raw.tag == "json" then
+      if not has_only(raw, JSON_KEYS) or raw.json == nil then return nil end
+      if not fits_json_bytes(raw.json, PLAN_LIMITS.json_bytes) then return nil end
+      return { ["do"] = "html.insert", at = raw.at, tag = "json", json = raw.json }
+    end
+
+    local rule = type(raw.tag) == "string" and TAG_RULES[raw.tag] or nil
+    if rule == nil or not has_only(raw, TAG_KEYS) then return nil end
+    if not is_record(raw.attrs) or not has_only(raw.attrs, set_of(rule.order)) then return nil end
+    for _, value in pairs(raw.attrs) do
+      if not is_attribute_value(value) then return nil end
+    end
+    if not rule.holds(raw.attrs) then return nil end
+
+    local attrs = {}
+    for _, name in ipairs(rule.order) do
+      if raw.attrs[name] ~= nil then attrs[#attrs + 1] = { name, raw.attrs[name] } end
+    end
+    return { ["do"] = "html.insert", at = raw.at, tag = raw.tag, attrs = attrs }
+  end
+
+  -- ── Steps ──────────────────────────────────────────────────────────────────
+
+  local REMOVE_KEYS          = set_of({ "do", "name", "must" })
+  local REQUEST_HEADER_KEYS  = set_of({ "do", "name", "value", "must" })
+  local RESPONSE_HEADER_KEYS = set_of({ "do", "name", "value", "must", "when" })
+  local REQUEST_RELAY_KEYS   = set_of({ "do", "to", "budgetMs", "onFail", "carry" })
+  local RESPONSE_RELAY_KEYS  = set_of({ "do", "to", "budgetMs", "onFail", "carry", "when" })
+
+  local REMOVABLE_NAMES = {
+    ["cookie.remove"] = NAME_CHECKS.cookie,
+    ["query.remove"] = function(name) return is_token(name, "[^!-~]") and not is_namespace_param(name) end,
+  }
+
+  local function read_request_step(raw)
+    local kind = raw["do"]
+    if kind == "relay" then return parse_relay_step(raw, REQUEST_RELAY_KEYS) end
+
+    local name_is_readable = type(kind) == "string" and REMOVABLE_NAMES[kind] or nil
+    if name_is_readable == nil then return parse_header_step(raw, "request", REQUEST_HEADER_KEYS) end
+    if not has_only(raw, REMOVE_KEYS) or type(raw.name) ~= "string" or not name_is_readable(raw.name) then return nil end
+    return { ["do"] = kind, name = raw.name }
+  end
+
+  local function read_response_step(raw)
+    local when = nil
+    if raw.when ~= nil then
+      when = parse_condition(raw.when)
+      if when == nil then return nil end
+    end
+
+    local step
+    if raw["do"] == "relay" then
+      step = parse_relay_step(raw, RESPONSE_RELAY_KEYS)
+    elseif raw["do"] == "html.insert" then
+      step = parse_html_insert(raw)
+    else
+      step = parse_header_step(raw, "response", RESPONSE_HEADER_KEYS)
+    end
+    if step then step.when = when end
+    return step
+  end
+
+  -- Anything but an absent or false `must` is read as required: a step this build cannot read may mean what it says.
+  local function step_reader(read)
+    return function(raw)
+      if not is_record(raw) then return nil end
+
+      local must = raw.must ~= nil and raw.must ~= false
+      local step = (raw.must == nil or type(raw.must) == "boolean") and read(raw) or { ["do"] = "unread" }
+      step.must = must or nil
+      return step
+    end
+  end
+
+  local function parse_steps(raw, read)
+    if raw == nil then return {} end
+    return parse_bounded(raw, 0, PLAN_LIMITS.steps_per_phase, step_reader(read))
+  end
+
+  -- parsePlan: nil for no plan, false for one refused whole. A step this build cannot read is kept as `unread`.
+  function M.parse_plan(raw)
+    if raw == nil then return nil end
+    if not is_record(raw) or not fits_json_bytes(raw, PLAN_LIMITS.bytes) then return false end
+    for _, field in ipairs({ "report", "standing" }) do
+      if raw[field] ~= nil and type(raw[field]) ~= "boolean" then return false end
+    end
+
+    local request = parse_steps(raw.request, read_request_step)
+    local response = parse_steps(raw.response, read_response_step)
+    if request == nil or response == nil then return false end
+
+    -- A request relay replaces the origin, so a step after it could never run.
+    for i, step in ipairs(request) do
+      if step["do"] == "relay" and i ~= #request then return false end
+    end
+    return { request = request, response = response, report = raw.report == true }
+  end
+end
+
+-- ngx.header reads `_` in a name as `-`, so `content_security_policy` would reach the protected header.
+function M.can_run_step(phase, step)
+  if phase == "response" and step.name and string.find(step.name, "_", 1, true) then return false end
+  return M.RUNNABLE_STEPS[phase][step["do"]] == true
+end
+
+-- The relay a plan's request steps end with, which says by `onFail` what a `must` would.
+function M.planned_relay(plan)
+  local last = plan.request[#plan.request]
+  return last and last["do"] == "relay" and last or nil
+end
+
+-- Whether a step the answer may not go without cannot run here: told before the origin is called.
+function M.required_step_unavailable(plan)
+  for _, step in ipairs(plan.request) do
+    if step.must and not M.can_run_step("request", step) then return true end
+  end
+  for _, step in ipairs(plan.response) do
+    if (step.must or step.onFail == "error") and not M.can_run_step("response", step) then return true end
+  end
+  return false
+end
+
+function M.step_results(phase, steps, outcome_of)
+  local results = array()
+  for i, step in ipairs(steps) do
+    results[i] = {
+      phase = phase, index = i - 1,
+      outcome = M.can_run_step(phase, step) and outcome_of(step) or "unsupported",
+    }
+  end
+  return results
+end
+
+-- Each step's outcome in a phase that never ran.
+function M.unrun_results(phase, steps)
+  return M.step_results(phase, steps, function() return "skipped" end)
+end
+
+-- What became of every step of the request's plan, for its report. A phase with no results of its own never ran.
+function M.plan_results(state)
+  local results = array()
+  for _, phase in ipairs({ "request", "response" }) do
+    local phase_results = state[phase .. "_results"] or M.unrun_results(phase, state.plan[phase])
+    for _, result in ipairs(phase_results) do results[#results + 1] = result end
+  end
+  return results
+end
+
+-- ── Response steps (response-steps.ts) ───────────────────────────────────────
+
+function M.condition_holds(when, status, content_type)
+  if when == nil then return true end
+  if when.status and not contains(when.status, status) then return false end
+  return when.type == nil or contains(when.type, media_type_of(content_type))
+end
+
+-- `headers` reads and writes as ngx.header does. Appended on one line, since ngx.header keeps the last of a list for
+-- a header nginx holds as one value.
+local function apply_header_step(headers, step)
+  if step["do"] == "header.remove" then
+    headers[step.name] = nil
+  elseif step["do"] == "header.set" then
+    headers[step.name] = step.value
+  else
+    local held = headers[step.name]
+    if type(held) == "table" then held = table.concat(held, ", ") end
+    headers[step.name] = held and held .. ", " .. step.value or step.value
+  end
+end
+
+-- applyResponseSteps: each step whose `when` holds, in order. A protocol switch passes untouched.
+function M.run_response_steps(steps, status, headers)
+  if status == 101 then return M.unrun_results("response", steps) end
+
+  return M.step_results("response", steps, function(step)
+    if not M.condition_holds(step.when, status, headers["Content-Type"]) then return "skipped" end
+    apply_header_step(headers, step)
+    return "applied"
+  end)
 end
 
 -- ── Local rules (local-rules.ts) ─────────────────────────────────────────────
@@ -2254,7 +2686,7 @@ end
 
 -- Our build of this install, by its own version. A copy you change sends a type of its own (PROTOCOL.md, Naming your adapter).
 -- Only the full install sends it: web_bot_auth_verify.lua runs revision 1, a different build.
-local DNA_ADAPTER = "openresty:1.4.2"
+local DNA_ADAPTER = "openresty:1.5.0"
 
 local function post_decision(settings, payload, budget_ms, sample_rate)
   local httpc = http.new()
@@ -2572,6 +3004,34 @@ function M.access(revision, has_relay)
     if decision and M.asks_again(decision) then decision, err = nil, "again twice in a row" end
   end
 
+  -- Set here, so proxy_pass adds the origin's Set-Cookie beside ours rather than
+  -- replacing it; M.header_filter then narrows the origin's caching.
+  local function add_payment_headers(payment)
+    local paid_headers = M.header_safe_payment_headers(payment and payment.headers)
+    local paid_cookies = M.payment_set_cookies(payment)
+    for name, value in pairs(paid_headers) do
+      if string.lower(name) ~= "set-cookie" then ngx.header[name] = value end
+    end
+    if #paid_cookies > 0 then ngx.header["Set-Cookie"] = paid_cookies end
+    if next(paid_headers) ~= nil or #paid_cookies > 0 then state.payment_headers = paid_headers end
+  end
+
+  -- `payment` is that of a decision whose plan was refused: the agent may have paid, and the receipt is its proof.
+  local function answer_failed_call(payment)
+    -- The once-a-minute call is no failure of a request sampling would have let through uncalled.
+    local failed = M.failed_call_answer(refresh and outcome.kind == "block" and outcome.ruleId, paying,
+      refresh and "open" or settings.fail_mode)
+    if failed then
+      if failed.mode == "local-block" then state.no_report = true end
+      return send(M.with_payment_headers(failed, payment))
+    end
+
+    to_origin()
+    add_payment_headers(payment)
+    state.mode = "fail-open"
+    ngx.header["x-d3-edge"] = "fail-open"
+  end
+
   if not decision then
     local reason = err or (res and ("HTTP " .. res.status)) or "invalid decision"
     -- A dead key fails open and looks like a working site: this line is how it gets found.
@@ -2580,18 +3040,7 @@ function M.access(revision, has_relay)
       "dna: decision call failed (", reason, "), and again until this stops")
     -- Nothing to report to an endpoint that could not be reached at all.
     if res == nil and err ~= "timeout" and err ~= "deadline" then state.no_report = true end
-    -- The once-a-minute call is no failure of a request sampling would have let through uncalled.
-    local failed = M.failed_call_answer(refresh and outcome.kind == "block" and outcome.ruleId, paying,
-      refresh and "open" or settings.fail_mode)
-    if failed then
-      if failed.mode == "local-block" then state.no_report = true end
-      return send(failed)
-    end
-
-    to_origin()
-    state.mode = "fail-open"
-    ngx.header["x-d3-edge"] = "fail-open"
-    return
+    return answer_failed_call(nil)
   end
 
   if holds_profiles and M.take_profile(profile_host, decision.profile) == "refused" then
@@ -2609,17 +3058,31 @@ function M.access(revision, has_relay)
     return send(M.build_payment_answer(payment, mode, mcp and mcp.rpc and mcp.rpc.id))
   end
 
-  to_origin()
-
-  -- Set here, so proxy_pass adds the origin's Set-Cookie beside ours rather than
-  -- replacing it; M.header_filter then narrows the origin's caching.
-  local paid_headers = M.header_safe_payment_headers(payment and payment.headers)
-  local paid_cookies = M.payment_set_cookies(payment)
-  for name, value in pairs(paid_headers) do
-    if string.lower(name) ~= "set-cookie" then ngx.header[name] = value end
+  -- Only the full install names its build, so no plan is meant for a revision 1 one, which has no response half.
+  local plan = nil
+  if revision == M.ADAPTER_SET then plan = M.parse_plan(decision.plan) end
+  if plan == false then
+    M.log_every("plan refused " .. host, 60, ngx.WARN, "dna: refused the plan DNA sent for ", host)
+    local held = holds_profiles and M.held_profile(profile_host) or nil
+    paying = paying or M.presents_profile_credential(held, facts)
+    return answer_failed_call(payment)
   end
-  if #paid_cookies > 0 then ngx.header["Set-Cookie"] = paid_cookies end
-  if next(paid_headers) ~= nil or #paid_cookies > 0 then state.payment_headers = paid_headers end
+
+  if plan then
+    state.plan = plan
+    if M.required_step_unavailable(plan) then
+      return send(M.with_payment_headers(M.fail_closed_answer("step_unavailable"), payment))
+    end
+
+    -- This build relays nothing, so a relay that may not go without DNA answers as a failed one does.
+    local relay = M.planned_relay(plan)
+    if relay and relay.onFail == "error" then
+      return send(M.with_payment_headers(M.fail_closed_answer("relay_unavailable"), payment))
+    end
+  end
+
+  to_origin()
+  add_payment_headers(payment)
 
   if mcp and mcp.rpc then
     state.mcp_edits = M.mcp_result_edits(mcp.rpc.method, payment and payment.meta, M.key_argument_on(host))
@@ -2657,6 +3120,10 @@ function M.header_filter()
   state.response_half = true
 
   if state.answer then return end
+  -- The origin's answer first, then what is ours to add to it.
+  if state.plan then
+    state.response_results = M.run_response_steps(state.plan.response, ngx.status, ngx.header)
+  end
   if state.mode then ngx.header["x-d3-edge"] = state.mode end
 
   if state.payment_headers then
@@ -2769,7 +3236,8 @@ function M.log()
 
   if state.revision == M.ADAPTER_SET and not state.answer and not state.response_half then
     M.log_every("header " .. uri, 3600, ngx.ERR, "dna: ", uri, " runs its own header_filter_by_lua, which",
-      " replaces DNA's: a paid page there keeps the origin's caching, and an MCP result gets no receipt")
+      " replaces DNA's: a paid page there keeps the origin's caching, an MCP result gets no receipt, and no",
+      " response step of a plan runs")
   elseif state.rewrite and not state.rewrite.seen then
     M.log_every("body " .. uri, 3600, ngx.ERR, "dna: ", uri,
       " runs its own body_filter_by_lua, which replaces DNA's: an MCP result gets no receipt")
@@ -2793,6 +3261,8 @@ function M.log()
     contentType = response_header("Content-Type"),
     contentLength = tonumber(response_header("Content-Length")) or tonumber(ngx.var.body_bytes_sent),
   }
+
+  if state.plan and state.plan.report then report.steps = M.plan_results(state) end
 
   if state.answer then
     local headers = {}

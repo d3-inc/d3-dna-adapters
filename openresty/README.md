@@ -145,6 +145,19 @@ Without the `lua_shared_dict` line each worker keeps its own profiles, and the
 error log says so once an hour. The install from before the include files
 (revision 1) neither holds nor applies one.
 
+## What DNA can change on an answer
+
+From 1.5.0 a decision can carry a [plan](../PROTOCOL.md#the-plan): small, named changes to one request.
+This install runs the plan's response header steps: it sets, adds to or removes a header on your upstream's
+answer, such as a `Link` that tells agents where your site describes itself. Your security headers, cookies,
+redirects and content type are never touched.
+
+A step this version can't run is skipped. If DNA marked it as required, the visitor gets
+`502 {"error":"step_unavailable"}` and your upstream isn't called. A plan it can't read counts as a failed
+call, so `DNA_FAIL_MODE` applies.
+
+nginx writes `Server` and `Date` itself, so removing one of those leaves nginx's own.
+
 ## What leaves your server
 
 Every request header, except the names you exclude and these:
@@ -229,11 +242,11 @@ nginx runs one Lua handler per phase in a location. Search your config for
 `_by_lua` first: a location that sets its own handler for a phase replaces
 DNA's there.
 
-| Its own               | What happens there                                            |
-| --------------------- | ------------------------------------------------------------- |
-| `access_by_lua`       | DNA never asks about requests to it                           |
-| header or body filter | A paid page keeps your caching; an MCP result gets no receipt |
-| `log_by_lua`          | Nothing is reported                                           |
+| Its own               | What happens there                                                                               |
+| --------------------- | ------------------------------------------------------------------------------------------------ |
+| `access_by_lua`       | DNA never asks about requests to it                                                              |
+| header or body filter | A paid page keeps your caching; an MCP result gets no receipt; DNA changes nothing on the answer |
+| `log_by_lua`          | Nothing is reported                                                                              |
 
 The error log names the path for the first two. Move your Lua to
 `rewrite_by_lua`, which DNA leaves free.
