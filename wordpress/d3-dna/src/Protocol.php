@@ -150,12 +150,12 @@ final class Protocol
         return trim($s, " \t\n\r\x0B\x0C");
     }
 
-    private static function prop($record, $name)
+    public static function prop($record, $name)
     {
         return self::isRecord($record) && property_exists($record, $name) ? $record->{$name} : null;
     }
 
-    private static function has($record, $name)
+    public static function has($record, $name)
     {
         return self::isRecord($record) && property_exists($record, $name);
     }
@@ -1316,12 +1316,44 @@ final class Protocol
 
     public static function paymentUnavailableAnswer()
     {
+        return self::failClosedAnswer('payment_unavailable');
+    }
+
+    /** failClosedResponse */
+    public static function failClosedAnswer($error)
+    {
         return self::answer(
             502,
-            '{"error":"payment_unavailable"}',
+            self::jsonEncode((object) ['error' => $error]),
             [['content-type', self::JSON_TYPE], ['cache-control', 'no-store']],
             'fail-closed'
         );
+    }
+
+    /** withPaymentHeaders, on an answer of our own: the agent may have paid, and the receipt is its proof. */
+    public static function withPayment(array $answer, array $headers, array $cookies)
+    {
+        if ($headers === [] && $cookies === []) return $answer;
+
+        $pairs = $answer['headers'];
+        foreach ($headers as $name => $value) {
+            if (strtolower($name) === 'set-cookie') {
+                $answer['set_cookies'][] = $value;
+            } else {
+                $pairs[] = [$name, $value];
+            }
+        }
+        $cacheControl = null;
+        foreach ($pairs as $pair) {
+            if (strtolower($pair[0]) === 'cache-control') $cacheControl = $pair[1];
+        }
+        // Last, as a later name wins: neither is the payment's to say.
+        $pairs[] = ['cache-control', self::privateCacheControl($cacheControl)];
+        $pairs[] = ['x-d3-edge', $answer['mode']];
+
+        $answer['headers'] = $pairs;
+        $answer['set_cookies'] = array_merge($answer['set_cookies'], $cookies);
+        return $answer;
     }
 
     /** unreadableCallResponse: a call we could not read that names our credential. */
@@ -1473,7 +1505,7 @@ final class Protocol
      */
     public static function parseProfile($raw)
     {
-        if (!self::isRecord($raw) || !self::fitsProfileSize($raw)) return null;
+        if (!self::isRecord($raw) || !self::fitsJsonBytes($raw, self::PROFILE_MAX_BYTES)) return null;
 
         $id = self::prop($raw, 'id');
         if (!is_string($id) || preg_match(self::PROFILE_ID, $id) !== 1) return null;
@@ -1534,7 +1566,7 @@ final class Protocol
     }
 
     /** Each entry parsed, or null when the list is not a list, its length is out of bounds, or any entry is refused. */
-    private static function parseList($raw, $min, $max, callable $parseOne)
+    public static function parseList($raw, $min, $max, callable $parseOne)
     {
         if (!is_array($raw) || count($raw) < $min || count($raw) > $max) return null;
 
@@ -1548,11 +1580,11 @@ final class Protocol
         return $parsed;
     }
 
-    /** Serialized as JSON.stringify writes it: one profile never costs a host more than this in memory. */
-    private static function fitsProfileSize($raw)
+    /** Serialized as JSON.stringify writes it. */
+    public static function fitsJsonBytes($raw, $maxBytes)
     {
         $json = self::jsJson($raw);
-        return $json !== null && strlen($json) <= self::PROFILE_MAX_BYTES;
+        return $json !== null && strlen($json) <= $maxBytes;
     }
 
     /** JSON.stringify of a decoded value: the length the worker measures, which PHP's own encoder writes differently for numbers. */
@@ -1625,13 +1657,13 @@ final class Protocol
     }
 
     /** A whole number JSON wrote, as an int, or null: `300.0` is whole, as Number.isInteger reads it. */
-    private static function wholeNumber($value, $min, $max)
+    public static function wholeNumber($value, $min, $max)
     {
         $whole = is_int($value) || (is_float($value) && is_finite($value) && floor($value) === $value);
         return $whole && $value >= $min && $value <= $max ? (int) $value : null;
     }
 
-    private static function hasOnly($record, array $names)
+    public static function hasOnly($record, array $names)
     {
         foreach (array_keys(get_object_vars($record)) as $name) {
             if (!in_array((string) $name, $names, true)) return false;

@@ -9,7 +9,7 @@ namespace D3\Dna;
 final class Runtime
 {
     // Our build of this plugin. A copy you change sends a type of its own (PROTOCOL.md, Naming your adapter).
-    const DNA_ADAPTER = 'wordpress:1.4.0';
+    const DNA_ADAPTER = 'wordpress:1.5.0';
 
     const DECISION_MAX_BYTES = 4194304;
     const BODY_CHUNK = 65536;
@@ -163,6 +163,11 @@ final class Runtime
             'withheld' => null,
             'payment_headers' => [],
             'payment_cookies' => [],
+            'response_steps' => [],
+            // Per header a response step may change, WordPress's own values and those we left there.
+            'step_headers' => [],
+            // The outcomes DNA asked to hear of, by phase; null when it did not.
+            'step_outcomes' => null,
             'mcp_edits' => null,
             'rewrite' => null,
             'decided_at' => null,
@@ -202,6 +207,21 @@ final class Runtime
             return $res;
         };
 
+        // What a request gets when its call failed, or its plan is one this build must refuse.
+        $serveUndecided = function () use ($settings, $mcp, $refresh, $local, &$paying) {
+            // An endpoint that did not answer is not told of a local block.
+            $blockedRule = $refresh && $local['kind'] === 'block' ? $local['ruleId'] : null;
+            if ($blockedRule !== null) self::$state['no_report'] = true;
+            // The once-a-minute call is no failure of a request sampling would have let through uncalled.
+            $answer = Protocol::failedCallAnswer($blockedRule, $paying, $refresh ? 'open' : $settings['fail_mode']);
+            if ($paying && $blockedRule === null) $answer = ShopPolicy::withRetryAdvice($answer, $settings['pay_link_path']);
+            if ($answer !== null) self::sendWithPayment($answer);
+
+            self::toOrigin($mcp);
+            if (self::carriesPayment()) self::keepOutOfPageCaches();
+            self::passOn('fail-open');
+        };
+
         self::noteProfileCall($host, $profile !== null);
         $res = $ask($payload, $paying ? $budgets['payment_timeout_ms'] : $budgets['timeout_ms']);
         $decision = self::validDecision($res);
@@ -227,16 +247,8 @@ final class Runtime
 
         if ($decision === null) {
             self::logDecisionFailure($res);
-            // An endpoint that did not answer at all is not asked again for the report, nor told of a local block.
-            $blockedRule = $refresh && $local['kind'] === 'block' ? $local['ruleId'] : null;
-            if ($res['status'] === null || $blockedRule !== null) self::$state['no_report'] = true;
-            // The once-a-minute call is no failure of a request sampling would have let through uncalled.
-            $answer = Protocol::failedCallAnswer($blockedRule, $paying, $refresh ? 'open' : $settings['fail_mode']);
-            if ($paying && $blockedRule === null) $answer = ShopPolicy::withRetryAdvice($answer, $settings['pay_link_path']);
-            if ($answer !== null) self::send($answer);
-
-            self::toOrigin($mcp);
-            self::passOn('fail-open');
+            if ($res['status'] === null) self::$state['no_report'] = true;
+            $serveUndecided();
             return;
         }
 
@@ -248,6 +260,7 @@ final class Runtime
         if ($decision->action === 'block') self::send(Protocol::blockAnswer($decision, 'block'));
 
         $payment = Protocol::isRecord($decision->payment ?? null) ? $decision->payment : null;
+        $plan = Plan::NONE;
         if ($payment !== null && property_exists($payment, 'status')) {
             $status = is_int($payment->status) ? $payment->status : 502;
             $late = isset(array_change_key_case(Protocol::headerSafePaymentHeaders($payment->headers ?? null))['retry-after']);
@@ -258,11 +271,25 @@ final class Runtime
             self::$state['withheld'] = $answer;
             self::addFilter('parse_request', [self::class, 'sendWithheld'], PHP_INT_MIN, 1);
             $payment = null;
+        } else {
+            $plan = Plan::ofDecision($decision);
         }
 
-        self::toOrigin($mcp);
         self::$state['payment_headers'] = ShopPolicy::withoutDiscovery(Protocol::headerSafePaymentHeaders($payment->headers ?? null), $settings['pay_link_path']);
         self::$state['payment_cookies'] = Protocol::headerSafeSetCookies($payment->setCookies ?? null);
+        if ($plan === null) {
+            self::logEvery('plan refused', 3600, 'DNA sent a plan this build cannot read, so the request was handled as if DNA had not answered');
+            $serveUndecided();
+            return;
+        }
+
+        if ($plan['report']) {
+            self::$state['step_outcomes'] = ['request' => Plan::unrunOutcomes($plan['request']), 'response' => Plan::unrunOutcomes($plan['response'])];
+        }
+        if (Plan::isUnavailable($plan)) self::sendWithPayment(Protocol::failClosedAnswer('step_unavailable'));
+
+        self::toOrigin($mcp);
+        self::$state['response_steps'] = $plan['response'];
         if ($mcp !== null && $mcp['rpc'] !== null) {
             $keyArgument = property_exists($decision, 'mcpKeyArgument') ? $decision->mcpKeyArgument === true : self::keyArgumentOn($host);
             self::$state['mcp_edits'] = Protocol::mcpResultEdits($mcp['rpc']['method'], $payment->meta ?? null, $keyArgument);
@@ -798,6 +825,12 @@ final class Runtime
 
     // ── Answering ────────────────────────────────────────────────────────────
 
+    /** As send(), with the receipt and cookies the decision carried. */
+    private static function sendWithPayment(array $answer)
+    {
+        self::send(Protocol::withPayment($answer, self::$state['payment_headers'], self::$state['payment_cookies']));
+    }
+
     /** Our own answer, whole, in place of WordPress. Ends the request. */
     private static function send(array $answer)
     {
@@ -838,7 +871,7 @@ final class Runtime
 
         // Closed before the headers left, as a download closes every buffer before it sets its own:
         // PHP's own callback puts ours on instead. Taken only for a response that needs it, since it has one slot.
-        if (($phase & PHP_OUTPUT_HANDLER_FINAL) && !headers_sent() && !self::shuttingDown() && self::carriesPayment()) {
+        if (($phase & PHP_OUTPUT_HANDLER_FINAL) && !headers_sent() && !self::shuttingDown() && (self::carriesPayment() || self::$state['response_steps'] !== [])) {
             header_register_callback([self::class, 'decorate']);
         }
 
@@ -911,6 +944,7 @@ final class Runtime
 
         $state = &self::$state;
         $status = http_response_code();
+        self::runResponseSteps($status);
         header('x-d3-edge: ' . $state['mode']);
 
         $rewrite = $state['rewrite'];
@@ -926,7 +960,46 @@ final class Runtime
             foreach (self::BYTE_HEADERS as $name) header_remove($name);
         }
 
+        self::keepStepHeaders();
         if (is_int($status)) http_response_code($status);
+    }
+
+    /** The plan's header steps, on WordPress's own headers: before ours, and with the same result however often this runs. */
+    private static function runResponseSteps($status)
+    {
+        $state = &self::$state;
+        if ($state['response_steps'] === []) return;
+
+        $now = ResponseSteps::headersOf(headers_list());
+        $own = ResponseSteps::ownHeaders($now, $state['step_headers']);
+        $run = ResponseSteps::apply($state['response_steps'], [
+            'status' => is_int($status) ? $status : 200,
+            'headers' => ResponseSteps::withDefaultType($own, ini_get('default_mimetype')),
+        ]);
+        if ($state['step_outcomes'] !== null) $state['step_outcomes']['response'] = $run['outcomes'];
+
+        $state['step_headers'] = [];
+        foreach (ResponseSteps::names($state['response_steps']) as $name) {
+            $state['step_headers'][$name] = ['own' => $own[$name] ?? [], 'left' => []];
+            self::writeHeader($name, $now[$name] ?? [], $run['headers'][$name] ?? []);
+        }
+    }
+
+    private static function writeHeader($name, array $from, array $to)
+    {
+        if ($from === $to) return;
+
+        header_remove($name);
+        foreach ($to as $value) header($name . ': ' . $value, false);
+    }
+
+    /** What the visitor would get now, our own headers included: what differs from it next time is WordPress's doing. */
+    private static function keepStepHeaders()
+    {
+        if (self::$state['step_headers'] === []) return;
+
+        $left = ResponseSteps::headersOf(headers_list());
+        foreach (self::$state['step_headers'] as $name => $kept) self::$state['step_headers'][$name]['left'] = $left[$name] ?? [];
     }
 
     /**
@@ -1180,6 +1253,7 @@ final class Runtime
             'method' => $state['method'],
             'mode' => $state['mode'],
         ];
+        if (isset($state['step_outcomes'])) $report['steps'] = Plan::results($state['step_outcomes']['request'], $state['step_outcomes']['response']);
 
         if ($state['answer'] !== null) {
             $answer = $state['answer'];

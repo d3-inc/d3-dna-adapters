@@ -172,6 +172,24 @@ A part of the profile this version doesn't know is ignored. A rule, credential,
 body path, held value or budget it can't read refuses the whole profile, so
 every request takes the call.
 
+## Changes DNA asks for on one request
+
+A decision that serves the page can carry a [plan](../PROTOCOL.md#the-plan):
+
+| DNA asks to             | From  | What the plugin does                                                                                                                         |
+| ----------------------- | ----- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| Change response headers | 1.5.0 | Sets, adds or removes a header on the page WordPress sends, for the statuses and types DNA names. DNA's own receipt and tags go on after it. |
+
+- A step can't touch a header that protects your site or its visitors, such as
+  `Content-Security-Policy`, `Set-Cookie` or `Location`, nor one your web
+  server acts on, such as `X-Accel-Redirect`.
+- A step this version can't run is skipped. One DNA marks as required answers
+  `502 {"error":"step_unavailable"}` instead, before WordPress runs.
+- A plan the plugin can't read is handled as if DNA hadn't answered, so
+  `DNA_FAIL_MODE` applies.
+- On a page whose code closes every output buffer before it sets its headers, as
+  a download does, the plugin uses PHP's one `header_register_callback` slot.
+
 ## What leaves your server
 
 | On the request                                                                        | What DNA gets                                                                             |
@@ -369,7 +387,7 @@ exceptions in `style/phpcs.xml`).
 `wordpress/test/run.sh` runs the plugin in real WordPress (Docker), under
 PHP-FPM with nginx and under Apache on PHP 8.3 and 7.4, against a mock DNA. It
 first checks the port against the protocol package's own answers
-(`openresty/test/parity.json`, and the profile cases in
+(`openresty/test/parity.json`, and the shared cases in
 `packages/protocol/src/vectors`) on PHP 7.4, 8.3 and 8.5.
 `wordpress/test/woo/run.sh` runs the WooCommerce half in a real shop, with both
 of WooCommerce's order storages on PHP 7.4 and 8.3; `tables` or `posts` after it

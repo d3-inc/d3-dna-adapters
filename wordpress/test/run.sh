@@ -70,6 +70,11 @@ restart_fpm() {
   env "$@" docker compose -f compose.yml up -d --force-recreate --no-deps fpm >>"$setup_log" 2>&1 || fail "restarting FPM with $*"
   up 127.0.0.1:8130/
 }
+# Points every site at another DNA, under other settings.
+restart_sites() {
+  env "$@" docker compose -f compose.yml up -d --force-recreate --no-deps fpm apache83 apache74 >>"$setup_log" 2>&1 || fail "restarting every site with $*"
+  up 127.0.0.1:8130/; up 127.0.0.1:8131/; up 127.0.0.1:8132/
+}
 phase() { echo "--- $1"; node run.mjs "$1"; }
 
 phase live; live=$?
@@ -134,11 +139,15 @@ restart_fpm DNA_ENDPOINT=http://profilemock:9011/v1/decision DNA_LOCAL_RULES=fal
   DNA_SEND_HEADERS=X-Api-Key DNA_SEND_COOKIES=tier
 phase profile-site; site_kept=$?
 
+# What a decision's plan asks for.
+restart_sites DNA_ENDPOINT=http://profilemock:9011/v1/decision
+phase plan; planned=$?
+
 # A REST prefix a plugin renamed, which nothing before WordPress's plugins can know. Last: it rewrites the site's routes.
 restart_fpm DNA_TEST_REST_PREFIX=wp-api
 compose run --rm -T -e DNA_TEST_REST_PREFIX=wp-api cli wp rewrite flush >>"$setup_log" 2>&1 || fail 'wp rewrite flush'
 phase prefix; prefix=$?
 
-failed=$(( live || dead || closed || off || pay || saved || mu || plugin || unloaded || profiled || site_kept || prefix ))
+failed=$(( live || dead || closed || off || pay || saved || mu || plugin || unloaded || profiled || site_kept || planned || prefix ))
 [ "$failed" -eq 0 ] || { echo "--- fpm log"; compose logs --tail 40 fpm; }
 exit "$failed"
