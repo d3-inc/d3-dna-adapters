@@ -102,7 +102,7 @@ describe('enforcement', () => {
 
     const call = log.policyCalls[0];
     expect(call.headers.get('authorization')).toBe(`Bearer ${KEY}`);
-    expect(call.headers.get('dna-adapter')).toBe('snippet:2.4.1');
+    expect(call.headers.get('dna-adapter')).toBe('snippet:2.4.2');
     expect(call.payload).toMatchObject({
       method: 'GET',
       url: '/page?x=1',

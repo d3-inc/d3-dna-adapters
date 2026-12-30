@@ -94,6 +94,16 @@ With `viewerResponse: true` DNA can add, replace or remove headers of your site'
 that the receipt goes and the changes don't. DNA can't touch a security header, a cookie, `Location` or
 `Content-Type`, nor the headers CloudFront keeps to itself.
 
+## Changes DNA makes to the request
+
+DNA can set, add or remove a header of the request, and remove a cookie or a URL parameter, before CloudFront reads its
+cache. Two things decide what your site sees:
+
+- **The behavior's policies.** A header DNA adds reaches your site only if the cache policy or the origin request policy
+  names it.
+- **The cache.** On a hit your site isn't asked. If a page differs by a header DNA adds, put that header in the cache
+  key, or one visitor's page is served to the next.
+
 ## What it does not do
 
 With `viewerResponse: true` it declares revision 2 of the [protocol](../../PROTOCOL.md), otherwise none.

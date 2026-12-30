@@ -682,6 +682,82 @@ function arrival(port, path) {
 const relayedFor = async (id) =>
   (await log()).relayed.filter((r) => r.headers['x-d3-uri'].includes(`t=${id}`));
 
+async function requestSteps() {
+  const visit = {
+    headers: {
+      'x-dna-agent': 'forged',
+      X_Dna_Agent: 'forged',
+      'x-tag': 'a',
+      'x-debug': '1',
+      cookie: '__Host-d3person=pass1; tracking=1; site=%20x',
+      'payment-authorization': 'Payment k',
+      'x-forwarded-for': '198.51.100.1',
+    },
+  };
+  const path = (id, scenario) => `/a%20b?x=%2F&utm%5Fsource=ad&t=${id}&scenario=${scenario}&utm_source=2`;
+  const hasEdits = (headers) =>
+    headers['x-dna-agent'] === 'GPTBot' && headers['x-tag'] === 'a, b' && headers['x-debug'] === undefined;
+
+  for (const [label, port] of [
+    ['', SITES.include],
+    [', after an internal redirect', SITES.tryFiles],
+  ]) {
+    const id = tag();
+    const res = await send(port, path(id, 'request'), visit);
+    const { reports } = await seen(id);
+    const got = res.json?.headers ?? {};
+    check(
+      `request steps: the origin gets each header, cookie and query edit${label}`,
+      hasEdits(got) &&
+        got.x_dna_agent === undefined &&
+        got.cookie === 'site=%20x' &&
+        res.json.url === `/a%20b?x=%2F&t=${id}&scenario=request`,
+      res.json
+    );
+    check(
+      `request steps: still no credential of ours at the origin${label}`,
+      got['payment-authorization'] === undefined && !/__Host-d3/.test(got.cookie),
+      got
+    );
+    check(
+      `request steps: a protected header stays the visitor's, and is reported unsupported${label}`,
+      got['x-forwarded-for'] === '198.51.100.1' &&
+        JSON.stringify(outcomesOf(reports[0], 'request')) ===
+          '["applied","applied","applied","applied","applied","unsupported"]',
+      { got, reports }
+    );
+  }
+
+  let res = await send(SITES.include, `/a?utm_source=1&t=${tag()}&scenario=request`);
+  check(
+    'request steps: a request with nothing to remove still passes',
+    res.json?.headers.cookie === undefined
+  );
+
+  let id = tag();
+  res = await send(SITES.include, path(id, 'requestrelay'), visit);
+  const [relayed] = await relayedFor(id);
+  check(
+    'request steps: a relay in the same plan gets the edited request, our credentials kept',
+    res.headers['x-d3-edge'] === 'relay' &&
+      hasEdits(relayed.headers) &&
+      relayed.headers['x-d3-uri'] === `/a%20b?x=%2F&t=${id}&scenario=requestrelay` &&
+      relayed.headers['payment-authorization'] === 'Payment k' &&
+      relayed.headers['d3pay-person'] === 'pass1',
+    relayed
+  );
+
+  id = tag();
+  res = await send(SITES.include, path(id, 'requestfailed'), visit);
+  check(
+    'request steps: the origin after a failed relay gets the edits once',
+    res.headers['x-d3-edge'] === 'fail-open' &&
+      hasEdits(res.json?.headers ?? {}) &&
+      res.json.headers['payment-authorization'] === undefined,
+    res.json
+  );
+}
+
 async function planRelays() {
   // ── A plan's relay, in place of the origin ────────────────────────────────
   let id = tag();
@@ -1102,7 +1178,7 @@ async function live() {
   check('pass: the key as a bearer', s.decisions[0]?.auth === 'Bearer test-key');
   check(
     "pass: names this install, never the visitor's dna-adapter",
-    s.decisions[0]?.adapter === 'openresty:1.6.0',
+    s.decisions[0]?.adapter === 'openresty:1.7.0',
     s.decisions[0]?.adapter
   );
   check(
@@ -1966,6 +2042,7 @@ async function live() {
 
   await heldValues();
   await plans();
+  await requestSteps();
   await planRelays();
   await ruleRelays();
   await profiles();

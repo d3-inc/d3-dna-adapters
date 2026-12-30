@@ -60,7 +60,7 @@ var protectedRequestHeaders = append(append(append([]string{}, hopByHopHeaders..
 	"payment-signature", "x-payment", "payment-authorization", paySessionHeader, personPassHeader,
 	contentDigestHeader, "content-encoding", "content-type", "forwarded", "origin", "referer", "true-client-ip",
 	"x-http-method", "x-http-method-override", "x-method-override", "x-original-url", "x-real-ip", "x-rewrite-url",
-	"mcp-method", "mcp-name",
+	"mcp-method", "mcp-name", "x-d3-identity", "x-d3-tier",
 )
 
 var protectedRequestPrefixes = []string{"cf-", "sec-", "x-forwarded-", "x-middleware-", "x-vercel-"}
@@ -99,6 +99,8 @@ func isProtectedHeader(phase planPhase, name string) bool {
 	if phase == responsePhase {
 		return strings.HasPrefix(name, "access-control-") || contains(protectedResponseHeaders, name)
 	}
+	// A CGI origin reads `x_real_ip` and `x-real-ip` as one variable.
+	name = strings.ReplaceAll(name, "_", "-")
 	if contains(protectedRequestHeaders, name) {
 		return true
 	}

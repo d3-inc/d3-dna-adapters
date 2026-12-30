@@ -27,7 +27,12 @@ import { LAMBDA_EDGE_ADAPTER_NAME } from './adapter-name';
 import { callBudgetMs } from './call-budget';
 import { CARRY_HEADER, CARRY_MAX_LENGTH, carriedBy, createCarrySeal, type CarriedStep } from './carry';
 import { CircuitBreaker, DEFAULT_CIRCUIT_BREAKER, type CircuitBreakerOptions } from './circuit-breaker';
-import { credentialViewOf, requestForOrigin, webRequestOf } from './cloudfront-request';
+import {
+  credentialViewOf,
+  isRunnableRequestStep,
+  requestForOrigin,
+  webRequestOf,
+} from './cloudfront-request';
 import { generatedResponseOf } from './cloudfront-response';
 import { resolveConfig, type LambdaEdgeConfig } from './config';
 import { decisionFetchFor } from './keep-alive-fetch';
@@ -196,18 +201,19 @@ export function createViewerRequestHandler(config?: LambdaEdgeConfig, deps: View
     payment: PaymentInstruction | undefined
   ): Promise<CloudFrontRequestResult> {
     const steps = (plan?.response ?? []).filter(isRunnableResponseStep);
+    const requestSteps = plan?.request ?? [];
     // This build relays nothing, so a relay that may not go without DNA answers as a failed one does.
-    if (plannedRequestRelay(plan?.request ?? [])?.onFail === 'error') {
+    if (plannedRequestRelay(requestSteps)?.onFail === 'error') {
       return answerWith(relayUnavailableResponse(payment));
     }
 
     const unrun = [
-      ...(plan?.request ?? []),
+      ...requestSteps.filter((step) => !isRunnableRequestStep(step)),
       ...(plan?.response ?? []).filter((step) => !isRunnableResponseStep(step)),
     ];
     if (unrun.some(isRequiredStep)) return answerWith(stepUnavailableResponse(payment));
 
-    const passed = requestForOrigin(request, sent, 'pass');
+    const passed = requestForOrigin(request, sent, 'pass', requestSteps);
     const left = leaveCarry(passed, payment, steps);
     return !left && steps.some(isRequiredStep) ? answerWith(stepUnavailableResponse(payment)) : passed;
   }

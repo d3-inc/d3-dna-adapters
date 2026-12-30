@@ -95,12 +95,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 		return nil
 	}
 
-	pass := originPass{mode: modePass, receipt: receipt, steps: planned.response}
+	pass := originPass{mode: modePass, receipt: receipt, requestSteps: planned.request, steps: planned.response}
 	relay, relays := planned.requestRelay()
 	switch {
 	case relays && h.relay != nil:
 		pass.mode = modeFailOpen
-		return h.relayOrElse(w, r, next, visitor, relay, pass)
+		return h.relayOrElse(w, r, next, visitor.afterSteps(planned.request), relay, pass)
 	case relays && relay.onFail == relayFailsWithError:
 		writeUnavailable(w, errorRelayUnavailable, receipt)
 		return nil
@@ -172,14 +172,15 @@ func (h *Handler) logFailedCall(err error, paying bool) {
 
 // originPass is what a request that goes to the origin takes with it; the zero receipt and steps change nothing.
 type originPass struct {
-	mode    string
-	receipt headerEdit
-	steps   []planStep
+	mode         string
+	receipt      headerEdit
+	requestSteps []planStep
+	steps        []planStep
 }
 
 func forwardToOrigin(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler, pass originPass) error {
 	tagged := newTaggedWriter(w, r.Method, pass)
-	r = stripForOrigin(r)
+	r = applyRequestSteps(stripForOrigin(r), pass.requestSteps)
 	if len(pass.steps) > 0 {
 		var ctx context.Context
 		ctx, tagged.stopOrigin = context.WithCancel(r.Context())

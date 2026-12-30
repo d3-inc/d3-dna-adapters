@@ -1,4 +1,4 @@
-import type { HeaderStep, ResponseStep, StepCondition } from '../types';
+import type { HeaderStep, RequestStep, ResponseStep, StepCondition } from '../types';
 import { isHeaderStep, isRequiredStep } from './plan';
 
 /** Each kind of step has this many slots on a forward-auth answer, because a proxy's config names every one. */
@@ -99,6 +99,28 @@ function slotHeaders(
   }
 
   return headers;
+}
+
+const REQUEST_SLOT_OF: Readonly<Partial<Record<HeaderStep['do'], string>>> = {
+  'header.set': 'request-set',
+  'header.remove': 'request-remove',
+};
+
+/**
+ * The numbered headers that carry request header steps, under the same rules as `forwardAuthResponseSlots`. A proxy
+ * replaces a request header or drops it: no slot adds a value beside the visitor's, or edits a cookie or the query.
+ */
+export function forwardAuthRequestSlots(steps: readonly RequestStep[]): Record<string, string> | null {
+  let held: SlotStep[] = [];
+  for (const step of steps) {
+    const next =
+      isHeaderStep(step) && REQUEST_SLOT_OF[step.do] !== undefined ? heldWith(held, step, undefined) : null;
+    if (next === null && isRequiredStep(step)) return null;
+
+    held = next ?? held;
+  }
+
+  return slotHeaders(held, REQUEST_SLOT_OF);
 }
 
 /** The slot's word for a condition, undefined for none, or null for one no slot can carry. */

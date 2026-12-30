@@ -178,12 +178,17 @@ func unhex(c byte) byte {
 }
 
 func withoutNamespaceParams(rawQuery string) string {
+	return queryWithout(rawQuery, func(pair string) bool { return isNamespaceParam(paramNameOf(pair)) })
+}
+
+// queryWithout leaves every byte of the pairs it keeps as the visitor sent it.
+func queryWithout(rawQuery string, drops func(pair string) bool) string {
 	if rawQuery == "" {
 		return rawQuery
 	}
 	var kept []string
 	for _, pair := range strings.Split(rawQuery, "&") {
-		if !isNamespaceParam(paramNameOf(pair)) {
+		if !drops(pair) {
 			kept = append(kept, pair)
 		}
 	}

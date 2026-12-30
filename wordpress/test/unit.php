@@ -8,6 +8,7 @@ require __DIR__ . '/../d3-dna/src/InputStream.php';
 require __DIR__ . '/../d3-dna/src/Settings.php';
 require __DIR__ . '/../d3-dna/src/ShopPolicy.php';
 require __DIR__ . '/../d3-dna/src/Plan.php';
+require __DIR__ . '/../d3-dna/src/RequestSteps.php';
 require __DIR__ . '/../d3-dna/src/ResponseSteps.php';
 require __DIR__ . '/../d3-dna/src/Relay.php';
 require __DIR__ . '/../d3-dna/src/Runtime.php';
@@ -303,6 +304,7 @@ foreach ($parity->settings as $case) {
 require __DIR__ . '/profile.php';
 require __DIR__ . '/plan.php';
 require __DIR__ . '/relay.php';
+require __DIR__ . '/request.php';
 
 // ── The port's own ───────────────────────────────────────────────────────────
 

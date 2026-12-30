@@ -178,14 +178,19 @@ every request takes the call.
 
 A decision that serves the page can carry a [plan](../PROTOCOL.md#the-plan):
 
-| DNA asks to             | From  | What the plugin does                                                                                                                         |
-| ----------------------- | ----- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| Change response headers | 1.5.0 | Sets, adds or removes a header on the page WordPress sends, for the statuses and types DNA names. DNA's own receipt and tags go on after it. |
-| Answer it itself        | 1.6.0 | Sends it to DNA in place of WordPress: see [Requests DNA answers itself](#requests-dna-answers-itself).                                      |
+| DNA asks to                       | From  | What the plugin does                                                                                                                                      |
+| --------------------------------- | ----- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Change response headers           | 1.5.0 | Sets, adds or removes a header on the page WordPress sends, for the statuses and types DNA names. DNA's own receipt and tags go on after it.              |
+| Change the request WordPress gets | 1.7.0 | Sets, adds to or removes a header, and removes a cookie or a query parameter, in `$_SERVER`, `$_COOKIE`, `$_GET` and `$_REQUEST`, before WordPress loads. |
+| Answer it itself                  | 1.6.0 | Sends it to DNA in place of WordPress: see [Requests DNA answers itself](#requests-dna-answers-itself).                                                   |
 
 - A step can't touch a header that protects your site or its visitors, such as
   `Content-Security-Policy`, `Set-Cookie` or `Location`, nor one your web
-  server acts on, such as `X-Accel-Redirect`.
+  server acts on, such as `X-Accel-Redirect`. On the request it can't touch a
+  login, or who the visitor is: `Authorization`, `Cookie` as a whole, `Host`,
+  `X-Forwarded-For`.
+- `getallheaders()` and `getenv()` still read the request as it came: PHP can't
+  change those.
 - A step this version can't run is skipped. One DNA marks as required answers
   `502 {"error":"step_unavailable"}` instead, before WordPress runs.
 - A plan the plugin can't read is handled as if DNA hadn't answered, so

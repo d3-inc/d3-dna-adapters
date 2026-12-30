@@ -430,7 +430,7 @@ if (process.argv[2] === 'live') {
   );
   ok(
     "to DNA: names this file's build, never the visitor's dna-adapter",
-    sub.headers['dna-adapter'] === 'caddy:1.6.0',
+    sub.headers['dna-adapter'] === 'caddy:1.7.0',
     `dna-adapter=${sub.headers['dna-adapter']}`
   );
   await visit('/a', {
@@ -1011,6 +1011,62 @@ if (process.argv[2] === 'live') {
   ok('steps: none on a relayed answer', steps.json?.relay === true && !steps.res.headers.has('x-a'));
   steps = await stepped(oneStep, {}, { scenario: 'relay_or_origin', headers: { 'x-test-relay': 'drop' } });
   ok("steps: run on the site's answer after a failed relay", served(steps) && h(steps, 'x-a') === '1');
+
+  const edited = await stepped(
+    {
+      'x-d3-request-set-1-name': 'x-dna-agent',
+      'x-d3-request-set-1-value': 'GPTBot',
+      'x-d3-request-set-2-name': 'x-b',
+      'x-d3-request-set-2-value': '{env.DNA_API_KEY}',
+      'x-d3-request-remove-1-name': 'x-debug',
+      'x-d3-request-remove-2-name': 'x-trace',
+    },
+    {},
+    { headers: { 'x-dna-agent': 'forged', 'x-debug': '1', 'x-trace': '1', 'x-keep': '1' } }
+  );
+  ok(
+    'request steps: the site gets each header set and none removed, two of each',
+    served(edited) &&
+      edited.json.headers['x-dna-agent'] === 'GPTBot' &&
+      edited.json.headers['x-b'] === '{env.DNA_API_KEY}' &&
+      !('x-debug' in edited.json.headers) &&
+      !('x-trace' in edited.json.headers) &&
+      edited.json.headers['x-keep'] === '1',
+    JSON.stringify(edited.json?.headers)
+  );
+  const untouchable = {
+    authorization: 'Bearer site',
+    cookie: 'site=1',
+    'sec-fetch-site': 'same-origin',
+    'x-forwarded-for': undefined,
+    host: undefined,
+    'payment-signature': undefined,
+    'x-real-ip': undefined,
+    'x-d3-tier': undefined,
+  };
+  const mine = Object.fromEntries(Object.entries(untouchable).filter(([, value]) => value !== undefined));
+  const plain = (await stepped({}, {}, { headers: mine })).json.headers;
+  for (const name of [...Object.keys(untouchable), 'x_real_ip', 'Sec_Fetch_Site', '*', 'sec-*']) {
+    for (const slots of [
+      { 'x-d3-request-set-1-name': name, 'x-d3-request-set-1-value': 'forged' },
+      { 'x-d3-request-remove-1-name': name },
+    ]) {
+      r = await stepped(slots, {}, { headers: mine });
+      const got = r.json?.headers ?? {};
+      ok(
+        `request steps: never ${'x-d3-request-set-1-name' in slots ? 'sets' : 'removes'} ${name}`,
+        served(r) &&
+          Object.keys(untouchable).every((each) => got[each] === plain[each]) &&
+          !Object.values(got).includes('forged'),
+        JSON.stringify(got)
+      );
+    }
+  }
+
+  r = await visit('/steps', {
+    headers: { 'x-d3-request-set-1-name': 'x-a', 'x-d3-request-set-1-value': 'v' },
+  });
+  ok("request steps: never a visitor's own slot", !('x-a' in r.json.headers));
 
   const relayCall = async () => (await subrequests()).find((s) => s.url === '/v1/relay');
   const relayUnavailable = (x) =>

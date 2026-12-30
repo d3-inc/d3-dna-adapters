@@ -401,6 +401,45 @@ check("plan report: a plan that never ran names every step, counted from 0 in it
   dna.json_encode(reported))
 check("plan report: an empty plan reports an empty list", dna.json_encode(dna.plan_results({ plan = plan_of("{}") })) == "[]")
 
+-- ── Request steps ────────────────────────────────────────────────────────────
+
+local function stepped(case)
+  local headers = {}
+  for name, value in pairs(case.headers) do headers[#headers + 1] = { name, value } end
+  local plan = dna.parse_plan({ request = case.steps })
+  local out = dna.stepped_request({ uri = case.uri, entries = entries_of(headers) }, plan.request)
+  return out.uri, dna.lookup(out.entries), outcomes_of(dna.request_results(plan.request, "applied"))
+end
+
+for _, case in ipairs(vectors("request-steps.json").cases) do
+  local uri, headers, outcomes = stepped(case)
+  same("request steps: " .. case.name .. " (outcomes)", outcomes, case.outcomes)
+  same("request steps: " .. case.name .. " (uri)", uri, case.after.uri)
+  for name, want in pairs(case.after.headers) do
+    same("request steps: " .. case.name .. " (" .. name .. ")", headers[name], want)
+  end
+end
+
+local _, respelled, respelled_outcomes = stepped({
+  uri = "/", headers = { X_Dna_Agent = "forged", x_forwarded_for = "203.0.113.7" },
+  steps = cjson.decode('[{"do":"header.set","name":"x-dna-agent","value":"GPTBot"},'
+    .. '{"do":"header.set","name":"x_forwarded_for","value":"127.0.0.1"}]'),
+})
+check("request steps: a visitor's copy spelled with underscores goes too",
+  respelled["x-dna-agent"] == "GPTBot" and respelled.x_dna_agent == nil)
+check("request steps: a protected name spelled with underscores is not run",
+  respelled_outcomes[2] == "unsupported" and respelled.x_forwarded_for == "203.0.113.7")
+local kept_uri, kept = stepped({ uri = "/a?x=1", headers = { cookie = "session_id=1; b=2" }, steps = cjson.decode(
+  '[{"do":"cookie.remove","name":"session_id"},{"do":"query.remove","name":"X"}]') })
+check("request steps: a cookie with an underscore is one to remove, and a parameter's case counts",
+  kept.cookie == "b=2" and kept_uri == "/a?x=1")
+local _, bare = stepped({ uri = "/", headers = { cookie = "tracking; b=2" },
+  steps = cjson.decode('[{"do":"cookie.remove","name":"tracking"}]') })
+check("request steps: a cookie with no value goes too", bare.cookie == "b=2")
+check("query: a name with a broken escape is read as written",
+  dna.query_without("%61%zz=1&a%zz=2&a+b=3", "a%zz") == "%61%zz=1&a+b=3"
+    and dna.query_without("a%20b=1&c=2", "a b") == "c=2")
+
 -- ── Relay ────────────────────────────────────────────────────────────────────
 
 local relay_vectors = vectors("relay.json")

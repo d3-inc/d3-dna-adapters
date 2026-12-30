@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Plan } from '../types';
 import vectors from '../vectors/plan-parse.json';
+import stepVectors from '../vectors/request-steps.json';
 import {
   applyRequestSteps,
   hasUnreadRequiredStep,
@@ -168,5 +169,21 @@ describe('applyRequestSteps', () => {
     expect(
       applyRequestSteps(request, [{ do: 'cookie.remove', name: 'tracking' }]).headers.has('cookie')
     ).toBe(false);
+  });
+});
+
+describe('the shared request step cases', () => {
+  it.each(stepVectors.cases.map((test) => [test.name, test] as const))('%s', (_, test) => {
+    const headers = test.headers as unknown as Record<string, string>;
+    const steps = parsePlan({ request: test.steps })!.request;
+
+    const edited = applyRequestSteps(new Request(`https://www.example.com${test.uri}`, { headers }), steps);
+
+    expect(edited.url).toBe(`https://www.example.com${test.after.uri}`);
+    for (const [name, value] of Object.entries(test.after.headers)) {
+      expect(edited.headers.get(name)).toBe(value);
+    }
+
+    expect(requestResults(steps).map(({ outcome }) => outcome)).toEqual(test.outcomes);
   });
 });

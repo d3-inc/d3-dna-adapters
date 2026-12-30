@@ -8,17 +8,18 @@ or answered with DNA's payment instructions.
 Use [`caddy/`](../caddy) instead to keep stock Caddy: it needs no build, but
 rides the forward-auth dialect and cannot hold a profile.
 
-|                                        | `caddy/` (stock Caddy) | `caddy-module/`  |
-| -------------------------------------- | ---------------------- | ---------------- |
-| Build                                  | none                   | `xcaddy`         |
-| Dialect                                | forward-auth           | decision `POST`  |
-| Body digest checked                    | no (`body-unattested`) | yes, to 1 MiB    |
-| Request body sent when DNA asks        | no                     | yes, to 1 MiB    |
-| Cookie or key value sent when DNA asks | no                     | yes              |
-| Profile: local blocks, sample rules    | no                     | yes              |
-| Response headers changed by DNA        | no                     | yes              |
-| Requests relayed to DNA                | when DNA's answer asks | yes, by rule too |
-| Same-site MCP relay                    | yes                    | not yet          |
+|                                        | `caddy/` (stock Caddy)    | `caddy-module/`  |
+| -------------------------------------- | ------------------------- | ---------------- |
+| Build                                  | none                      | `xcaddy`         |
+| Dialect                                | forward-auth              | decision `POST`  |
+| Body digest checked                    | no (`body-unattested`)    | yes, to 1 MiB    |
+| Request body sent when DNA asks        | no                        | yes, to 1 MiB    |
+| Cookie or key value sent when DNA asks | no                        | yes              |
+| Profile: local blocks, sample rules    | no                        | yes              |
+| Request headers, cookies, query edited | headers, two of each kind | yes              |
+| Response headers changed by DNA        | two of each kind          | yes              |
+| Requests relayed to DNA                | when DNA's answer asks    | yes, by rule too |
+| Same-site MCP relay                    | yes                       | not yet          |
 
 ## Requirements
 
@@ -99,12 +100,16 @@ DNA cannot check the digest of a body it is told is `too-large` or
 An answer that lets a request in can carry [a plan](../PROTOCOL.md#the-plan):
 steps for that one request.
 
-| Step                                             | Runs on                               |
-| ------------------------------------------------ | ------------------------------------- |
-| `header.set`, `header.append` or `header.remove` | Your site's answer, before it is sent |
+| Step                                             | Runs on                                                            |
+| ------------------------------------------------ | ------------------------------------------------------------------ |
+| `header.set`, `header.append` or `header.remove` | Your site's answer, before it is sent                              |
+| The same, `cookie.remove` and `query.remove`     | The request your site gets, after DNA's own credentials are off it |
 
 - A step never names a header that protects your site or its visitors, such as
-  `content-security-policy` or `set-cookie`.
+  `content-security-policy`, `set-cookie`, `authorization` or
+  `x-forwarded-for`.
+- When a step names a request header, a visitor's own copy spelled with
+  underscores goes too, because PHP reads both as one.
 - A plan can also send the request to DNA: see
   [below](#requests-dna-answers).
 - A step this build cannot run is skipped. One DNA marks as required answers
@@ -149,7 +154,7 @@ goes over HTTPS only, to `/v1/relay` beside `endpoint`.
 
 ## Revision
 
-The module sends `adapterSet: 2` and names itself `caddy-module:0.3.0` in
+The module sends `adapterSet: 2` and names itself `caddy-module:0.4.0` in
 `dna-adapter`. Revision 3, which lifts an MCP call's payment from its body and
 answers in JSON-RPC, is not in this build, so an **MCP server** rule answers as
 an **API** rule does.

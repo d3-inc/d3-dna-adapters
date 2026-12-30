@@ -66,23 +66,26 @@ func stripForOrigin(r *http.Request) *http.Request {
 			r.Header.Del("Cookie")
 		}
 	}
+	return withEditedQuery(r, withoutNamespaceParams)
+}
 
-	if query := withoutNamespaceParams(r.URL.RawQuery); query != r.URL.RawQuery {
+func withEditedQuery(r *http.Request, edit func(rawQuery string) string) *http.Request {
+	if query := edit(r.URL.RawQuery); query != r.URL.RawQuery {
 		r.URL.RawQuery = query
 		r.URL.ForceQuery = false
 		r.RequestURI = r.URL.RequestURI()
 	}
-	return withStrippedOriginalRequest(r)
+	return withEditedOriginalQuery(r, edit)
 }
 
-// withStrippedOriginalRequest edits the original's URL in place, which every placeholder reads, and hands on a copy
+// withEditedOriginalQuery edits the original's URL in place, which every placeholder reads, and hands on a copy
 // whose RequestURI agrees. The `{http.request.orig_uri}` placeholder alone still reads the request as it arrived.
-func withStrippedOriginalRequest(r *http.Request) *http.Request {
+func withEditedOriginalQuery(r *http.Request, edit func(rawQuery string) string) *http.Request {
 	original, ok := r.Context().Value(caddyhttp.OriginalRequestCtxKey).(http.Request)
 	if !ok || original.URL == nil {
 		return r
 	}
-	query := withoutNamespaceParams(original.URL.RawQuery)
+	query := edit(original.URL.RawQuery)
 	if query == original.URL.RawQuery {
 		return r
 	}

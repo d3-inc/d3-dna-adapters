@@ -30,35 +30,46 @@ describe('caddy/dna.caddy', () => {
   });
 
   it('has every slot the protocol numbers', () => {
-    for (const kind of ['append', 'set', 'remove']) {
+    for (const kind of ['append', 'set', 'remove', 'request-set', 'request-remove']) {
       const read = recipe.match(new RegExp(`\\{rp\\.header\\.x-d3-${kind}-\\d-name\\}`, 'g'));
 
       expect(read).toHaveLength(FORWARD_AUTH_SLOTS);
     }
   });
 
-  it('refuses a step on exactly the response headers the protocol protects', () => {
-    const listed = /not vars_regexp \{vars\.\{args\[0\]\}_name\} "\(\?i\)\^\(\?:([^"]+)\)\$"/
-      .exec(recipe)?.[1]
-      .split('|');
-    const names = listed?.filter((name) => name !== 'access-control-.*') ?? [];
-    const plan = readFileSync(
-      new URL('../../packages/protocol/src/adapter/plan.ts', import.meta.url),
-      'utf8'
-    );
-    const constants = readFileSync(
-      new URL('../../packages/protocol/src/adapter/forwarding.constants.ts', import.meta.url),
-      'utf8'
-    );
-    const candidates = new Set(
-      [...`${plan}${constants}`.matchAll(/'([a-z0-9-]*[a-z0-9])'/g)].map(([, name]) => name)
-    );
+  const read = (path: string) =>
+    readFileSync(new URL(`../../packages/protocol/src/${path}`, import.meta.url), 'utf8');
+  const named = [
+    ...`${read('adapter/plan.ts')}${read('adapter/forwarding.constants.ts')}${read('x402/payment-header.ts')}${read('pay-session.ts')}`.matchAll(
+      /'([a-z0-9-]*[a-z0-9])'/g
+    ),
+  ].map(([, name]) => name);
+  const blockOf = (snippet: string) => recipe.slice(recipe.indexOf(`(${snippet}) {`)).split('\n}\n')[0];
+  const refusedIn = (snippet: string) =>
+    /not vars_regexp \{vars\.\{args\[0\]\}_name\} "([^"]+)"/.exec(blockOf(snippet))![1].replace('(?i)', '');
 
-    expect(listed).toContain('access-control-.*');
-    expect(names.every((name) => isProtectedHeader('response', name))).toBe(true);
-    expect([...candidates].filter((name) => isProtectedHeader('response', name)).sort()).toEqual(
-      names.sort()
-    );
+  function expectRefusesExactlyTheProtected(phase: 'request' | 'response', snippet: string) {
+    const refused = new RegExp(refusedIn(snippet));
+    const listed = refusedIn(snippet).match(/[a-z0-9][a-z0-9-]*[a-z0-9](?=[|)])/g)!;
+    const prefixed = [
+      'access-control-allow-origin',
+      'x-forwarded-for',
+      'cf-ray',
+      'sec-fetch-site',
+      'x-dna-agent',
+    ];
+
+    for (const name of new Set([...named, ...listed, ...prefixed])) {
+      expect([name, refused.test(name)]).toEqual([name, isProtectedHeader(phase, name)]);
+    }
+  }
+
+  it('refuses a step on exactly the response headers the protocol protects', () => {
+    expectRefusesExactlyTheProtected('response', 'dna_step_guard');
+  });
+
+  it('refuses a step on exactly the request headers the protocol protects', () => {
+    expectRefusesExactlyTheProtected('request', 'dna_request_step');
   });
 
   const draws = [...recipe.matchAll(/^\t\t\t(0\.\d+) ([0-9a-f]{8})-$/gm)];
