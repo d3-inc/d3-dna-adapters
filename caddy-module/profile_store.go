@@ -13,6 +13,9 @@ const (
 	// profileRefreshInterval is the longest a host goes without a call while requests arrive that a block rule or
 	// sampling would answer without one.
 	profileRefreshInterval = time.Minute
+	// relayPause is how long a host's relay rules are skipped after a relay fails, so a service that is down costs one
+	// request a minute, not every page a rule names.
+	relayPause = time.Minute
 )
 
 var plainHost = regexp.MustCompile(`^(?:[a-z0-9_-]+(?:\.[a-z0-9_-]+)*|\[[0-9a-f:.]+\])$`)
@@ -47,12 +50,17 @@ type profileStore struct {
 	mu         sync.Mutex
 	held       map[string]*heldProfile
 	lastCallAt map[string]time.Time
-	maxHosts   int
-	next       uint64
+	// relaysPausedUntil is held as widely as the profiles are.
+	relaysPausedUntil map[string]time.Time
+	maxHosts          int
+	next              uint64
 }
 
 func newProfileStore(maxHosts int) *profileStore {
-	return &profileStore{held: map[string]*heldProfile{}, lastCallAt: map[string]time.Time{}, maxHosts: maxHosts}
+	return &profileStore{
+		held: map[string]*heldProfile{}, lastCallAt: map[string]time.Time{},
+		relaysPausedUntil: map[string]time.Time{}, maxHosts: maxHosts,
+	}
 }
 
 func (s *profileStore) current(host string, now time.Time) *profile {
@@ -155,17 +163,50 @@ func (s *profileStore) noteCall(host string, now time.Time) {
 	s.rememberCall(key, now)
 }
 
+func (s *profileStore) pauseRelays(host string, now time.Time) {
+	key, keyed := profileHostOf(host)
+	if !keyed {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.relaysPausedUntil[key] = now.Add(relayPause)
+	for len(s.relaysPausedUntil) > s.maxHosts {
+		delete(s.relaysPausedUntil, oldestOf(s.relaysPausedUntil))
+	}
+}
+
+func (s *profileStore) relaysPaused(host string, now time.Time) bool {
+	key, keyed := profileHostOf(host)
+	if !keyed {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	until, paused := s.relaysPausedUntil[key]
+	if paused && !now.Before(until) {
+		delete(s.relaysPausedUntil, key)
+		return false
+	}
+	return paused
+}
+
+func oldestOf(times map[string]time.Time) string {
+	oldestHost, oldest := "", time.Time{}
+	for host, at := range times {
+		if oldestHost == "" || at.Before(oldest) {
+			oldestHost, oldest = host, at
+		}
+	}
+	return oldestHost
+}
+
 // rememberCall is false where remembering this call would forget another host's from the last minute. Past that many
 // busy hosts every request would otherwise find its host forgotten, claim a turn, and switch sampling off.
 func (s *profileStore) rememberCall(key string, now time.Time) bool {
 	if _, known := s.lastCallAt[key]; !known && len(s.lastCallAt) >= s.maxHosts {
-		oldestHost, oldest := "", time.Time{}
-		for host, at := range s.lastCallAt {
-			if oldestHost == "" || at.Before(oldest) {
-				oldestHost, oldest = host, at
-			}
-		}
-		if now.Sub(oldest) < profileRefreshInterval {
+		oldestHost := oldestOf(s.lastCallAt)
+		if now.Sub(s.lastCallAt[oldestHost]) < profileRefreshInterval {
 			return false
 		}
 		delete(s.lastCallAt, oldestHost)

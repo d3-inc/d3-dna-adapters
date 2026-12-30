@@ -98,6 +98,7 @@ export const RECIPES = [
       'caddy-module/plan.go',
       'caddy-module/profile.go',
       'caddy-module/profile_store.go',
+      'caddy-module/relay.go',
       'caddy-module/relaytarget.go',
       'caddy-module/requestbody.go',
       'caddy-module/responsesteps.go',

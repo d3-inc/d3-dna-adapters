@@ -80,10 +80,15 @@ func firstOfEachCookie(header string) map[string]string {
 
 // withoutNamespaceCookies drops every cookie of ours by the name a browser reads, so `__Host-d3person =x` goes too.
 func withoutNamespaceCookies(header string) (string, bool) {
+	return cookieHeaderWithout(header, isNamespaceCookie)
+}
+
+// cookieHeaderWithout is false when nothing is left.
+func cookieHeaderWithout(header string, drops func(name string) bool) (string, bool) {
 	var kept []string
 	for _, pair := range strings.Split(header, ";") {
 		pair = strings.TrimSpace(pair)
-		if pair != "" && !isNamespaceCookie(cookieNameOf(pair)) {
+		if pair != "" && !drops(cookieNameOf(pair)) {
 			kept = append(kept, pair)
 		}
 	}

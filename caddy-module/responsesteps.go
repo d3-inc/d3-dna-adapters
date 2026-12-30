@@ -160,7 +160,7 @@ func requiredStepFailed(steps []planStep, outcomes []stepOutcome) bool {
 // needsAMissingStep is whether a required step cannot run whatever the origin answers, so the origin is not called.
 func (p plan) needsAMissingStep() bool {
 	for _, step := range p.request {
-		if step.isRequired() {
+		if step.isRequired() && step.do != stepRelay {
 			return true
 		}
 	}

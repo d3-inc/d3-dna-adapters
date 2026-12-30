@@ -30,16 +30,22 @@ const (
 	outcomeNone outcomeKind = iota
 	outcomeBlock
 	outcomeSample
+	outcomeRelay
 )
 
 type localOutcome struct {
 	kind   outcomeKind
 	ruleID string
 	rate   float64
+	relay  relayTarget
 }
+
+// answersAlone is whether the rule answers without a decision call.
+func (o localOutcome) answersAlone() bool { return o.kind == outcomeBlock || o.kind == outcomeRelay }
 
 type localRuleSwitches struct {
 	blocks bool
+	relays bool
 	// siteSampleRate is the rate the site set itself, or 0: a sample rule then applies only where it raises it.
 	siteSampleRate float64
 }
@@ -125,20 +131,17 @@ func outcomeOf(p *profile, facts requestFacts, switches localRuleSwitches) local
 		if !isSwitchedOn(rule, switches) || !matchesRequest(rule.match, facts) {
 			continue
 		}
-		if rule.block {
-			return localOutcome{kind: outcomeBlock, ruleID: rule.id}
-		}
-		return localOutcome{kind: outcomeSample, ruleID: rule.id, rate: rule.rate}
+		return localOutcome{kind: rule.then, ruleID: rule.id, rate: rule.rate, relay: rule.relay}
 	}
 	return localOutcome{}
 }
 
 // unreadablePathOutcome draws a path no rule can read at the highest rate a sample rule could give it, since it may be
-// a priced path written another way (`/premium/%61`). No block applies to it.
+// a priced path written another way (`/premium/%61`). No block or relay applies to it.
 func unreadablePathOutcome(p *profile, facts requestFacts, switches localRuleSwitches) localOutcome {
 	var highest *profileRule
 	for i, rule := range p.rules {
-		if rule.block || !isSwitchedOn(rule, switches) {
+		if rule.then != outcomeSample || !isSwitchedOn(rule, switches) {
 			continue
 		}
 		if rule.match.path == nil && !matchesRequest(rule.match, facts) {
@@ -155,8 +158,11 @@ func unreadablePathOutcome(p *profile, facts requestFacts, switches localRuleSwi
 }
 
 func isSwitchedOn(rule profileRule, switches localRuleSwitches) bool {
-	if rule.block {
+	switch rule.then {
+	case outcomeBlock:
 		return switches.blocks
+	case outcomeRelay:
+		return switches.relays
 	}
 	return switches.siteSampleRate == 0 || rule.rate > switches.siteSampleRate
 }
