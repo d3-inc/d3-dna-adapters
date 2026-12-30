@@ -69,8 +69,9 @@ type requestMatch struct {
 
 type profileRule struct {
 	id    string
-	block bool
+	then  outcomeKind
 	rate  float64
+	relay relayTarget
 	match requestMatch
 }
 
@@ -176,19 +177,25 @@ func parseRule(raw any) (profileRule, bool) {
 		if !hasOnly(record, "id", "then", "match") || !namesPaths(match) {
 			return profileRule{}, false
 		}
-		return profileRule{id: id, block: true, match: match}, true
+		return profileRule{id: id, then: outcomeBlock, match: match}, true
 	case "sample":
 		if !hasOnly(record, "id", "then", "rate", "match") {
 			return profileRule{}, false
 		}
 		rate, ok := exactSampleRate(record["rate"])
-		return profileRule{id: id, rate: rate, match: match}, ok
+		return profileRule{id: id, then: outcomeSample, rate: rate, match: match}, ok
+	case "relay":
+		if !hasOnly(record, "id", "then", "to", "budgetMs", "onFail", "carry", "match") || !namesPaths(match) {
+			return profileRule{}, false
+		}
+		target, ok := parseRelayTarget(record)
+		return profileRule{id: id, then: outcomeRelay, relay: target, match: match}, ok
 	}
 	return profileRule{}, false
 }
 
-// namesPaths refuses a match on every path: a block on all of them would take the site down and stop the calls that
-// fix it, and `sendBody` on all of them would send every upload.
+// namesPaths refuses a match on every path: a block or relay on all of them would take the site down and stop
+// the calls that fix it, and `sendBody` on all of them would send every upload.
 func namesPaths(match requestMatch) bool {
 	if match.path == nil {
 		return false

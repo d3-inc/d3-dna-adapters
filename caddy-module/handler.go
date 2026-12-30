@@ -26,13 +26,23 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 	now := h.now()
 	held := h.profiles.current(host, now)
 	facts := factsOf(r, target, h.exclude)
-	local := outcomeOf(held, facts, h.switches)
+	local := outcomeOf(held, facts, h.switchesFor(host, now))
 	rate := sampleRateFor(local, h.sampleRate)
 	samplingPath := samplingPathOf(target, facts)
-	mayTakeNoCall := local.kind == outcomeBlock || mayBeSkipped(r, samplingPath, rate)
+	mayTakeNoCall := local.answersAlone() || mayBeSkipped(r, samplingPath, rate)
 	refresh := mayTakeNoCall && h.profiles.claimRefresh(host, now)
-	if local.kind == outcomeBlock && !refresh {
-		return answerLocalBlock(w, local, nil)
+	visitor := relayedRequest{
+		method: r.Method, host: host, requestURI: target.requestURI, ip: connectionIP(r), header: r.Header,
+	}
+	answerLocally := func(receipt headerEdit) error {
+		if local.kind == outcomeBlock {
+			writeBlock(w, blockBody{RuleID: local.ruleID}, modeLocalBlock, receipt)
+			return nil
+		}
+		return h.relayOrElse(w, r, next, visitor, local.relay, originPass{mode: modeFailOpen, receipt: receipt})
+	}
+	if local.answersAlone() && !refresh {
+		return answerLocally(nil)
 	}
 
 	paying := presentsPayment(r.Header, target.rawQuery) || presentsProfileCredential(held, facts)
@@ -51,8 +61,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 		sampleRate: h.reportedSampleRate(rate, drawn),
 	}
 	answerFailedCall := func(receipt headerEdit) error {
-		if refresh && local.kind == outcomeBlock {
-			return answerLocalBlock(w, local, receipt)
+		// The call stood in for the rule, so the rule answers: a failed call must not open a path the held profile blocks.
+		if refresh && local.answersAlone() {
+			return answerLocally(receipt)
 		}
 		// The once-a-minute call is no failure of a request sampling would have let through uncalled.
 		return h.answerFailedCall(w, r, next, call.paying, h.failClosed && !refresh, receipt)
@@ -83,7 +94,37 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 		writeUnavailable(w, errorStepUnavailable, receipt)
 		return nil
 	}
-	return forwardToOrigin(w, r, next, originPass{mode: modePass, receipt: receipt, steps: planned.response})
+
+	pass := originPass{mode: modePass, receipt: receipt, steps: planned.response}
+	relay, relays := planned.requestRelay()
+	switch {
+	case relays && h.relay != nil:
+		pass.mode = modeFailOpen
+		return h.relayOrElse(w, r, next, visitor, relay, pass)
+	case relays && relay.onFail == relayFailsWithError:
+		writeUnavailable(w, errorRelayUnavailable, receipt)
+		return nil
+	}
+	return forwardToOrigin(w, r, next, pass)
+}
+
+// switchesFor skips the relay rules of a host whose last relay failed, as when the site switches relay off.
+func (h *Handler) switchesFor(host string, now time.Time) localRuleSwitches {
+	switches := h.switches
+	switches.relays = h.relay != nil && !h.profiles.relaysPaused(host, now)
+	return switches
+}
+
+// relayOrElse serves DNA's answer, or what the relay says to serve when it fails: the origin, or a 502.
+func (h *Handler) relayOrElse(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler, visitor relayedRequest, target relayTarget, fallback originPass) error {
+	switch {
+	case h.serveByRelay(w, r, visitor, target, fallback.receipt):
+		return nil
+	case mayServeOriginInstead(r.Method, target):
+		return forwardToOrigin(w, r, next, fallback)
+	}
+	writeUnavailable(w, errorRelayUnavailable, fallback.receipt)
+	return nil
 }
 
 // isCertificateChallenge reads the canonical path, so `/.well-known/acme-challenge/../../paid` is no challenge.
@@ -105,13 +146,6 @@ func (h *Handler) reportedSampleRate(rate, drawn float64) string {
 		return ""
 	}
 	return formatSampleRate(drawn)
-}
-
-// answerLocalBlock is also the answer when the host's once-a-minute call stood in for the block and failed: a failed
-// call must not open a path the held profile blocks.
-func answerLocalBlock(w http.ResponseWriter, local localOutcome, receipt headerEdit) error {
-	writeBlock(w, blockBody{RuleID: local.ruleID}, modeLocalBlock, receipt)
-	return nil
 }
 
 func (h *Handler) answerFailedCall(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler, paying, failClosed bool, receipt headerEdit) error {

@@ -33,8 +33,8 @@ func decodedProfile(t *testing.T, raw json.RawMessage) any {
 	return document
 }
 
-// This build has neither the relay nor the standing mechanism.
-var buildMechanisms = map[string]bool{}
+// This build has no standing mechanism.
+var buildMechanisms = map[string]bool{"relay": true}
 
 type profileParseVector struct {
 	Name           string          `json:"name"`

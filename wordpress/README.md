@@ -114,7 +114,9 @@ PHP's environment. A constant wins.
 | `DNA_HOSTS`                 | unset                                 | Comma-separated hosts your rules are for. A request naming another is decided as the first.                        |
 | `DNA_SAMPLE_RATE`           | `1`                                   | The share of requests sent to DNA, as 1/n. See [Sampling](#sampling).                                              |
 | `DNA_LOCAL_RULES`           | unset                                 | `false` ignores the block rules DNA sends ahead, so every request asks DNA.                                        |
-| `DNA_SEND_BODY`             | unset                                 | `false` keeps every request body on your server, whatever DNA asks.                                                |
+| `DNA_SEND_BODY`             | unset                                 | `false` keeps every body out of a decision call. A relay still sends it.                                           |
+| `DNA_RELAY`                 | unset                                 | `false` never sends a request to DNA in place of WordPress.                                                        |
+| `DNA_RELAY_CARRY`           | unset                                 | `true` lets such a request carry the visitor's cookies and login when DNA asks.                                    |
 | `DNA_PAY_LINK_PATH`         | unset                                 | Lets agents pay WooCommerce orders: see [WooCommerce](#woocommerce-agents-pay-an-order).                           |
 | `DNA_ENDPOINT`              | `https://edge-api.d3.com/v1/decision` | Leave unset unless we give you another.                                                                            |
 | `DNA_CONNECT_URL`           | `https://dashboard.d3.com`            | Where a shop connects. Leave unset unless we give you another.                                                     |
@@ -158,7 +160,7 @@ flags (see [Outcome reports](#outcome-reports)):
 | Request bodies      | Send the whole body with the call on the paths DNA names. See below.                                     |
 | Held values         | Send the value of the cookies and headers DNA names, on every call. See below.                           |
 | Standing steps      | Ignored: this build runs none.                                                                           |
-| Relay rules         | Not in this build: a profile with one is refused, so every request takes the call.                       |
+| Relay rules         | Send the request to DNA in place of WordPress. See [below](#requests-dna-answers-itself).                |
 
 A path no rule can read, such as `/premium/%61`, is sent at the highest rate a
 sample rule could give it, and no block rule applies to it. Once a minute per
@@ -179,6 +181,7 @@ A decision that serves the page can carry a [plan](../PROTOCOL.md#the-plan):
 | DNA asks to             | From  | What the plugin does                                                                                                                         |
 | ----------------------- | ----- | -------------------------------------------------------------------------------------------------------------------------------------------- |
 | Change response headers | 1.5.0 | Sets, adds or removes a header on the page WordPress sends, for the statuses and types DNA names. DNA's own receipt and tags go on after it. |
+| Answer it itself        | 1.6.0 | Sends it to DNA in place of WordPress: see [Requests DNA answers itself](#requests-dna-answers-itself).                                      |
 
 - A step can't touch a header that protects your site or its visitors, such as
   `Content-Security-Policy`, `Set-Cookie` or `Location`, nor one your web
@@ -189,6 +192,31 @@ A decision that serves the page can carry a [plan](../PROTOCOL.md#the-plan):
   `DNA_FAIL_MODE` applies.
 - On a page whose code closes every output buffer before it sets its headers, as
   a download does, the plugin uses PHP's one `header_register_callback` slot.
+
+## Requests DNA answers itself
+
+From 1.6.0 DNA can answer a request in place of WordPress, a Markdown copy of a
+page for example: a [relay](../PROTOCOL.md#relay), by a rule it sends ahead or by
+one decision. The plugin sends DNA the visitor's request over HTTPS and prints
+the answer as it arrives, tagged `x-d3-edge: relay`. WordPress never runs.
+
+| Part of the request                                                                 | What DNA gets                                                              |
+| ----------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| Method, URL, address, body                                                          | As the visitor sent them, the body whole.                                  |
+| Most headers                                                                        | Name and value, but those in `DNA_EXCLUDE_HEADERS`.                        |
+| Cookies, `Authorization`, headers named like a credential                           | Nothing, unless DNA asks for them and you set `DNA_RELAY_CARRY` to `true`. |
+| WordPress's login, post-password and WooCommerce session cookies, names you exclude | Never, `DNA_RELAY_CARRY` or not.                                           |
+
+- **When DNA can't answer**, a `GET` or `HEAD` gets the WordPress page, tagged
+  `fail-open`. Any other method already sent its body, so it gets
+  `502 {"error":"relay_unavailable"}`, and so does any request DNA says nothing
+  else may answer. The host's relay rules are then skipped for a minute.
+- **A file upload isn't relayed**: PHP parses a `multipart/form-data` POST and
+  keeps no copy. A rule leaves it to a decision, and a decision to WordPress. Where DNA says
+  nothing else may answer, it gets the `502`.
+- A relay holds a PHP worker until the answer ends, or sends nothing for five
+  minutes.
+- `define('DNA_RELAY', false);` turns every relay off.
 
 ## What leaves your server
 
@@ -222,7 +250,9 @@ the paths its profile names, or for one request, in a second call. The body
 goes as the visitor sent it, so whatever they typed into a form on such a path,
 a password included, reaches DNA, and so does a payment inside an MCP call,
 whatever headers you exclude. `define('DNA_SEND_BODY', false);` keeps every body
-on your server; each call then tells DNA that you do.
+out of those calls; each call then tells DNA that you do. A
+[relay](#requests-dna-answers-itself) sends the body all the same: `DNA_RELAY`
+turns those off.
 
 | Body DNA asks for | What it gets                                                                            |
 | ----------------- | --------------------------------------------------------------------------------------- |
@@ -230,14 +260,14 @@ on your server; each call then tells DNA that you do.
 | Past 1 MB         | Only that it was too large.                                                             |
 | A file upload     | Only that it was unreadable: PHP parses a `multipart/form-data` POST and keeps no copy. |
 
-Every other request sends no body, only its SHA-256 digest and, for an MCP
+Every other request sends no body, a [relay](#requests-dna-answers-itself) aside, only its SHA-256 digest and, for an MCP
 call, the method and the tool it names. An upload has no digest either: one the
 client claims is dropped, not sent.
 
 ## Response shape
 
 Every response carries `x-d3-edge`: `pass`, `block`, `local-block`,
-`unsampled`, `fail-open`, `fail-closed`, `disabled`, or for a priced route
+`relay`, `unsampled`, `fail-open`, `fail-closed`, `disabled`, or for a priced route
 `payment-required`, `payment-redirect` or `payment-stub`. A blocked request
 gets a `403`, and WordPress never runs:
 
@@ -374,7 +404,7 @@ Failures are logged to PHP's error log once per kind every few seconds, not
 once per request. When DNA times out five times in ten seconds, requests that
 don't pay skip it for ten seconds and are served as `DNA_FAIL_MODE` says, so a
 slow DNA doesn't hold every PHP worker; a paying request still asks. The plugin
-keeps its log throttle, this count, the MCP key argument a decision turned on
+keeps its log throttle, this count, a pause after a failed relay, the MCP key argument a decision turned on
 and DNA's profiles in APCu where PHP has it, otherwise as small files in a
 directory of its own inside PHP's temp directory, readable by PHP's user alone:
 at most 256 profiles of up to 16 KB. A file another user owns is never read.

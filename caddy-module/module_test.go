@@ -23,6 +23,8 @@ func TestReadsTheCaddyfileDirective(t *testing.T) {
 		send_body false
 		send_headers x-tenant,x-plan x-seat
 		send_cookies tier
+		relay false
+		relay_carry true
 	}`)
 	var h Handler
 	if err := h.UnmarshalCaddyfile(d); err != nil {
@@ -31,7 +33,7 @@ func TestReadsTheCaddyfileDirective(t *testing.T) {
 	if h.APIKey != "key-1" || *h.Endpoint != "https://edge.example/v1/decision" || h.FailMode != "closed" ||
 		time.Duration(h.Timeout) != 2*time.Second || time.Duration(h.PaymentTimeout) != 20*time.Second ||
 		*h.SampleRate != 0.25 || len(h.ExcludeHeaders) != 2 || *h.LocalRules || *h.SendBody ||
-		len(h.SendHeaders) != 2 || len(h.SendCookies) != 1 {
+		len(h.SendHeaders) != 2 || len(h.SendCookies) != 1 || *h.Relay || !*h.RelayCarry {
 		t.Fatalf("handler %+v", h)
 	}
 }

@@ -87,6 +87,14 @@ type plan struct {
 	response []planStep
 }
 
+// requestRelay is the relay a request phase ends with.
+func (p plan) requestRelay() (relayTarget, bool) {
+	if len(p.request) == 0 || p.request[len(p.request)-1].do != stepRelay {
+		return relayTarget{}, false
+	}
+	return p.request[len(p.request)-1].relay, true
+}
+
 func isProtectedHeader(phase planPhase, name string) bool {
 	if phase == responsePhase {
 		return strings.HasPrefix(name, "access-control-") || contains(protectedResponseHeaders, name)

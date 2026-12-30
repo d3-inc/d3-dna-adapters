@@ -11,7 +11,7 @@ function vectors($name)
 {
     $file = json_decode(file_get_contents(__DIR__ . '/../../packages/protocol/src/vectors/' . $name));
     // A vector file that lost its cases would otherwise run no checks and pass.
-    if (!is_object($file) || (empty($file->cases) && empty($file->groups))) {
+    if (!is_object($file) || (empty($file->cases) && empty($file->groups) && empty($file->requests))) {
         echo "the $name vectors are missing\n";
         exit(1);
     }
@@ -29,9 +29,9 @@ function facts_of($request, $exclude = null)
     return P::requestFacts($request->method ?? 'GET', $target, P::headerEntries($raw), $exclude);
 }
 
-const ALL_ON = ['blocks' => true, 'site_sample_rate' => null];
+const ALL_ON = ['blocks' => true, 'relays' => true, 'site_sample_rate' => null];
 // Mechanisms this build lacks: a profile that `needs` one is refused, a field `ignoredWithout` one is never read.
-const BUILD_LACKS = ['relay', 'standing'];
+const BUILD_LACKS = ['standing'];
 
 // ── The shared vectors ───────────────────────────────────────────────────────
 
@@ -57,7 +57,7 @@ foreach (vectors('local-rules.json')->groups as $group) {
 
     foreach ($group->cases as $case) {
         $switches = isset($case->switches)
-            ? ['blocks' => $case->switches->blocks, 'site_sample_rate' => $case->switches->siteSampleRate]
+            ? ['blocks' => $case->switches->blocks, 'relays' => true, 'site_sample_rate' => $case->switches->siteSampleRate]
             : ALL_ON;
         same("local rules: $group->name: $case->name", P::localOutcome($profile, facts_of($case->request, $case->exclude ?? null), $switches), $case->expect);
     }

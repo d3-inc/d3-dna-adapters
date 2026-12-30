@@ -116,6 +116,8 @@ final class Protocol
         'send_body' => ['DNA_SEND_BODY'],
         'send_headers' => ['DNA_SEND_HEADERS'],
         'send_cookies' => ['DNA_SEND_COOKIES'],
+        'relay' => ['DNA_RELAY'],
+        'relay_carry' => ['DNA_RELAY_CARRY'],
     ];
 
     public static function mcpKeyArgumentSchema()
@@ -263,6 +265,8 @@ final class Protocol
             'sample_rate' => self::siteSampleRate($read($names['sample_rate'])),
             'local_rules' => !self::isSwitchedOff($read($names['local_rules'])),
             'send_body' => !self::isSwitchedOff($read($names['send_body'])),
+            'relay' => !self::isSwitchedOff($read($names['relay'])),
+            'relay_carry' => $read($names['relay_carry']) === 'true',
             'send_values' => [
                 'headers' => self::parseExclusionList($read($names['send_headers']), true),
                 'cookies' => self::parseExclusionList($read($names['send_cookies']), false),
@@ -377,10 +381,16 @@ final class Protocol
     /** stripOwnCookies: by name as read, never a prefix, so `__Host-d3person =x` goes too. Null when nothing is left. */
     public static function stripOwnCookies($header)
     {
+        return self::cookieHeaderWithout($header, [self::class, 'isNamespaceCookie']);
+    }
+
+    /** The Cookie header without each cookie whose name `$drops`, the rest as sent; null when nothing is left. */
+    public static function cookieHeaderWithout($header, callable $drops)
+    {
         $kept = [];
         foreach (explode(';', $header) as $pair) {
             $trimmed = self::trim($pair);
-            if ($trimmed !== '' && !self::isNamespaceCookie(self::cookieName($trimmed))) $kept[] = $trimmed;
+            if ($trimmed !== '' && !$drops(self::cookieName($trimmed))) $kept[] = $trimmed;
         }
 
         return $kept === [] ? null : implode('; ', $kept);
@@ -1052,6 +1062,18 @@ final class Protocol
 
     // ── The payload (extractEdgeRequest) ─────────────────────────────────────
 
+    /** ownCredentialHeaders: our two cookies as the headers DNA reads them from. */
+    public static function ownCredentialHeaders($cookieHeader)
+    {
+        $headers = [];
+        foreach ([[self::PAY_SESSION_COOKIE, self::PAY_SESSION_HEADER], [self::PERSON_PASS_COOKIE, self::PERSON_PASS_HEADER]] as $own) {
+            $value = self::readCookie($cookieHeader, $own[0]);
+            if ($value !== null && $value !== '' && strlen($value) <= self::COOKIE_TOKEN_MAX) $headers[$own[1]] = $value;
+        }
+
+        return $headers;
+    }
+
     public static function contentDigest($body)
     {
         return 'sha-256=:' . base64_encode(hash('sha256', $body, true)) . ':';
@@ -1076,10 +1098,7 @@ final class Protocol
         $headers = $forwarded['headers'];
         $dropped = $forwarded['droppedHeaders'];
 
-        foreach ([[self::PAY_SESSION_COOKIE, self::PAY_SESSION_HEADER], [self::PERSON_PASS_COOKIE, self::PERSON_PASS_HEADER]] as $own) {
-            $value = self::readCookie($byName['cookie'] ?? null, $own[0]);
-            if ($value !== null && $value !== '' && strlen($value) <= self::COOKIE_TOKEN_MAX) $headers[$own[1]] = $value;
-        }
+        foreach (self::ownCredentialHeaders($byName['cookie'] ?? null) as $name => $value) $headers[$name] = $value;
 
         // Overwritten whenever there is a body or a claimed digest: a forged one never passes through.
         $streamed = $req['streamed'] ?? null;
@@ -1687,6 +1706,13 @@ final class Protocol
             return ['id' => $id, 'then' => 'block', 'match' => $match];
         }
 
+        if ($then === 'relay') {
+            if (!self::hasOnly($raw, ['id', 'then', 'to', 'budgetMs', 'onFail', 'carry', 'match']) || !self::namesPaths($match)) return null;
+
+            $target = Plan::parseRelayTarget($raw);
+            return $target === null ? null : ['id' => $id, 'then' => 'relay', 'match' => $match, 'target' => $target];
+        }
+
         if ($then === 'sample') {
             if (!self::hasOnly($raw, ['id', 'then', 'rate', 'match'])) return null;
 
@@ -1703,7 +1729,7 @@ final class Protocol
         return $match !== null && self::namesPaths($match) ? $match : null;
     }
 
-    /** A block on every path would take the site down, and `sendBody` on every path would send every upload. */
+    /** A block or relay on every path would take the site down, and `sendBody` on every path would send every upload. */
     private static function namesPaths(array $match)
     {
         if (!isset($match['path'])) return false;
@@ -1970,7 +1996,7 @@ final class Protocol
         return '/' . implode('/', $segments);
     }
 
-    /** localOutcome: the first rule switched on that matches, as block, sample or none. */
+    /** localOutcome: the first rule switched on that matches, as block, relay, sample or none. */
     public static function localOutcome(array $profile, array $facts, array $switches)
     {
         if ($facts['path'] === null) return self::unreadablePathOutcome($profile, $facts, $switches);
@@ -1980,8 +2006,10 @@ final class Protocol
         foreach ($profile['rules'] as $rule) {
             if (!self::isSwitchedOn($rule, $switches) || !self::matchesRequest($rule['match'], $facts)) continue;
 
-            return $rule['then'] === 'block'
-                ? ['kind' => 'block', 'ruleId' => $rule['id']]
+            if ($rule['then'] === 'block') return ['kind' => 'block', 'ruleId' => $rule['id']];
+
+            return $rule['then'] === 'relay'
+                ? ['kind' => 'relay', 'ruleId' => $rule['id'], 'target' => $rule['target']]
                 : ['kind' => 'sample', 'ruleId' => $rule['id'], 'rate' => $rule['rate']];
         }
 
@@ -1991,7 +2019,7 @@ final class Protocol
     /**
      * unreadablePathOutcome: a path no rule can read may be a priced path written another way (`/premium/%61`),
      * so it is drawn at the highest rate a sample rule could give it: one with a path test, or one whose other
-     * tests hold. No block applies.
+     * tests hold. Nothing else applies.
      */
     private static function unreadablePathOutcome(array $profile, array $facts, array $switches)
     {
@@ -2020,10 +2048,14 @@ final class Protocol
         return false;
     }
 
-    /** `blocks` is false under DNA_LOCAL_RULES=false; a sample rule applies only where it raises the site's own rate. */
+    /**
+     * `blocks` is false under DNA_LOCAL_RULES=false, `relays` where none can run or they are paused; a sample rule
+     * applies only where it raises the site's own rate.
+     */
     private static function isSwitchedOn(array $rule, array $switches)
     {
         if ($rule['then'] === 'block') return $switches['blocks'];
+        if ($rule['then'] === 'relay') return $switches['relays'];
 
         return $switches['site_sample_rate'] === null || $rule['rate'] > $switches['site_sample_rate'];
     }

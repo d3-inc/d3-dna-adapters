@@ -193,19 +193,16 @@ end
 
 for _, case in ipairs(parity.settings) do
   local s = dna.settings(function(name) return case.env[name] end)
-  local want = case.out
-  -- This port relays nothing to DNA but its own MCP path.
-  want.relay = nil
-  want.relayCarry = nil
   same("readAdapterSettings: " .. case.name, {
     endpoint = s.endpoint, apiKey = s.api_key, failMode = s.fail_mode, timeoutMs = s.timeout_ms,
     paymentTimeoutMs = s.payment_timeout_ms, debugLogRawPayload = s.debug_log_raw_payload, exclude = s.exclude,
     sampleRate = s.sample_rate, localRules = s.local_rules, sendBody = s.send_body, sendValues = s.send_values,
+    relay = s.relay, relayCarry = s.relay_carry,
     chosenBySite = {
       timeoutMs = s.chosen_by_site.timeout_ms, paymentTimeoutMs = s.chosen_by_site.payment_timeout_ms,
       sampleRate = s.chosen_by_site.sample_rate,
     },
-  }, want)
+  }, case.out)
 end
 
 -- ── The shared vectors (packages/protocol/src/vectors) ───────────────────────
@@ -227,12 +224,8 @@ local function facts_of(request, exclude)
   return dna.request_facts(request.method or "GET", target, entries_of(headers), exclude or NO_EXCLUSIONS)
 end
 
--- This build has neither relay rules nor standing steps: it refuses a profile that needs one,
--- and never reads `standing`.
+-- This build runs no standing steps, and never reads `standing`.
 local function valid_in_this_build(case)
-  for _, mechanism in ipairs(case.needs or {}) do
-    if mechanism == "relay" or mechanism == "standing" then return false end
-  end
   for _, field in ipairs(case.ignoredWithout or {}) do
     if field == "standing" then return true end
   end
@@ -407,6 +400,124 @@ check("plan report: a plan that never ran names every step, counted from 0 in it
     .. '{"index":0,"outcome":"unsupported","phase":"response"},{"index":1,"outcome":"skipped","phase":"response"}]',
   dna.json_encode(reported))
 check("plan report: an empty plan reports an empty list", dna.json_encode(dna.plan_results({ plan = plan_of("{}") })) == "[]")
+
+-- ── Relay ────────────────────────────────────────────────────────────────────
+
+local relay_vectors = vectors("relay.json")
+
+for _, case in ipairs(relay_vectors.requests) do
+  local headers = {}
+  for name, value in pairs(case.headers) do headers[#headers + 1] = { name, value } end
+  local sent = dna.relay_headers(
+    { method = case.method, uri = case.uri, host = "www.example.com", ip = "203.0.113.7", entries = entries_of(headers) },
+    { bearer = "k", exclude = case.exclude, carry_allowed = case.carryAllowed }, case.target)
+  check("relay request: " .. case.name .. " (our key)", sent.authorization == "Bearer k")
+  sent.authorization = nil
+  same("relay request: " .. case.name, sent, case.sent)
+end
+
+for _, case in ipairs(relay_vectors.answers) do
+  local served = dna.relayed_answer_headers(case.headers)
+  if case.served == NULL then
+    check("relay answer: " .. case.name, served == nil)
+  else
+    for name, want in pairs(case.served) do same("relay answer: " .. case.name .. " (" .. name .. ")", served[name], want) end
+  end
+end
+
+for _, case in ipairs(relay_vectors.fallbacks) do
+  local on_fail = case.onFail ~= NULL and case.onFail or nil
+  same("relay fallback: " .. case.method .. " " .. tostring(on_fail),
+    dna.can_fall_back_to_origin(case.method, { onFail = on_fail }), case.origin)
+end
+
+local function relayed_with(list, carry_allowed)
+  return dna.relay_headers({ method = "GET", uri = "/", host = "a.example", entries = entries_of(list) },
+    { bearer = "k", exclude = NO_EXCLUSIONS, carry_allowed = carry_allowed }, { to = "edit", carry = "all" })
+end
+local spoofed = relayed_with({ { "X_D3_Host", "evil.example" }, { "D3Pay_Session", "forged" }, { "Cf_Access_Client_Secret", "s" } }, true)
+check("relay request: a name of ours spelled with underscores never travels",
+  spoofed.x_d3_host == nil and spoofed.d3pay_session == nil and spoofed.cf_access_client_secret == nil)
+check("relay request: a visitor cannot forge the login a carry travels under",
+  relayed_with({ { "x-d3-carry-authorization", "Basic forged" }, { "x-d3-anything", "1" } }, true)["x-d3-carry-authorization"] == nil)
+local platform = relayed_with({ { "cf-access-jwt-assertion", "j" }, { "x-vercel-oidc-token", "o" }, { "mcp-param-dna-key", "k" } }, true)
+check("relay request: a platform credential never travels, carried or not",
+  platform["cf-access-jwt-assertion"] == nil and platform["x-vercel-oidc-token"] == nil and platform["mcp-param-dna-key"] == nil)
+local hopping = relayed_with({ { "connection", "keep-alive, X-Hop" }, { "x-hop", "1" }, { "x-kept", "1" } }, false)
+check("relay request: a header Connection names never travels", hopping["x-hop"] == nil and hopping["x-kept"] == "1")
+check("relay request: nginx already answered Expect, so it stays",
+  relayed_with({ { "expect", "100-continue" } }, false).expect == nil)
+check("relay answer: a framing header spelled with underscores is dropped, and so is our own marker",
+  next({ dna.relayed_answer_headers({ ["x-d3-relay"] = "served", content_length = "1", ["x-d3-ref"] = "r" }).content_length }) == nil
+    and dna.relayed_answer_headers({ ["x-d3-relay"] = "served", ["x-d3-ref"] = "r" })["x-d3-ref"] == nil)
+
+local function relay_at(env)
+  env.DNA_API_KEY = env.DNA_API_KEY or "k"
+  if env.DNA_API_KEY == "" then env.DNA_API_KEY = nil end
+  return dna.relay_endpoint(dna.settings(function(name) return env[name] end))
+end
+local default_relay = relay_at({})
+check("relay endpoint: on the decision URL's host, over HTTPS",
+  default_relay.host == "edge-api.d3.com" and default_relay.port == 443 and default_relay.bearer == "k")
+check("relay endpoint: carries nothing unless the site says exactly true",
+  not default_relay.carry_allowed and not relay_at({ DNA_RELAY_CARRY = "TRUE" }).carry_allowed
+    and relay_at({ DNA_RELAY_CARRY = "true" }).carry_allowed)
+check("relay endpoint: none under DNA_RELAY=false", relay_at({ DNA_RELAY = " False " }) == nil)
+check("relay endpoint: none over plain HTTP", relay_at({ DNA_ENDPOINT = "http://a.example/v1/decision" }) == nil)
+check("relay endpoint: none for a URL holding a login",
+  relay_at({ DNA_ENDPOINT = "https://u:p@a.example/v1/decision" }) == nil)
+check("relay endpoint: none without a key",
+  relay_at({ DNA_API_KEY = "", DNA_ENDPOINT = "https://a.example/v1/decision" }) == nil)
+
+local relay_profile = dna.parse_profile(cjson.decode(
+  '{"id":"r","rules":[{"id":"all","then":"relay","to":"edit","budgetMs":5000,"match":{"path":{"op":"suffix","value":".txt"}}}]}'))
+local function relay_outcome(path, relays)
+  return dna.local_outcome(relay_profile, facts_of({ url = "https://a.example" .. path }), { blocks = true, relays = relays })
+end
+same("relay rule: names its service and budget", relay_outcome("/a.txt", true),
+  { kind = "relay", ruleId = "all", target = { to = "edit", budgetMs = 5000 } })
+for _, path in ipairs({ "/robots.txt", "/llms.txt", "/.well-known/security.txt" }) do
+  check("relay rule: never answers for " .. path, relay_outcome(path, true).kind == "none")
+end
+check("relay rule: never answers for a path it cannot read", relay_outcome("/%61.txt", true).kind == "none")
+check("relay rule: gives way when relays are off", relay_outcome("/a.txt", false).kind == "none")
+check("relay rule: one on every path is refused", dna.parse_profile(cjson.decode(
+  '{"id":"r","rules":[{"id":"all","then":"relay","to":"edit","match":{"path":{"op":"prefix","value":"/"}}}]}')) == nil)
+
+dna.RELAY_PAUSE_S = 0.05
+dna.pause_relays("paused.example")
+check("relay pause: holds for its host alone",
+  dna.relays_paused("paused.example") and not dna.relays_paused("other.example"))
+ngx.sleep(0.06)
+check("relay pause: ends by itself", not dna.relays_paused("paused.example"))
+dna.RELAY_PAUSE_S = 60
+
+do
+  local real = ngx.req
+  local function body_from(data, file)
+    ngx.req = { read_body = function() end, get_body_data = function() return data end, get_body_file = function() return file end }
+    local body, size = dna.relay_body("POST")
+    ngx.req = real
+    return body, size
+  end
+  local path = os.tmpname()
+  local spooled = assert(io.open(path, "wb"))
+  spooled:write(string.rep("ab", 100000))
+  spooled:close()
+  local reader, size = body_from(nil, path)
+  local chunks, longest = {}, 0
+  for chunk in reader do
+    chunks[#chunks + 1] = chunk
+    longest = math.max(longest, #chunk)
+  end
+  os.remove(path)
+  check("relay body: one on disk is read in pieces, whole",
+    size == 200000 and table.concat(chunks) == string.rep("ab", 100000) and longest == 65536, size .. "/" .. longest)
+  local missing, why = body_from(nil, path .. ".gone")
+  check("relay body: one it cannot read is an error, never an empty body", missing == nil and type(why) == "string")
+  local none, zero = body_from(nil, nil)
+  check("relay body: none is none", none == "" and zero == 0)
+end
 
 -- withPaymentHeaders on an answer of our own.
 local receipted = dna.with_payment_headers(dna.fail_closed_answer("step_unavailable"), {

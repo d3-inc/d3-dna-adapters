@@ -660,9 +660,292 @@ async function plans() {
   );
 }
 
+/** When the first bytes and the end of an answer arrived, and whether it ended whole. */
+function arrival(port, path) {
+  return new Promise((resolve, reject) => {
+    const began = Date.now();
+    const req = request({ host: '127.0.0.1', port, path }, (res) => {
+      let firstAt;
+      let text = '';
+      res.on('data', (chunk) => {
+        firstAt ??= Date.now() - began;
+        text += chunk;
+      });
+      res.on('error', () => undefined);
+      res.on('close', () => resolve({ firstAt, endAt: Date.now() - began, whole: res.complete, text }));
+    });
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+const relayedFor = async (id) =>
+  (await log()).relayed.filter((r) => r.headers['x-d3-uri'].includes(`t=${id}`));
+
+async function planRelays() {
+  // ── A plan's relay, in place of the origin ────────────────────────────────
+  let id = tag();
+  let res = await send(SITES.include, `/page?t=${id}&scenario=relay`, {
+    headers: {
+      cookie: `sid=private; __Host-d3person=pass1`,
+      authorization: 'Bearer site-token',
+      'x-api-key': 'k3y',
+      'x-internal-token': 'keep-home',
+      'x-d3-host': 'evil.example',
+      'x-custom': 'c',
+    },
+  });
+  let s = await seen(id);
+  let [relayed] = await relayedFor(id);
+  check(
+    "relay: DNA's answer is served whole, tagged relay, without the marker",
+    res.status === 200 &&
+      res.text === '# From DNA\n' &&
+      res.headers['content-type'] === 'text/markdown' &&
+      res.headers['x-d3-edge'] === 'relay' &&
+      res.headers['x-d3-relay'] === undefined &&
+      res.headers['x-d3-ref'] === undefined &&
+      headerValues(res, 'set-cookie').length === 2,
+    { h: res.headers, t: res.text }
+  );
+  check(
+    'relay: no response step runs on it, and the report says so',
+    res.headers['x-robots-tag'] === undefined &&
+      s.reports[0]?.mode === 'relay' &&
+      s.reports[0].originLatencyMs === undefined &&
+      JSON.stringify(outcomesOf(s.reports[0], 'request')) === '["applied"]' &&
+      outcomesOf(s.reports[0], 'response')[0] === 'skipped',
+    s.reports
+  );
+  check(
+    "relay: DNA gets the visitor's request under our key, and none of the site's credentials",
+    relayed?.method === 'GET' &&
+      relayed.headers.authorization === 'Bearer test-key' &&
+      relayed.headers['x-d3-relay-service'] === 'markdown' &&
+      relayed.headers['x-d3-host'] === '127.0.0.1:8120' &&
+      relayed.headers['x-d3-uri'] === `/page?t=${id}&scenario=relay` &&
+      typeof relayed.headers['x-d3-real-ip'] === 'string' &&
+      relayed.headers['d3pay-person'] === 'pass1' &&
+      relayed.headers['x-custom'] === 'c' &&
+      relayed.headers.cookie === undefined &&
+      relayed.headers['x-api-key'] === undefined &&
+      relayed.headers['x-internal-token'] === undefined &&
+      relayed.headers['user-agent'] === '',
+    relayed
+  );
+
+  res = await send(SITES.include, `/page?t=${tag()}&scenario=relaypaid`);
+  check(
+    "relay: the receipt and our cookie go beside DNA's own, kept from shared caches",
+    res.headers['payment-receipt'] === 'receipt-1' &&
+      headerValues(res, 'set-cookie').length === 3 &&
+      res.headers['cache-control'] === 'private, max-age=60' &&
+      res.headers['x-d3-edge'] === 'relay',
+    res.headers
+  );
+
+  res = await send(SITES.include, `/page?t=${tag()}&scenario=relaynotype`);
+  check(
+    'relay: an error DNA marks as served is its answer, with no type of our own',
+    res.status === 404 &&
+      res.text === '' &&
+      res.headers['content-type'] === undefined &&
+      res.headers['x-d3-edge'] === 'relay',
+    res.headers
+  );
+
+  for (const size of [9, 5_000_000]) {
+    const body = Buffer.alloc(size, 'upload ');
+    id = tag();
+    res = await send(SITES.include, `/page?t=${id}&scenario=relay`, { method: 'POST', body });
+    const sent = await relayedFor(id);
+    check(
+      `relay: a ${size} byte body goes to DNA once, byte for byte`,
+      res.headers['x-d3-edge'] === 'relay' &&
+        sent.length === 1 &&
+        sent[0].method === 'POST' &&
+        sent[0].bytes === size &&
+        sent[0].sha256 === createHash('sha256').update(body).digest('hex'),
+      sent
+    );
+  }
+
+  res = await send(SITES.include, `/page?t=${tag()}&scenario=relay`, { method: 'HEAD' });
+  check('relay: a HEAD gets the headers alone', res.status === 200 && res.headers['x-d3-edge'] === 'relay');
+
+  const slow = await arrival(SITES.include, `/page?t=${tag()}&scenario=relayslow`);
+  check(
+    'relay: the answer streams as DNA sends it',
+    slow.firstAt < 800 && slow.endAt >= 950 && slow.whole && slow.text === 'first\nlast\n',
+    slow
+  );
+  const cut = await arrival(SITES.include, `/page?t=${tag()}&scenario=relaycut`);
+  check(
+    'relay: an answer that breaks off never looks whole, and the origin adds nothing to it',
+    !cut.whole && cut.text === 'first\n',
+    cut
+  );
+
+  // ── A relay that is not served ────────────────────────────────────────────
+  for (const scenario of ['relayrefuse', 'relayunmarked', 'relayhang']) {
+    id = tag();
+    res = await send(SITES.include, `/page?t=${id}&scenario=${scenario}`, {
+      headers: { cookie: '__Host-d3person=p; site=1' },
+    });
+    s = await seen(id);
+    check(
+      `relay: ${scenario} falls back to the origin on a GET, tagged fail-open, no credential at the origin`,
+      res.status === 200 &&
+        res.json?.origin &&
+        res.json.headers.cookie === 'site=1' &&
+        res.headers['x-d3-edge'] === 'fail-open' &&
+        s.reports[0]?.mode === 'fail-open' &&
+        JSON.stringify(outcomesOf(s.reports[0], 'request')) === '["failed"]',
+      { h: res.headers, reports: s.reports }
+    );
+    id = tag();
+    res = await send(SITES.include, `/page?t=${id}&scenario=${scenario}`, { method: 'POST', body: 'once' });
+    s = await seen(id);
+    check(
+      `relay: ${scenario} on a POST is a 502, since its body is already sent`,
+      res.status === 502 &&
+        res.json?.error === 'relay_unavailable' &&
+        res.headers['x-d3-edge'] === 'fail-closed' &&
+        s.reports[0]?.originLatencyMs === undefined,
+      { status: res.status, reports: s.reports }
+    );
+  }
+
+  res = await send(SITES.include, `/page?t=${tag()}&scenario=relayrefuse`);
+  check(
+    "relay: the origin's answer after a failed one gets the plan's steps and the receipt",
+    res.headers['x-robots-tag'] === 'noai' && res.headers['payment-receipt'] === 'receipt-1',
+    res.headers
+  );
+  res = await send(SITES.include, `/page?t=${tag()}&scenario=relaystrict`);
+  check(
+    'relay: a failed one under onFail error is a 502 with the receipt',
+    res.status === 502 &&
+      res.json?.error === 'relay_unavailable' &&
+      res.headers['payment-receipt'] === 'receipt-1' &&
+      res.headers['cache-control'] === 'no-store',
+    res.headers
+  );
+}
+
+async function ruleRelays() {
+  // ── A profile rule's relay, with no call ──────────────────────────────────
+  const at = onHost('relay-rule.example');
+  await at(`/x?t=${tag()}&scenario=relayprofile`);
+  let id = tag();
+  let res = await at(`/docs/a?t=${id}`);
+  let s = await seen(id);
+  check(
+    'relay rule: answers from DNA with no decision call and no report',
+    res.text === '# From DNA\n' && res.headers['x-d3-edge'] === 'relay' && s.decisions.length === 0,
+    { h: res.headers, n: s.decisions.length }
+  );
+  id = tag();
+  res = await at(`/robots.txt?t=${id}`);
+  s = await seen(id);
+  check(
+    'relay rule: never answers for a well-known page',
+    res.json?.origin && s.decisions.length === 1 && (await relayedFor(id)).length === 0,
+    res.headers
+  );
+
+  id = tag();
+  res = await at(`/due/a?t=${id}`);
+  s = await seen(id);
+  check(
+    'relay rule: gives way to the call once a minute',
+    s.decisions.length === 1 && res.headers['x-d3-edge'] === 'pass',
+    { n: s.decisions.length, edge: res.headers['x-d3-edge'] }
+  );
+  id = tag();
+  res = await at(`/due/a?t=${id}&scenario=error500`);
+  s = await seen(id);
+  check(
+    'relay rule: answers itself when that call fails, unreported',
+    s.decisions.length === 1 && res.headers['x-d3-edge'] === 'relay' && s.reports.length === 0,
+    { n: s.decisions.length, h: res.headers, reports: s.reports }
+  );
+
+  // ── One that fails, and the pause it starts ───────────────────────────────
+  id = tag();
+  res = await at(`/gone/a?t=${id}`, { headers: { cookie: '__Host-d3person=p; site=1' } });
+  s = await seen(id);
+  check(
+    'relay rule: a failed one falls back to the origin, with nothing of ours on the request',
+    res.json?.headers.cookie === 'site=1' &&
+      res.headers['x-d3-edge'] === 'fail-open' &&
+      s.decisions.length === 0,
+    { h: res.headers, origin: res.json?.headers }
+  );
+  id = tag();
+  res = await at(`/docs/a?t=${id}`);
+  s = await seen(id);
+  check(
+    "relay rule: a failed one pauses the host's relay rules, so the next request takes the call",
+    res.headers['x-d3-edge'] === 'pass' && s.decisions.length === 1 && (await relayedFor(id)).length === 0,
+    { n: s.decisions.length, edge: res.headers['x-d3-edge'] }
+  );
+
+  for (const [label, headers, status] of [
+    ['serves the origin when that call fails too', {}, 200],
+    ['never serves a paying request the page then', { cookie: `__Host-d3pay=${session}` }, 502],
+  ]) {
+    const due = onHost(`relay-due-${status}.example`);
+    await due(`/x?t=${tag()}&scenario=relayprofile`);
+    id = tag();
+    res = await due(`/due/gone?t=${id}&scenario=error500`, { headers });
+    check(
+      `relay rule: a failed one ${label}`,
+      res.status === status &&
+        res.headers['x-d3-edge'] === (status === 200 ? 'fail-open' : 'fail-closed') &&
+        (await relayedFor(id)).length === 1,
+      { status: res.status, h: res.headers }
+    );
+  }
+
+  const strict = onHost('relay-strict.example');
+  await strict(`/x?t=${tag()}&scenario=relayprofile`);
+  res = await strict(`/strict?t=${tag()}`);
+  check(
+    'relay rule: a failed one under onFail error is a 502',
+    res.status === 502 &&
+      res.json?.error === 'relay_unavailable' &&
+      res.headers['x-d3-edge'] === 'fail-closed',
+    { status: res.status, h: res.headers }
+  );
+
+  const posted = onHost('relay-post.example');
+  await posted(`/x?t=${tag()}&scenario=relayprofile`);
+  id = tag();
+  res = await posted(`/gone/a?t=${id}`, { method: 'POST', body: 'once' });
+  check(
+    'relay rule: a failed POST is a 502, never sent on to the origin',
+    res.status === 502 && (await relayedFor(id)).length === 1,
+    res.status
+  );
+
+  const smuggled = onHost('relay-smuggled.example');
+  await smuggled(`/x?t=${tag()}&scenario=relayprofile`);
+  res = await smuggled(`/gone/a?t=${tag()}`, {
+    headers: JSON_TYPE,
+    body: rpc('tools/call', { name: 'a', arguments: { dna_account_key: 'k' } }),
+  });
+  check(
+    'relay rule: a failed one never hands the origin a call holding our key',
+    res.status === 400 && res.json?.error === 'mcp_call_unreadable',
+    { status: res.status, t: res.text }
+  );
+}
+
 // DNA_SAMPLE_RATE=0.001, DNA_LOCAL_RULES=false, DNA_SEND_BODY off, and an x-api-key and a session always sent:
 // what the site set itself, over the profile.
 async function site() {
+  const relayedBefore = (await log()).relayed.length;
   const host = 'site-keeps.example';
   const at = onHost(host);
   let id = tag();
@@ -710,6 +993,39 @@ async function site() {
     'site: ignores block rules under DNA_LOCAL_RULES=false',
     blocked.every((c) => c.res.status === 200 && c.res.headers['x-d3-edge'] !== 'local-block'),
     blocked.map((c) => c.res.headers['x-d3-edge'])
+  );
+
+  // ── DNA_RELAY=false ───────────────────────────────────────────────────────
+  const paying = { cookie: `__Host-d3pay=${session}` };
+  id = tag();
+  let off = await send(SITES.include, `/page?t=${id}&scenario=relay`, {
+    method: 'POST',
+    headers: paying,
+    body: 'kept',
+  });
+  s = await seen(id);
+  check(
+    "site: DNA_RELAY=false sends a plan's relay to the origin, whatever the method",
+    off.json?.body === 'kept' &&
+      off.headers['x-d3-edge'] === 'pass' &&
+      off.headers['x-robots-tag'] === 'noai' &&
+      JSON.stringify(outcomesOf(s.reports[0], 'request')) === '["unsupported"]' &&
+      (await log()).relayed.length === relayedBefore,
+    { h: off.headers, reports: s.reports }
+  );
+  off = await send(SITES.include, `/page?t=${tag()}&scenario=relaystrict`, { headers: paying });
+  check(
+    'site: and answers 502 where the plan allows no origin',
+    off.status === 502 && off.json?.error === 'relay_unavailable',
+    off.status
+  );
+  const ruled = onHost('site-relay.example');
+  await ruled(`/x?t=${tag()}&scenario=relayprofile`, { headers: paying });
+  off = await ruled(`/docs/a?t=${tag()}`, { headers: paying });
+  check(
+    'site: and ignores relay rules',
+    off.headers['x-d3-edge'] === 'pass' && (await log()).relayed.length === relayedBefore,
+    off.headers
   );
 
   const blog = await sendAll(at, ['/blog', '/blog', '/blog']);
@@ -786,7 +1102,7 @@ async function live() {
   check('pass: the key as a bearer', s.decisions[0]?.auth === 'Bearer test-key');
   check(
     "pass: names this install, never the visitor's dna-adapter",
-    s.decisions[0]?.adapter === 'openresty:1.5.0',
+    s.decisions[0]?.adapter === 'openresty:1.6.0',
     s.decisions[0]?.adapter
   );
   check(
@@ -1650,6 +1966,8 @@ async function live() {
 
   await heldValues();
   await plans();
+  await planRelays();
+  await ruleRelays();
   await profiles();
 }
 

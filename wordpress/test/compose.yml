@@ -29,6 +29,8 @@ x-wordpress-env: &wordpress-env
   DNA_SEND_HEADERS: ${DNA_SEND_HEADERS:-}
   DNA_SEND_COOKIES: ${DNA_SEND_COOKIES:-}
   DNA_SAMPLE_RATE: ${DNA_SAMPLE_RATE:-}
+  DNA_RELAY: ${DNA_RELAY:-}
+  DNA_RELAY_CARRY: ${DNA_RELAY_CARRY:-}
   DNA_TEST_BOOT: ${DNA_TEST_BOOT:-}
   DNA_TEST_REST_PREFIX: ${DNA_TEST_REST_PREFIX:-}
 
@@ -37,6 +39,8 @@ x-wordpress-volumes: &wordpress-volumes
   - ${PLUGIN_DIR:-../d3-dna}:/var/www/html/wp-content/plugins/d3-dna:ro
   - ./origin/dna-test-origin.php:/var/www/html/wp-content/plugins/dna-test-origin.php:ro
   - ./origin/advanced-cache.php:/var/www/html/wp-content/advanced-cache.php:ro
+  - ./trust-mock.ini:/usr/local/etc/php/conf.d/zz-trust-mock.ini:ro
+  - ${CERTS}:/certs:ro
 
 services:
   db:
@@ -72,8 +76,12 @@ services:
     environment:
       MOCK_HOST: 0.0.0.0
       MOCK_PORT: '9011'
+      MOCK_TLS_PORT: '9443'
+      TEST_CERT: /certs/cert.pem
+      TEST_KEY: /certs/key.pem
     volumes:
       - ../..:/repo:ro
+      - ${CERTS}:/certs:ro
     ports:
       - '127.0.0.1:9021:9011'
 
@@ -103,6 +111,8 @@ services:
       - ${PLUGIN_DIR:-../d3-dna}:/var/www/html/wp-content/plugins/d3-dna:ro
       - ./origin/dna-test-origin.php:/var/www/html/wp-content/plugins/dna-test-origin.php:ro
       - ./origin/advanced-cache.php:/var/www/html/wp-content/advanced-cache.php:ro
+      - ./trust-mock.ini:/usr/local/etc/php/conf.d/zz-trust-mock.ini:ro
+      - ${CERTS}:/certs:ro
       # The one site with php.ini's production output buffering; the others print straight through.
       - ./output-buffering.ini:/usr/local/etc/php/conf.d/zz-output-buffering.ini:ro
     ports:

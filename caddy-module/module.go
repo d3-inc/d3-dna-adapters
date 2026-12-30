@@ -18,7 +18,7 @@ import (
 
 const (
 	// One literal, which scripts/recipe-names.ts reads; a copy that changes what it does sends a type of its own.
-	adapterName            = "caddy-module:0.2.0"
+	adapterName            = "caddy-module:0.3.0"
 	defaultEndpoint        = "https://edge-api.d3.com/v1/decision"
 	defaultDecisionTimeout = 5 * time.Second
 	defaultPayingTimeout   = 15 * time.Second
@@ -46,6 +46,8 @@ type Handler struct {
 	SendBody       *bool          `json:"send_body,omitempty"`
 	SendHeaders    []string       `json:"send_headers,omitempty"`
 	SendCookies    []string       `json:"send_cookies,omitempty"`
+	Relay          *bool          `json:"relay,omitempty"`
+	RelayCarry     *bool          `json:"relay_carry,omitempty"`
 
 	on         bool
 	client     decisionClient
@@ -58,6 +60,7 @@ type Handler struct {
 	bodyWait   time.Duration
 	exclude    exclusions
 	profiles   *profileStore
+	relay      *relayEndpoint
 	logger     *zap.Logger
 	now        func() time.Time
 	random     func() float64
@@ -110,6 +113,10 @@ func (h *Handler) setup(logger *zap.Logger, replacer *caddy.Replacer) error {
 	h.sendValues = namesLists{
 		Headers: parseNameList(h.SendHeaders, true),
 		Cookies: parseNameList(h.SendCookies, false),
+	}
+
+	if h.Relay == nil || *h.Relay {
+		h.relay = newRelayEndpoint(endpoint, apiKey, h.exclude, h.RelayCarry != nil && *h.RelayCarry)
 	}
 
 	if warning := exclusionOverflowWarning(h.exclude); warning != "" {
@@ -194,6 +201,8 @@ func parseCaddyfile(helper httpcaddyfile.Helper) (caddyhttp.MiddlewareHandler, e
 //		send_body       <bool>
 //		send_headers    <names...>
 //		send_cookies    <names...>
+//		relay           <bool>
+//		relay_carry     <bool>
 //	}
 func (h *Handler) UnmarshalCaddyfile(d *caddyfile.Dispenser) error {
 	d.Next()
@@ -226,7 +235,7 @@ func (h *Handler) unmarshalSubdirective(d *caddyfile.Dispenser) error {
 		h.SendCookies = append(h.SendCookies, d.RemainingArgs()...)
 		return nil
 	case "api_key", "endpoint", "enabled", "fail_mode", "timeout", "payment_timeout", "sample_rate", "local_rules",
-		"send_body":
+		"send_body", "relay", "relay_carry":
 		var value string
 		if !d.AllArgs(&value) {
 			return d.ArgErr()
@@ -252,6 +261,10 @@ func (h *Handler) setSubdirective(d *caddyfile.Dispenser, name, value string) er
 		h.LocalRules, err = parseBool(value)
 	case "send_body":
 		h.SendBody, err = parseBool(value)
+	case "relay":
+		h.Relay, err = parseBool(value)
+	case "relay_carry":
+		h.RelayCarry, err = parseBool(value)
 	case "timeout":
 		h.Timeout, err = parseDuration(value)
 	case "payment_timeout":

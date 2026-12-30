@@ -1,0 +1,560 @@
+{
+  "about": "Cases for relaying a request to DNA. `requests`: `sent` is every header the relay gets but `authorization`, which is `Bearer` and the adapter key; the request came from 203.0.113.7 for www.example.com. `answers`: `served` holds what each named header reads on the visitor's answer, null for absent, or is null when the relay failed. `fallbacks`: whether a failed relay may still go to the origin.",
+  "requests": [
+    {
+      "name": "ordinary headers travel",
+      "method": "GET",
+      "uri": "/pricing?plan=pro",
+      "headers": {
+        "user-agent": "GPTBot/1.2",
+        "accept": "text/markdown",
+        "x-site": "a"
+      },
+      "target": {
+        "to": "markdown"
+      },
+      "exclude": {
+        "headers": [],
+        "cookies": []
+      },
+      "carryAllowed": false,
+      "sent": {
+        "x-d3-relay-service": "markdown",
+        "x-d3-method": "GET",
+        "x-d3-host": "www.example.com",
+        "x-d3-uri": "/pricing?plan=pro",
+        "x-d3-real-ip": "203.0.113.7",
+        "user-agent": "GPTBot/1.2",
+        "accept": "text/markdown",
+        "x-site": "a"
+      }
+    },
+    {
+      "name": "the site's login and session stay at the site",
+      "method": "GET",
+      "uri": "/pricing?plan=pro",
+      "headers": {
+        "authorization": "Bearer site",
+        "cookie": "session=1",
+        "accept": "*/*"
+      },
+      "target": {
+        "to": "markdown"
+      },
+      "exclude": {
+        "headers": [],
+        "cookies": []
+      },
+      "carryAllowed": false,
+      "sent": {
+        "x-d3-relay-service": "markdown",
+        "x-d3-method": "GET",
+        "x-d3-host": "www.example.com",
+        "x-d3-uri": "/pricing?plan=pro",
+        "x-d3-real-ip": "203.0.113.7",
+        "accept": "*/*"
+      }
+    },
+    {
+      "name": "a header that reads like a credential stays, but the MCP session is DNA's own",
+      "method": "GET",
+      "uri": "/pricing?plan=pro",
+      "headers": {
+        "x-api-key": "k",
+        "x-csrf-token": "t",
+        "mcp-session-id": "s1"
+      },
+      "target": {
+        "to": "markdown"
+      },
+      "exclude": {
+        "headers": [],
+        "cookies": []
+      },
+      "carryAllowed": false,
+      "sent": {
+        "x-d3-relay-service": "markdown",
+        "x-d3-method": "GET",
+        "x-d3-host": "www.example.com",
+        "x-d3-uri": "/pricing?plan=pro",
+        "x-d3-real-ip": "203.0.113.7",
+        "mcp-session-id": "s1"
+      }
+    },
+    {
+      "name": "a credential DNA itself reads travels",
+      "method": "GET",
+      "uri": "/pricing?plan=pro",
+      "headers": {
+        "payment-authorization": "d3 x",
+        "signature-key": "k",
+        "idempotency-key": "i"
+      },
+      "target": {
+        "to": "markdown"
+      },
+      "exclude": {
+        "headers": [],
+        "cookies": []
+      },
+      "carryAllowed": false,
+      "sent": {
+        "x-d3-relay-service": "markdown",
+        "x-d3-method": "GET",
+        "x-d3-host": "www.example.com",
+        "x-d3-uri": "/pricing?plan=pro",
+        "x-d3-real-ip": "203.0.113.7",
+        "payment-authorization": "d3 x",
+        "signature-key": "k",
+        "idempotency-key": "i"
+      }
+    },
+    {
+      "name": "platform credentials and the mirrored DNA key never travel",
+      "method": "GET",
+      "uri": "/pricing?plan=pro",
+      "headers": {
+        "x-vercel-oidc-token": "v",
+        "cf-access-jwt-assertion": "j",
+        "cf-access-client-id": "i",
+        "cf-access-client-secret": "s",
+        "mcp-param-dna-key": "d"
+      },
+      "target": {
+        "to": "markdown"
+      },
+      "exclude": {
+        "headers": [],
+        "cookies": []
+      },
+      "carryAllowed": false,
+      "sent": {
+        "x-d3-relay-service": "markdown",
+        "x-d3-method": "GET",
+        "x-d3-host": "www.example.com",
+        "x-d3-uri": "/pricing?plan=pro",
+        "x-d3-real-ip": "203.0.113.7"
+      }
+    },
+    {
+      "name": "a visitor cannot name the service, the method, the host or a session of ours",
+      "method": "GET",
+      "uri": "/pricing?plan=pro",
+      "headers": {
+        "x-d3-relay-service": "admin",
+        "x-d3-method": "DELETE",
+        "x-d3-host": "evil.example",
+        "x-d3-carry-authorization": "x",
+        "d3pay-session": "forged",
+        "accept": "*/*"
+      },
+      "target": {
+        "to": "markdown"
+      },
+      "exclude": {
+        "headers": [],
+        "cookies": []
+      },
+      "carryAllowed": false,
+      "sent": {
+        "x-d3-relay-service": "markdown",
+        "x-d3-method": "GET",
+        "x-d3-host": "www.example.com",
+        "x-d3-uri": "/pricing?plan=pro",
+        "x-d3-real-ip": "203.0.113.7",
+        "accept": "*/*"
+      }
+    },
+    {
+      "name": "hop-by-hop headers stay on their hop",
+      "method": "GET",
+      "uri": "/pricing?plan=pro",
+      "headers": {
+        "connection": "close",
+        "keep-alive": "1",
+        "te": "trailers",
+        "upgrade": "h2c",
+        "proxy-authorization": "p",
+        "accept": "*/*"
+      },
+      "target": {
+        "to": "markdown"
+      },
+      "exclude": {
+        "headers": [],
+        "cookies": []
+      },
+      "carryAllowed": false,
+      "sent": {
+        "x-d3-relay-service": "markdown",
+        "x-d3-method": "GET",
+        "x-d3-host": "www.example.com",
+        "x-d3-uri": "/pricing?plan=pro",
+        "x-d3-real-ip": "203.0.113.7",
+        "accept": "*/*"
+      }
+    },
+    {
+      "name": "our two cookies travel as their headers",
+      "method": "GET",
+      "uri": "/pricing?plan=pro",
+      "headers": {
+        "cookie": "a=1; __Host-d3pay=sess; __Host-d3person=pass"
+      },
+      "target": {
+        "to": "markdown"
+      },
+      "exclude": {
+        "headers": [],
+        "cookies": []
+      },
+      "carryAllowed": false,
+      "sent": {
+        "x-d3-relay-service": "markdown",
+        "x-d3-method": "GET",
+        "x-d3-host": "www.example.com",
+        "x-d3-uri": "/pricing?plan=pro",
+        "x-d3-real-ip": "203.0.113.7",
+        "d3pay-session": "sess",
+        "d3pay-person": "pass"
+      }
+    },
+    {
+      "name": "a header the site keeps back stays",
+      "method": "GET",
+      "uri": "/pricing?plan=pro",
+      "headers": {
+        "user-agent": "curl",
+        "accept": "*/*"
+      },
+      "target": {
+        "to": "markdown"
+      },
+      "exclude": {
+        "headers": ["user-agent"],
+        "cookies": []
+      },
+      "carryAllowed": false,
+      "sent": {
+        "x-d3-relay-service": "markdown",
+        "x-d3-method": "GET",
+        "x-d3-host": "www.example.com",
+        "x-d3-uri": "/pricing?plan=pro",
+        "x-d3-real-ip": "203.0.113.7",
+        "accept": "*/*"
+      }
+    },
+    {
+      "name": "carry sends nothing more while the site has not allowed it",
+      "method": "GET",
+      "uri": "/pricing?plan=pro",
+      "headers": {
+        "authorization": "Basic x",
+        "cookie": "session=1",
+        "x-api-key": "k",
+        "accept": "*/*"
+      },
+      "target": {
+        "to": "markdown",
+        "carry": "all"
+      },
+      "exclude": {
+        "headers": [],
+        "cookies": []
+      },
+      "carryAllowed": false,
+      "sent": {
+        "x-d3-relay-service": "markdown",
+        "x-d3-method": "GET",
+        "x-d3-host": "www.example.com",
+        "x-d3-uri": "/pricing?plan=pro",
+        "x-d3-real-ip": "203.0.113.7",
+        "accept": "*/*"
+      }
+    },
+    {
+      "name": "carry, allowed, sends the login, the cookies but ours, and the held headers",
+      "method": "GET",
+      "uri": "/pricing?plan=pro",
+      "headers": {
+        "authorization": "Basic x",
+        "cookie": "session=1; __Host-d3pay=sess; theme=dark",
+        "x-api-key": "k"
+      },
+      "target": {
+        "to": "markdown",
+        "carry": "all"
+      },
+      "exclude": {
+        "headers": [],
+        "cookies": []
+      },
+      "carryAllowed": true,
+      "sent": {
+        "x-d3-relay-service": "markdown",
+        "x-d3-method": "GET",
+        "x-d3-host": "www.example.com",
+        "x-d3-uri": "/pricing?plan=pro",
+        "x-d3-real-ip": "203.0.113.7",
+        "x-d3-carry-authorization": "Basic x",
+        "cookie": "session=1; theme=dark",
+        "x-api-key": "k",
+        "d3pay-session": "sess"
+      }
+    },
+    {
+      "name": "carry, allowed, still never sends platform credentials or the mirrored DNA key",
+      "method": "GET",
+      "uri": "/pricing?plan=pro",
+      "headers": {
+        "x-vercel-oidc-token": "v",
+        "cf-access-jwt-assertion": "j",
+        "cf-access-client-id": "i",
+        "cf-access-client-secret": "s",
+        "mcp-param-dna-key": "d",
+        "x-api-key": "k"
+      },
+      "target": {
+        "to": "markdown",
+        "carry": "all"
+      },
+      "exclude": {
+        "headers": [],
+        "cookies": []
+      },
+      "carryAllowed": true,
+      "sent": {
+        "x-d3-relay-service": "markdown",
+        "x-d3-method": "GET",
+        "x-d3-host": "www.example.com",
+        "x-d3-uri": "/pricing?plan=pro",
+        "x-d3-real-ip": "203.0.113.7",
+        "x-api-key": "k"
+      }
+    },
+    {
+      "name": "carry, allowed, never sends a login the visitor names as ours",
+      "method": "GET",
+      "uri": "/pricing?plan=pro",
+      "headers": {
+        "x-d3-carry-authorization": "forged"
+      },
+      "target": {
+        "to": "markdown",
+        "carry": "all"
+      },
+      "exclude": {
+        "headers": [],
+        "cookies": []
+      },
+      "carryAllowed": true,
+      "sent": {
+        "x-d3-relay-service": "markdown",
+        "x-d3-method": "GET",
+        "x-d3-host": "www.example.com",
+        "x-d3-uri": "/pricing?plan=pro",
+        "x-d3-real-ip": "203.0.113.7"
+      }
+    },
+    {
+      "name": "carry, allowed, still keeps what the site keeps back",
+      "method": "GET",
+      "uri": "/pricing?plan=pro",
+      "headers": {
+        "authorization": "Basic x",
+        "cookie": "session=1; theme=dark",
+        "x-api-key": "k"
+      },
+      "target": {
+        "to": "markdown",
+        "carry": "all"
+      },
+      "exclude": {
+        "headers": ["authorization", "x-api-key"],
+        "cookies": ["session"]
+      },
+      "carryAllowed": true,
+      "sent": {
+        "x-d3-relay-service": "markdown",
+        "x-d3-method": "GET",
+        "x-d3-host": "www.example.com",
+        "x-d3-uri": "/pricing?plan=pro",
+        "x-d3-real-ip": "203.0.113.7",
+        "cookie": "theme=dark"
+      }
+    },
+    {
+      "name": "a target without carry sends no login, though the site allows it",
+      "method": "GET",
+      "uri": "/pricing?plan=pro",
+      "headers": {
+        "authorization": "Basic x",
+        "cookie": "session=1"
+      },
+      "target": {
+        "to": "markdown"
+      },
+      "exclude": {
+        "headers": [],
+        "cookies": []
+      },
+      "carryAllowed": true,
+      "sent": {
+        "x-d3-relay-service": "markdown",
+        "x-d3-method": "GET",
+        "x-d3-host": "www.example.com",
+        "x-d3-uri": "/pricing?plan=pro",
+        "x-d3-real-ip": "203.0.113.7"
+      }
+    },
+    {
+      "name": "the visitor's own method and URL",
+      "method": "POST",
+      "uri": "/a%20b?x=1&x=2",
+      "headers": {
+        "content-type": "application/json"
+      },
+      "target": {
+        "to": "markdown"
+      },
+      "exclude": {
+        "headers": [],
+        "cookies": []
+      },
+      "carryAllowed": false,
+      "sent": {
+        "x-d3-relay-service": "markdown",
+        "x-d3-method": "POST",
+        "x-d3-host": "www.example.com",
+        "x-d3-uri": "/a%20b?x=1&x=2",
+        "x-d3-real-ip": "203.0.113.7",
+        "content-type": "application/json"
+      }
+    }
+  ],
+  "answers": [
+    {
+      "name": "a marked answer is served without the marker and the framing headers",
+      "status": 200,
+      "headers": {
+        "x-d3-relay": "served",
+        "content-type": "text/markdown",
+        "connection": "close",
+        "keep-alive": "1"
+      },
+      "served": {
+        "content-type": "text/markdown",
+        "x-d3-edge": "relay",
+        "x-d3-relay": null,
+        "connection": null,
+        "keep-alive": null
+      }
+    },
+    {
+      "name": "a marked error is DNA's answer",
+      "status": 404,
+      "headers": {
+        "x-d3-relay": "served"
+      },
+      "served": {
+        "x-d3-edge": "relay"
+      }
+    },
+    {
+      "name": "a marked redirect goes to the visitor",
+      "status": 302,
+      "headers": {
+        "x-d3-relay": "served",
+        "location": "/b"
+      },
+      "served": {
+        "location": "/b",
+        "x-d3-edge": "relay"
+      }
+    },
+    {
+      "name": "an unmarked 200 is a failed relay",
+      "status": 200,
+      "headers": {
+        "content-type": "text/html"
+      },
+      "served": null
+    },
+    {
+      "name": "a refusal is a failed relay",
+      "status": 421,
+      "headers": {},
+      "served": null
+    },
+    {
+      "name": "any other mark is a failed relay",
+      "status": 200,
+      "headers": {
+        "x-d3-relay": "yes"
+      },
+      "served": null
+    }
+  ],
+  "fallbacks": [
+    {
+      "method": "GET",
+      "onFail": null,
+      "origin": true
+    },
+    {
+      "method": "GET",
+      "onFail": "origin",
+      "origin": true
+    },
+    {
+      "method": "GET",
+      "onFail": "error",
+      "origin": false
+    },
+    {
+      "method": "HEAD",
+      "onFail": null,
+      "origin": true
+    },
+    {
+      "method": "HEAD",
+      "onFail": "origin",
+      "origin": true
+    },
+    {
+      "method": "HEAD",
+      "onFail": "error",
+      "origin": false
+    },
+    {
+      "method": "POST",
+      "onFail": null,
+      "origin": false
+    },
+    {
+      "method": "POST",
+      "onFail": "origin",
+      "origin": false
+    },
+    {
+      "method": "POST",
+      "onFail": "error",
+      "origin": false
+    },
+    {
+      "method": "DELETE",
+      "onFail": null,
+      "origin": false
+    },
+    {
+      "method": "DELETE",
+      "onFail": "origin",
+      "origin": false
+    },
+    {
+      "method": "DELETE",
+      "onFail": "error",
+      "origin": false
+    }
+  ]
+}

@@ -33,7 +33,11 @@ function send(port, path, { method = 'GET', headers = {}, body } = {}) {
     const framed = body === undefined ? headers : { 'content-length': Buffer.byteLength(body), ...headers };
     const req = request({ host: '127.0.0.1', port, path, method, headers: framed }, (res) => {
       const chunks = [];
-      res.on('data', (c) => chunks.push(c));
+      let firstAt;
+      res.on('data', (c) => {
+        firstAt ??= Date.now();
+        chunks.push(c);
+      });
       res.on('end', () => {
         const text = Buffer.concat(chunks).toString('utf8');
         let json;
@@ -43,7 +47,7 @@ function send(port, path, { method = 'GET', headers = {}, body } = {}) {
           json = null;
         }
 
-        resolve({ status: res.statusCode, headers: res.headers, raw: res.rawHeaders, text, json });
+        resolve({ status: res.statusCode, headers: res.headers, raw: res.rawHeaders, text, json, firstAt });
       });
     });
     req.on('error', reject);
@@ -113,7 +117,7 @@ async function core(label, { port, reports }) {
   check(`${label}: pass: the key as a bearer`, s.decisions[0]?.auth === 'Bearer test-key');
   check(
     `${label}: pass: names this plugin, never the visitor's dna-adapter`,
-    s.decisions[0]?.adapter === 'wordpress:1.5.0',
+    s.decisions[0]?.adapter === 'wordpress:1.6.0',
     s.decisions[0]?.adapter
   );
   check(
@@ -1536,14 +1540,14 @@ const sentBody = (call) => {
 };
 
 /** Ages every flag and value the plugin keeps in its directory in FPM's temp directory, as time passing would. */
-function ageMemory(seconds) {
+function ageMemory(seconds, service = 'fpm') {
   execFileSync('docker', [
     'compose',
     '-f',
     'compose.yml',
     'exec',
     '-T',
-    'fpm',
+    service,
     'sh',
     '-c',
     `touch -d "@$(( $(date +%s) - ${seconds} ))" /tmp/d3-dna-*/*`,
@@ -1559,7 +1563,7 @@ async function profile() {
   );
   check(
     'profile: names the build that holds one',
-    calls[0]?.adapter === 'wordpress:1.5.0',
+    calls[0]?.adapter === 'wordpress:1.6.0',
     calls[0]?.adapter
   );
 
@@ -1906,12 +1910,18 @@ async function planned(port, path, decision, { headers = {}, ...options } = {}) 
   const at = path.includes('?') ? '&' : '?';
   const res = await send(port, `${path}${at}t=${id}`, {
     ...options,
-    headers: { ...headers, 'x-test-decision': JSON.stringify(decision) },
+    headers: decision === null ? headers : { ...headers, 'x-test-decision': JSON.stringify(decision) },
   });
   await sleep(300);
-  const { decisions, reports } = await (await fetch(`${PROFILE_MOCK}/__log`)).json();
+  const { decisions, reports, relays: sentRelays } = await (await fetch(`${PROFILE_MOCK}/__log`)).json();
   const mine = decisions.filter((d) => d.payload.url.includes(id));
-  return { res, calls: mine, report: reports.find((r) => r.requestId === mine[0]?.payload.requestId) };
+  const relays = sentRelays.filter((r) => r.headers['x-d3-uri'].includes(id));
+  return {
+    res,
+    relays,
+    calls: mine,
+    report: reports.find((r) => r.requestId === mine[0]?.payload.requestId),
+  };
 }
 
 const outcomes = (report) => report?.steps?.map((s) => `${s.phase} ${s.index} ${s.outcome}`).join();
@@ -2047,6 +2057,338 @@ async function planHeaders(label, port, reports) {
   );
 }
 
+// ── A request DNA answers in place of WordPress ──────────────────────────────
+
+const SERVICES = { fpm: 'fpm', apache: 'apache83', php74: 'apache74' };
+const relayTo = (to, more = {}) => ({ do: 'relay', to, ...more });
+const relayPlan = (to, more, rest = {}) => ({
+  payment: RECEIPT,
+  plan: { request: [relayTo(to, more)], report: true, ...rest },
+});
+const sha256Of = (bytes) => createHash('sha256').update(bytes).digest('hex');
+const UPLOAD = '--b\r\nContent-Disposition: form-data; name="f"; filename="a.txt"\r\n\r\nhello\r\n--b--\r\n';
+const FORM = {
+  method: 'POST',
+  headers: { 'content-type': 'multipart/form-data; boundary=b' },
+  body: UPLOAD,
+};
+const isUnavailable = (res) =>
+  res.status === 502 &&
+  res.json?.error === 'relay_unavailable' &&
+  res.headers['x-d3-edge'] === 'fail-closed' &&
+  !res.json?.origin;
+
+async function relay() {
+  for (const [label, { port, reports }] of Object.entries(SITES)) {
+    await relayByPlan(label, port, reports);
+    await relayByRule(label, port, () => ageMemory(120, SERVICES[label]));
+  }
+}
+
+async function relayByPlan(label, port, reports) {
+  let { res, relays, report } = await planned(port, '/page', relayPlan('page'), {
+    headers: {
+      authorization: 'Bearer site-token',
+      cookie: `sid=private; theme=dark; __Host-d3pay=${session}`,
+      'x-d3-relay-service': 'admin',
+      'x-api-key': 'k',
+      'x-custom': 'c',
+    },
+  });
+  const sent = relays[0]?.headers ?? {};
+  check(
+    `${label}: relay: DNA's answer in place of WordPress, as DNA sent it`,
+    res.status === 200 &&
+      res.text === '# from DNA' &&
+      res.headers['content-type'] === 'text/markdown' &&
+      res.headers['x-d3-edge'] === 'relay' &&
+      res.headers['x-d3-relay'] === undefined,
+    { headers: res.headers, text: res.text }
+  );
+  check(
+    `${label}: relay: with the receipt and cookies of the plan, private to the payer`,
+    res.headers['payment-receipt'] === 'receipt-1' &&
+      res.headers['cache-control'] === 'private, max-age=60' &&
+      headerValues(res, 'set-cookie').join() ===
+        ['dna=1; Path=/', 'dna2=2; Path=/', ...RECEIPT.setCookies].join(),
+    res.raw
+  );
+  check(
+    `${label}: relay: DNA gets the request, our session and never the site's credentials`,
+    relays.length === 1 &&
+      relays[0].method === 'GET' &&
+      sent.authorization === 'Bearer test-key' &&
+      sent['x-d3-relay-service'] === 'page' &&
+      sent['x-d3-host'] === `127.0.0.1:${port}` &&
+      sent['d3pay-session'] === session &&
+      sent['x-custom'] === 'c' &&
+      sent.cookie === undefined &&
+      sent['x-api-key'] === undefined &&
+      !JSON.stringify(sent).includes('site-token'),
+    relays
+  );
+  if (reports) {
+    check(
+      `${label}: relay: reported as one, with no time for WordPress`,
+      report?.mode === 'relay' &&
+        report.status === 200 &&
+        report.originLatencyMs === undefined &&
+        outcomes(report) === 'request 0 applied',
+      report
+    );
+  }
+
+  const big = Buffer.alloc(2 * 1024 * 1024, 'b');
+  for (const [name, body] of [
+    ['small', 'a=1&b=%20'],
+    ['empty', ''],
+    ['past what is held in memory', big],
+  ]) {
+    ({ res, relays } = await planned(port, '/page', relayPlan('page'), {
+      method: 'POST',
+      headers: { 'content-type': 'text/plain' },
+      body,
+    }));
+    check(
+      `${label}: relay: a body travels whole and once: ${name}`,
+      res.text === '# from DNA' &&
+        relays.length === 1 &&
+        relays[0].method === 'POST' &&
+        relays[0].sha256 === sha256Of(body),
+      { text: res.text, relays }
+    );
+  }
+
+  ({ res } = await planned(port, '/page', relayPlan('missing')));
+  check(
+    `${label}: relay: an error DNA marks as served is the answer`,
+    res.status === 404 && res.text === '# not here' && res.headers['x-d3-edge'] === 'relay',
+    { status: res.status, text: res.text }
+  );
+  ({ res, relays } = await planned(port, '/page', relayPlan('page'), { method: 'HEAD' }));
+  check(
+    `${label}: relay: a HEAD gets the headers alone`,
+    res.status === 200 &&
+      res.headers['x-d3-edge'] === 'relay' &&
+      res.text === '' &&
+      relays[0]?.method === 'HEAD',
+    { headers: res.headers, relays }
+  );
+
+  ({ res } = await planned(port, '/page', relayPlan('parts')));
+  const endedAt = Date.now() - 300;
+  check(
+    `${label}: relay: the answer streams, its first part long before its last`,
+    res.text === 'one\ntwo\n' && endedAt - res.firstAt > 1000,
+    { text: res.text, apart: endedAt - res.firstAt }
+  );
+
+  const steps = { response: [step('set', 'x-late', '1')] };
+  ({ res, report } = await planned(port, '/page', relayPlan('refused', {}, steps)));
+  check(
+    `${label}: relay: one DNA did not mark as served is WordPress's page, with the receipt and the other steps`,
+    res.json?.origin &&
+      res.headers['x-d3-edge'] === 'fail-open' &&
+      res.headers['payment-receipt'] === 'receipt-1' &&
+      res.headers['x-late'] === '1' &&
+      res.json.headers['x-d3-tier'] === 'claimed',
+    { headers: res.headers, text: res.text.slice(0, 200) }
+  );
+  if (reports) {
+    check(
+      `${label}: relay: and reports the relay as failed`,
+      report?.mode === 'fail-open' && outcomes(report) === 'request 0 failed,response 0 applied',
+      report
+    );
+  }
+
+  ({ res, relays } = await planned(port, '/page', relayPlan('refused'), { method: 'POST', body: 'a=1' }));
+  check(
+    `${label}: relay: a failed one that already sent a body is a 502, never sent to WordPress too`,
+    isUnavailable(res) && res.headers['payment-receipt'] === 'receipt-1' && relays.length === 1,
+    { status: res.status, text: res.text }
+  );
+  ({ res } = await planned(port, '/page', relayPlan('refused', { onFail: 'error' })));
+  check(`${label}: relay: so is any failed one DNA says to`, isUnavailable(res), res.text);
+
+  const started = Date.now();
+  ({ res } = await planned(port, '/page', relayPlan('silent', { budgetMs: 1000 })));
+  check(
+    `${label}: relay: one that never answers is given up when its budget ends`,
+    res.json?.origin && res.headers['x-d3-edge'] === 'fail-open' && Date.now() - started < 5000,
+    { took: Date.now() - started, headers: res.headers }
+  );
+
+  ({ res, relays, report } = await planned(port, '/page', relayPlan('page'), FORM));
+  check(
+    `${label}: relay: an upload PHP keeps no copy of goes to WordPress, and never to DNA`,
+    relays.length === 0 && res.json?.files?.[0] === 'f' && res.headers['x-d3-edge'] === 'pass',
+    { relays, headers: res.headers }
+  );
+  if (reports) {
+    check(
+      `${label}: relay: and reports the relay as unsupported`,
+      outcomes(report) === 'request 0 unsupported',
+      report
+    );
+  }
+
+  ({ res, relays } = await planned(port, '/page', relayPlan('page', { onFail: 'error' }), FORM));
+  check(
+    `${label}: relay: unless DNA says nothing else may answer`,
+    isUnavailable(res) && relays.length === 0,
+    { status: res.status, text: res.text }
+  );
+}
+
+const relayRule = (id, value, to, more = {}) => ({
+  id,
+  then: 'relay',
+  to,
+  match: { path: { op: 'exact', value } },
+  ...more,
+});
+const RELAY_PROFILE = {
+  id: 'p-relay',
+  rules: [
+    relayRule('page', '/relayed', 'page'),
+    relayRule('strict', '/strict', 'page', { onFail: 'error' }),
+    relayRule('refused', '/refused', 'refused'),
+    { id: 'own', then: 'relay', to: 'page', match: { path: { op: 'prefix', value: '/.well-known' } } },
+  ],
+};
+
+async function relayByRule(label, port, minutesPass) {
+  // Past the pause the failures above left; the first request then takes the host's call and brings the profile.
+  minutesPass();
+  await planned(port, '/page', { profile: RELAY_PROFILE });
+  let { res, relays, calls } = await planned(port, '/relayed', null);
+  check(
+    `${label}: relay rule: DNA answers with no decision call`,
+    res.text === '# from DNA' &&
+      res.headers['x-d3-edge'] === 'relay' &&
+      relays.length === 1 &&
+      calls.length === 0,
+    { headers: res.headers, calls: calls.length }
+  );
+  ({ res, relays, calls } = await planned(port, '/.well-known/robots', null));
+  check(
+    `${label}: relay rule: never answers for a well-known page`,
+    relays.length === 0 && calls.length === 1 && res.headers['x-d3-edge'] === 'pass',
+    { headers: res.headers, calls: calls.length }
+  );
+  ({ res, relays, calls } = await planned(port, '/relayed', null, FORM));
+  check(
+    `${label}: relay rule: an upload it cannot send whole takes the decision call instead`,
+    relays.length === 0 && calls.length === 1 && res.json?.files?.[0] === 'f',
+    { relays, calls: calls.length }
+  );
+  ({ res, relays, calls } = await planned(port, '/strict', null, FORM));
+  check(
+    `${label}: relay rule: or a 502 where nothing else may answer`,
+    isUnavailable(res) && relays.length === 0 && calls.length === 0,
+    { text: res.text, calls: calls.length }
+  );
+
+  ({ res, relays, calls } = await planned(port, '/refused?d3pay_handoff=x', null));
+  check(
+    `${label}: relay rule: a failed one is WordPress's page, without ours`,
+    relays.length === 1 &&
+      calls.length === 0 &&
+      res.json?.origin &&
+      res.headers['x-d3-edge'] === 'fail-open' &&
+      !res.json.url.includes('d3pay_'),
+    { headers: res.headers, url: res.json?.url }
+  );
+  ({ res, relays, calls } = await planned(port, '/relayed', null));
+  check(
+    `${label}: relay rule: and pauses the host's relays, so the next request takes the call`,
+    relays.length === 0 && calls.length === 1 && res.json?.origin,
+    { relays: relays.length, calls: calls.length }
+  );
+  minutesPass();
+  ({ relays, calls } = await planned(port, '/relayed', null));
+  check(
+    `${label}: relay rule: one request a minute takes the call, so a corrected profile can arrive`,
+    relays.length === 0 && calls.length === 1,
+    { relays: relays.length, calls: calls.length }
+  );
+  ({ res, relays } = await planned(port, '/relayed', null));
+  check(
+    `${label}: relay rule: and relays again after the pause`,
+    res.text === '# from DNA' && relays.length === 1,
+    res.text
+  );
+  minutesPass();
+  ({ res, relays, calls } = await planned(port, '/relayed?scenario=error500', null));
+  check(
+    `${label}: relay rule: and that turn relays after all when its call fails`,
+    res.text === '# from DNA' && relays.length === 1 && calls.length === 1,
+    { text: res.text, calls: calls.length }
+  );
+}
+
+/** Run with DNA_RELAY=false. */
+async function relayOff() {
+  const { port } = SITES.fpm;
+  await planned(port, '/page', { profile: RELAY_PROFILE });
+  let { res, relays, calls } = await planned(port, '/relayed', null);
+  check(
+    'relay off: a rule is skipped, so the request takes the call',
+    relays.length === 0 && calls.length === 1 && res.headers['x-d3-edge'] === 'pass',
+    { headers: res.headers, calls: calls.length }
+  );
+  let report;
+  ({ res, relays, report } = await planned(port, '/page', relayPlan('page'), {
+    method: 'POST',
+    body: 'a=1',
+  }));
+  check(
+    "relay off: a plan's request goes to WordPress, with any method",
+    relays.length === 0 &&
+      res.json?.body === 'a=1' &&
+      res.headers['x-d3-edge'] === 'pass' &&
+      outcomes(report) === 'request 0 unsupported',
+    { headers: res.headers, report }
+  );
+  ({ res, relays } = await planned(port, '/page', relayPlan('page', { onFail: 'error' })));
+  check(
+    'relay off: or is a 502 where nothing else may answer',
+    isUnavailable(res) && relays.length === 0,
+    res.text
+  );
+}
+
+/** Run with DNA_RELAY_CARRY=true. */
+async function relayCarry() {
+  const headers = {
+    authorization: 'Basic c2l0ZQ==',
+    'x-internal-token': 'keep-home',
+    cookie: `sid=private; theme=dark; wordpress_logged_in_${'a'.repeat(32)}=admin; __Host-d3pay=${session}`,
+  };
+  const { port } = SITES.fpm;
+  let { relays } = await planned(port, '/page', relayPlan('page', { carry: 'all' }), { headers });
+  const sent = relays[0]?.headers ?? {};
+  check(
+    "carry: both locks open, the visitor's login goes under its own name, and the cookies but ours and those kept back",
+    sent['x-d3-carry-authorization'] === headers.authorization &&
+      sent.authorization === 'Bearer test-key' &&
+      sent.cookie === 'theme=dark' &&
+      sent['x-internal-token'] === undefined,
+    sent
+  );
+  let res;
+  ({ res, relays } = await planned(port, '/page', relayPlan('page'), { headers }));
+  check(
+    'carry: nothing more goes where DNA did not ask',
+    res.headers['x-d3-edge'] === 'relay' &&
+      relays.length === 1 &&
+      relays[0]?.headers.cookie === undefined &&
+      relays[0]?.headers['x-d3-carry-authorization'] === undefined,
+    relays
+  );
+}
+
 const PHASES = {
   live,
   dead,
@@ -2068,6 +2410,9 @@ const PHASES = {
   profile,
   'profile-site': profileSite,
   plan,
+  relay,
+  'relay-off': relayOff,
+  'relay-carry': relayCarry,
 };
 await PHASES[phase]();
 console.log(`${phase}: ${passed} passed, ${failed} failed`);

@@ -1,6 +1,7 @@
 // Answers /v1/decision the way the worker would, one scenario per request
 // (picked by `scenario=` in the request's query), and records every decision
 // payload and outcome report it receives. GET /__log reads them back.
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createServer as createHttpServer } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
@@ -9,6 +10,7 @@ import { replySiteMcp } from '../../test/site-mcp.mjs';
 const decisions = [];
 const reports = [];
 const relays = [];
+const relayed = [];
 const PORT = Number(process.env.MOCK_PORT ?? 9010);
 
 const verdict = { tier: 'claimed', identity: 'test-bot' };
@@ -49,6 +51,25 @@ const VALUES_PROFILE = {
   sendValues: { headers: ['x-api-key'], cookies: ['session'] },
 };
 const askedAgain = new Set();
+
+const relayRule = (path, target) => ({
+  id: path.slice(1).replace('/', '-'),
+  then: 'relay',
+  match: { path: { op: 'prefix', value: path } },
+  ...target,
+});
+const RELAY_PROFILE = {
+  id: 'p5',
+  rules: [
+    relayRule('/docs', { to: 'markdown' }),
+    relayRule('/due/gone', { to: 'refuse' }),
+    relayRule('/due', { to: 'markdown' }),
+    relayRule('/gone', { to: 'refuse' }),
+    relayRule('/strict', { to: 'refuse', onFail: 'error' }),
+    { id: 'txt', then: 'relay', to: 'markdown', match: { path: { op: 'suffix', value: '.txt' } } },
+  ],
+};
+const relayTo = (to, more = {}) => ({ do: 'relay', to, ...more });
 
 const set = (name, value, more = {}) => ({ do: 'header.set', name, value, ...more });
 const RESPONSE_STEPS = [
@@ -212,6 +233,21 @@ const SCENARIOS = {
       { payment: { headers: paidHeaders } }
     ),
   planrefused: () => pass({ payment: { headers: paidHeaders }, plan: { response: 'header.set' } }),
+  relayprofile: () => pass({ profile: RELAY_PROFILE }),
+  relay: () => planned({ request: [relayTo('markdown')], response: RESPONSE_STEPS }),
+  relaypaid: () => planned({ request: [relayTo('markdown')] }, { payment: { headers: paidHeaders } }),
+  relayslow: () => planned({ request: [relayTo('slow')] }),
+  relaycut: () => planned({ request: [relayTo('cut')] }),
+  relaynotype: () => planned({ request: [relayTo('notype')] }),
+  relayrefuse: () =>
+    planned(
+      { request: [relayTo('refuse')], response: RESPONSE_STEPS },
+      { payment: { headers: paidHeaders } }
+    ),
+  relayunmarked: () => planned({ request: [relayTo('unmarked')] }),
+  relayhang: () => planned({ request: [relayTo('hang', { budgetMs: 1000 })] }),
+  relaystrict: () =>
+    planned({ request: [relayTo('refuse', { onFail: 'error' })] }, { payment: { headers: paidHeaders } }),
   againtwice: () => [200, { action: 'pass', again: {} }],
   // The profile the again carries names a credential; the second call then fails.
   againpaying: (payload) => {
@@ -221,6 +257,54 @@ const SCENARIOS = {
     return [200, { action: 'pass', again: {}, profile: AGAIN_PAYING_PROFILE }];
   },
 };
+
+const MARKDOWN = {
+  'x-d3-relay': 'served',
+  'content-type': 'text/markdown',
+  'cache-control': 'public, max-age=60',
+  'set-cookie': ['dna_a=1; Path=/', 'dna_b=2; Path=/'],
+};
+
+/** DNA's relay, one service per behaviour a visitor can meet. */
+const SERVICES = {
+  markdown: (res) => {
+    res.writeHead(200, { ...MARKDOWN, 'keep-alive': 'timeout=5' });
+    res.end('# From DNA\n');
+  },
+  notype: (res) => {
+    res.writeHead(404, { 'x-d3-relay': 'served' });
+    res.end();
+  },
+  slow: (res) => {
+    res.writeHead(200, MARKDOWN);
+    res.write('first\n');
+    setTimeout(() => res.end('last\n'), 1000);
+  },
+  cut: (res) => {
+    res.writeHead(200, MARKDOWN);
+    res.write('first\n');
+    setTimeout(() => res.destroy(), 100);
+  },
+  refuse: (res) => {
+    res.writeHead(421, { 'content-type': 'text/plain' });
+    res.end('not here');
+  },
+  unmarked: (res) => {
+    res.writeHead(200, { 'content-type': 'text/html' });
+    res.end('an error page');
+  },
+  hang: () => undefined,
+};
+
+function serveRelay(req, res, body) {
+  relayed.push({
+    method: req.method,
+    headers: req.headers,
+    bytes: body.length,
+    sha256: createHash('sha256').update(body).digest('hex'),
+  });
+  return SERVICES[req.headers['x-d3-relay-service']](res);
+}
 
 const server = process.env.TEST_KEY
   ? createHttpsServer({
@@ -236,13 +320,15 @@ server.on('request', (req, res) => {
     const text = Buffer.concat(chunks).toString('utf8');
     if (req.method === 'GET' && req.url === '/__log') {
       res.writeHead(200, { 'content-type': 'application/json' });
-      return res.end(JSON.stringify({ decisions, reports, relays }));
+      return res.end(JSON.stringify({ decisions, reports, relays, relayed }));
     }
 
     if (req.url === '/v1/site-mcp') {
       relays.push({ method: req.method, headers: req.headers, text });
       return replySiteMcp(req, res);
     }
+
+    if (req.url === '/v1/relay') return serveRelay(req, res, Buffer.concat(chunks));
 
     if (req.url === '/v1/report') {
       reports.push({ auth: req.headers.authorization, report: JSON.parse(text) });

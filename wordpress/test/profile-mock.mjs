@@ -1,11 +1,16 @@
 // Answers /v1/decision with the profiles run.mjs's profile phases need, one
 // scenario per request (`scenario=` in the request's query), and records each
 // decision call with the headers it came with. GET /__log reads them back. An
-// `x-test-decision` header is JSON laid over a pass, for the plan phases.
+// `x-test-decision` header is JSON laid over a pass, for the plan phases. Over
+// HTTPS too, which a relay needs: `to` names one of RELAYS.
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { createServer as createHttpsServer } from 'node:https';
 
 const decisions = [];
 const reports = [];
+const relays = [];
 const askedAgain = new Set();
 const verdict = { tier: 'claimed', identity: 'test-bot' };
 
@@ -96,19 +101,54 @@ const SCENARIOS = {
   error500: () => [500, { error: 'internal' }],
 };
 
-createServer((req, res) => {
+const SERVED = { 'x-d3-relay': 'served', 'content-type': 'text/markdown' };
+
+const RELAYS = {
+  page: (res) => {
+    res.writeHead(200, {
+      ...SERVED,
+      'set-cookie': ['dna=1; Path=/', 'dna2=2; Path=/'],
+      'cache-control': 'public, max-age=60',
+    });
+    res.end('# from DNA');
+  },
+  missing: (res) => {
+    res.writeHead(404, SERVED);
+    res.end('# not here');
+  },
+  parts: (res) => {
+    res.writeHead(200, SERVED);
+    res.write('one\n');
+    setTimeout(() => res.end('two\n'), 1500);
+  },
+  refused: (res) => {
+    res.writeHead(200, { 'content-type': 'text/html' });
+    res.end('an error page of the relay itself');
+  },
+  // Answers nothing, until the caller gives up.
+  silent: () => {},
+};
+
+const handle = (req, res) => {
   const chunks = [];
   req.on('data', (c) => chunks.push(c));
   req.on('end', async () => {
     if (req.method === 'GET' && req.url === '/__log') {
       res.writeHead(200, { 'content-type': 'application/json' });
-      return res.end(JSON.stringify({ decisions, reports }));
+      return res.end(JSON.stringify({ decisions, reports, relays }));
     }
 
     if (req.url === '/v1/report') {
       reports.push(JSON.parse(Buffer.concat(chunks).toString('utf8')));
       res.writeHead(202);
       return res.end();
+    }
+
+    if (req.url === '/v1/relay') {
+      const body = Buffer.concat(chunks);
+      const sha256 = createHash('sha256').update(body).digest('hex');
+      relays.push({ method: req.method, headers: req.headers, bytes: body.length, sha256 });
+      return RELAYS[req.headers['x-d3-relay-service']](res);
     }
 
     const payload = JSON.parse(Buffer.concat(chunks).toString('utf8'));
@@ -128,4 +168,11 @@ createServer((req, res) => {
     res.writeHead(status, { 'content-type': 'application/json' });
     res.end(JSON.stringify(body));
   });
-}).listen(Number(process.env.MOCK_PORT ?? 9011), process.env.MOCK_HOST ?? '127.0.0.1');
+};
+
+const host = process.env.MOCK_HOST ?? '127.0.0.1';
+createServer(handle).listen(Number(process.env.MOCK_PORT ?? 9011), host);
+createHttpsServer(
+  { cert: readFileSync(process.env.TEST_CERT), key: readFileSync(process.env.TEST_KEY) },
+  handle
+).listen(Number(process.env.MOCK_TLS_PORT ?? 9443), host);

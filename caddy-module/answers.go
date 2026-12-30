@@ -23,6 +23,7 @@ const (
 	modeFailClosed      = "fail-closed"
 	modeDisabled        = "disabled"
 	modeUnsampled       = "unsampled"
+	modeRelay           = "relay"
 	modePaymentRequired = "payment-required"
 	modePaymentRedirect = "payment-redirect"
 	modePaymentStub     = "payment-stub"
@@ -63,6 +64,7 @@ const (
 	// errorPaymentUnavailable answers a paying request whose call failed: never the page, as the charge may have landed.
 	errorPaymentUnavailable = "payment_unavailable"
 	errorStepUnavailable    = "step_unavailable"
+	errorRelayUnavailable   = "relay_unavailable"
 )
 
 // writeUnavailable carries the receipt, as the agent may have paid and the receipt is its proof.

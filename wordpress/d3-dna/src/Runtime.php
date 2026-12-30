@@ -9,7 +9,7 @@ namespace D3\Dna;
 final class Runtime
 {
     // Our build of this plugin. A copy you change sends a type of its own (PROTOCOL.md, Naming your adapter).
-    const DNA_ADAPTER = 'wordpress:1.5.0';
+    const DNA_ADAPTER = 'wordpress:1.6.0';
 
     const DECISION_MAX_BYTES = 4194304;
     const BODY_CHUNK = 65536;
@@ -111,20 +111,33 @@ final class Runtime
 
         $facts = Protocol::requestFacts($method, $target, $entries, $exclude);
         $profile = self::heldProfile($host);
-        $local = $profile === null ? Protocol::NO_LOCAL_OUTCOME : Protocol::localOutcome($profile, $facts, [
-            'blocks' => $settings['local_rules'],
-            'site_sample_rate' => $settings['chosen_by_site']['sample_rate'] ? $settings['sample_rate'] : null,
-        ]);
-        $local = ShopPolicy::shopOutcome($local, Protocol::pathOf($target), $settings['pay_link_path'], self::queryOf($target) !== '' || $_POST !== []);
+        $relayAt = Relay::endpoint($settings);
+        $outcomeOf = function ($relays) use ($settings, $profile, $facts, $target) {
+            $local = $profile === null ? Protocol::NO_LOCAL_OUTCOME : Protocol::localOutcome($profile, $facts, [
+                'blocks' => $settings['local_rules'],
+                'relays' => $relays,
+                'site_sample_rate' => $settings['chosen_by_site']['sample_rate'] ? $settings['sample_rate'] : null,
+            ]);
+            return ShopPolicy::shopOutcome($local, Protocol::pathOf($target), $settings['pay_link_path'], self::queryOf($target) !== '' || $_POST !== []);
+        };
+        $local = $outcomeOf($relayAt !== null && !self::relaysPaused($host));
+        // The visitor's own method, which a relay is sent with: `$method` is the one WordPress would serve.
+        $sentMethod = (string) ($_SERVER['REQUEST_METHOD'] ?? 'GET');
+        $body = null;
+        if ($local['kind'] === 'relay') {
+            $body = self::readBody($method, $byName['content-type'] ?? null);
+            // DNA decides instead, unless the rule says that nothing else may answer.
+            if (!self::canRelay($sentMethod, $body) && !Plan::isRequired(['do' => 'relay'] + $local['target'])) $local = $outcomeOf(false);
+        }
         // Not reported: the endpoint never hears of a local block.
         $rate = Protocol::sampleRateFor($local, $settings['sample_rate']);
-        $refresh = $local['kind'] === 'block'
+        $refresh = $local['kind'] === 'block' || $local['kind'] === 'relay'
             ? self::claimProfileRefresh($host)
             : Protocol::mayBeSkipped($rate, $byName, Protocol::pathOf($target)) && self::claimSampledCall($host, $profile !== null);
         if ($refresh) $rate = 1.0;
         if ($local['kind'] === 'block' && !$refresh) self::send(Protocol::localBlockAnswer($local['ruleId']));
 
-        $body = self::readBody($method, $byName['content-type'] ?? null);
+        $body = $body ?? self::readBody($method, $byName['content-type'] ?? null);
         $requestId = self::requestId();
 
         $request = [
@@ -180,6 +193,25 @@ final class Runtime
             register_shutdown_function([self::class, 'report']);
         });
 
+        $relayed = ['method' => $sentMethod, 'uri' => $target, 'host' => $host, 'ip' => $request['ip'], 'headers' => $byName, 'exclude' => $exclude];
+        // A relay rule's answer. Returns once WordPress is to serve, after a relay that failed.
+        $serveLocalRelay = function () use ($relayAt, $relayed, $local, $body, $mcp) {
+            self::$state['no_report'] = true;
+            $canRelay = self::canRelay($relayed['method'], $body);
+            if ($canRelay && self::relay($relayAt, $relayed, $local['target'], $body)) exit;
+
+            if (!$canRelay || !Relay::canFallBackToOrigin($relayed['method'], $local['target'])) {
+                self::sendWithPayment(Protocol::failClosedAnswer('relay_unavailable'));
+            }
+            if ($mcp['unreadable_credential']) self::send(Protocol::unreadableCallAnswer($mcp['unreadable_reason']));
+
+            self::passUndecided($mcp);
+        };
+        if ($local['kind'] === 'relay' && !$refresh) {
+            $serveLocalRelay();
+            return;
+        }
+
         if ($mcp !== null && $mcp['unreadable_credential']) {
             if ($refresh) self::giveBackTurn($host, $profile !== null);
             self::send(Protocol::unreadableCallAnswer($mcp['unreadable_reason']));
@@ -208,7 +240,12 @@ final class Runtime
         };
 
         // What a request gets when its call failed, or its plan is one this build must refuse.
-        $serveUndecided = function () use ($settings, $mcp, $refresh, $local, &$paying) {
+        $serveUndecided = function () use ($settings, $mcp, $refresh, $local, $serveLocalRelay, &$paying) {
+            if ($refresh && $local['kind'] === 'relay') {
+                $serveLocalRelay();
+                return;
+            }
+
             // An endpoint that did not answer is not told of a local block.
             $blockedRule = $refresh && $local['kind'] === 'block' ? $local['ruleId'] : null;
             if ($blockedRule !== null) self::$state['no_report'] = true;
@@ -217,9 +254,7 @@ final class Runtime
             if ($paying && $blockedRule === null) $answer = ShopPolicy::withRetryAdvice($answer, $settings['pay_link_path']);
             if ($answer !== null) self::sendWithPayment($answer);
 
-            self::toOrigin($mcp);
-            if (self::carriesPayment()) self::keepOutOfPageCaches();
-            self::passOn('fail-open');
+            self::passUndecided($mcp);
         };
 
         self::noteProfileCall($host, $profile !== null);
@@ -288,6 +323,22 @@ final class Runtime
         }
         if (Plan::isUnavailable($plan)) self::sendWithPayment(Protocol::failClosedAnswer('step_unavailable'));
 
+        $mode = 'pass';
+        $relay = Plan::requestRelay($plan['request']);
+        if ($relay !== null) {
+            $canRelay = $relayAt !== null && self::canRelay($sentMethod, $body);
+            $served = $canRelay && self::relay($relayAt, $relayed, $relay, $body);
+            self::noteRequestOutcomes($plan['request'], $served ? 'applied' : ($canRelay ? 'failed' : 'unsupported'));
+            if ($served) exit;
+
+            // Nothing was sent where this build cannot relay, so WordPress may still have any request.
+            $mayServe = $canRelay ? Relay::canFallBackToOrigin($sentMethod, $relay) : !Plan::isRequired($relay);
+            if (!$mayServe) self::sendWithPayment(Protocol::failClosedAnswer('relay_unavailable'));
+            if ($canRelay) $mode = 'fail-open';
+        } else {
+            self::noteRequestOutcomes($plan['request'], null);
+        }
+
         self::toOrigin($mcp);
         self::$state['response_steps'] = $plan['response'];
         if ($mcp !== null && $mcp['rpc'] !== null) {
@@ -306,7 +357,20 @@ final class Runtime
             $_SERVER['HTTP_X_D3_IDENTITY'] = is_string($verdict->identity ?? null) ? $verdict->identity : '';
         }
 
-        self::passOn('pass');
+        self::passOn($mode);
+    }
+
+    /** WordPress serves with no decision: its call failed, its plan was refused, or the relay in its place failed. */
+    private static function passUndecided($mcp)
+    {
+        self::toOrigin($mcp);
+        if (self::carriesPayment()) self::keepOutOfPageCaches();
+        self::passOn('fail-open');
+    }
+
+    private static function noteRequestOutcomes(array $steps, $relayed)
+    {
+        if (self::$state['step_outcomes'] !== null) self::$state['step_outcomes']['request'] = Plan::requestOutcomes($steps, $relayed);
     }
 
     /**
@@ -623,8 +687,10 @@ final class Runtime
         $names = false;
         $jsonrpc = false;
         $tail = '';
+        $size = 0;
         $chunk = $first;
         while ($chunk !== '' && $chunk !== false) {
+            $size += strlen($chunk);
             hash_update($digest, $chunk);
             if ($jsonCall || Protocol::opensJson($opening)) {
                 // The previous chunk's tail keeps a key split across two chunks findable.
@@ -638,7 +704,7 @@ final class Runtime
         }
         fclose($in);
 
-        return ['streamed' => [
+        return ['size' => $size, 'cut' => $size < (int) ($_SERVER['CONTENT_LENGTH'] ?? 0), 'streamed' => [
             'digest' => 'sha-256=:' . base64_encode(hash_final($digest, true)) . ':',
             'names_credential' => $names,
             'jsonrpc' => $jsonrpc && Protocol::opensJson($opening),
@@ -823,6 +889,71 @@ final class Runtime
         return $share;
     }
 
+    // ── The relay (relay.ts) ─────────────────────────────────────────────────
+
+    /** Whether the visitor's body can go to DNA whole: PHP keeps no bytes of a multipart form, and a visitor may leave midway. */
+    public static function canRelay($method, array $body)
+    {
+        return $method === 'GET' || $method === 'HEAD' || (empty($body['unavailable']) && empty($body['cut']));
+    }
+
+    /** Serves DNA's answer in place of WordPress's: true when it did. One that fails pauses the host's relays. */
+    private static function relay(array $endpoint, array $request, array $target, array $body)
+    {
+        $why = Relay::stream($endpoint, $request, $target, self::relayBody($request['method'], $body), [self::class, 'beginRelayed']);
+        if ($why === null) return true;
+
+        self::pauseRelays($request['host']);
+        self::logEvery('relay ' . $target['to'], 60, 'the relay to ' . $target['to'] . ' was not served (' . $why . '), so relays on ' . $request['host']
+            . ' stop for ' . Relay::PAUSE_S . ' s');
+        return false;
+    }
+
+    /** What Relay::stream() sends: the bytes held, or php://input read again past what is held. */
+    private static function relayBody($method, array $body)
+    {
+        if ($method === 'GET' || $method === 'HEAD') return null;
+
+        return isset($body['streamed']) ? ['stream' => fopen('php://input', 'rb'), 'size' => $body['size']] : ['data' => $body['data']];
+    }
+
+    /** DNA marked its answer as served: its status and headers, and the receipt of the plan that relayed. */
+    public static function beginRelayed($status, array $headers)
+    {
+        self::$state['mode'] = 'relay';
+        // No round trip to WordPress to report.
+        self::$state['decided_at'] = null;
+        // Seen in the body's writes instead, so the request ends in order and still reports.
+        ignore_user_abort(true);
+        if (function_exists('set_time_limit')) @set_time_limit(0);
+
+        self::closeOutputBuffers();
+        if (headers_sent()) return;
+
+        // DNA's bytes and its type go as they came.
+        foreach (['zlib.output_compression', 'default_mimetype', 'default_charset'] as $setting) @ini_set($setting, '');
+        header_remove();
+        foreach ($headers as $pair) header($pair[0] . ': ' . $pair[1], false);
+        // nginx holds an answer back in its buffers otherwise, and keeps this header to itself.
+        header('X-Accel-Buffering: no');
+        http_response_code($status);
+        self::decorate();
+        if (self::carriesPayment()) self::keepOutOfPageCaches();
+    }
+
+    /** Shared as the profile is: per host, for every PHP request on this server. */
+    private static function pauseRelays($host)
+    {
+        $key = Protocol::profileHostOf($host);
+        if ($key !== null) Memory::hold('relays paused ' . self::profileSlot($key), Relay::PAUSE_S);
+    }
+
+    public static function relaysPaused($host)
+    {
+        $key = Protocol::profileHostOf($host);
+        return $key !== null && Memory::holds('relays paused ' . self::profileSlot($key), Relay::PAUSE_S);
+    }
+
     // ── Answering ────────────────────────────────────────────────────────────
 
     /** As send(), with the receipt and cookies the decision carried. */
@@ -839,8 +970,7 @@ final class Runtime
             self::$state['answer'] = $answer;
         }
 
-        while (ob_get_level() > 0 && @ob_end_clean()) {
-        }
+        self::closeOutputBuffers();
         if (headers_sent($file, $line)) {
             self::logEvery('sent early', 3600, "output from $file:$line was sent before DNA ran, so DNA's blocks and payment answers go out with status 200. Remove that output, or move the wp-config.php include above it.");
         } else {
@@ -855,6 +985,12 @@ final class Runtime
         }
         if ($answer['body'] !== null) echo $answer['body'];
         exit;
+    }
+
+    private static function closeOutputBuffers()
+    {
+        while (ob_get_level() > 0 && @ob_end_clean()) {
+        }
     }
 
     // ── The response WordPress sends ─────────────────────────────────────────
