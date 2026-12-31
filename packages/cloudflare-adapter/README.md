@@ -111,6 +111,10 @@ On this path only, the Worker forwards a DNA Pay reader access token from
 include `Authorization` or `X-D3-Reader-Authorization` in `DNA_EXCLUDE_HEADERS`.
 Public tools remain available.
 
+When DNA marks a reader sign-in or scope challenge, the Worker returns
+`401` or `403` with `WWW-Authenticate` and an empty body. An adapter key
+failure returns `503` without a challenge.
+
 With `POLICY_WORKER`, the adapter leaves this path to the installation's
 existing routing. Requests can reach the origin or wrapped handler.
 

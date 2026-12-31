@@ -49,6 +49,10 @@ site credentials stay out of the [relay](../../PROTOCOL.md#same-site-mcp-relay).
 To keep the token back, include `Authorization` or `X-D3-Reader-Authorization`
 in `DNA_EXCLUDE_HEADERS` (`excludeHeaders`). Public tools remain available.
 
+When DNA marks a reader sign-in or scope challenge, the middleware returns
+`401` or `403` with `WWW-Authenticate` and an empty body. An adapter key
+failure returns `503` without a challenge.
+
 ## Sampling
 
 `DNA_SAMPLE_RATE` (`sampleRate`) sends only a share of requests for a

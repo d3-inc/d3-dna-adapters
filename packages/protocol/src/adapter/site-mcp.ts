@@ -86,9 +86,25 @@ function discardRelayResponse(response: Response, status: number): Response {
   return empty(status);
 }
 
+function readerChallenge(response: Response): string | null {
+  if (response.status !== 401 && response.status !== 403) return null;
+
+  if (response.headers.get('x-d3-reader-challenge') !== '1') return null;
+
+  const challenge = response.headers.get('www-authenticate');
+  return challenge && /^Bearer +\S/i.test(challenge) ? challenge : null;
+}
+
 async function siteMcpResponse(response: Response): Promise<Response> {
   const { status } = response;
   if (status === 202 || status === 204) return discardRelayResponse(response, status);
+
+  const challenge = readerChallenge(response);
+  if (challenge) {
+    const reply = discardRelayResponse(response, status);
+    reply.headers.set('www-authenticate', challenge);
+    return reply;
+  }
 
   // A redirect, login page or adapter auth error must never become a response on the site's origin.
   const type = mediaTypeOf(response.headers.get('content-type'));

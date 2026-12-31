@@ -963,6 +963,8 @@ describe('DNA at the adapter', () => {
 describe('same-site MCP', () => {
   const endpoint = 'https://news.example/.well-known/d3/mcp';
   const relay = 'https://policy.example/v1/site-mcp';
+  const challenge =
+    'Bearer resource_metadata="https://news.example/.well-known/oauth-protected-resource/.well-known/d3/mcp"';
   const settings = { DNA_ENDPOINT: 'https://policy.example/custom/decision?private=value' };
   const call = JSON.stringify({
     jsonrpc: '2.0',
@@ -995,6 +997,8 @@ describe('same-site MCP', () => {
           'cache-control': 'public',
           'access-control-allow-origin': '*',
           'x-d3-adapter-key': KEY,
+          'x-d3-reader-challenge': '1',
+          'www-authenticate': challenge,
           location: 'https://other.example',
         },
       })
@@ -1016,6 +1020,7 @@ describe('same-site MCP', () => {
         'x-forwarded-host': 'other.example',
         authorization: 'bearer d3pay_at_Reader-1',
         'x-d3-reader-authorization': 'Bearer d3pay_at_forged',
+        'x-d3-reader-challenge': '1',
         'x-d3-carry-authorization': 'Bearer browser',
         cookie: 'sid=private; __Host-d3pay=token',
         'cf-access-jwt-assertion': 'private',
@@ -1146,6 +1151,30 @@ describe('same-site MCP', () => {
   });
 
   it.each([
+    [401, 'invalid_token', null],
+    [403, 'insufficient_scope', 'private upstream details'],
+  ] as const)('returns only the marked reader challenge on %i', async (status, error, body) => {
+    const { site, siteCalls } = wrappedSite();
+    const authenticate = `${challenge}, error="${error}"`;
+    const headers = {
+      'x-d3-reader-challenge': '1',
+      'www-authenticate': authenticate,
+      'set-cookie': 'secret=1',
+      'cache-control': 'public',
+    };
+    vi.stubGlobal('fetch', async () => new Response(body, { status, headers }));
+
+    const response = await site.fetch!(post(), BASE_ENV, createExecutionContext());
+    expect(response.status).toBe(status);
+    expect(Object.fromEntries(response.headers)).toEqual({
+      'www-authenticate': authenticate,
+      'cache-control': 'no-store',
+    });
+    expect(response.body).toBeNull();
+    expect(siteCalls).toHaveLength(0);
+  });
+
+  it.each([
     ['missing route', () => new Response('Not Found', { status: 404 }), 404],
     [
       'disabled relay',
@@ -1166,6 +1195,7 @@ describe('same-site MCP', () => {
     expect(response.status).toBe(status);
     expect(response.headers.get('cache-control')).toBe('no-store');
     expect(response.headers.has('location')).toBe(false);
+    expect(response.headers.has('www-authenticate')).toBe(false);
     if (status === 503) expect(await response.text()).toBe('');
 
     expect(outbound).toHaveBeenCalledOnce();

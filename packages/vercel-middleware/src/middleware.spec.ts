@@ -873,6 +873,34 @@ describe('same-site MCP', () => {
     expect(h.nextCalls).toHaveLength(0);
   });
 
+  const challenge = 'Bearer resource_metadata="https://news.example/.well-known/oauth-protected-resource"';
+  it.each([
+    [401, '1', challenge, 401],
+    [403, '1', challenge, 403],
+    [401, null, challenge, 503],
+    [403, null, challenge, 503],
+    [403, '0', challenge, 503],
+    [401, '1', null, 503],
+    [401, '1', 'Basic realm="admin"', 503],
+  ] as const)(
+    'handles %i with marker %s and challenge %s',
+    async (status, marker, authenticate, expected) => {
+      const h = harness('throw');
+      const headers = new Headers();
+      if (marker) headers.set('x-d3-reader-challenge', marker);
+
+      if (authenticate) headers.set('www-authenticate', authenticate);
+      const fetchImpl = async () => new Response(null, { status, headers });
+      const mw = createD3Middleware(BASE_CONFIG, { ...h.deps, fetchImpl });
+      const res = await mw(new Request(url, { method: 'POST', headers: { 'x-d3-reader-challenge': '1' } }));
+      expect(res.status).toBe(expected);
+      expect(res.headers.get('www-authenticate')).toBe(expected === 503 ? null : challenge);
+      expect(res.body).toBeNull();
+      expect(h.nextCalls).toHaveLength(0);
+      expect(h.rewriteCalls).toHaveLength(0);
+    }
+  );
+
   it.each([
     [{ enabled: false }, 404],
     [{ excludeHeaders: 'Mcp-Session-Id' }, 404],

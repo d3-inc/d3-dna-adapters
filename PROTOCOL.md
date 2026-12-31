@@ -557,6 +557,13 @@ Mcp-Session-Id: <session returned by initialize>
   limiting. Pass the optional reader bearer separately to Pay for validation.
   Pay enforces the message limit and handles sessions. Keep the adapter key
   at the policy endpoint.
+- After authenticating the adapter, the policy endpoint sets
+  `X-D3-Reader-Challenge: 1` only on a reader `401` or `403` from Pay with a
+  Bearer challenge in `WWW-Authenticate`. Never copy the marker from a request
+  or set it on an adapter authentication error. Cloudflare Workers and Vercel
+  middleware return the marked status and challenge with `Cache-Control: no-store`
+  and an empty body. They discard the marker and any upstream body. Other
+  `401` or `403` relay responses become `503` without a challenge.
 - Return JSON as `application/json` with status `200`, `400`, `404`, `413`,
   `415` or `429`. Notifications return an empty `202` and session deletion
   an empty `204`. The adapter passes back only `Mcp-Session-Id`,
