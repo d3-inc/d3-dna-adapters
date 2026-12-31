@@ -11,7 +11,8 @@ const RELAY_TIMEOUT_MS = 30_000;
 
 const MCP_HEADERS = ['content-type', 'mcp-session-id', 'mcp-protocol-version'];
 const READER_AUTHORIZATION = 'x-d3-reader-authorization';
-const READER_TOKEN_PREFIX = 'd3pay_at_';
+// The 256-character limit includes the nine-character prefix.
+const READER_TOKEN = /^d3pay_at_[A-Za-z0-9_-]{1,247}$/;
 
 interface SiteMcpRelay {
   url: string;
@@ -60,8 +61,8 @@ function readerAuthorization(request: Request, excluded: readonly string[]): str
   const authorization = request.headers.get('authorization');
   if (!authorization || new URL(request.url).pathname !== SITE_MCP_PATH) return null;
 
-  const token = /^Bearer +([a-zA-Z0-9_-]{1,256})$/i.exec(authorization)?.[1];
-  if (!token?.startsWith(READER_TOKEN_PREFIX) || token === READER_TOKEN_PREFIX) return null;
+  const token = /^Bearer +(\S+)$/i.exec(authorization)?.[1];
+  if (!token || !READER_TOKEN.test(token)) return null;
 
   return `Bearer ${token}`;
 }

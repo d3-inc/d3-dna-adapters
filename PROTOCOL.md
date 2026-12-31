@@ -611,7 +611,8 @@ Which requests skip the draw:
 | The host's [call a minute](#the-profile) | If you hold profiles | Skipped requests never learn that a page is priced now.      |
 
 Adapters serving DNA's site endpoints always handle `/.well-known/d3/*`
-and `/.well-known/poppy.json` outside the draw. For site MCP, also exempt
+and `/.well-known/poppy.json` outside the draw. The Cloudflare Worker,
+Vercel Routing Middleware and Lambda@Edge adapters also exempt
 `/.well-known/oauth-protected-resource` and all its subpaths, including
 `/.well-known/oauth-protected-resource/.well-known/d3/mcp`. Use the original
 request path before rewrites. Checks, payment links and OAuth discovery

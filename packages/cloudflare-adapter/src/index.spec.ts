@@ -1184,7 +1184,11 @@ describe('same-site MCP', () => {
     ],
     ['older policy endpoint', () => Response.json({ error: 'not-found' }, { status: 404 }), 404],
     ['redirect', () => Response.redirect('https://other.example', 307), 503],
-    ['key refusal', () => Response.json({ error: 'revoked' }, { status: 401 }), 503],
+    [
+      'key refusal',
+      () => Response.json({ error: 'revoked' }, { status: 401, headers: { 'www-authenticate': challenge } }),
+      503,
+    ],
     ['backend error', () => new Response('private', { status: 500 }), 503],
     ['unexpected HTML', () => new Response('<html>', { headers: { 'content-type': 'text/html' } }), 503],
     ['network failure', () => Promise.reject(new Error('offline')), 503],
