@@ -833,7 +833,7 @@ describe('same-site MCP', () => {
     expect(h.policyCalls[0].body).toMatchObject({ supportsSiteMcp: true });
   });
 
-  it('relays a tool call before sampling with the Vercel address and no visitor credentials', async () => {
+  it('relays a tool call before sampling with the Vercel address and a separate reader bearer', async () => {
     const h = harness('throw');
     const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const sent = new Request(input, init);
@@ -841,6 +841,7 @@ describe('same-site MCP', () => {
       expect(sent.redirect).toBe('manual');
       expect(Object.fromEntries(sent.headers)).toEqual({
         authorization: 'Bearer ' + KEY,
+        'x-d3-reader-authorization': 'Bearer d3pay_at_reader',
         'content-type': 'application/json',
         'mcp-session-id': 'session',
         'x-d3-site-host': 'news.example',
@@ -859,7 +860,8 @@ describe('same-site MCP', () => {
           'cf-connecting-ip': 'spoof',
           'x-d3-real-ip': 'spoof',
           cookie: 'sid=secret',
-          authorization: 'secret',
+          authorization: 'Bearer d3pay_at_reader',
+          'x-d3-reader-authorization': 'Bearer d3pay_at_forged',
         },
         body: '{"method":"tools/call"}',
       })

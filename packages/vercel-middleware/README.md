@@ -43,6 +43,12 @@ On HTTPS sites using the default port, DNA can advertise
 reserves this path even when disabled. It never forwards these calls to your
 app. Your own MCP server can still use `withD3Mcp` on a separate route.
 
+On the reserved path only, the middleware forwards a DNA Pay reader access
+token from `Authorization` separately from the adapter key. Site cookies and
+site credentials stay out of the [relay](../../PROTOCOL.md#same-site-mcp-relay).
+To keep the token back, include `Authorization` or `X-D3-Reader-Authorization`
+in `DNA_EXCLUDE_HEADERS` (`excludeHeaders`). Public tools remain available.
+
 ## Sampling
 
 `DNA_SAMPLE_RATE` (`sampleRate`) sends only a share of requests for a
@@ -81,7 +87,7 @@ of yours needs it. The middleware sends it with the decision call
 
 ## What reaches DNA, and the origin
 
-Request headers and cookie names reach DNA so rules can read them,
+On ordinary decisions request headers and cookie names reach DNA so rules can read them,
 except `Authorization`, `Proxy-Authorization` and anything listed in
 `DNA_EXCLUDE_HEADERS` or `DNA_EXCLUDE_COOKIES` (`excludeHeaders`,
 `excludeCookies`). DNA reads them

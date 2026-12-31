@@ -1014,7 +1014,9 @@ describe('same-site MCP', () => {
         'x-d3-site-host': 'other.example',
         'x-d3-real-ip': '192.0.2.2',
         'x-forwarded-host': 'other.example',
-        authorization: 'Bearer browser',
+        authorization: 'bearer d3pay_at_Reader-1',
+        'x-d3-reader-authorization': 'Bearer d3pay_at_forged',
+        'x-d3-carry-authorization': 'Bearer browser',
         cookie: 'sid=private; __Host-d3pay=token',
         'cf-access-jwt-assertion': 'private',
         'payment-authorization': 'Payment private',
@@ -1034,6 +1036,7 @@ describe('same-site MCP', () => {
     expect(await sent.text()).toBe(call);
     expect(Object.fromEntries(sent.headers)).toEqual({
       authorization: `Bearer ${KEY}`,
+      'x-d3-reader-authorization': 'Bearer d3pay_at_Reader-1',
       'x-d3-site-host': 'news.example',
       'x-d3-real-ip': '203.0.113.5',
       'content-type': 'application/json',
@@ -1052,6 +1055,27 @@ describe('same-site MCP', () => {
     });
   });
 
+  it.each([
+    ['Bearer browser', ''],
+    ['Basic d3pay_at_reader', ''],
+    ['Bearer d3pay_rt_refresh', ''],
+    ['Bearer D3PAY_AT_reader', ''],
+    ['Bearer d3pay_at_', ''],
+    ['Bearer d3pay_at_reader, Bearer other', ''],
+    ['Bearer d3pay_at_' + 'a'.repeat(248), ''],
+    ['Bearer d3pay_at_reader', 'Authorization'],
+    ['Bearer d3pay_at_reader', 'X-D3-Reader-Authorization'],
+  ])('omits the reader bearer for %s with exclusions "%s"', async (authorization, excluded) => {
+    const outbound = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => Response.json({}));
+    vi.stubGlobal('fetch', outbound);
+    const request = post({ authorization, 'x-d3-reader-authorization': 'Bearer d3pay_at_forged' });
+    const response = await run(request, { DNA_EXCLUDE_HEADERS: excluded });
+    expect(response.status).toBe(200);
+    const sent = new Request(...outbound.mock.calls[0]);
+    expect(sent.headers.get('authorization')).toBe(`Bearer ${KEY}`);
+    expect(sent.headers.has('x-d3-reader-authorization')).toBe(false);
+  });
+
   it('keeps the session on DELETE, with no body or excluded headers, and preserves an empty 204', async () => {
     const outbound = vi.fn(
       async (_input: RequestInfo | URL, _init?: RequestInit) => new Response(null, { status: 204 })
@@ -1061,7 +1085,11 @@ describe('same-site MCP', () => {
       siteRequest({
         url: endpoint,
         method: 'DELETE',
-        headers: { 'mcp-session-id': 'session', 'user-agent': 'private' },
+        headers: {
+          'mcp-session-id': 'session',
+          'user-agent': 'private',
+          'x-d3-reader-authorization': 'Bearer d3pay_at_forged',
+        },
         body: 'discard',
       }),
       { DNA_EXCLUDE_HEADERS: 'User-Agent' }
@@ -1075,6 +1103,7 @@ describe('same-site MCP', () => {
     expect(sent.body).toBeNull();
     expect(sent.headers.get('mcp-session-id')).toBe('session');
     expect(sent.headers.has('user-agent')).toBe(false);
+    expect(sent.headers.has('x-d3-reader-authorization')).toBe(false);
   });
 
   it.each([
@@ -1311,7 +1340,8 @@ describe('same-site MCP', () => {
     'keeps %s on the ordinary metadata-only decision path',
     async (path) => {
       const log = stubOutbound({ action: 'pass' });
-      await run(post({}, 'https://news.example' + path));
+      await run(post({ authorization: 'Bearer d3pay_at_secret' }, 'https://news.example' + path));
+      expect(log.policyCalls[0].headers.has('x-d3-reader-authorization')).toBe(false);
       expect(log.policyCalls[0].payload.mcp).toEqual({
         method: 'tools/call',
         tool: 'get_fetch_url',

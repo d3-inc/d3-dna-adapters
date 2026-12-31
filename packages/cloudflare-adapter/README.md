@@ -102,9 +102,14 @@ requests on the reserved path to your origin or wrapped handler. It returns
 This requires [relay support](../../PROTOCOL.md#same-site-mcp-relay) on your
 DNA policy endpoint. DNA decides when to advertise the URL. The Worker uses
 the existing key and sends the MCP message directly to the policy endpoint's
-relay, without site cookies, browser credentials, sampling or reporting.
+relay, without site cookies, site credentials, sampling or reporting.
 The Worker waits up to 30 seconds for the complete reply and buffers up to
 4 MiB. A timeout or a larger reply returns `503`.
+
+On this path only, the Worker forwards a DNA Pay reader access token from
+`Authorization` separately from the adapter key. To keep the token back,
+include `Authorization` or `X-D3-Reader-Authorization` in `DNA_EXCLUDE_HEADERS`.
+Public tools remain available.
 
 With `POLICY_WORKER`, the adapter leaves this path to the installation's
 existing routing. Requests can reach the origin or wrapped handler.

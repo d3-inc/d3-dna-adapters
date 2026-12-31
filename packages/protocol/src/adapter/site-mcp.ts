@@ -9,6 +9,8 @@ export const SITE_MCP_PATH = '/.well-known/d3/mcp';
 const RELAY_TIMEOUT_MS = 30_000;
 
 const MCP_HEADERS = ['content-type', 'mcp-session-id', 'mcp-protocol-version'];
+const READER_AUTHORIZATION = 'x-d3-reader-authorization';
+const READER_TOKEN_PREFIX = 'd3pay_at_';
 
 interface SiteMcpRelay {
   url: string;
@@ -40,6 +42,18 @@ interface RelayOptions {
   fetchImpl?: typeof fetch;
 }
 
+function readerAuthorization(request: Request, excluded: readonly string[]): string | null {
+  if (excluded.includes('authorization') || excluded.includes(READER_AUTHORIZATION)) return null;
+
+  const authorization = request.headers.get('authorization');
+  if (!authorization || new URL(request.url).pathname !== SITE_MCP_PATH) return null;
+
+  const token = /^Bearer +([a-zA-Z0-9_-]{1,256})$/i.exec(authorization)?.[1];
+  if (!token?.startsWith(READER_TOKEN_PREFIX) || token === READER_TOKEN_PREFIX) return null;
+
+  return `Bearer ${token}`;
+}
+
 function relayHeaders(
   request: Request,
   host: string,
@@ -53,6 +67,9 @@ function relayHeaders(
 
     headers.set(name, value);
   }
+
+  const reader = readerAuthorization(request, relay.excluded);
+  if (reader) headers.set(READER_AUTHORIZATION, reader);
 
   if (ip && !relay.excluded.includes(ipHeader)) headers.set('x-d3-real-ip', ip);
   return headers;
