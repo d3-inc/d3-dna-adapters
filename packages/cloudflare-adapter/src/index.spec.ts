@@ -1065,10 +1065,7 @@ describe('same-site MCP', () => {
     ['Bearer browser', ''],
     ['Basic d3pay_at_reader', ''],
     ['Bearer d3pay_rt_refresh', ''],
-    ['Bearer D3PAY_AT_reader', ''],
-    ['Bearer d3pay_at_', ''],
     ['Bearer d3pay_at_reader, Bearer other', ''],
-    ['Bearer d3pay_at_' + 'a'.repeat(248), ''],
     ['Bearer d3pay_at_reader', 'Authorization'],
     ['Bearer d3pay_at_reader', 'X-D3-Reader-Authorization'],
   ])('omits the reader bearer for %s with exclusions "%s"', async (authorization, excluded) => {

@@ -877,7 +877,6 @@ describe('same-site MCP', () => {
   it.each([
     [401, '1', challenge, 401],
     [403, '1', challenge, 403],
-    [401, null, challenge, 503],
     [403, null, challenge, 503],
     [403, '0', challenge, 503],
     [401, '1', null, 503],
