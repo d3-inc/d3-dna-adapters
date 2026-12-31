@@ -33,8 +33,12 @@ map the earlier `POLICY_*` names, which are still read.
 
 ## DNA Pay MCP
 
-Keep `/.well-known/d3/*` and `/.well-known/poppy.json` in your matcher, as
-the default does. On HTTPS sites using the default port, DNA can advertise
+The default matcher covers DNA Pay and OAuth discovery. If you use a custom
+matcher, include `/.well-known/d3/*`, `/.well-known/poppy.json` and
+`/.well-known/oauth-protected-resource` with all its subpaths, including
+`/.well-known/oauth-protected-resource/.well-known/d3/mcp`.
+
+On HTTPS sites using the default port, DNA can advertise
 `https://<site>/.well-known/d3/mcp` for paid page access. The middleware
 reserves this path even when disabled. It never forwards these calls to your
 app. Your own MCP server can still use `withD3Mcp` on a separate route.
@@ -44,7 +48,7 @@ app. Your own MCP server can still use `withD3Mcp` on a separate route.
 `DNA_SAMPLE_RATE` (`sampleRate`) sends only a share of requests for a
 decision, as 1/n (`0.25` sends 1 in 4; `0.3` is read as 1 in 3). The rest
 continue to the site, credentials stripped, tagged `x-d3-edge: unsampled`.
-Signed requests, payments, `/.well-known/d3/*` and `/.well-known/poppy.json`
+Signed requests, payments and the [DNA Pay MCP paths](#dna-pay-mcp) above
 always bypass sampling. Each decision call states its rate in
 `x-d3-sample-rate`, so DNA scales the dashboard counts back up
 ([protocol](../../PROTOCOL.md#sampling)). Once a minute per host one request takes

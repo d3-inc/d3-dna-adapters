@@ -115,7 +115,9 @@ existing routing. Requests can reach the origin or wrapped handler.
 (`0.25` sends 1 in 4; `0.3` is read as 1 in 3). The rest go straight to the
 origin, credentials stripped, tagged `x-d3-edge: unsampled`. Signed requests,
 payments (including an MCP call's `_meta`), `/.well-known/d3/*` and
-`/.well-known/poppy.json` always bypass sampling. Each decision call states
+`/.well-known/poppy.json` always bypass sampling. The same applies to
+`/.well-known/oauth-protected-resource` and all its subpaths.
+Each decision call states
 its rate in `x-d3-sample-rate`, so DNA scales the dashboard counts back up
 ([protocol](../../PROTOCOL.md#sampling)). Once a minute per host one request takes
 the call whatever the draw says, and so does the first after a start, so a

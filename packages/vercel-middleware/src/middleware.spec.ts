@@ -822,9 +822,12 @@ describe('same-site MCP', () => {
   const path = '/.well-known/d3/mcp';
   const url = 'https://news.example' + path;
 
-  it('matches the reserved path and advertises the relay on ordinary decisions', async () => {
+  it('matches the MCP and OAuth metadata paths and advertises the relay', async () => {
     const { config } = await import('./index');
-    expect(new RegExp('^' + config.matcher + '$').test(path)).toBe(true);
+    const matcher = new RegExp('^' + config.matcher + '$');
+    expect(matcher.test(path)).toBe(true);
+    expect(matcher.test('/.well-known/oauth-protected-resource')).toBe(true);
+    expect(matcher.test('/.well-known/oauth-protected-resource' + path)).toBe(true);
     const h = harness({ action: 'pass' });
     await createD3Middleware(BASE_CONFIG, h.deps)(siteRequest());
     expect(h.policyCalls[0].body).toMatchObject({ supportsSiteMcp: true });

@@ -3,6 +3,8 @@ import type { LocalOutcome } from './local-rules';
 /** The decision call's statement of the rate the request was drawn at; the worker counts the request `1 / rate` times. */
 export const SAMPLE_RATE_HEADER = 'x-d3-sample-rate';
 
+const OAUTH_RESOURCE_METADATA = '/.well-known/oauth-protected-resource';
+
 /**
  * Whether to send this request for a decision, at `rate`: the rate to report for a sent request, `1` for one
  * that is always sent, or `null` to skip it. A paying request is never skipped (that would serve a paid page
@@ -27,5 +29,10 @@ function isSigned(request: Request): boolean {
 }
 
 function isDnaEndpoint(path: string): boolean {
-  return path.startsWith('/.well-known/d3/') || path === '/.well-known/poppy.json';
+  return (
+    path.startsWith('/.well-known/d3/') ||
+    path === '/.well-known/poppy.json' ||
+    path === OAUTH_RESOURCE_METADATA ||
+    path.startsWith(OAUTH_RESOURCE_METADATA + '/')
+  );
 }

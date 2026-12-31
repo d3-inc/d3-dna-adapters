@@ -587,9 +587,11 @@ Which requests skip the draw:
 | The host's [call a minute](#the-profile) | If you hold profiles | Skipped requests never learn that a page is priced now.      |
 
 Adapters serving DNA's site endpoints always handle `/.well-known/d3/*`
-and `/.well-known/poppy.json` outside the draw. Use the original request
-path before rewrites. A check or payment link issued on a fully covered
-page must keep working even when the site samples other paths.
+and `/.well-known/poppy.json` outside the draw. For site MCP, also exempt
+`/.well-known/oauth-protected-resource` and all its subpaths, including
+`/.well-known/oauth-protected-resource/.well-known/d3/mcp`. Use the original
+request path before rewrites. Checks, payment links and OAuth discovery
+must keep working even when the site samples other paths.
 Send rate `1` on these decisions when sampling is configured. The MCP
 relay still runs directly, without a decision.
 
