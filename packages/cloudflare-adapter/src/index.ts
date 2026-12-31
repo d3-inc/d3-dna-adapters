@@ -39,7 +39,7 @@ import {
   presentsProfileCredential,
   sendReport,
   servedByRelay,
-  isSiteMcpOrigin,
+  addSiteMcpCapabilities,
   serveSiteMcp,
   SITE_MCP_PATH,
   siteMcpRelay,
@@ -91,18 +91,13 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
   return async (request: Request, env: E, ctx: ExecutionContext): Promise<Response> => {
     const settings = readAdapterSettings((name) => envSetting(env, name));
     const url = new URL(request.url);
-    let supportsSiteMcp = false;
-    if (!env.POLICY_WORKER) {
-      const relay = siteMcpRelay(settings);
-      // Reserve this path even when DNA is off so payment handoffs never reach the origin.
-      if (url.pathname === SITE_MCP_PATH) {
-        return serveSiteMcp(request, url, relay, {
-          ipHeader: 'cf-connecting-ip',
-          ip: request.headers.get('cf-connecting-ip') ?? undefined,
-        });
-      }
-
-      supportsSiteMcp = relay !== null && isSiteMcpOrigin(url);
+    const siteMcp = env.POLICY_WORKER ? null : siteMcpRelay(settings);
+    // Reserve this path even when DNA is off so payment handoffs never reach the origin.
+    if (!env.POLICY_WORKER && url.pathname === SITE_MCP_PATH) {
+      return serveSiteMcp(request, url, siteMcp, {
+        ipHeader: 'cf-connecting-ip',
+        ip: request.headers.get('cf-connecting-ip') ?? undefined,
+      });
     }
 
     const policy = policyTransport(env, settings);
@@ -209,7 +204,7 @@ function createEnforcedFetch<E extends Env>(originFetch: OriginFetch<E>): FetchH
         sendBody,
         bodyAllowed: settings.sendBody,
       });
-      if (supportsSiteMcp) extracted.payload.supportsSiteMcp = true;
+      addSiteMcpCapabilities(extracted.payload, url, siteMcp);
 
       if (held) extracted.payload.profileId = held.id;
 

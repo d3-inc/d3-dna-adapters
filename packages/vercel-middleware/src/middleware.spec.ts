@@ -830,7 +830,7 @@ describe('same-site MCP', () => {
     expect(matcher.test('/.well-known/oauth-protected-resource' + path)).toBe(true);
     const h = harness({ action: 'pass' });
     await createD3Middleware(BASE_CONFIG, h.deps)(siteRequest());
-    expect(h.policyCalls[0].body).toMatchObject({ supportsSiteMcp: true });
+    expect(h.policyCalls[0].body).toMatchObject({ supportsSiteMcp: true, supportsSiteMcpOAuth: true });
   });
 
   it('relays a tool call before sampling with the Vercel address and a separate reader bearer', async () => {
@@ -919,7 +919,18 @@ describe('same-site MCP', () => {
     const h = harness({ action: 'pass' });
     await createD3Middleware(BASE_CONFIG, h.deps)(siteRequest('https://news.example:8443/'));
     await createD3Middleware({ ...BASE_CONFIG, excludeHeaders: 'Mcp-Session-Id' }, h.deps)(siteRequest());
-    for (const { body } of h.policyCalls) expect(body).not.toHaveProperty('supportsSiteMcp');
+    for (const { body } of h.policyCalls) {
+      expect(body).not.toHaveProperty('supportsSiteMcp');
+      expect(body).not.toHaveProperty('supportsSiteMcpOAuth');
+    }
+  });
+
+  it('advertises only public MCP when the site excludes the reader header', async () => {
+    const h = harness({ action: 'pass' });
+    const config = { ...BASE_CONFIG, excludeHeaders: 'X-D3-Reader-Authorization' };
+    await createD3Middleware(config, h.deps)(siteRequest());
+    expect(h.policyCalls[0].body).toHaveProperty('supportsSiteMcp', true);
+    expect(h.policyCalls[0].body).not.toHaveProperty('supportsSiteMcpOAuth');
   });
 
   it('leaves time to return a response within the Edge deadline', async () => {

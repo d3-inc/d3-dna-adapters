@@ -47,7 +47,8 @@ On the reserved path only, the middleware forwards a DNA Pay reader access
 token from `Authorization` separately from the adapter key. Site cookies and
 site credentials stay out of the [relay](../../PROTOCOL.md#same-site-mcp-relay).
 To keep the token back, include `Authorization` or `X-D3-Reader-Authorization`
-in `DNA_EXCLUDE_HEADERS` (`excludeHeaders`). Public tools remain available.
+in `DNA_EXCLUDE_HEADERS` (`excludeHeaders`). Either exclusion makes the middleware
+omit `supportsSiteMcpOAuth` from decision calls. Public tools remain available.
 
 When DNA marks a reader sign-in or scope challenge, the middleware returns
 `401` or `403` with `WWW-Authenticate` and an empty body. An adapter key

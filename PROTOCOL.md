@@ -89,6 +89,7 @@ build can do, and that site's visitors pay for it.
 | `timestamp`                        | ISO-8601 or epoch sec           | no       | When you observed the request. Informational.                                                                                         |
 | `adapterSet`                       | positive integer                | no       | What you do with the answer — see **Declaring what you can do**. Absent means nothing.                                                |
 | `supportsSiteMcp`                  | `true`                          | no       | This install can serve the [same-site MCP relay](#same-site-mcp-relay) on this origin.                                                |
+| `supportsSiteMcpOAuth`             | `true`                          | no       | The same-site MCP relay can forward DNA Pay reader tokens and return OAuth challenges.                                                |
 | `profileId`                        | string                          | no       | The id of the [profile](#the-profile) you hold for this host. Absent when you hold none.                                              |
 | `again`                            | `true`                          | no       | This call answers an [`again`](#again).                                                                                               |
 | `body`                             | object                          | no       | The request's [body](#the-request-body), or why it was kept back. Absent unless DNA asked or the site keeps bodies back.              |
@@ -504,6 +505,13 @@ decisions when the site uses HTTPS on the default port and the adapter has
 an API key and HTTPS policy endpoint. Older endpoints ignore the field. Its absence
 means no public relay support, regardless of `adapterSet`, build version or
 visitor headers. Service bindings keep their own routing and capability checks.
+
+Cloudflare Workers and Vercel middleware also send `supportsSiteMcpOAuth: true`
+when they send `supportsSiteMcp: true` and the site allows both `Authorization`
+and `X-D3-Reader-Authorization`. This describes the install even on anonymous
+requests. Require both flags before advertising reader sign-in on the site.
+If the OAuth flag is absent, keep public tools available on the relay and
+use hosted sign-in where available.
 
 Caddy uses the same relay with its [forward-auth signal](#revision-2).
 It streams JSON responses through its payment gateway with a 30-second

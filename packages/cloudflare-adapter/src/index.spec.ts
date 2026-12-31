@@ -118,6 +118,7 @@ describe('enforcement', () => {
       ip: '203.0.113.7',
       adapterSet: ADAPTER_SET,
       supportsSiteMcp: true,
+      supportsSiteMcpOAuth: true,
     });
     expect(call.payload.headers['user-agent']).toBe('GPTBot/1.0');
   });
@@ -1321,8 +1322,18 @@ describe('same-site MCP', () => {
       const log = stubOutbound({ action: 'pass' });
       await run(siteRequest({ url }));
       expect(log.policyCalls[0].payload).not.toHaveProperty('supportsSiteMcp');
+      expect(log.policyCalls[0].payload).not.toHaveProperty('supportsSiteMcpOAuth');
     }
   );
+
+  it('advertises only public MCP when the site excludes Authorization', async () => {
+    const log = stubOutbound({ action: 'pass' });
+    await run(siteRequest({ headers: { supportsSiteMcpOAuth: 'true' } }), {
+      DNA_EXCLUDE_HEADERS: 'Authorization',
+    });
+    expect(log.policyCalls[0].payload.supportsSiteMcp).toBe(true);
+    expect(log.policyCalls[0].payload).not.toHaveProperty('supportsSiteMcpOAuth');
+  });
 
   it('does not advertise an unauthenticated install even if the visitor claims support', async () => {
     const log = stubOutbound({ action: 'pass' });
@@ -1360,7 +1371,9 @@ describe('same-site MCP', () => {
     expect(outbound).not.toHaveBeenCalled();
     const decision = binding.calls.find((r) => pathOf(r) === '/v1/decision');
     expect(decision?.headers.get('authorization')).toBe(`Bearer ${KEY}`);
-    expect(await decision!.json()).not.toHaveProperty('supportsSiteMcp');
+    const payload = await decision!.json();
+    expect(payload).not.toHaveProperty('supportsSiteMcp');
+    expect(payload).not.toHaveProperty('supportsSiteMcpOAuth');
     expect(siteCalls).toHaveLength(1);
     expect(siteCalls[0].url).toBe(endpoint);
     expect(siteCalls[0].headers.has('authorization')).toBe(false);

@@ -109,7 +109,8 @@ The Worker waits up to 30 seconds for the complete reply and buffers up to
 On this path only, the Worker forwards a DNA Pay reader access token from
 `Authorization` separately from the adapter key. To keep the token back,
 include `Authorization` or `X-D3-Reader-Authorization` in `DNA_EXCLUDE_HEADERS`.
-Public tools remain available.
+Either exclusion makes the Worker omit `supportsSiteMcpOAuth` from decision
+calls. Public tools remain available.
 
 When DNA marks a reader sign-in or scope challenge, the Worker returns
 `401` or `403` with `WWW-Authenticate` and an empty body. An adapter key

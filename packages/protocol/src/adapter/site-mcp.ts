@@ -1,3 +1,4 @@
+import type { RequestPayload } from '../types';
 import type { AdapterSettings } from './adapter-settings';
 import { MCP_METHOD_HEADER, MCP_NAME_HEADER } from './forwarding.constants';
 import { readMcpRelayBody } from './mcp-response';
@@ -35,6 +36,17 @@ export function isSiteMcpOrigin(url: URL): boolean {
   return url.protocol === 'https:' && url.port === '';
 }
 
+function allowsReaderAuthorization(excluded: readonly string[]): boolean {
+  return !excluded.includes('authorization') && !excluded.includes(READER_AUTHORIZATION);
+}
+
+export function addSiteMcpCapabilities(payload: RequestPayload, url: URL, relay: SiteMcpRelay | null): void {
+  if (!relay || !isSiteMcpOrigin(url)) return;
+
+  payload.supportsSiteMcp = true;
+  if (allowsReaderAuthorization(relay.excluded)) payload.supportsSiteMcpOAuth = true;
+}
+
 interface RelayOptions {
   ip?: string;
   ipHeader: 'cf-connecting-ip' | 'x-real-ip';
@@ -43,7 +55,7 @@ interface RelayOptions {
 }
 
 function readerAuthorization(request: Request, excluded: readonly string[]): string | null {
-  if (excluded.includes('authorization') || excluded.includes(READER_AUTHORIZATION)) return null;
+  if (!allowsReaderAuthorization(excluded)) return null;
 
   const authorization = request.headers.get('authorization');
   if (!authorization || new URL(request.url).pathname !== SITE_MCP_PATH) return null;
