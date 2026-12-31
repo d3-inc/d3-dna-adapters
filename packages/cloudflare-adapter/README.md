@@ -102,9 +102,19 @@ requests on the reserved path to your origin or wrapped handler. It returns
 This requires [relay support](../../PROTOCOL.md#same-site-mcp-relay) on your
 DNA policy endpoint. DNA decides when to advertise the URL. The Worker uses
 the existing key and sends the MCP message directly to the policy endpoint's
-relay, without site cookies, browser credentials, sampling or reporting.
+relay, without site cookies, site credentials, sampling or reporting.
 The Worker waits up to 30 seconds for the complete reply and buffers up to
 4 MiB. A timeout or a larger reply returns `503`.
+
+On this path only, the Worker forwards a DNA Pay reader access token from
+`Authorization` separately from the adapter key. To keep the token back,
+include `Authorization` or `X-D3-Reader-Authorization` in `DNA_EXCLUDE_HEADERS`.
+Either exclusion makes the Worker omit `supportsSiteMcpOAuth` from decision
+calls. Public tools remain available.
+
+When DNA marks a reader sign-in or scope challenge, the Worker returns
+`401` or `403` with `WWW-Authenticate` and an empty body. An adapter key
+failure returns `503` without a challenge.
 
 With `POLICY_WORKER`, the adapter leaves this path to the installation's
 existing routing. Requests can reach the origin or wrapped handler.
@@ -115,7 +125,9 @@ existing routing. Requests can reach the origin or wrapped handler.
 (`0.25` sends 1 in 4; `0.3` is read as 1 in 3). The rest go straight to the
 origin, credentials stripped, tagged `x-d3-edge: unsampled`. Signed requests,
 payments (including an MCP call's `_meta`), `/.well-known/d3/*` and
-`/.well-known/poppy.json` always bypass sampling. Each decision call states
+`/.well-known/poppy.json` always bypass sampling. The same applies to
+`/.well-known/oauth-protected-resource` and all its subpaths.
+Each decision call states
 its rate in `x-d3-sample-rate`, so DNA scales the dashboard counts back up
 ([protocol](../../PROTOCOL.md#sampling)). Once a minute per host one request takes
 the call whatever the draw says, and so does the first after a start, so a

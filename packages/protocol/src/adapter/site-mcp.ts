@@ -1,3 +1,4 @@
+import type { RequestPayload } from '../types';
 import type { AdapterSettings } from './adapter-settings';
 import { MCP_METHOD_HEADER, MCP_NAME_HEADER } from './forwarding.constants';
 import { readMcpRelayBody } from './mcp-response';
@@ -9,6 +10,9 @@ export const SITE_MCP_PATH = '/.well-known/d3/mcp';
 const RELAY_TIMEOUT_MS = 30_000;
 
 const MCP_HEADERS = ['content-type', 'mcp-session-id', 'mcp-protocol-version'];
+const READER_AUTHORIZATION = 'x-d3-reader-authorization';
+// The 256-character limit includes the nine-character prefix.
+const READER_TOKEN = /^d3pay_at_[A-Za-z0-9_-]{1,247}$/;
 
 interface SiteMcpRelay {
   url: string;
@@ -33,11 +37,34 @@ export function isSiteMcpOrigin(url: URL): boolean {
   return url.protocol === 'https:' && url.port === '';
 }
 
+function allowsReaderAuthorization(excluded: readonly string[]): boolean {
+  return !excluded.includes('authorization') && !excluded.includes(READER_AUTHORIZATION);
+}
+
+export function addSiteMcpCapabilities(payload: RequestPayload, url: URL, relay: SiteMcpRelay | null): void {
+  if (!relay || !isSiteMcpOrigin(url)) return;
+
+  payload.supportsSiteMcp = true;
+  if (allowsReaderAuthorization(relay.excluded)) payload.supportsSiteMcpOAuth = true;
+}
+
 interface RelayOptions {
   ip?: string;
   ipHeader: 'cf-connecting-ip' | 'x-real-ip';
   timeoutMs?: number;
   fetchImpl?: typeof fetch;
+}
+
+function readerAuthorization(request: Request, excluded: readonly string[]): string | null {
+  if (!allowsReaderAuthorization(excluded)) return null;
+
+  const authorization = request.headers.get('authorization');
+  if (!authorization || new URL(request.url).pathname !== SITE_MCP_PATH) return null;
+
+  const token = /^Bearer +(\S+)$/i.exec(authorization)?.[1];
+  if (!token || !READER_TOKEN.test(token)) return null;
+
+  return `Bearer ${token}`;
 }
 
 function relayHeaders(
@@ -54,6 +81,9 @@ function relayHeaders(
     headers.set(name, value);
   }
 
+  const reader = readerAuthorization(request, relay.excluded);
+  if (reader) headers.set(READER_AUTHORIZATION, reader);
+
   if (ip && !relay.excluded.includes(ipHeader)) headers.set('x-d3-real-ip', ip);
   return headers;
 }
@@ -69,9 +99,25 @@ function discardRelayResponse(response: Response, status: number): Response {
   return empty(status);
 }
 
+function readerChallenge(response: Response): string | null {
+  if (response.status !== 401 && response.status !== 403) return null;
+
+  if (response.headers.get('x-d3-reader-challenge') !== '1') return null;
+
+  const challenge = response.headers.get('www-authenticate');
+  return challenge && /^Bearer +\S/i.test(challenge) ? challenge : null;
+}
+
 async function siteMcpResponse(response: Response): Promise<Response> {
   const { status } = response;
   if (status === 202 || status === 204) return discardRelayResponse(response, status);
+
+  const challenge = readerChallenge(response);
+  if (challenge) {
+    const reply = discardRelayResponse(response, status);
+    reply.headers.set('www-authenticate', challenge);
+    return reply;
+  }
 
   // A redirect, login page or adapter auth error must never become a response on the site's origin.
   const type = mediaTypeOf(response.headers.get('content-type'));

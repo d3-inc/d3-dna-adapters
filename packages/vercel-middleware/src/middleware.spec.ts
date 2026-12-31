@@ -822,15 +822,18 @@ describe('same-site MCP', () => {
   const path = '/.well-known/d3/mcp';
   const url = 'https://news.example' + path;
 
-  it('matches the reserved path and advertises the relay on ordinary decisions', async () => {
+  it('matches the MCP and OAuth metadata paths and advertises the relay', async () => {
     const { config } = await import('./index');
-    expect(new RegExp('^' + config.matcher + '$').test(path)).toBe(true);
+    const matcher = new RegExp('^' + config.matcher + '$');
+    expect(matcher.test(path)).toBe(true);
+    expect(matcher.test('/.well-known/oauth-protected-resource')).toBe(true);
+    expect(matcher.test('/.well-known/oauth-protected-resource' + path)).toBe(true);
     const h = harness({ action: 'pass' });
     await createD3Middleware(BASE_CONFIG, h.deps)(siteRequest());
-    expect(h.policyCalls[0].body).toMatchObject({ supportsSiteMcp: true });
+    expect(h.policyCalls[0].body).toMatchObject({ supportsSiteMcp: true, supportsSiteMcpOAuth: true });
   });
 
-  it('relays a tool call before sampling with the Vercel address and no visitor credentials', async () => {
+  it('relays a tool call before sampling with the Vercel address and a separate reader bearer', async () => {
     const h = harness('throw');
     const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const sent = new Request(input, init);
@@ -838,6 +841,7 @@ describe('same-site MCP', () => {
       expect(sent.redirect).toBe('manual');
       expect(Object.fromEntries(sent.headers)).toEqual({
         authorization: 'Bearer ' + KEY,
+        'x-d3-reader-authorization': 'Bearer d3pay_at_reader',
         'content-type': 'application/json',
         'mcp-session-id': 'session',
         'x-d3-site-host': 'news.example',
@@ -856,7 +860,8 @@ describe('same-site MCP', () => {
           'cf-connecting-ip': 'spoof',
           'x-d3-real-ip': 'spoof',
           cookie: 'sid=secret',
-          authorization: 'secret',
+          authorization: 'Bearer d3pay_at_reader',
+          'x-d3-reader-authorization': 'Bearer d3pay_at_forged',
         },
         body: '{"method":"tools/call"}',
       })
@@ -867,6 +872,33 @@ describe('same-site MCP', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     expect(h.nextCalls).toHaveLength(0);
   });
+
+  const challenge = 'Bearer resource_metadata="https://news.example/.well-known/oauth-protected-resource"';
+  it.each([
+    [401, '1', challenge, 401],
+    [403, '1', challenge, 403],
+    [403, null, challenge, 503],
+    [403, '0', challenge, 503],
+    [401, '1', null, 503],
+    [401, '1', 'Basic realm="admin"', 503],
+  ] as const)(
+    'handles %i with marker %s and challenge %s',
+    async (status, marker, authenticate, expected) => {
+      const h = harness('throw');
+      const headers = new Headers();
+      if (marker) headers.set('x-d3-reader-challenge', marker);
+
+      if (authenticate) headers.set('www-authenticate', authenticate);
+      const fetchImpl = async () => new Response(null, { status, headers });
+      const mw = createD3Middleware(BASE_CONFIG, { ...h.deps, fetchImpl });
+      const res = await mw(new Request(url, { method: 'POST', headers: { 'x-d3-reader-challenge': '1' } }));
+      expect(res.status).toBe(expected);
+      expect(res.headers.get('www-authenticate')).toBe(expected === 503 ? null : challenge);
+      expect(res.body).toBeNull();
+      expect(h.nextCalls).toHaveLength(0);
+      expect(h.rewriteCalls).toHaveLength(0);
+    }
+  );
 
   it.each([
     [{ enabled: false }, 404],
@@ -886,7 +918,18 @@ describe('same-site MCP', () => {
     const h = harness({ action: 'pass' });
     await createD3Middleware(BASE_CONFIG, h.deps)(siteRequest('https://news.example:8443/'));
     await createD3Middleware({ ...BASE_CONFIG, excludeHeaders: 'Mcp-Session-Id' }, h.deps)(siteRequest());
-    for (const { body } of h.policyCalls) expect(body).not.toHaveProperty('supportsSiteMcp');
+    for (const { body } of h.policyCalls) {
+      expect(body).not.toHaveProperty('supportsSiteMcp');
+      expect(body).not.toHaveProperty('supportsSiteMcpOAuth');
+    }
+  });
+
+  it('advertises only public MCP when the site excludes the reader header', async () => {
+    const h = harness({ action: 'pass' });
+    const config = { ...BASE_CONFIG, excludeHeaders: 'X-D3-Reader-Authorization' };
+    await createD3Middleware(config, h.deps)(siteRequest());
+    expect(h.policyCalls[0].body).toHaveProperty('supportsSiteMcp', true);
+    expect(h.policyCalls[0].body).not.toHaveProperty('supportsSiteMcpOAuth');
   });
 
   it('leaves time to return a response within the Edge deadline', async () => {

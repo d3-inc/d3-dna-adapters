@@ -39,7 +39,7 @@ import {
   pathOf,
   paymentEdgeMode,
   sendReport,
-  isSiteMcpOrigin,
+  addSiteMcpCapabilities,
   serveSiteMcp,
   SITE_MCP_PATH,
   siteMcpRelay,
@@ -212,7 +212,7 @@ export function createD3Middleware(config?: D3MiddlewareConfig, deps: Middleware
         sendBody,
         bodyAllowed: cfg.sendBody,
       });
-      if (siteMcp && isSiteMcpOrigin(url)) extracted.supportsSiteMcp = true;
+      addSiteMcpCapabilities(extracted, url, siteMcp);
       extracted.requestId = requestId;
       if (held) extracted.profileId = held.id;
 

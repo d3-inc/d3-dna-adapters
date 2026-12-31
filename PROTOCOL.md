@@ -89,6 +89,7 @@ build can do, and that site's visitors pay for it.
 | `timestamp`                        | ISO-8601 or epoch sec           | no       | When you observed the request. Informational.                                                                                         |
 | `adapterSet`                       | positive integer                | no       | What you do with the answer — see **Declaring what you can do**. Absent means nothing.                                                |
 | `supportsSiteMcp`                  | `true`                          | no       | This install can serve the [same-site MCP relay](#same-site-mcp-relay) on this origin.                                                |
+| `supportsSiteMcpOAuth`             | `true`                          | no       | The same-site MCP relay can forward DNA Pay reader tokens and return OAuth challenges.                                                |
 | `profileId`                        | string                          | no       | The id of the [profile](#the-profile) you hold for this host. Absent when you hold none.                                              |
 | `again`                            | `true`                          | no       | This call answers an [`again`](#again).                                                                                               |
 | `body`                             | object                          | no       | The request's [body](#the-request-body), or why it was kept back. Absent unless DNA asked or the site keeps bodies back.              |
@@ -505,6 +506,13 @@ an API key and HTTPS policy endpoint. Older endpoints ignore the field. Its abse
 means no public relay support, regardless of `adapterSet`, build version or
 visitor headers. Service bindings keep their own routing and capability checks.
 
+Cloudflare Workers and Vercel middleware also send `supportsSiteMcpOAuth: true`
+when they send `supportsSiteMcp: true` and the site allows both `Authorization`
+and `X-D3-Reader-Authorization`. This describes the install even on anonymous
+requests. Require both flags before advertising reader sign-in on the site.
+If the OAuth flag is absent, keep public tools available on the relay and
+use hosted sign-in where available.
+
 Caddy uses the same relay with its [forward-auth signal](#revision-2).
 It streams JSON responses through its payment gateway with a 30-second
 upstream read timeout. The gateway accepts only the response statuses and
@@ -522,6 +530,7 @@ origin, with no query, sampling, decision or outcome report.
 ```http
 POST /v1/site-mcp HTTP/1.1
 Authorization: Bearer <adapter key>
+X-D3-Reader-Authorization: Bearer d3pay_at_<reader access token suffix>
 X-D3-Site-Host: www.example.com
 Content-Type: application/json
 Mcp-Session-Id: <session returned by initialize>
@@ -538,7 +547,14 @@ Mcp-Session-Id: <session returned by initialize>
   `X-Real-IP` or OpenResty's `remote_addr`) as `X-D3-Real-IP`. Site header
   exclusions apply. Excluding content type, session ID or protocol version
   disables the relay. Stateless calls require `Mcp-Method` and tool calls also require `Mcp-Name`.
-  Excluding either still allows session-based calls. Cookies and visitor credentials stay off this call.
+  Excluding either still allows session-based calls. Cookies and site credentials stay off this call.
+- On the reserved path only, Cloudflare Workers and Vercel middleware can set
+  `X-D3-Reader-Authorization` from the caller's `Authorization`. Accept one
+  Bearer token with the case-sensitive prefix `d3pay_at_` and a nonempty
+  suffix of ASCII letters, digits, `_` or `-` (256 characters total at most).
+  Ignore any client-supplied `X-D3-Reader-Authorization`. Omit the header if
+  the token is missing or malformed, or the site excludes either header name.
+  Public calls still work. This relay does not use `DNA_RELAY_CARRY`.
 - Before reading the body, authenticate the adapter key to identify the
   organization. Validate and normalize `X-D3-Site-Host` to select the site
   within that organization. The key is organization-wide and does not prove
@@ -546,8 +562,16 @@ Mcp-Session-Id: <session returned by initialize>
   invalid hostname or a disabled site and `503` when the lookup fails.
   Rebuild `https://<hostname>/.well-known/d3/mcp` for Pay with only the MCP
   headers above and the caller IP restored from `X-D3-Real-IP` for rate
-  limiting. Pay enforces the message limit and handles sessions. Keep the
-  adapter key at the policy endpoint.
+  limiting. Pass the optional reader bearer separately to Pay for validation.
+  Pay enforces the message limit and handles sessions. Keep the adapter key
+  at the policy endpoint.
+- After authenticating the adapter, the policy endpoint sets
+  `X-D3-Reader-Challenge: 1` only on a reader `401` or `403` from Pay with a
+  Bearer challenge in `WWW-Authenticate`. Never copy the marker from a request
+  or set it on an adapter authentication error. Cloudflare Workers and Vercel
+  middleware return the marked status and challenge with `Cache-Control: no-store`
+  and an empty body. They discard the marker and any upstream body. Other
+  `401` or `403` relay responses become `503` without a challenge.
 - Return JSON as `application/json` with status `200`, `400`, `404`, `413`,
   `415` or `429`. Notifications return an empty `202` and session deletion
   an empty `204`. The adapter passes back only `Mcp-Session-Id`,
@@ -587,9 +611,12 @@ Which requests skip the draw:
 | The host's [call a minute](#the-profile) | If you hold profiles | Skipped requests never learn that a page is priced now.      |
 
 Adapters serving DNA's site endpoints always handle `/.well-known/d3/*`
-and `/.well-known/poppy.json` outside the draw. Use the original request
-path before rewrites. A check or payment link issued on a fully covered
-page must keep working even when the site samples other paths.
+and `/.well-known/poppy.json` outside the draw. The Cloudflare Worker,
+Vercel Routing Middleware and Lambda@Edge adapters also exempt
+`/.well-known/oauth-protected-resource` and all its subpaths, including
+`/.well-known/oauth-protected-resource/.well-known/d3/mcp`. Use the original
+request path before rewrites. Checks, payment links and OAuth discovery
+must keep working even when the site samples other paths.
 Send rate `1` on these decisions when sampling is configured. The MCP
 relay still runs directly, without a decision.
 

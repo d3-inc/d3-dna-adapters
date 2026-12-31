@@ -118,6 +118,7 @@ describe('enforcement', () => {
       ip: '203.0.113.7',
       adapterSet: ADAPTER_SET,
       supportsSiteMcp: true,
+      supportsSiteMcpOAuth: true,
     });
     expect(call.payload.headers['user-agent']).toBe('GPTBot/1.0');
   });
@@ -963,6 +964,8 @@ describe('DNA at the adapter', () => {
 describe('same-site MCP', () => {
   const endpoint = 'https://news.example/.well-known/d3/mcp';
   const relay = 'https://policy.example/v1/site-mcp';
+  const challenge =
+    'Bearer resource_metadata="https://news.example/.well-known/oauth-protected-resource/.well-known/d3/mcp"';
   const settings = { DNA_ENDPOINT: 'https://policy.example/custom/decision?private=value' };
   const call = JSON.stringify({
     jsonrpc: '2.0',
@@ -995,6 +998,8 @@ describe('same-site MCP', () => {
           'cache-control': 'public',
           'access-control-allow-origin': '*',
           'x-d3-adapter-key': KEY,
+          'x-d3-reader-challenge': '1',
+          'www-authenticate': challenge,
           location: 'https://other.example',
         },
       })
@@ -1014,7 +1019,10 @@ describe('same-site MCP', () => {
         'x-d3-site-host': 'other.example',
         'x-d3-real-ip': '192.0.2.2',
         'x-forwarded-host': 'other.example',
-        authorization: 'Bearer browser',
+        authorization: 'bearer d3pay_at_Reader-1',
+        'x-d3-reader-authorization': 'Bearer d3pay_at_forged',
+        'x-d3-reader-challenge': '1',
+        'x-d3-carry-authorization': 'Bearer browser',
         cookie: 'sid=private; __Host-d3pay=token',
         'cf-access-jwt-assertion': 'private',
         'payment-authorization': 'Payment private',
@@ -1034,6 +1042,7 @@ describe('same-site MCP', () => {
     expect(await sent.text()).toBe(call);
     expect(Object.fromEntries(sent.headers)).toEqual({
       authorization: `Bearer ${KEY}`,
+      'x-d3-reader-authorization': 'Bearer d3pay_at_Reader-1',
       'x-d3-site-host': 'news.example',
       'x-d3-real-ip': '203.0.113.5',
       'content-type': 'application/json',
@@ -1052,6 +1061,24 @@ describe('same-site MCP', () => {
     });
   });
 
+  it.each([
+    ['Bearer browser', ''],
+    ['Basic d3pay_at_reader', ''],
+    ['Bearer d3pay_rt_refresh', ''],
+    ['Bearer d3pay_at_reader, Bearer other', ''],
+    ['Bearer d3pay_at_reader', 'Authorization'],
+    ['Bearer d3pay_at_reader', 'X-D3-Reader-Authorization'],
+  ])('omits the reader bearer for %s with exclusions "%s"', async (authorization, excluded) => {
+    const outbound = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => Response.json({}));
+    vi.stubGlobal('fetch', outbound);
+    const request = post({ authorization, 'x-d3-reader-authorization': 'Bearer d3pay_at_forged' });
+    const response = await run(request, { DNA_EXCLUDE_HEADERS: excluded });
+    expect(response.status).toBe(200);
+    const sent = new Request(...outbound.mock.calls[0]);
+    expect(sent.headers.get('authorization')).toBe(`Bearer ${KEY}`);
+    expect(sent.headers.has('x-d3-reader-authorization')).toBe(false);
+  });
+
   it('keeps the session on DELETE, with no body or excluded headers, and preserves an empty 204', async () => {
     const outbound = vi.fn(
       async (_input: RequestInfo | URL, _init?: RequestInit) => new Response(null, { status: 204 })
@@ -1061,7 +1088,11 @@ describe('same-site MCP', () => {
       siteRequest({
         url: endpoint,
         method: 'DELETE',
-        headers: { 'mcp-session-id': 'session', 'user-agent': 'private' },
+        headers: {
+          'mcp-session-id': 'session',
+          'user-agent': 'private',
+          'x-d3-reader-authorization': 'Bearer d3pay_at_forged',
+        },
         body: 'discard',
       }),
       { DNA_EXCLUDE_HEADERS: 'User-Agent' }
@@ -1075,6 +1106,7 @@ describe('same-site MCP', () => {
     expect(sent.body).toBeNull();
     expect(sent.headers.get('mcp-session-id')).toBe('session');
     expect(sent.headers.has('user-agent')).toBe(false);
+    expect(sent.headers.has('x-d3-reader-authorization')).toBe(false);
   });
 
   it.each([
@@ -1117,6 +1149,30 @@ describe('same-site MCP', () => {
   });
 
   it.each([
+    [401, 'invalid_token', null],
+    [403, 'insufficient_scope', 'private upstream details'],
+  ] as const)('returns only the marked reader challenge on %i', async (status, error, body) => {
+    const { site, siteCalls } = wrappedSite();
+    const authenticate = `${challenge}, error="${error}"`;
+    const headers = {
+      'x-d3-reader-challenge': '1',
+      'www-authenticate': authenticate,
+      'set-cookie': 'secret=1',
+      'cache-control': 'public',
+    };
+    vi.stubGlobal('fetch', async () => new Response(body, { status, headers }));
+
+    const response = await site.fetch!(post(), BASE_ENV, createExecutionContext());
+    expect(response.status).toBe(status);
+    expect(Object.fromEntries(response.headers)).toEqual({
+      'www-authenticate': authenticate,
+      'cache-control': 'no-store',
+    });
+    expect(response.body).toBeNull();
+    expect(siteCalls).toHaveLength(0);
+  });
+
+  it.each([
     ['missing route', () => new Response('Not Found', { status: 404 }), 404],
     [
       'disabled relay',
@@ -1125,7 +1181,11 @@ describe('same-site MCP', () => {
     ],
     ['older policy endpoint', () => Response.json({ error: 'not-found' }, { status: 404 }), 404],
     ['redirect', () => Response.redirect('https://other.example', 307), 503],
-    ['key refusal', () => Response.json({ error: 'revoked' }, { status: 401 }), 503],
+    [
+      'key refusal',
+      () => Response.json({ error: 'revoked' }, { status: 401, headers: { 'www-authenticate': challenge } }),
+      503,
+    ],
     ['backend error', () => new Response('private', { status: 500 }), 503],
     ['unexpected HTML', () => new Response('<html>', { headers: { 'content-type': 'text/html' } }), 503],
     ['network failure', () => Promise.reject(new Error('offline')), 503],
@@ -1137,6 +1197,7 @@ describe('same-site MCP', () => {
     expect(response.status).toBe(status);
     expect(response.headers.get('cache-control')).toBe('no-store');
     expect(response.headers.has('location')).toBe(false);
+    expect(response.headers.has('www-authenticate')).toBe(false);
     if (status === 503) expect(await response.text()).toBe('');
 
     expect(outbound).toHaveBeenCalledOnce();
@@ -1262,8 +1323,18 @@ describe('same-site MCP', () => {
       const log = stubOutbound({ action: 'pass' });
       await run(siteRequest({ url }));
       expect(log.policyCalls[0].payload).not.toHaveProperty('supportsSiteMcp');
+      expect(log.policyCalls[0].payload).not.toHaveProperty('supportsSiteMcpOAuth');
     }
   );
+
+  it('advertises only public MCP when the site excludes Authorization', async () => {
+    const log = stubOutbound({ action: 'pass' });
+    await run(siteRequest({ headers: { supportsSiteMcpOAuth: 'true' } }), {
+      DNA_EXCLUDE_HEADERS: 'Authorization',
+    });
+    expect(log.policyCalls[0].payload.supportsSiteMcp).toBe(true);
+    expect(log.policyCalls[0].payload).not.toHaveProperty('supportsSiteMcpOAuth');
+  });
 
   it('does not advertise an unauthenticated install even if the visitor claims support', async () => {
     const log = stubOutbound({ action: 'pass' });
@@ -1301,7 +1372,9 @@ describe('same-site MCP', () => {
     expect(outbound).not.toHaveBeenCalled();
     const decision = binding.calls.find((r) => pathOf(r) === '/v1/decision');
     expect(decision?.headers.get('authorization')).toBe(`Bearer ${KEY}`);
-    expect(await decision!.json()).not.toHaveProperty('supportsSiteMcp');
+    const payload = await decision!.json();
+    expect(payload).not.toHaveProperty('supportsSiteMcp');
+    expect(payload).not.toHaveProperty('supportsSiteMcpOAuth');
     expect(siteCalls).toHaveLength(1);
     expect(siteCalls[0].url).toBe(endpoint);
     expect(siteCalls[0].headers.has('authorization')).toBe(false);
@@ -1311,7 +1384,8 @@ describe('same-site MCP', () => {
     'keeps %s on the ordinary metadata-only decision path',
     async (path) => {
       const log = stubOutbound({ action: 'pass' });
-      await run(post({}, 'https://news.example' + path));
+      await run(post({ authorization: 'Bearer d3pay_at_secret' }, 'https://news.example' + path));
+      expect(log.policyCalls[0].headers.has('x-d3-reader-authorization')).toBe(false);
       expect(log.policyCalls[0].payload.mcp).toEqual({
         method: 'tools/call',
         tool: 'get_fetch_url',

@@ -32,21 +32,28 @@ describe('drawSampleRate', () => {
     expect(drawSampleRate(plain(), 0.01, true)).toBe(1);
   });
 
-  it.each(['/.well-known/d3/check/script.js', '/.well-known/d3/pay?x=1', '/.well-known/poppy.json'])(
-    'always sends %s at rate 1',
-    (path) => {
-      drawing(0.99);
-      expect(drawSampleRate(new Request('https://ai.d3.com' + path), 0.1, false)).toBe(1);
-    }
-  );
+  it.each([
+    '/.well-known/d3/check/script.js',
+    '/.well-known/d3/pay?x=1',
+    '/.well-known/poppy.json',
+    '/.well-known/oauth-protected-resource',
+    '/.well-known/oauth-protected-resource/.well-known/d3/mcp',
+    '/.well-known/oauth-protected-resource/other?x=1',
+  ])('always sends %s at rate 1', (path) => {
+    drawing(0.99);
+    expect(drawSampleRate(new Request('https://ai.d3.com' + path), 0.1, false)).toBe(1);
+  });
 
-  it.each(['/.well-known/d30/page', '/.well-known/poppy.json.bak', '/page?next=/.well-known/d3/check'])(
-    'still samples %s',
-    (path) => {
-      drawing(0.99);
-      expect(drawSampleRate(new Request('https://ai.d3.com' + path), 0.1, false)).toBeNull();
-    }
-  );
+  it.each([
+    '/.well-known/d30/page',
+    '/.well-known/poppy.json.bak',
+    '/page?next=/.well-known/d3/check',
+    '/.well-known/oauth-protected-resource-extra',
+    '/.well-known/oauth-protected-resource%2Fother',
+  ])('still samples %s', (path) => {
+    drawing(0.99);
+    expect(drawSampleRate(new Request('https://ai.d3.com' + path), 0.1, false)).toBeNull();
+  });
 
   it('always sends a signed request, at rate 1, whichever signature header it carries', () => {
     drawing(0.99);

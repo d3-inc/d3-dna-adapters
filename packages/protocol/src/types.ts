@@ -94,6 +94,8 @@ export interface RequestPayload {
   adapterSet?: number;
   /** This install can relay /.well-known/d3/mcp on this origin. Absent on older builds and service bindings. */
   supportsSiteMcp?: true;
+  /** This site's MCP relay can forward DNA Pay reader tokens and return OAuth challenges. */
+  supportsSiteMcpOAuth?: true;
   /** The id of the profile this build holds for the host; absent when it holds none. */
   profileId?: string;
   /** This call answers an `again`. The endpoint never asks twice: a second `again` would be a failed call. */
